@@ -1,0 +1,145 @@
+name: iOS
+
+# The iPhone app (apps/ios): generate the Xcode project with XcodeGen, run the unit tests on one
+# simulator, then launch the app against a fake gary serve and screenshot every screen.
+#
+# macOS minutes count ten times against the private repo's Actions quota, so this stays lean:
+# only paths that change the app, one run per branch at a time, XcodeGen cached, one simulator.
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/ios/**", "assets/mascot/quiff-sprites.*", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["apps/ios/**", "assets/mascot/quiff-sprites.*", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  XCODEGEN_VERSION: "2.43.0"
+
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Xcode 26
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -z "$XCODE" ]; then echo "::error::This runner image has no Xcode 26"; exit 1; fi
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Cache XcodeGen
+        id: xcodegen-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/xcodegen
+          key: xcodegen-${{ env.XCODEGEN_VERSION }}
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/xcodegen/bin/xcodegen" ]; then
+            if curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+                "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"; then
+              unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+              mkdir -p "$HOME/xcodegen"
+              cp -R "$RUNNER_TEMP/xcodegen/xcodegen/." "$HOME/xcodegen/"
+            else
+              brew install xcodegen
+              mkdir -p "$HOME/xcodegen/bin"
+              ln -sf "$(command -v xcodegen)" "$HOME/xcodegen/bin/xcodegen"
+            fi
+          fi
+          echo "$HOME/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate the Xcode project
+        working-directory: apps/ios
+        run: |
+          xcodegen --version
+          xcodegen generate
+
+      - name: Pick a simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          found = []
+          for runtime, items in devices.items():
+              if "iOS-26" not in runtime:
+                  continue
+              for d in items:
+                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
+                      found.append((("Pro" in d["name"] and "Max" not in d["name"]), runtime, d["udid"], d["name"]))
+          found.sort(reverse=True)
+          print(found[0][2] if found else "")
+          ')
+          if [ -z "$UDID" ]; then xcrun simctl list devices available; echo "::error::no iOS 26 iPhone simulator"; exit 1; fi
+          xcrun simctl list devices | grep "$UDID"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
+
+      - name: Build and test
+        run: |
+          # Signed "to run locally" (ad hoc) so the simulator gets the entitlements the Keychain
+          # test needs; no Apple account is involved. The UI test (GaryUITests) drives the app
+          # against the fake gary serve, so it starts first and stays up for the screenshots.
+          python3 apps/ios/ci/fake_daemon.py --port 7517 > "$RUNNER_TEMP/fake_daemon.log" 2>&1 &
+          sleep 1
+          set +e
+          xcodebuild test \
+            -project apps/ios/Gary.xcodeproj -scheme Gary \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -resultBundlePath "$RUNNER_TEMP/GaryTests.xcresult" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          grep -E "error:|warning: .*(Sendable|actor|concurrency)|Test |✔|✘|\*\* " "$RUNNER_TEMP/xcodebuild.log" | tail -400
+          [ $status -ne 0 ] && tail -60 "$RUNNER_TEMP/xcodebuild.log"
+          exit $status
+
+      - name: Screenshots against a fake gary serve
+        run: |
+          set -euo pipefail
+          if ! curl -fsS http://127.0.0.1:7517/v1/health; then
+            python3 apps/ios/ci/fake_daemon.py --port 7517 >> "$RUNNER_TEMP/fake_daemon.log" 2>&1 &
+            sleep 1
+            curl -fsS http://127.0.0.1:7517/v1/health
+          fi
+          bash apps/ios/ci/screenshots.sh "${{ steps.sim.outputs.udid }}" \
+            "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Gary.app" "$RUNNER_TEMP/screenshots"
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-logs
+          path: |
+            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/fake_daemon.log
+            ${{ runner.temp }}/GaryTests.xcresult
+          retention-days: 7

@@ -1,0 +1,220 @@
+"""Gary's computer in Docker: one hardened container per Gary home, started on demand.
+
+The daemon talks to it only through ``docker exec -i`` (computerd.py rpc, JSON lines); no port is
+published. See docs/design/security.md §6 and scripts/computer/.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import shutil
+import socket
+import subprocess
+from pathlib import Path
+from typing import Any
+
+RPC = ["python3", "-I", "/opt/gary/computerd.py", "rpc"]
+BLOCKED_RANGES = (
+    "10.0.0.0/8",
+    "100.64.0.0/10 (NetBird)",
+    "127.0.0.0/8 (the host's loopback)",
+    "169.254.0.0/16",
+    "172.16.0.0/12 (Docker)",
+    "192.168.0.0/16",
+    "the host's own addresses",
+    "all IPv6",
+)
+
+
+class ComputerError(Exception):
+    pass
+
+
+def docker_available() -> bool:
+    if shutil.which("docker") is None:
+        return False
+    try:
+        done = subprocess.run(
+            ["docker", "version", "--format", "{{.Server.Version}}"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0 and bool(done.stdout.strip())
+
+
+def host_addresses() -> list[str]:
+    """The host's IPv4 addresses, so the container's firewall can refuse them too."""
+    out: set[str] = set()
+    try:
+        done = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=3)
+        out.update(a for a in done.stdout.split() if "." in a)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    with contextlib.suppress(OSError):
+        out.update(
+            info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+        )
+    return sorted(out)
+
+
+class DockerComputer:
+    def __init__(
+        self,
+        home: Path,
+        *,
+        image: str = "gary-computer",
+        name: str = "",
+        width: int = 1280,
+        height: int = 800,
+        testsite: bool = False,
+    ) -> None:
+        tag = hashlib.sha1(str(Path(home).resolve()).encode()).hexdigest()[:8]
+        self.name = name or f"gary-computer-{tag}"
+        self.image = image
+        self.width, self.height = width, height
+        self.testsite = testsite
+        self.volumes = (f"{self.name}-profile", f"{self.name}-downloads")
+        self._proc: asyncio.subprocess.Process | None = None
+        self._lock = asyncio.Lock()
+        self._seq = 0
+
+    # lifecycle ------------------------------------------------------------------------------
+
+    async def _docker(self, *args: str, timeout: float = 120) -> tuple[int, str]:  # noqa: ASYNC109
+        proc = await asyncio.create_subprocess_exec(
+            "docker",
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+        except TimeoutError:
+            proc.kill()
+            raise ComputerError(f"docker {args[0]} took too long") from None
+        return proc.returncode or 0, out.decode(errors="replace")
+
+    async def running(self) -> bool:
+        code, out = await self._docker(
+            "inspect", "--format", "{{.State.Running}}", self.name, timeout=15
+        )
+        return code == 0 and out.strip() == "true"
+
+    async def start(self) -> None:
+        if await self.running():
+            return
+        await self._docker("rm", "-f", self.name, timeout=30)  # a stopped one of ours
+        code, out = await self._docker("image", "inspect", self.image, timeout=15)
+        if code != 0:
+            raise ComputerError(
+                f"The image {self.image} isn't built. Build it with "
+                "`docker build -t gary-computer scripts/computer`."
+            )
+        args = [
+            "run", "-d", "--name", self.name,
+            "--read-only",
+            "--tmpfs", "/tmp:size=256m,mode=1777",
+            "--tmpfs", "/run:size=8m",
+            "--tmpfs", "/home/gary/.cache:uid=1000,gid=1000,size=256m",
+            "--tmpfs", "/home/gary/.config:uid=1000,gid=1000,size=32m",
+            "--tmpfs", "/home/gary/.local:uid=1000,gid=1000,size=32m",
+            "--tmpfs", "/home/gary/.pki:uid=1000,gid=1000,size=8m",
+            "--cap-drop", "ALL",
+            # only for the root entrypoint's firewall, then dropped from every set
+            "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW",
+            "--cap-add", "SETUID", "--cap-add", "SETGID",
+            "--security-opt", "no-new-privileges",
+            "--init", "--pids-limit", "1024", "--memory", "1g", "--cpus", "1.5",
+            "--shm-size", "256m",
+            "--dns", "1.1.1.1", "--dns", "9.9.9.9",
+            "-v", f"{self.volumes[0]}:/home/gary/profile",
+            "-v", f"{self.volumes[1]}:/home/gary/Downloads",
+            "-e", f"GARY_HOST_ADDRS={' '.join(host_addresses())}",
+            "-e", f"GARY_COMPUTER_WIDTH={self.width}",
+            "-e", f"GARY_COMPUTER_HEIGHT={self.height}",
+            "--label", "gary.computer=1",
+        ]  # fmt: skip
+        if self.testsite:
+            args += ["-e", "GARY_COMPUTER_TESTSITE=1"]
+        code, out = await self._docker(*args, self.image)
+        if code != 0:
+            raise ComputerError(f"Gary's computer didn't start: {out.strip()[-300:]}")
+        for _ in range(60):
+            try:
+                await self.call({"op": "ping"}, timeout=10)
+                return
+            except ComputerError:
+                await asyncio.sleep(0.5)
+        raise ComputerError("Gary's computer started but doesn't answer.")
+
+    async def stop(self) -> None:
+        await self._close_rpc()
+        await self._docker("rm", "-f", self.name, timeout=30)
+
+    async def reset(self) -> None:
+        """Stop it and wipe the browser profile and downloads (sign-ins, cookies)."""
+        await self.stop()
+        for volume in self.volumes:
+            await self._docker("volume", "rm", "-f", volume, timeout=30)
+
+    async def stats(self) -> dict[str, Any]:
+        code, out = await self._docker(
+            "stats", "--no-stream", "--format", "{{json .}}", self.name, timeout=20
+        )
+        if code != 0:
+            return {}
+        try:
+            data = json.loads(out.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            return {}
+        return {"memory": data.get("MemUsage", ""), "cpu": data.get("CPUPerc", "")}
+
+    # rpc ------------------------------------------------------------------------------------
+
+    async def _close_rpc(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is not None and proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            with contextlib.suppress(Exception):
+                await proc.wait()
+
+    async def _rpc(self) -> asyncio.subprocess.Process:
+        if self._proc is None or self._proc.returncode is not None:
+            self._proc = await asyncio.create_subprocess_exec(
+                "docker", "exec", "-i", "-u", "1000", self.name, *RPC,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                limit=32 * 1024 * 1024,
+            )  # fmt: skip
+        return self._proc
+
+    async def call(self, request: dict[str, Any], timeout: float = 45) -> dict[str, Any]:  # noqa: ASYNC109
+        async with self._lock:
+            proc = await self._rpc()
+            self._seq += 1
+            line = json.dumps({**request, "id": self._seq}) + "\n"
+            assert proc.stdin is not None and proc.stdout is not None
+            try:
+                proc.stdin.write(line.encode())
+                await proc.stdin.drain()
+                raw = await asyncio.wait_for(proc.stdout.readline(), timeout)
+            except (TimeoutError, ConnectionError, BrokenPipeError) as exc:
+                await self._close_rpc()
+                raise ComputerError(
+                    f"Gary's computer didn't answer ({type(exc).__name__})."
+                ) from exc
+            if not raw:
+                await self._close_rpc()
+                raise ComputerError("Gary's computer stopped.")
+            answer = json.loads(raw)
+            if not answer.get("ok"):
+                raise ComputerError(str(answer.get("error") or "the computer failed"))
+            return answer

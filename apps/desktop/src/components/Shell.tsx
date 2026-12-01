@@ -1,0 +1,471 @@
+/**
+ * The window: background, the icon rail (or a bar at the bottom in a narrow window), the
+ * command palette (Ctrl K), and the top bar every screen uses. The rail can be widened to show
+ * a label beside each icon (the button at its bottom, kept in prefs). It only ever holds the
+ * screens: each screen that needs a list (Chat's sessions) has its own.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { SessionSummary } from "../lib/api";
+import { lastChat, useGary, type Route } from "../lib/context";
+import { useCached } from "../lib/hooks";
+import { cacheKey } from "../lib/cache";
+import { usePref } from "../lib/prefs";
+import { isJobSession, sessionTitle } from "../lib/strings";
+import { Icon } from "./Icons";
+import { Quiff } from "./Quiff";
+import type { QuiffState } from "../lib/quiff";
+
+const RAIL: QuiffState[] = ["idle"];
+
+export function Backdrop() {
+  return (
+    <>
+      <div className="bg">
+        <i className="b1" />
+        <i className="b2" />
+        <i className="b3" />
+        <i className="b4" />
+      </div>
+      <div className="grain" />
+    </>
+  );
+}
+
+export function hostOf(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname;
+  } catch {
+    return url;
+  }
+}
+
+export function uptime(seconds: number): string {
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))}m`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+  return `${Math.floor(seconds / 86400)}d`;
+}
+
+export interface Place {
+  route: Route;
+  icon: string;
+  label: string;
+}
+
+/** The screens, in the order the rail and the bottom bar show them. */
+export function places(): Place[] {
+  return [
+    { route: { name: "home" }, icon: "home", label: "Home" },
+    { route: { name: "chat", id: lastChat() }, icon: "chat", label: "Chat" },
+    { route: { name: "jobs" }, icon: "jobs", label: "Jobs" },
+    { route: { name: "skills" }, icon: "skills", label: "Skills" },
+    { route: { name: "learning" }, icon: "learning", label: "Learning" },
+    { route: { name: "memory" }, icon: "memory", label: "Memory" },
+    { route: { name: "artifacts" }, icon: "artifact", label: "Artifacts" },
+    { route: { name: "vault" }, icon: "vault", label: "Vault" },
+    { route: { name: "computer" }, icon: "computer", label: "Computer" },
+    { route: { name: "settings" }, icon: "settings", label: "Settings" },
+  ];
+}
+
+/** Ask the shell to open the command palette (the top bar's search button does). */
+export function openPalette() {
+  window.dispatchEvent(new Event("gary:palette"));
+}
+
+function RailButton({
+  place,
+  current,
+  count,
+  go,
+  dot,
+}: {
+  place: Place;
+  current: boolean;
+  count?: number | null;
+  go: (r: Route) => void;
+  dot?: "ok" | "err";
+}) {
+  const tip =
+    count !== undefined && count !== null
+      ? `${place.label} · ${count}`
+      : place.label;
+  return (
+    <button
+      className={`rb${current ? " act" : ""}`}
+      aria-label={place.label}
+      aria-current={current ? "page" : undefined}
+      data-tip={tip}
+      onClick={() => go(place.route)}
+    >
+      <Icon name={place.icon} />
+      <span className="rl" aria-hidden="true">
+        {place.label}
+      </span>
+      {count !== undefined && count !== null && (
+        <em className="rc mono" aria-hidden="true">
+          {count}
+        </em>
+      )}
+      {dot && <i className={dot === "ok" ? "okd" : "errd"} />}
+    </button>
+  );
+}
+
+function Rail({
+  route,
+  go,
+  open,
+  setOpen,
+}: {
+  route: Route;
+  go: (r: Route) => void;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
+  const { client, status, online } = useGary();
+  const memory = useCached(
+    status?.memory ? cacheKey(client, "memory:stats:") : null,
+    () => (status?.memory ? client.memoryStats() : Promise.resolve(null)),
+    [client, status?.memory],
+    120_000,
+    { persist: true },
+  );
+  const all = places();
+  const settings = all[all.length - 1];
+  const counts: Record<string, number | null | undefined> = {
+    jobs: status?.jobs,
+    skills: status?.skills,
+    memory: memory.data?.total,
+    artifacts: status?.artifacts,
+  };
+  return (
+    <nav className={`rail${open ? " open" : ""}`} aria-label="Screens" data-testid="rail">
+      <div className="rtop">
+        <div className="rlogo">
+        <button
+          className="app-sq quiffy"
+          aria-label="Gary"
+          data-tip="Gary"
+          onClick={() => go({ name: "home" })}
+        >
+          {/* Idles (breathes, blinks) while Gary is up with nothing to do; still when it works or is away. */}
+          {/* the compact Quiff: the full one is wider than the tile and spilled over its edges */}
+          <Quiff
+            state="idle"
+            size="compact"
+            scale={2}
+            still={!online || Boolean(status?.running_turns.length)}
+            states={RAIL}
+            title="Gary"
+          />
+        </button>
+          <b className="rname" aria-hidden="true">
+            Gary
+          </b>
+        </div>
+        <div className="rsep" />
+        {all.slice(0, -1).map((place) => (
+          <RailButton
+            key={place.label}
+            place={place}
+            current={route.name === place.route.name}
+            count={counts[place.route.name]}
+            go={go}
+          />
+        ))}
+      </div>
+      <div className="rbot">
+        <RailButton
+          place={settings}
+          current={route.name === "settings"}
+          go={go}
+          dot={online ? "ok" : "err"}
+        />
+        <button
+          className="rb rtoggle"
+          aria-label={open ? "Collapse sidebar" : "Expand sidebar"}
+          aria-expanded={open}
+          data-tip={open ? undefined : "Expand sidebar"}
+          onClick={() => setOpen(!open)}
+          data-testid="rail-toggle"
+        >
+          <Icon name="expand" />
+          <span className="rl" aria-hidden="true">
+            Collapse
+          </span>
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+/** A narrow window or a phone: the rail becomes a bar at the bottom. */
+function TabBar({ route, go }: { route: Route; go: (r: Route) => void }) {
+  return (
+    <nav className="tabbar glass" aria-label="Screens" data-testid="tabbar">
+      {places().map((place) => (
+        <button
+          key={place.label}
+          className={route.name === place.route.name ? "on" : ""}
+          aria-current={route.name === place.route.name ? "page" : undefined}
+          onClick={() => go(place.route)}
+        >
+          <Icon name={place.icon} small />
+          <span>{place.label}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+interface Choice {
+  key: string;
+  icon: string;
+  label: string;
+  hint?: string;
+  route: Route;
+  running?: boolean;
+}
+
+/** Ctrl K: jump to a screen or a session by typing. */
+function Palette({
+  go,
+  onClose,
+}: {
+  go: (r: Route) => void;
+  onClose: () => void;
+}) {
+  const { client } = useGary();
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<SessionSummary[] | null>(null);
+  const [at, setAt] = useState(0);
+  const box = useRef<HTMLInputElement>(null);
+
+  useEffect(() => box.current?.focus(), []);
+  useEffect(() => {
+    const q = query.trim();
+    const timer = window.setTimeout(
+      () => {
+        client.sessions(8, q || undefined).then(
+          (r) => setFound(r.sessions),
+          () => setFound([]),
+        );
+      },
+      q ? 160 : 0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [query, client]);
+
+  const choices = useMemo<Choice[]>(() => {
+    const q = query.trim().toLowerCase();
+    const screens: Choice[] = places().map((place) => ({
+      key: `screen:${place.label}`,
+      icon: place.icon,
+      label: place.label,
+      hint: "screen",
+      route: place.route,
+    }));
+    screens.splice(2, 0, {
+      key: "new",
+      icon: "plus",
+      label: "New chat",
+      hint: "chat",
+      route: { name: "chat", id: null },
+    });
+    const sessions: Choice[] = (found ?? []).map((session) => ({
+      key: `session:${session.id}`,
+      icon: isJobSession(session.title, session.job) ? "jobs" : "chat",
+      label: sessionTitle(session.title, session.id),
+      hint: session.snippet ? session.snippet.replace(/[[\]]/g, "") : undefined,
+      route: { name: "chat", id: session.id },
+      running: session.running,
+    }));
+    return [
+      ...screens.filter(
+        (choice) => !q || choice.label.toLowerCase().includes(q),
+      ),
+      ...sessions,
+    ];
+  }, [query, found]);
+
+  useEffect(() => setAt(0), [query]);
+
+  const pick = (choice: Choice | undefined) => {
+    if (!choice) return;
+    onClose();
+    go(choice.route);
+  };
+
+  return (
+    <div className="palette-wrap" onMouseDown={onClose} data-testid="palette">
+      <div
+        className="palette glass"
+        onMouseDown={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="Go to"
+      >
+        <label className="srch">
+          <Icon name="search" small />
+          <input
+            ref={box}
+            value={query}
+            placeholder="Go to a screen or a session, or start a chat"
+            aria-label="Go to"
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") onClose();
+              else if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setAt((i) => Math.min(i + 1, choices.length - 1));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setAt((i) => Math.max(i - 1, 0));
+              } else if (e.key === "Enter") pick(choices[at]);
+            }}
+          />
+          <kbd>Esc</kbd>
+        </label>
+        <div className="plist">
+          {choices.length === 0 && <div className="none">Nothing matches.</div>}
+          {choices.map((choice, index) => (
+            <button
+              key={choice.key}
+              className={index === at ? "on" : ""}
+              onMouseEnter={() => setAt(index)}
+              onClick={() => pick(choice)}
+            >
+              <Icon name={choice.icon} small />
+              <span>{choice.label}</span>
+              {choice.running && <i className="st run" />}
+              {choice.hint && <em>{choice.hint}</em>}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function TopBar({
+  crumbs,
+  children,
+}: {
+  crumbs: ReactNode;
+  children?: ReactNode;
+}) {
+  const { connection, online } = useGary();
+  const mac = navigator.platform.toLowerCase().includes("mac");
+  return (
+    <div className="top">
+      <div className="crumbs">{crumbs}</div>
+      <div className="tright">
+        {children}
+        <div
+          className="pill"
+          title={online ? "Connected" : "Gary does not answer"}
+          data-testid="server-pill"
+        >
+          <Icon name="server" small />
+          {hostOf(connection.url)}
+          <i className={online ? "okd" : "errd"} />
+        </div>
+        <button
+          className="tb"
+          aria-label="Go to"
+          title={`Go to a screen or a session (${mac ? "⌘K" : "Ctrl K"})`}
+          onClick={openPalette}
+        >
+          <Icon name="search" small />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A phone's keyboard. Safari on the iPhone keeps the page's height when the keyboard opens and
+ * lays it over the page's bottom: `--kb` says how much it covers, and a narrow window shrinks by
+ * that so the composer sits right above the keys. Chrome on Android makes the page itself
+ * shorter (`interactive-widget` in index.html). Either way `data-keyboard` goes on the page while
+ * a keyboard is up, and the bottom bar gives way. In the desktop app neither ever happens.
+ */
+function useKeyboard() {
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!view) return;
+    const root = document.documentElement;
+    let width = window.innerWidth;
+    let tallest = window.innerHeight;
+    const fit = () => {
+      if (window.innerWidth !== width) {
+        // turned: start over
+        width = window.innerWidth;
+        tallest = window.innerHeight;
+      }
+      tallest = Math.max(tallest, window.innerHeight);
+      // zooming in also makes the visible part smaller; that is not a keyboard
+      const covered = view.scale > 1.01 ? 0 : window.innerHeight - view.height;
+      const typing = document.activeElement?.matches("textarea, input:not([type=file])") ?? false;
+      const up = typing && (covered > 80 || tallest - window.innerHeight > 120);
+      root.style.setProperty("--kb", up && covered > 80 ? `${Math.round(covered)}px` : "0px");
+      root.toggleAttribute("data-keyboard", up);
+      if (up && covered > 80 && window.scrollY) window.scrollTo(0, 0);
+    };
+    view.addEventListener("resize", fit);
+    window.addEventListener("resize", fit);
+    document.addEventListener("focusin", fit);
+    document.addEventListener("focusout", fit);
+    return () => {
+      view.removeEventListener("resize", fit);
+      window.removeEventListener("resize", fit);
+      document.removeEventListener("focusin", fit);
+      document.removeEventListener("focusout", fit);
+      root.style.removeProperty("--kb");
+      root.removeAttribute("data-keyboard");
+    };
+  }, []);
+}
+
+export function Shell({
+  route,
+  go,
+  children,
+}: {
+  route: Route;
+  go: (r: Route) => void;
+  children: ReactNode;
+}) {
+  const [palette, setPalette] = useState(false);
+  const [railOpen, setRailOpen] = usePref("railOpen");
+  const close = useCallback(() => setPalette(false), []);
+  useKeyboard();
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPalette((open) => !open);
+      }
+    };
+    const onAsk = () => setPalette(true);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("gary:palette", onAsk);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("gary:palette", onAsk);
+    };
+  }, []);
+
+  return (
+    <div className={`win${railOpen ? " rail-open" : ""}`}>
+      <Backdrop />
+      <Rail route={route} go={go} open={railOpen} setOpen={setRailOpen} />
+      <main className="main">{children}</main>
+      <TabBar route={route} go={go} />
+      {palette && <Palette go={go} onClose={close} />}
+    </div>
+  );
+}

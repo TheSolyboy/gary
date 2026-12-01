@@ -1,0 +1,169 @@
+import Foundation
+
+// The parts of Gary that can be switched on and off, for Settings > Features. The same list as
+// the desktop's apps/desktop/src/lib/features.ts (FEATURES): add a new switchable feature to
+// both, one entry each. `read` says whether it is on in a GET /v1/config answer (nil when this
+// Gary is too old to say, and the row is left out); `patch` is the PATCH /v1/config body.
+
+public struct Feature: Sendable, Identifiable {
+    public enum Restart: Sendable { case serve, terminal }
+
+    public let id: String
+    public let name: String
+    /// One line under the name.
+    public let description: String
+    /// More, shown under the line when there is room.
+    public let detail: String?
+    public let read: @Sendable (ConfigState) -> Bool?
+    public let patch: @Sendable (Bool) -> [String: JSONValue]
+    public let restart: Restart?
+    /// The Settings page with the rest of its settings.
+    public let section: SettingsPage?
+    /// Another feature this one only works with (Save automatically needs Memory).
+    public let needs: String?
+
+    init(
+        id: String, name: String, description: String, detail: String? = nil,
+        read: @escaping @Sendable (ConfigState) -> Bool?, patch: @escaping @Sendable (Bool) -> [String: JSONValue],
+        restart: Restart? = nil, section: SettingsPage? = nil, needs: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.detail = detail
+        self.read = read
+        self.patch = patch
+        self.restart = restart
+        self.section = section
+        self.needs = needs
+    }
+
+    /// When a change takes effect, said short.
+    public var whenItApplies: String? {
+        switch restart {
+        case .serve: "takes effect after restart"
+        case .terminal: "next time the terminal starts"
+        case nil: nil
+        }
+    }
+}
+
+private func nested(_ key: String, _ field: String, _ on: Bool) -> [String: JSONValue] {
+    [key: .object([field: .bool(on)])]
+}
+
+public let features: [Feature] = [
+    Feature(
+        id: "memory", name: "Memory",
+        description: "Recall before answering, and keep what was said. Off keeps every memory.",
+        detail: "Turning memory off stops recall and saving. Nothing in the bank is deleted.",
+        read: { $0.memory?.enabled }, patch: { nested("memory", "enabled", $0) },
+        restart: .serve, section: .memory),
+    Feature(
+        id: "auto_retain", name: "Save to memory automatically",
+        description: "Every finished turn goes into memory by itself.",
+        detail: "Off: only what Gary saves on purpose (memory_retain) goes in.",
+        read: { $0.memory?.autoRetain }, patch: { nested("memory", "auto_retain", $0) },
+        restart: .serve, section: .memory, needs: "memory"),
+    Feature(
+        id: "learning", name: "Learn from corrections",
+        description: "When you correct Gary, it keeps the rule for later sessions.",
+        detail: "What it learns is in the log on the Learning screen, where you can change or undo it.",
+        read: { $0.learning?.live }, patch: { nested("learning", "live", $0) }, section: .learning),
+    Feature(
+        id: "dreaming", name: "Dream every night",
+        description: "Looks over the day's sessions and tidies lessons, skills and memory.",
+        read: { $0.learning?.dream }, patch: { nested("learning", "dream", $0) }, section: .learning),
+    Feature(
+        id: "artifacts", name: "Artifacts",
+        description: "Pages, charts, documents and scripts Gary makes to keep, in a panel by the chat.",
+        detail: "Off: Gary stops making new ones. The ones already made stay on the Artifacts page.",
+        read: { $0.artifacts?.enabled }, patch: { nested("artifacts", "enabled", $0) }),
+    Feature(
+        id: "telegram", name: "Telegram", description: "Talk to Gary from Telegram.",
+        read: { $0.channel("telegram")?.enabled },
+        patch: { ["channels": .object(["telegram": .object(["enabled": .bool($0)])])] },
+        section: .channels),
+    Feature(
+        id: "discord", name: "Discord", description: "Talk to Gary from Discord.",
+        read: { $0.channel("discord")?.enabled },
+        patch: { ["channels": .object(["discord": .object(["enabled": .bool($0)])])] },
+        section: .channels),
+    Feature(
+        id: "web", name: "Web UI",
+        description: "The desktop app in a browser, served by gary serve, with the same token.",
+        detail: "Turning it off signs every browser out after the restart.",
+        read: { $0.serve?.web }, patch: { nested("serve", "web", $0) }, restart: .serve),
+    Feature(
+        id: "mascot", name: "Quiff in the terminal",
+        description: "Quiff over the terminal's status line while a turn runs.",
+        read: { $0.ui?.mascot }, patch: { nested("ui", "mascot", $0) }, restart: .terminal),
+]
+
+/// A feature that cannot be on because the one it needs is off.
+public func blockedBy(_ feature: Feature, _ config: ConfigState) -> Feature? {
+    guard let need = feature.needs, let found = features.first(where: { $0.id == need }) else { return nil }
+    return found.read(config) == false ? found : nil
+}
+
+/// Settings' pages in the desktop's groups (Gary / Capabilities / App), as far as they make
+/// sense on a phone: no keyboard shortcuts and no app updates (TestFlight does those), and
+/// Voice is the phone's own.
+public enum SettingsPage: String, Sendable, CaseIterable, Identifiable, Hashable {
+    case general, features, agents, providers
+    case memory, learning, tools, channels
+    case appearance, voice, notifications, connection, about
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .general: "General"
+        case .features: "Features"
+        case .agents: "Agents"
+        case .providers: "Providers"
+        case .memory: "Memory"
+        case .learning: "Learning"
+        case .tools: "Tools"
+        case .channels: "Channels"
+        case .appearance: "Appearance"
+        case .voice: "Voice"
+        case .notifications: "Notifications"
+        case .connection: "Connection"
+        case .about: "About"
+        }
+    }
+
+    /// One line under the title in the list.
+    public var line: String {
+        switch self {
+        case .general: "Default model, effort and fallbacks"
+        case .features: "Switch parts of Gary on and off"
+        case .agents: "Names, colours, models and memory banks"
+        case .providers: "The Claude plan and API keys"
+        case .memory: "Recall, saving and the bank"
+        case .learning: "Corrections and nightly dreaming"
+        case .tools: "Dangerous actions and MCP servers"
+        case .channels: "Telegram and Discord"
+        case .appearance: "Motion"
+        case .voice: "Speech language for the mic"
+        case .notifications: "Jobs, approvals and finished turns"
+        case .connection: "The server, its token and status"
+        case .about: "Versions"
+        }
+    }
+
+    /// Pages that edit gary serve's config.toml (they need GET /v1/config).
+    public var needsConfig: Bool {
+        switch self {
+        case .general, .features, .agents, .providers, .memory, .learning, .tools, .channels: true
+        default: false
+        }
+    }
+
+    public static let groups: [(title: String, pages: [SettingsPage])] = [
+        ("Gary", [.general, .features, .agents, .providers]),
+        ("Capabilities", [.memory, .learning, .tools, .channels]),
+        ("App", [.appearance, .voice, .notifications, .connection, .about]),
+    ]
+}

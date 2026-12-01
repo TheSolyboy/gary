@@ -1,0 +1,22 @@
+import "@fontsource/plus-jakarta-sans/400.css";
+import "@fontsource/plus-jakarta-sans/500.css";
+import "@fontsource/plus-jakarta-sans/600.css";
+import "@fontsource/plus-jakarta-sans/700.css";
+import "@fontsource/geist-mono/400.css";
+import "@fontsource/geist-mono/500.css";
+import "./styles.css";
+
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { App } from "./App";
+import { applyMotion } from "./lib/motion";
+import { WEB } from "./lib/target";
+import { WebApp } from "./web/WebApp";
+
+// CSS animations follow the Motion setting from the first frame
+applyMotion();
+
+// One of the two is left out of each build: WEB is known when Vite builds.
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>{WEB ? <WebApp /> : <App />}</StrictMode>,
+);

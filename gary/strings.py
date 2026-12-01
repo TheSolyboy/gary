@@ -1,0 +1,606 @@
+"""All text shown to the user, in one place.
+
+English. To add a language, add a table next to ``EN`` and choose it in ``t``.
+No em dashes and no emoji in UI copy.
+"""
+
+from __future__ import annotations
+
+EN: dict[str, str] = {
+    # providers
+    "provider.auth": "{provider} did not accept the key. Check the API key in ~/.gary/.env.",
+    "provider.rate_limit": "{provider} is rate limiting requests right now.{hint}",
+    "provider.retry_after": " Try again in {seconds} s.",
+    "provider.status": "{provider} answered with error {status}: {message}",
+    "provider.connection": "Could not reach {provider}: {error}",
+    "provider.client": "Client error talking to {provider}: {error}",
+    "provider.bad_tool_json": "The model sent tool input that could not be read: {error}",
+    "provider.subscription_warning": (
+        "Claude subscription: Gary passes your Claude Code token on as if it came from "
+        "Claude Code. Anthropic does not allow that, and it is your account at stake."
+    ),
+    "provider.subscription_missing": "The Claude subscription is not available: {error}",
+    # setup
+    "setup.title": "Gary setup",
+    "setup.tagline": "a personal AI agent on your own machine",
+    "setup.help": (
+        "gary setup: connect a model (a subscription, an API key, a coding plan or a local\n"
+        "model), pick the default model, and set up memory and the background service.\n"
+        "Run it again any time to add a provider or change the model.\n\n"
+        "gary login chatgpt|claude    sign in to a subscription\n"
+        "gary logout chatgpt|claude   forget that sign-in"
+    ),
+    "setup.need_terminal": "gary setup asks questions, so it needs a terminal.",
+    "setup.welcome": (
+        "Welcome. This connects Gary to a model, then sets up memory and the background\n"
+        "service. It takes a few minutes, and you can run `gary setup` again any time."
+    ),
+    "setup.yes": "Yes",
+    "setup.no": "No",
+    "setup.back": "Back",
+    "setup.pay_question": "How do you want to pay for the model?",
+    "setup.pay_subscription": "A subscription I already have (ChatGPT, Claude)",
+    "setup.pay_key": (
+        "An API key (Anthropic, OpenAI, Google, OpenRouter, xAI, DeepSeek and more: {count} in all)"
+    ),
+    "setup.pay_plan": "A coding plan with its own key (GLM, Kimi, MiniMax)",
+    "setup.pay_local": (
+        "A model on my own machine (Ollama, LM Studio, any OpenAI-compatible server)"
+    ),
+    "setup.provider_question": "Which one?",
+    "setup.key_where": "Get a key for {provider} at {url}",
+    "setup.key_found": "Using {name} from your environment.",
+    "setup.key_prompt": "Paste your {provider} API key (hidden):",
+    "setup.key_failed_question": "The key didn't work. What now?",
+    "setup.key_again": "Try another key",
+    "setup.key_keep": "Save it anyway",
+    "setup.checking": "Checking {provider}...",
+    "setup.check_ok": "{provider} works: {count} models to choose from.",
+    "setup.check_failed": "{provider} didn't answer: {error}",
+    "setup.key_rejected": "{provider} didn't accept that key.",
+    "setup.cancelled_login": "Sign-in stopped.",
+    "setup.local_url": "The server's address:",
+    "setup.local_failed": "Nothing answered at {url}. Is the server running?",
+    "setup.local_keep": "Save it anyway?",
+    "setup.chatgpt_reuse": "You are already signed in to ChatGPT. Use that login?",
+    "setup.chatgpt_intro": (
+        "Gary signs in to ChatGPT the way the Codex app does: you approve it in your browser,\n"
+        "and Gary gets its own login. Your plan's limits apply, there is nothing extra to pay."
+    ),
+    "setup.chatgpt_code": (
+        "\n  1. Open {url}\n  2. Enter the code  {code}\n\n"
+        "Waiting for you to sign in (Ctrl+C to stop)..."
+    ),
+    "setup.chatgpt_ok": "Signed in to ChatGPT ({plan}).",
+    "setup.login_failed": "Signing in didn't work: {error}",
+    "setup.claude_warning": (
+        "Heads up: Anthropic does not allow apps other than Claude Code to use a Claude Pro or\n"
+        "Max plan. Gary can do it anyway by presenting itself as Claude Code, but it breaks their\n"
+        "terms, and it is your account at risk. An Anthropic API key is the allowed way."
+    ),
+    "setup.claude_go_on": "Use your Claude plan anyway?",
+    "setup.claude_how": "How do you want to sign in?",
+    "setup.claude_use_code": "Use the login Claude Code already has on this machine",
+    "setup.claude_browser": "Sign in with my browser",
+    "setup.claude_token": "Paste a token from `claude setup-token`",
+    "setup.claude_token_prompt": "Paste the token (hidden):",
+    "setup.claude_open": "\nOpen this link, approve, and copy the code it shows you:\n\n  {url}\n",
+    "setup.claude_paste": "Paste the code:",
+    "setup.claude_ok": "Signed in to Claude.",
+    "setup.try_again": "Nothing is connected yet. Try again?",
+    "setup.add_another": "Connect another provider too? (You can switch models in any chat.)",
+    "setup.nothing": "Nothing was set up. Run `gary setup` when you're ready.",
+    "setup.default_provider": "Which one should Gary use by default?",
+    "setup.model_question": "Pick the default model on {provider}:",
+    "setup.model_type": "Type a model name",
+    "setup.model_prompt": "Model name:",
+    "setup.config_comment": (
+        "Gary's settings. Written by `gary setup`; see docs/config.md for everything else."
+    ),
+    "setup.saved": "Saved to {path}",
+    "setup.memory_intro": (
+        "Memory: Gary remembers what matters across sessions with its own memory engine.\n"
+        "It runs on this machine, needs about 1 GB of disk, and uses your model to write memories."
+    ),
+    "setup.memory_question": "Install memory now?",
+    "setup.memory_later": "Skipped. Turn it on later with `gary setup` or `gary memory install`.",
+    "setup.memory_no_llm": (
+        "Note: the memory engine needs a model of its own, and this provider can't lend it one.\n"
+        "Set llm_provider under [memory] in config.toml, see docs/config.md."
+    ),
+    "setup.memory_installing": "Installing the memory engine (a few minutes the first time)...",
+    "setup.memory_failed": (
+        "Installing memory didn't work: {error}. Try again with `gary memory install`."
+    ),
+    "setup.memory_ok": "Memory is installed.",
+    "setup.service_intro": (
+        "Background service: with Gary running in the background, jobs run on schedule and\n"
+        "the desktop, phone and web apps can connect."
+    ),
+    "setup.service_question": "Run Gary in the background, and start it with the computer?",
+    "setup.service_later": "Skipped. Start it yourself with `gary serve` when you need it.",
+    "setup.service_manual": (
+        "Run `gary serve` to start Gary in the background (in tmux, say, or as a service)."
+    ),
+    "setup.service_failed": "Setting up the service didn't work: {error}",
+    "setup.service_ok": "Gary runs in the background now ({where}).",
+    "setup.web": "Open {url} in a browser, and sign in with the token in {token}",
+    "setup.done": "All set. Gary uses {model}. Start chatting with:  gary",
+    "setup.already": "Gary is set up already, with {model} as the default model.",
+    "setup.again_question": "What do you want to do?",
+    "setup.again_add": "Connect a provider",
+    "setup.again_model": "Change the default model",
+    "setup.again_memory": "Set up memory",
+    "setup.again_service": "Run Gary in the background",
+    "setup.again_done": "Nothing, I'm done",
+    "setup.cancelled": "Setup stopped. Nothing after the last 'Saved' was written.",
+    "setup.first_run": "Gary isn't set up yet, so let's do that first.\n",
+    "setup.login_usage": "usage: gary login chatgpt|claude",
+    "setup.logout_usage": "usage: gary logout chatgpt|claude",
+    "setup.logged_out": "Signed out of {what}.",
+    "setup.not_logged_in": "Gary wasn't signed in to {what}.",
+    # approval reasons
+    "approval.rm": "deletes files recursively or by force",
+    "approval.force_push": "force push rewrites history on the server",
+    "approval.git_discard": "discards git changes that cannot be recovered",
+    "approval.sql": "deletes data in a database",
+    "approval.docker": "deletes Docker volumes or data",
+    "approval.infra": "deletes or changes infrastructure",
+    "approval.prod": "deploys to production",
+    "approval.publish": "publishes a package publicly",
+    "approval.system": "can wreck the disk or shut the machine down",
+    "approval.pipe_shell": "runs a script straight from the internet",
+    "approval.payment": "can trigger a payment",
+    "trust.payment": "Payments always need your yes.",
+    "trust.checked": "checked",
+    "trust.because": "Because you said: {quotes}",
+    "trust.state": (
+        "Trust check: {state}. Checker: {model}. Payments always ask. Approvals: {mode}."
+    ),
+    "trust.state_on": "on",
+    "trust.state_off": "off",
+    "trust.session_model": "the session's own model",
+    "trust.none": "No decisions in this session yet.",
+    "trust.sandbox": "Terminal sandbox: {state}.",
+    "trust.sandbox_on": "on (Landlock)",
+    "trust.sandbox_off": "off",
+    "trust.sandbox_missing": "not available here (needs Linux with Landlock)",
+    "trust.log_empty": "The trust log is empty.",
+    "cmd.trust": "The trust check, and its last decisions here",
+    "cmd.vault": "The Vault: lock state, lock or unlock, the item names",
+    "cmd.computer": "Gary's computer: its state; stop or reset it",
+    "cmd.arg_computer": "[stop|reset]",
+    "cmd.artifacts": "The artifacts this session made",
+    "cmd.arg_vault": "[lock|unlock]",
+    "secret.passphrase": "The Vault is locked. Enter its passphrase to go on.",
+    "secret.cvc": "Enter the security code of {item} (it is used once and never stored).",
+    "secret.otp": "Enter the code {origin} sent you.",
+    "secret.password": "Enter the password for {origin}.",
+    "secret.entered": "Security code entered.",
+    "secret.prompt": "  (hidden, Enter to send, empty to cancel) ",
+    "secret.timeout": "No answer; nothing was entered.",
+    "vault.state": "Vault: {state}{mode}. {count} items.",
+    "vault.absent": (
+        "The Vault isn't set up. Set it up in the app (Vault) or with gary vault setup."
+    ),
+    "vault.locked_now": "The Vault is locked.",
+    "artifacts.none_session": "This session has made no artifacts.",
+    "artifacts.none": "No artifacts yet.",
+    "artifacts.open_hint": "Open them in the app or the web UI: Artifacts.",
+    "artifacts.row": "{title} · {kind} · v{version} · open in the app: Artifacts",
+    "artifacts.row_made": "v{version} · open in the app: Artifacts",
+    "vault.unlocked_now": "The Vault is unlocked.",
+    "vault.passphrase": "Vault passphrase: ",
+    "vault.ask_reason": "uses the Vault secret '{name}'",
+    # agent loop
+    "error.no_session": "Session {id} not found.",
+    "error.config": "Configuration error: {error}",
+    "error.no_images": (
+        "{model} cannot read images. Pick a model that can (Claude, GPT) or remove the image, "
+        "then send again."
+    ),
+    "error.no_completion": "The model stopped without giving an answer.",
+    "error.max_steps": 'Stopped after {steps} steps without finishing. Say "continue" to go on.',
+    "delegate.was_doing": "Last thing it was doing: {doing}",
+    # cli: arguments
+    "args.description": "Gary: a personal AI agent. Without arguments it starts a chat.",
+    "args.epilog": (
+        "Other commands: gary sessions [list | search TEXT | show ID], gary usage, "
+        "gary serve, gary jobs, gary memory, gary lessons, gary dream. "
+        "Run gary COMMAND -h for more."
+    ),
+    "args.model": "provider/model for this session",
+    "args.resume": "resume a session (id or part of one)",
+    "args.continue": "resume the most recent session",
+    "args.print": "run one turn, print the answer and exit",
+    "args.agent": "start the new session with this agent from [agents] in the config",
+    "args.format": (
+        "with -p: text (the answer on stdout) or stream-json (one JSON event per line, "
+        "for programs)"
+    ),
+    "args.effort": "reasoning effort for this session (low, medium, high, xhigh, max)",
+    "args.skill": "load this skill into the message first (repeat, or a,b)",
+    "args.attach": "send this file with the message (an image is shown to the model; repeat)",
+    "cli.no_agent": "There is no agent named '{agent}'. Agents in this Gary: {known}.",
+    "cli.wrong_agent": "Session {session} belongs to agent '{owner}', not '{agent}'.",
+    "cli.stream_json_needs_prompt": "--format stream-json needs a prompt: -p TEXT or stdin.",
+    "cli.skill_missing": "No skill named {names} in {folder}; the message says so instead.",
+    "cli.no_file": "Cannot read {path}: {error}",
+    # cli: chat
+    "cli.banner": "Gary {version}  {model}  session {session}",
+    "cli.resumed": 'Resuming "{title}" ({count} messages).',
+    "cli.prompt": "you> ",
+    "cli.help_hint": "Type /help for commands. Ctrl+C stops the answer, Ctrl+D quits.",
+    "cli.unknown_command": "Unknown command: {command}. Type /help.",
+    "cli.interrupted": "Stopped.",
+    "cli.exit_hint": "Press Ctrl+D or type /exit to quit.",
+    "cli.new_session": "New session {session}.",
+    "cli.model_is": "Model: {model}",
+    "cli.model_set": "Switched to {model}.",
+    "cli.effort_set": "Effort is now {effort}.",
+    "cli.effort_default": "Effort follows the config again ({effort}).",
+    "cli.effort_is": "Effort: {effort}",
+    "cli.effort_model_default": "model default",
+    "cli.effort_not_used": "Note: {provider} does not use effort. It applies to Anthropic models.",
+    "cli.error": "Error: {message}",
+    "cli.no_session_to_resume": "No session to resume.",
+    "cli.session_not_found": 'No session matches "{ref}".',
+    "cli.empty_prompt": "Nothing to send.",
+    "cli.connected": "Connected to gary serve at {url}.",
+    "cli.mcp_failed": "MCP server {server} is not answering: {error}",
+    "cli.mcp_down": "MCP server {server} is off. Gary tries it again when its tools are needed.",
+    "cli.mcp_down_many": (
+        "MCP servers {servers} are off. Gary tries them again when their tools are needed."
+    ),
+    "cli.retrying": "Retrying in {seconds} s ({attempt} of {attempts}): {reason}",
+    "cli.fallback": "{model} keeps failing, so {fallback} answers instead: {reason}",
+    "cli.answered_by": "answered by {model}",
+    "cli.project_system": "Project instructions: {files}",
+    "cli.project_message": "Project instructions from the new directory: {files}",
+    "cli.todo_title": "Tasks {progress}",
+    "cli.skill_changed": "Saved the skill {name} ({action})",
+    "cli.skill_changed_file": "Saved the skill {name} ({action} {file})",
+    "cli.process_ended": "Background process {id} ended with exit code {code}: {command}",
+    "cli.process_stopped": "Background process {id} was stopped: {command}",
+    "cli.processes_none": "No background processes in this session.",
+    "cli.process_line": "{id}  {state}  {command}",
+    "cli.process_running": "running {age}",
+    "cli.process_exited": "exit code {code}",
+    "cli.process_killed": "stopped",
+    "cli.process_stop_done": "Stopped {id}.",
+    "cli.process_not_found": "There is no process {id} in this session.",
+    "cli.processes_hint": "/ps stop ID stops one.",
+    "cli.notify_waiting": "a turn waits; it shows after your message",
+    "cli.turn_elsewhere": "A message from another app is being answered here.",
+    "cli.subagent_started": "subagent {name}: {goal}",
+    "cli.subagent_done": "{name} done in {seconds} s, {steps} requests",
+    "cli.subagent_failed": "{name} {state} after {seconds} s: {error}",
+    "subagent.done": "done",
+    "subagent.failed": "failed",
+    "subagent.timeout": "out of time",
+    "subagent.stopped": "stopped",
+    "subagent.queued": "waiting for a free place",
+    "subagent.starting": "starting",
+    "question.title": "Gary asks",
+    "question.child": "{child} asks",
+    "question.prompt": "Your answer:",
+    "question.keys": "a number, your own words, or Enter to let Gary decide",
+    "question.ask": "Your answer (a number, your own words, or Enter to let Gary decide): ",
+    "question.none": "(left to Gary)",
+    "status.running_processes": "{count} running",
+    "cli.compacted": "Compacted the session: {before} to {after} tokens.",
+    "cli.pruned": "Cleared old tool output: {before} to {after} tokens.",
+    "cli.nothing_to_compact": "The session is too short to compact.",
+    "cli.refusal": "The model declined the request.",
+    "cli.max_tokens": "The answer was cut off at the length limit.",
+    "cli.tool_ok": "ok",
+    "cli.tool_error": "error",
+    "cli.turn_stats": "first token {first} ms, {input} in, {output} out",
+    "cli.turn_stats_cache": ", {cached} cached",
+    "cli.turn_stats_no_first": "{input} in, {output} out",
+    "cli.session_word": "session",
+    "cli.hint": "Type a message, or / for commands.",
+    "cli.keys": "Ctrl+C stops the answer, Ctrl+D quits.",
+    "cli.resumed_session": "Resuming session {session}.",
+    # cli: slash commands
+    "cmd.help": "Show the commands",
+    "cmd.new": "Start a new session",
+    "cmd.model": "Switch model",
+    "cmd.effort": "Set reasoning effort",
+    "cmd.agent": "Talk to another agent (starts a new session)",
+    "cmd.arg_agent": "[name]",
+    "cmd.resume": "Resume an earlier session",
+    "cmd.compress": "Compact the session now",
+    "cmd.usage": "Tokens in this session and this week",
+    "cmd.sessions": "Recent sessions",
+    "cmd.memory_view": "Browse what is in memory",
+    "cmd.processes": "Background processes of this session",
+    "cmd.arg_processes": "[stop ID]",
+    "cmd.quit": "Quit Gary",
+    "cmd.arg_model": "[name]",
+    "cmd.arg_effort": "[level]",
+    "cmd.arg_session": "[session]",
+    "menu.keys": "↑↓ select   Tab complete   Enter run   Esc close",
+    "menu.model_keys": "↑↓ select   Enter switch   Esc cancel   type to filter",
+    "menu.effort_keys": "↑↓ select   Enter set   Esc cancel",
+    "menu.agent_keys": "↑↓ select   Enter talk to it   Esc cancel   type to filter",
+    "cli.agent_is": "Talking to {name}. Agents: {known}. Pick one with /agent <name>.",
+    "cli.agent_set": "Now talking to {name}, in a new session.",
+    "cli.agent_same": "Already talking to {name}.",
+    "effort.low": "fastest, least thinking",
+    "effort.medium": "balanced",
+    "effort.high": "thinks more on hard problems",
+    "effort.xhigh": "more than high",
+    "effort.max": "as much as the model can",
+    "effort.from_config": "the config's setting ({effort})",
+    "effort.model_default": "the model decides",
+    "menu.session_keys": "↑↓ select   Enter resume   Esc cancel   type to filter",
+    "menu.no_match": "No matches.",
+    "model.subscription": "subscription",
+    "model.key": "API key",
+    "model.no_key": "no key",
+    "model.missing_key": "missing key",
+    "model.current": "in use",
+    "status.context": "context",
+    "status.week": "week",
+    "status.answering": "answering",
+    # what Quiff is doing, next to it while a turn runs
+    "mascot.idle": "idle",
+    "mascot.thinking": "thinking",
+    "mascot.writing": "writing",
+    "mascot.working": "working",
+    "mascot.command": "running a command",
+    "mascot.reading": "reading",
+    "mascot.memory": "remembering",
+    "mascot.waiting": "waiting for you",
+    "mascot.done": "done",
+    "mascot.error": "something went wrong",
+    "mascot.sleeping": "sleeping",
+    "status.stop": "Ctrl+C stops",
+    "tool.waiting": "waiting for you",
+    "tool.denied": "denied",
+    # cli: approval
+    "approval.title": "Needs approval",
+    "approval.where": "in {cwd}",
+    "approval.question": "Run it?",
+    "approval.yes": "yes",
+    "approval.no": "no",
+    "approval.default": "Enter means no",
+    "approval.needed": "Needs approval: {reason}",
+    "approval.ask": "Run it? [y/N] ",
+    "approval.denied": "Denied.",
+    # cli: sessions
+    "sessions.none": "No sessions yet.",
+    "sessions.no_hits": 'Nothing matches "{query}".',
+    "sessions.untitled": "(untitled)",
+    "sessions.removed": "Deleted session {id} ({count} with its subagents). Its memories stay.",
+    "sessions.pinned": "Pinned {id}: it stays at the top of the lists.",
+    "sessions.unpinned": "Unpinned {id}.",
+    "sessions.header": "{id:<20}  {when:<12}  {title}",
+    "sessions.col_id": "session",
+    "sessions.col_when": "last used",
+    "sessions.col_title": "title",
+    "sessions.jobs": "Jobs (the Inbox)",
+    "sessions.jobs_group": "Jobs (the Inbox): {unread} unread",
+    "sessions.role_user": "you",
+    "sessions.role_assistant": "gary",
+    # cli: usage
+    "usage.session": "This session: {line}",
+    "usage.week": "This week (since {start}): {line}",
+    "usage.line": "{input} in, {output} out, {cache_read} read from cache, "
+    "{cache_write} written to cache, {requests} requests",
+    "usage.by_model": "By model:",
+    "usage.latency": "First token, median this week: {ms} ms over {count} requests",
+    "usage.no_latency": "First token: no measurements this week.",
+    "usage.plan": "Claude plan:",
+    "usage.plan_line": "  {label}: {used} % used, {left} % left{resets}",
+    "usage.plan_resets": ", resets {when}",
+    "usage.plan_unknown": "Claude plan: could not ask Anthropic right now.",
+    "plan.five_hour": "5-hour window",
+    "plan.seven_day": "Week, all models",
+    "plan.seven_day_opus": "Week, Opus",
+    "plan.seven_day_sonnet": "Week, Sonnet",
+    "status.plan_five_hour": "5h",
+    "status.plan_seven_day": "week",
+    # cli: memory
+    "recall.ok": "recalled {count} memories · {ms} ms",
+    "recall.one": "recalled 1 memory · {ms} ms",
+    "recall.none": "no memories matched · {ms} ms",
+    "recall.timeout": "memory came too late · {ms} ms, answered without it",
+    "recall.down": "memory is not running, answered without it",
+    "recall.error": "memory recall failed, answered without it",
+    "recall.skipped": "memory skipped ({score})",
+    "gate.no_message": 'Give a message to test: gary memory gate test "ok do it"',
+    "gate.would_skip": "Would skip the memory search ({score}, below {threshold}) · {ms} ms",
+    "gate.would_search": "Would search memory ({score}, threshold {threshold}) · {ms} ms",
+    "gate.failed": "The gate did not answer, so memory would be searched as usual: {error}",
+    "gate.status_on": "Recall gate: on ({provider}, skips below {threshold})",
+    "gate.status_off": "Recall gate: off ({provider}, would skip below {threshold})",
+    "gate.log_empty": "No decisions yet. They appear after later messages in a chat.",
+    "status.memory": "memory",
+    "status.memory_saving": "saving to memory…",
+    "status.memory_saved": "saved to memory",
+    "status.memory_failed": "could not save to memory",
+    # /memory-view
+    "memview.off": "Memory is off. Turn it on with enabled = true under [memory] in {path}.",
+    "memview.not_installed": (
+        "Memory is not installed. Run gary memory install, then turn it on under [memory]."
+    ),
+    "memview.down": (
+        "Memory is not running. Gary starts it with the next turn, or run gary memory start."
+    ),
+    "memview.down_external": "The memory engine at {url} does not answer. Start it and try again.",
+    "memview.failed": "Could not read the memory: {error}",
+    "memview.not_found": (
+        "No such memory. It is gone, or it is an observation: those are made from other"
+        " memories and change with them."
+    ),
+    "memview.title": "Memory",
+    "memview.plain_title": "Memory",
+    "memview.bank": "bank {bank}",
+    "memview.heading": "{bank} · {count} memories",
+    "memview.memories": "{count} memories",
+    "memview.memories_of": "{count} of {total} memories",
+    "memview.kind_count": "{count} {kind}",
+    "memview.documents": "{count} documents",
+    "memview.pending": "{count} waiting for consolidation",
+    "memview.hint": "←↑↓→ move · +− zoom · Enter open · type to search · Esc close",
+    "memview.hint_short": "←↑↓→ move · +− zoom · Enter open · Esc close",
+    "memview.hint_more": "m more",
+    "memview.filter_all": "all",
+    "memview.filter_world": "world",
+    "memview.filter_experience": "experience",
+    "memview.filter_observation": "observation",
+    "memview.filter_session": "this session",
+    "memview.keys_filter": "1–4 type · s this session · hjkl or drag to pan",
+    "memview.keys_filter_short": "1–4 type · s session",
+    "memview.visible": "{count} visible",
+    "memview.links": "{count} links",
+    "memview.zoom": "zoom {zoom}x",
+    "memview.link_semantic": "semantic",
+    "memview.link_temporal": "temporal",
+    "memview.link_entity": "entity",
+    "memview.link_causal": "causal",
+    "memview.tip": "{count} links · Enter open",
+    "memview.too_small": "Window too small: needs {width}×{height}, is {columns}×{rows}",
+    "memview.matches": "{count} matches",
+    "memview.match_one": "1 match",
+    "memview.matches_shown": "{shown} of {count} matches shown, m loads more",
+    "memview.searching": "searching…",
+    "memview.search_keys": "Enter jump · Esc clear",
+    "memview.loading": "loading…",
+    "memview.empty_session": (
+        "Nothing from this session yet. Turns are saved when they finish, and the memory "
+        "engine takes a little while to extract the facts."
+    ),
+    "memview.empty": "No memories here yet.",
+    "memview.no_match": "No memories match.",
+    "memview.keys_detail": "↑↓ scroll · Esc back",
+    "memview.field_type": "type",
+    "memview.field_date": "date",
+    "memview.field_occurred": "happened",
+    "memview.field_entities": "entities",
+    "memview.field_tags": "tags",
+    "memview.field_backed": "backed by",
+    "memview.backed": "{count} memories",
+    "memview.backed_one": "1 memory",
+    "memview.field_context": "context",
+    "memview.field_document": "document",
+    "memview.field_id": "id",
+    "memview.field_links": "links",
+    "memview.plain_session": "Newest from this session:",
+    "memview.plain_more": "({count} more. Open /memory-view in a terminal with colour to browse.)",
+    "usage.recall": "Memory recall, median this week: {ms} ms over {count} turns. "
+    "Too late: {late}.",
+    "usage.no_recall": "Memory recall: no measurements this week.",
+    "memory.not_installed": "Memory is not installed. Run: gary memory install",
+    "memory.installed": "The memory engine is installed in {path}.",
+    "memory.starting": "Starting the memory engine. The first start can take a couple of minutes.",
+    "memory.status_running": "Memory is running at {url}. Bank {bank} has {count} memories.",
+    "memory.status_stopped": "Memory is installed but not running. Gary starts it when needed "
+    "({url}).",
+    "memory.stopped": "Stopped {count} memory engine process(es).",
+    "memory.no_answer": "The memory engine did not answer. See the log: {log}",
+    "memory.failed": "Memory failed: {error}",
+    "memory.no_hits": "No memories match.",
+    "memory.no_file": "File not found: {path}",
+    "memory.import_before": "Memories before import: {count}",
+    "memory.import_started": "Import started (operation {operation}). Waiting ...",
+    "memory.import_after": "Memories after import: {count} ({added:+d})",
+    "memory.import_done": "Import finished.",
+    "memory.import_failed": "Import did not finish: {status}",
+    "memory.import_progress": "Imported {done} of {total} documents",
+    "memory.import_no_observations": (
+        "The archive does not hold the observations of the bank it came from. The engine would "
+        "then build them again after the import, with a model call per fact, which uses your "
+        "quota. Export again with include_observations=true, or run with --without-observations "
+        "if that is what you want."
+    ),
+    # cli: serve
+    "serve.listening": "Gary is listening on http://{host}:{port}. The token is in {token_file}.",
+    "serve.web": "The web UI is at {url}. Sign in with the same token.",
+    "serve.stopped": "Gary serve has stopped.",
+    "serve.already": "Gary serve is already running at {url}.",
+    # cli: jobs
+    "jobs.none": 'No jobs yet. Add one with: gary jobs add NAME --schedule "0 7 * * *" '
+    '--prompt "..."',
+    "jobs.row": (
+        "{id:<28}  {kind:<6}  {schedule:<16}  {state:<4}  next {next:<12}  {agent:<8}  {name}"
+    ),
+    "jobs.on": "on",
+    "jobs.off": "off",
+    "jobs.never": "never",
+    "jobs.added": "Added job {id}. Next run: {next}.",
+    "jobs.removed": "Removed job {id}.",
+    "jobs.enabled": "Job {id} is on. Next run: {next}.",
+    "jobs.disabled": "Job {id} is off.",
+    "jobs.not_found": 'No job with id "{id}".',
+    "jobs.bad_schedule": "Invalid schedule: {error}",
+    "jobs.bad_job": "Invalid job: {error}",
+    "jobs.no_agent": 'There is no agent "{agent}" in this Gary.',
+    "jobs.no_hermes": "No Hermes home at {path}.",
+    "agents.row": "{id:<10} {name:<12} {model:<28} tools: {tools}  prompt: {prompt}",
+    "agents.local": "  local: {tools}",
+    "agents.sources": "Read from Hermes:",
+    "agents.planned": "[agents.{id}] prompt {prompt}, tools: {tools}",
+    "agents.local_planned": "  its own tools: {tools}",
+    "agents.file": "  writes {path}",
+    "agents.leftovers": "  ! old names left in the text: {words}",
+    "agents.dry": "Dry run: nothing was written.",
+    "agents.done": (
+        "Done. The old config and replaced files are in {backup}. Restart gary serve so the "
+        "agents take it in; new sessions get the new prompts."
+    ),
+    "jobs.imported": (
+        "{count} Hermes jobs are in Gary, paused ({skipped} skipped). Scripts were copied to "
+        "{scripts}. Resume each one in Gary after pausing it in Hermes."
+    ),
+    "jobs.imported_dry": (
+        "Dry run: {count} Hermes jobs would be made or updated, paused ({skipped} skipped). "
+        "Nothing was written."
+    ),
+    "jobs.removed_sentence": "  {job}: removed from the prompt: {text}",
+    "jobs.nothing_delivered": "Nothing was delivered ({note}).",
+    "jobs.running": "Running {id} ...",
+    "jobs.no_runs": "No runs yet.",
+    "jobs.run_row": (
+        "{run:>5}  {job:<24}  {when:<12}  {status:<6}  {seconds:>6} s  session {session}"
+    ),
+    "jobs.run_not_found": "No run with number {run}.",
+    "jobs.status_ok": "ok",
+    "jobs.status_error": "error",
+    "jobs.status_running": "running",
+    "jobs.error": "Error: {error}",
+    "jobs.needs_serve": "Jobs run on schedule only while `gary serve` is running.",
+    "lessons.header": (
+        "Lessons of {agent}: {active} active, {shown} go into a new session's prompt."
+    ),
+    "lessons.none": "No lessons yet. Gary saves one when you correct it, and dreaming adds more.",
+    "lessons.row": "{mark} #{id:<4} {status:<8} {source:<9} used {used:<3} shown {shown:<4} {text}",
+    "lessons.from": "        from session {session}{title}",
+    "lessons.legend": "* = in the prompt of new sessions. Edit with: gary lessons edit ID TEXT",
+    "lessons.log_none": "Nothing in the learning log yet.",
+    "lessons.log_row": "{id:>5}  {when:<12}  {source:<9} {what}{undone}",
+    "lessons.log_note": "         {note}",
+    "lessons.log_change": "         {before} -> {after}",
+    "lessons.log_session": "         evidence: session {session}{title}",
+    "lessons.undone": "  (undone)",
+    "lessons.undo_partial": "         undo: partial. {note}",
+    "lessons.edited": "Lesson #{id} now says: {text}",
+    "lessons.retired": "Retired lesson #{id}.",
+    "lessons.restored": "Lesson #{id} is back in the prompt of new sessions.",
+    "lessons.undid": "Undid entry {id}.",
+    "lessons.error": "Not done: {error}",
+    "lessons.dreams": "Last dreams:",
+    "lessons.dream_row": (
+        "  {when:<12}  {status:<8} {sessions} sessions, {requests} requests, {tokens}k tokens"
+    ),
+    "dream.busy": "{agent}: a dream is already running.",
+    "dream.result": "{agent}: {status}. {message}",
+    "dream.see_log": "See what changed with: gary lessons log",
+}
+
+
+def t(key: str, **values: object) -> str:
+    text = EN[key]
+    return text.format(**values) if values else text

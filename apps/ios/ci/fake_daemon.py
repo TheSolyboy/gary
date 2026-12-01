@@ -1,0 +1,1042 @@
+"""A fake gary serve for the iPhone app's CI screenshots.
+
+Serves canned JSON for every route the app reads and a scripted turn over SSE: recall, text,
+a run of tool calls, an approval that waits for its answer, and more text. Nothing here talks to a
+real Gary or holds a real token. Standard library only.
+
+    python3 apps/ios/ci/fake_daemon.py --port 7517
+
+The live session `s-live` replays its turn slowly from /events, so a screenshot taken a second or
+two after the app opens it catches text streaming, and one taken later catches the approval.
+
+Artifacts (API 15) answer in the real daemon's shape (copied from a throwaway gary serve at API
+15): `s-art` is a chat that made some, and a new chat's message with "page" in it makes one live
+(tool_writing, then tool_finished with `artifact`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlparse
+
+TOKEN = "ci-fake-token"
+NOW = time.time()
+
+# A 1x1 orange PNG, for attachment thumbnails.
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4/58BAAT/Af9k3ODlAAAAAElFTkSuQmCC"
+)
+
+AGENTS = [
+    {"id": "gary", "name": "Gary", "colour": "#f2902b", "model": "claude/claude-opus-5-5",
+     "effort": None, "bank": "gary", "prompt": None, "state": "working", "running": 1},
+    {"id": "merlin", "name": "Merlin", "colour": "#8f78f0", "model": "claude/claude-sonnet-5-5",
+     "effort": "high", "bank": "merlin", "prompt": "Plans.", "state": "idle", "running": 0},
+    {"id": "seneca", "name": "Seneca", "colour": "#5bd68a", "model": "claude/claude-haiku-5-5",
+     "effort": "low", "bank": "seneca", "prompt": "Writes.", "state": "idle", "running": 0},
+]
+
+
+def session(sid, title, agent="gary", ago=60, running=False, model="claude/claude-opus-5-5"):
+    return {"id": sid, "profile": "default" if agent == "gary" else agent, "agent": agent,
+            "title": title, "model": model, "cwd": "/home/alex", "created_at": NOW - ago - 600,
+            "updated_at": NOW - ago, "effort": None, "running": running, "system_prompt": None,
+            "pinned": False, "pinned_at": None, "job": None, "unread": False}
+
+
+SESSIONS = [
+    session("s-live", "Clean up the old Docker images", ago=20, running=True),
+    session("s-tools", "Why is the backup job slow?", ago=3600),
+    session("s-files", "What does this receipt say?", ago=7200),
+    session("s-long", "Plan the Acme migration", agent="merlin", ago=86400 + 3600,
+            model="claude/claude-sonnet-5-5"),
+    session("s-note", "Draft the release note", agent="seneca", ago=3 * 86400,
+            model="claude/claude-haiku-5-5"),
+    session("s-old", "Jellyfin transcoding settings", ago=9 * 86400),
+]
+SESSIONS[1].update(pinned=True, pinned_at=NOW - 3000)  # the side bar's Pinned group
+
+
+def text(t):
+    return {"type": "text", "text": t}
+
+
+def tool_use(tid, name, summary):
+    return {"type": "tool_use", "id": tid, "name": name, "input": {}, "summary": summary}
+
+
+def tool_result(tid, content, error=False):
+    return {"type": "tool_result", "tool_use_id": tid, "content": content, "is_error": error}
+
+
+MESSAGES = {
+    "s-live": [
+        {"role": "user", "content": [text("What uses the most disk on the server?")]},
+        {"role": "assistant", "content": [text("The Docker images: 41 GB, most of it old builds.")]},
+        {"role": "user", "content": [text("Clean up the old Docker images, but keep anything a running stack uses.")]},
+    ],
+    "s-tools": [
+        {"role": "user", "content": [text("Why is the backup job slow?")]},
+        {"role": "assistant", "content": [
+            text("Let me look at the job and the disks."),
+            tool_use("a1", "terminal", "systemctl status restic-backup"),
+            tool_use("a2", "read_file", "/etc/restic/backup.sh"),
+            tool_use("a3", "terminal", "iostat -x 5 2"),
+            tool_use("a4", "read_file", "/var/log/restic/last.log"),
+            tool_use("a5", "web_search", "restic slow prune large repository"),
+        ]},
+        {"role": "user", "content": [
+            tool_result("a1", "active (running) since 02:00"),
+            tool_result("a2", "     1\t#!/bin/sh"),
+            tool_result("a3", "sdb 98% util"),
+            tool_result("a4", "No such file or directory", True),
+            tool_result("a5", "Prune rewrites packs"),
+        ]},
+        {"role": "assistant", "content": [text(
+            "It is the **prune** step, not the backup itself. `sdb` sits at 98% while restic "
+            "rewrites packs.\n\n1. Run prune weekly instead of nightly\n2. Add `--max-unused 10%`\n\n"
+            "```sh\nrestic prune --max-unused 10%\n```")]},
+    ],
+    "s-files": [
+        {"role": "user", "content": [
+            text("What does this receipt say? And the PDF too."),
+            {"type": "attachment", "id": "f1", "name": "receipt.jpg", "media_type": "image/jpeg",
+             "size": 482113, "kind": "image"},
+            {"type": "attachment", "id": "f2", "name": "invoice-1124.pdf",
+             "media_type": "application/pdf", "size": 88213, "kind": "pdf"},
+        ]},
+        {"role": "assistant", "content": [text(
+            "The receipt is from Clas Ohlson, 25 November, 349 kr for a USB-C hub. The PDF is the "
+            "November invoice for the domain, 129 kr, due 9 December.")]},
+    ],
+}
+
+LONG = [{"role": "user", "content": [text("Plan the Acme migration to the new tenant.")]}]
+for n in range(1, 13):
+    LONG.append({"role": "assistant", "content": [text(
+        f"Step {n}: " + "Move the mailboxes in batches of twenty, check the forwarding rules, "
+        "and keep the old MX for a week. " * 2)]})
+    LONG.append({"role": "user", "content": [text(f"Ok, and after step {n}?")]})
+LONG.append({"role": "assistant", "content": [text("Then we are done. Want the checklist as a document?")]})
+MESSAGES["s-long"] = LONG
+MESSAGES["s-note"] = [{"role": "user", "content": [text("Draft the release note")]},
+                      {"role": "assistant", "content": [text("Here is a first draft.")]}]
+MESSAGES["s-old"] = [{"role": "user", "content": [text("Jellyfin transcoding settings")]},
+                     {"role": "assistant", "content": [text("Use hardware acceleration with VA-API.")]}]
+
+# The live turn of s-live: (seconds to wait first, event).
+LIVE = [
+    (0.3, {"type": "memory_recalled", "ms": 284, "results": 6, "outcome": "ok"}),
+    (0.4, {"type": "text_delta", "text": "I will list the images first, "}),
+    (0.4, {"type": "text_delta", "text": "then check which ones the running stacks use."}),
+    (0.5, {"type": "tool_started", "id": "t1", "name": "terminal", "summary": "docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}'"}),
+    (0.6, {"type": "tool_finished", "id": "t1", "name": "terminal", "is_error": False, "seconds": 0.6, "preview": "supabase/postgres:15 1.2GB"}),
+    (0.3, {"type": "tool_started", "id": "t2", "name": "terminal", "summary": "docker ps --format '{{.Image}}'"}),
+    (0.4, {"type": "tool_finished", "id": "t2", "name": "terminal", "is_error": False, "seconds": 0.4, "preview": "vaultwarden/server:latest"}),
+    (0.3, {"type": "tool_started", "id": "t3", "name": "read_file", "summary": "/home/alex/projects/stacks/README.md"}),
+    (0.3, {"type": "tool_finished", "id": "t3", "name": "read_file", "is_error": False, "seconds": 0.1, "preview": "# Stacks"}),
+    (0.4, {"type": "step_usage", "input_tokens": 1200, "output_tokens": 300, "cache_read_tokens": 18000, "cache_write_tokens": 0, "model": "x", "first_token_ms": 800, "total_ms": 2000}),
+    (0.4, {"type": "text_delta", "text": "\n\n14 images are not used by any running container. "}),
+    (0.3, {"type": "tool_started", "id": "t4", "name": "terminal", "summary": "docker image prune -a --filter 'until=720h'"}),
+    (0.2, {"type": "approval_needed", "id": "t4", "name": "terminal", "summary": "docker image prune -a --filter 'until=720h'", "reason": "Deletes 14 images (23 GB)"}),
+]
+AFTER_APPROVAL = [
+    (0.6, {"type": "tool_finished", "id": "t4", "name": "terminal", "is_error": False, "seconds": 2.1, "preview": "Total reclaimed space: 23.4GB"}),
+    (0.4, {"type": "text_delta", "text": "Done. **23.4 GB** freed, and every running stack still has its images."}),
+    (0.2, {"type": "turn_done", "stop_reason": "end_turn"}),
+    (0.1, {"type": "stream_end"}),
+]
+answered = threading.Event()
+
+JOBS = [
+    {"id": "j-morning", "name": "Morning brief", "schedule": "0 7 * * 1-5", "prompt": "Summarize the night.",
+     "model": None, "cwd": "/home/alex", "enabled": True, "created_at": NOW - 864000,
+     "next_run_at": NOW + 3600 * 14, "last_run_at": NOW - 3600 * 10,
+     "last_run": {"id": 41, "job_id": "j-morning", "session_id": "s-tools", "started_at": NOW - 36000,
+                  "finished_at": NOW - 35950, "status": "ok",
+                  "output": "All backups ran. One disk at 91%.\nDetails follow.", "error": None}},
+    {"id": "j-certs", "name": "Check TLS certificates", "schedule": "0 9 * * 1", "prompt": "Check certs.",
+     "model": "claude/claude-haiku-5-5", "cwd": "/home/alex", "enabled": True,
+     "created_at": NOW - 864000, "next_run_at": NOW + 86400 * 4, "last_run_at": NOW - 86400 * 3,
+     "last_run": {"id": 40, "job_id": "j-certs", "session_id": None, "started_at": NOW - 259200,
+                  "finished_at": NOW - 259100, "status": "error", "output": "",
+                  "error": "mailcow: certificate expires in 6 days"}},
+    {"id": "j-tidy", "name": "Tidy Downloads", "schedule": "30 22 * * *", "prompt": "Tidy.",
+     "model": None, "cwd": "/home/alex", "enabled": False, "created_at": NOW - 864000,
+     "next_run_at": None, "last_run_at": None, "last_run": None},
+]
+
+MEMORIES = [
+    {"id": "m1", "text": "Alex uses Jellyfin, not Plex, for media at home.", "fact_type": "world",
+     "date": "2026-11-20", "mentioned_at": "2026-11-20T10:00:00Z", "entities": ["Jellyfin", "Plex"],
+     "tags": [], "proof_count": 3, "context": "home server", "document_id": "d1", "state": None},
+    {"id": "m2", "text": "The restic backup runs nightly at 02:00 and prunes on Sundays.",
+     "fact_type": "world", "date": "2026-11-24", "mentioned_at": "2026-11-24T08:00:00Z",
+     "entities": ["restic"], "tags": [], "proof_count": 1, "context": None, "document_id": "d2", "state": None},
+    {"id": "m3", "text": "Cleaned up 23 GB of Docker images after checking running stacks.",
+     "fact_type": "experience", "date": "2026-11-25", "mentioned_at": "2026-11-25T13:00:00Z",
+     "entities": ["Docker"], "tags": [], "proof_count": 1, "context": None, "document_id": "d3", "state": None},
+    {"id": "m4", "text": "Prefers short answers with one recommended option.", "fact_type": "observation",
+     "date": "2026-11-21", "mentioned_at": None, "entities": [], "tags": [], "proof_count": 7,
+     "context": None, "document_id": None, "state": None},
+]
+
+
+# Settings as GET /v1/config answers (the real daemon's shape, API 15); PATCH changes it.
+CONFIG = {
+    "model": "claude/claude-opus-5-5", "effort": "medium", "fallback": ["claude/claude-sonnet-5-5"],
+    "efforts": ["low", "medium", "high", "max"], "approval": {"mode": "ask"},
+    "memory": {"enabled": True, "auto_retain": True, "bank": "gary", "running": True},
+    "mcp_servers": [
+        {"name": "codemagic", "enabled": True, "transport": "http", "state": "up", "tools": 98, "error": None},
+        {"name": "laptop", "enabled": True, "transport": "http", "state": "down", "tools": 0,
+         "error": "no answer within 4 s"}],
+    "learning": {"live": True, "dream": True, "dream_at": "03:30", "dream_model": None},
+    "agents": [
+        {"id": "gary", "name": "Gary", "colour": "#f2902b", "model": None, "effort": None, "bank": None,
+         "prompt_text": ""},
+        {"id": "merlin", "name": "Merlin", "colour": "#8f78f0", "model": "claude/claude-sonnet-5-5",
+         "effort": "high", "bank": "merlin", "prompt_text": "You follow the stock market."}],
+    "channels": [
+        {"name": "telegram", "enabled": True, "allow": ["12345678"], "agent": "gary", "token": True,
+         "running": True, "connected": True, "bot": "@gary_bot", "last_error": None, "last_error_at": None},
+        {"name": "discord", "enabled": False, "allow": [], "agent": "gary", "token": False, "running": False,
+         "connected": False, "bot": None, "last_error": None, "last_error_at": None}],
+    "serve": {"web": True, "web_running": True}, "ui": {"mascot": True}, "artifacts": {"enabled": True},
+    "secrets": {"ANTHROPIC_API_KEY": False, "OPENAI_API_KEY": True, "OPENROUTER_API_KEY": False,
+                "GARY_TELEGRAM_TOKEN": True, "GARY_DISCORD_TOKEN": False},
+    "providers": {"list": [{"name": "claude", "type": "anthropic", "access": "subscription"},
+                           {"name": "openai", "type": "openai", "access": "key"}],
+                  "subscription": "claude", "claude_code_login": True},
+    "restart": [], "path": "/home/alex/.gary/config.toml",
+}
+RESTART_KEYS = {"memory", "mcp_servers", "serve"}
+
+
+def merge(into, changes):
+    """PATCH /v1/config the way gary serve applies it, for the parts the app sends."""
+    for key, value in changes.items():
+        if key == "agents":
+            for agent_id, fields in value.items():
+                agents = into["agents"]
+                found = next((a for a in agents if a["id"] == agent_id), None)
+                if fields is None:
+                    if agent_id == "gary":
+                        return "Gary cannot be removed"
+                    agents[:] = [a for a in agents if a["id"] != agent_id]
+                elif found:
+                    found.update(fields)
+                else:
+                    agents.append({"id": agent_id, "name": agent_id, "colour": "#8f78f0", "model": None,
+                                   "effort": None, "bank": None, "prompt_text": "", **fields})
+        elif key in ("channels", "mcp_servers"):
+            for name, fields in value.items():
+                found = next((c for c in into[key] if c["name"] == name), None)
+                if found is None:
+                    return f"there is no {name}"
+                found.update(fields)
+        elif key == "claude_subscription":
+            into["providers"]["subscription"] = "claude" if value else None
+        elif isinstance(value, dict) and isinstance(into.get(key), dict):
+            into[key].update(value)
+        else:
+            if key == "model" and check_model(value):
+                return check_model(value)
+            into[key] = value
+        if key in RESTART_KEYS and key not in into["restart"]:
+            into["restart"].append(key)
+    return None
+
+
+SKILLS = [
+    {"name": "server-monitoring", "description": "Use for watchdog crons on the servers.",
+     "path": "/home/alex/.gary/skills/devops/server-monitoring", "category": "devops"},
+    {"name": "coolify", "description": "Use when deploying or checking Coolify apps.",
+     "path": "/home/alex/.gary/skills/devops/coolify", "category": "devops"},
+    {"name": "humanizer", "description": "Strip AI-isms from text and add a real voice.",
+     "path": "/home/alex/.gary/skills/creative/humanizer", "category": "creative"},
+    {"name": "actual-budget-scripting", "description": "Use when writing data to Actual Budget.",
+     "path": "/home/alex/.gary/skills/actual-budget-scripting", "category": None},
+]
+SKILL_BODY = ("# Server monitoring\n\nWatchdog crons for homeserver and nas.\n\n## Rules\n\n"
+              "- Check disk, RAM and the units every 10 minutes.\n- Only write to the log; never notify.\n\n"
+              "```sh\nsystemctl --user status gary-serve\n```")
+
+LEARNING = {
+    "agent": "gary", "agents": [{"id": "gary", "name": "Gary", "colour": "#f2902b"},
+                                {"id": "merlin", "name": "Merlin", "colour": "#8f78f0"}],
+    "lessons": [
+        {"id": 3, "agent": "gary", "text": "Answer in English unless asked otherwise.", "kind": "rule",
+         "source": "live", "session_id": "s-tools", "message_id": 4, "evidence": [], "created_at": NOW - 86400,
+         "updated_at": NOW - 86400, "times_shown": 6, "times_used": 2, "last_used_at": None, "status": "active",
+         "locked": False, "in_prompt": True, "session_title": "Why is the backup job slow?"},
+        {"id": 4, "agent": "gary", "text": "Keep Docker images a running stack uses.", "kind": "rule",
+         "source": "dreaming", "session_id": None, "message_id": None, "evidence": [], "created_at": NOW - 3600,
+         "updated_at": NOW - 3600, "times_shown": 1, "times_used": 0, "last_used_at": None, "status": "edited",
+         "locked": True, "in_prompt": True, "session_title": None},
+        {"id": 2, "agent": "gary", "text": "Use Plex for media.", "kind": "rule", "source": "live",
+         "session_id": None, "message_id": None, "evidence": [], "created_at": NOW - 864000,
+         "updated_at": NOW - 86400, "times_shown": 3, "times_used": 0, "last_used_at": None,
+         "status": "retired", "locked": True, "in_prompt": False, "session_title": None}],
+    "cap": {"rules": 12, "chars": 2000},
+    "log": [
+        {"id": 9, "at": NOW - 7200, "agent": "gary", "source": "dreaming", "action": "memory_merged",
+         "target": "m1, m5", "before": {"bank": "gary", "items": [
+             {"id": "m1", "text": "Alex uses Jellyfin, not Plex.", "state": "valid"},
+             {"id": "m5", "text": "Media runs on Jellyfin.", "state": "valid"}]},
+         "after": {"bank": "gary", "items": [
+             {"id": "m1", "text": "Alex uses Jellyfin, not Plex.", "state": "valid"},
+             {"id": "m5", "text": "Media runs on Jellyfin.", "state": "invalidated"}]},
+         "session_id": "s-note", "dream_id": 2, "note": "The same fact twice.", "undo": "partial",
+         "undone_at": None, "undone_by": None, "undo_note": "Undo makes the facts valid again if the memory engine still has them.",
+         "session_title": "Dream 27 Nov", "session_kind": "dream"},
+        {"id": 8, "at": NOW - 86400, "agent": "gary", "source": "live", "action": "lesson_added", "target": "#3",
+         "before": None, "after": [{"id": 3, "text": "Answer in English unless asked otherwise.", "status": "active"}],
+         "session_id": "s-tools", "dream_id": None, "note": "You said: answer in English.", "undo": "yes",
+         "undone_at": None, "undone_by": None, "session_title": "Why is the backup job slow?", "session_kind": "chat"}],
+    "dreams": [
+        {"id": 2, "agent": "gary", "started_at": NOW - 7300, "finished_at": NOW - 7200, "status": "done",
+         "sessions": 4, "requests": 6, "tokens": 18000, "session_id": "s-note",
+         "summary": "Merged two facts about media and kept one rule.", "error": None}],
+    "dreaming": False, "next_dream": NOW + 3600 * 9, "memory": True,
+    "settings": {"live": True, "dream": True, "dream_at": "03:30", "dream_model": None},
+}
+
+
+MODELS = {"providers": [{"name": "claude", "access": "subscription", "models": [
+    "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]}],
+    "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"}
+EFFORTS = MODELS["efforts"]
+
+
+def month_daily():
+    """Every day of this month, the later ones empty, as gary serve sends `month_daily`."""
+    today = time.localtime(NOW)
+    days = []
+    for day in range(1, 32):
+        try:
+            stamp = time.mktime((today.tm_year, today.tm_mon, day, 12, 0, 0, 0, 0, -1))
+        except OverflowError:
+            break
+        if time.localtime(stamp).tm_mon != today.tm_mon:
+            break
+        used = 0 if day > today.tm_mday or day % 6 == 0 else int(40e3 + (day * 7919 % 13) * 52e3)
+        days.append({"day": time.strftime("%Y-%m-%d", time.localtime(stamp)), "input_tokens": 0,
+                     "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "requests": 0,
+                     "total_tokens": used})
+    return days
+
+
+def check_model(model):
+    """The daemon's own rule (gary/providers/registry.py parse_model), and a known provider."""
+    provider, sep, name = model.partition("/")
+    if not sep or not provider or not name:
+        return f"model must be written provider/model, got '{model}'"
+    if provider not in {group["name"] for group in MODELS["providers"]}:
+        return f"there is no provider '{provider}'"
+    return None
+
+
+def check_effort(effort):
+    if effort is not None and effort not in EFFORTS:
+        return f"effort must be one of {', '.join(EFFORTS)}, or null"
+    return None
+
+
+def make_graph(count=90):
+    """A memory bank in a few clusters, for the Memory picture: nodes and [a, b, weight, bits]."""
+    words = ["Jellyfin", "restic", "Docker", "Waypoint", "Garagebook", "Acme", "NetBird", "Gary"]
+    kinds = ["world", "world", "experience", "observation"]
+    nodes, edges = [], []
+    for i in range(count):
+        topic = words[i % len(words)]
+        day = 1 + (i * 7) % 27
+        nodes.append({"id": f"g{i}", "text": f"{topic}: fact number {i} about {topic.lower()}.",
+                      "fact_type": kinds[(i * 5) % 4], "date": f"2026-{10 + i % 2:02d}-{day:02d}",
+                      "mentioned_at": f"2026-{10 + i % 2:02d}-{day:02d}T10:00:00Z", "occurred_start": None,
+                      "entities": [topic], "tags": [], "proof_count": 1, "context": None,
+                      "document_id": None, "state": None,
+                      "links": {"semantic": 3, "temporal": 2, "entity": 1, "causal": 0}})
+    for i in range(count):
+        for step in (len(words), 2 * len(words), 1):
+            j = i + step
+            if j < count:
+                edges.append([i, j, round(0.9 - 0.1 * (step % 3), 2), 1 if step != 1 else 2])
+    return nodes, edges
+
+
+GRAPH = make_graph()
+
+
+# --- artifacts (API 15), in gary serve's shape ------------------------------------------------------
+
+TIMER = """<!doctype html>
+<html><head><meta charset="utf-8"><title>Focus timer</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0a08;color:#efe9e3;font:16px system-ui,sans-serif}
+.box{text-align:center}.t{font:600 64px ui-monospace,monospace;color:#f2902b;letter-spacing:2px}
+button{margin:14px 6px 0;padding:8px 18px;border:0;border-radius:10px;background:#efe9e3;color:#1b1714;font-weight:600}
+p{color:#9a9089}
+</style></head><body><div class="box"><p>Focus</p><div class="t" id="t">25:00</div>
+<button id="go">Start</button><button id="reset">Reset</button></div>
+<script>
+let left = 25 * 60, timer = null;
+const show = () => { document.getElementById('t').textContent = String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0'); };
+document.getElementById('go').onclick = () => { if (timer) return; timer = setInterval(() => { left = Math.max(0, left - 1); show(); }, 1000); };
+document.getElementById('reset').onclick = () => { clearInterval(timer); timer = null; left = 25 * 60; show(); };
+</script></body></html>
+"""
+BREAK = TIMER.replace("<p>Focus</p>", "<p>Short break</p>").replace("25:00", "05:00").replace("25 * 60", "5 * 60")
+DOC = """# Release plan
+
+A short plan for shipping the next version.
+
+## Steps
+
+1. **Freeze** the branch on Monday.
+2. Run the full test suite and the soak for a day.
+3. Write the notes, then tag.
+
+## Risks
+
+- The migration is new: back up the database first.
+- `gary serve` must restart once.
+
+| Day | What |
+| --- | --- |
+| Mon | freeze |
+| Tue | soak |
+| Wed | ship |
+"""
+CODE = """# backup.py: copy a SQLite database safely while it is in use. Run: python backup.py src.db out.db
+import sqlite3
+import sys
+
+
+def backup(source: str, target: str) -> None:
+    with sqlite3.connect(source) as src, sqlite3.connect(target) as dst:
+        src.backup(dst)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: python backup.py SOURCE TARGET")
+    backup(sys.argv[1], sys.argv[2])
+    print(f"copied {sys.argv[1]} to {sys.argv[2]}")
+"""
+SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" width="480" height="320">
+<rect width="240" height="160" rx="18" fill="#16100c"/>
+<g fill="#f2902b"><rect x="30" y="90" width="22" height="40" rx="4"/><rect x="66" y="60" width="22" height="70" rx="4"/>
+<rect x="102" y="74" width="22" height="56" rx="4"/><rect x="138" y="40" width="22" height="90" rx="4"/>
+<rect x="174" y="52" width="22" height="78" rx="4" fill="#ffb35c"/></g>
+<text x="30" y="30" fill="#efe9e3" font-family="sans-serif" font-size="14">Turns per day</text></svg>
+"""
+CHECKLIST = """# Acme migration checklist
+
+- [ ] Move the mailboxes in batches of twenty
+- [ ] Check the forwarding rules
+- [ ] Keep the old MX for a week
+"""
+SHELL = """#!/bin/sh
+# prune Docker images no running stack uses, older than 30 days
+docker image prune -a --filter 'until=720h' --force
+"""
+RAW_CSP = ("sandbox allow-scripts allow-popups allow-forms; default-src 'none'; "
+           "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
+           "font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; "
+           "base-uri 'none'")
+SVG_FRAME = ('<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;'
+             "background:#120d0a}body{display:grid;place-items:center}body>svg{max-width:100%;"
+             "max-height:100vh;width:auto;height:auto}</style>")
+
+
+def excerpt(kind, content, limit=160):
+    """gary/artifacts.py `excerpt`, the same rules."""
+    text = content
+    if kind in ("html", "svg"):
+        text = re.sub(r"(?is)<(script|style|head)\b.*?</\1\s*>", " ", text)
+        text = re.sub(r"(?s)<[^>]+>", " ", text)
+        text = re.sub(r"&nbsp;", " ", text)
+    elif kind == "markdown":
+        text = re.sub(r"(?m)^\s{0,3}(#{1,6}|[-*+>]|\d+\.)\s+", "", text)
+        text = re.sub(r"[*_`]+", "", text)
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+
+
+def sig(artifact_id):
+    """gary serve's signed /raw link: a MAC of the id under the token."""
+    return hmac.new(TOKEN.encode(), f"artifact-raw:{artifact_id}".encode(), "sha256").hexdigest()[:32]
+
+
+def artifact(aid, title, kind, versions, session_id, agent="gary", language="", ago=600, pinned=False):
+    """One artifact with its versions: (content, seconds ago it was saved), oldest first."""
+    return {"id": aid, "session_id": session_id, "agent": agent, "title": title, "kind": kind,
+            "language": language, "created_at": NOW - versions[0][1] - ago, "pinned_at": NOW - 100 if pinned else None,
+            "contents": [c for c, _ in versions], "saved": [NOW - t - ago for _, t in versions]}
+
+
+ARTIFACTS = [
+    artifact("art-52a5a17a", "Focus timer", "html", [(TIMER, 60), (BREAK, 0)], "s-art", ago=40),
+    artifact("art-7472f1f1", "Release plan", "markdown", [(DOC, 0)], "s-art", ago=120, pinned=True),
+    artifact("art-6ed61233", "SQLite backup", "code", [(CODE, 0)], "s-art", language="python", ago=200),
+    artifact("art-4b42b441", "Turns per day", "svg", [(SVG, 0)], "s-tools", ago=4000),
+    artifact("art-1c9e2d70", "Acme migration checklist", "markdown", [(CHECKLIST, 0)], "s-long",
+             agent="merlin", ago=90000),
+    artifact("art-0f3b8a11", "Prune old images", "code", [(SHELL, 0)], "s-gone", language="shell", ago=300000),
+]
+
+
+def artifact_json(a, head=False):
+    """gary serve's `_artifact_json`: the newest version's facts, an excerpt and the signed raw path."""
+    content = a["contents"][-1]
+    data = {"id": a["id"], "session_id": a["session_id"], "agent": a["agent"], "title": a["title"],
+            "kind": a["kind"], "language": a["language"], "created_at": a["created_at"],
+            "updated_at": a["saved"][-1], "pinned_at": a["pinned_at"], "version": len(a["contents"]),
+            "size": len(content.encode()), "pinned": a["pinned_at"] is not None,
+            "versions": len(a["contents"]), "excerpt": excerpt(a["kind"], content)}
+    if head:
+        data["head"] = "\n".join(content.splitlines()[:14])
+    data["raw"] = f"/v1/artifacts/{a['id']}/raw?sig={sig(a['id'])}"
+    return data
+
+
+def artifact_version(a, query):
+    raw = query.get("version")
+    if raw in (None, ""):
+        return len(a["contents"])
+    number = int(raw) if raw.isdigit() else -1
+    if number < 1:
+        return None
+    return number
+
+
+def make_artifact_call(call_id, title, kind, content, language=""):
+    """A stored artifact create, as gary serve keeps it in a session."""
+    input_ = {"action": "create", "title": title, "kind": kind, "content": content}
+    if language:
+        input_["language"] = language
+    word = language if kind == "code" else kind
+    return {"type": "tool_use", "id": call_id, "name": "artifact", "input": input_,
+            "summary": f"create {word}: {title}"}
+
+
+def made_text(a, number, action="Created"):
+    size = len(a["contents"][number - 1].encode())
+    nice = f"{size} B" if size < 1024 else f"{size / 1024:.1f} KB"
+    lang = f", {a['language']}" if a["kind"] == "code" and a["language"] else ""
+    tail = ("The owner sees it in the panel next to the chat; don't paste the content into your answer."
+            if action == "Created" else "The panel shows the new version.")
+    return f'{action} artifact {a["id"]} v{number}: "{a["title"]}" ({a["kind"]}{lang}, {nice}). {tail}'
+
+
+SESSIONS.insert(1, session("s-art", "A focus timer and the release plan", ago=30))
+_timer, _doc, _code = ARTIFACTS[0], ARTIFACTS[1], ARTIFACTS[2]
+MESSAGES["s-art"] = [
+    {"role": "user", "content": [text("Make me a small focus timer page, and write up the release plan.")]},
+    {"role": "assistant", "content": [text("Here is the timer."),
+                                      make_artifact_call("c-art1", "Focus timer", "html", TIMER)]},
+    {"role": "user", "content": [tool_result("c-art1", made_text(_timer, 1))]},
+    {"role": "assistant", "content": [text("And the plan:"),
+                                      make_artifact_call("c-art2", "Release plan", "markdown", DOC)]},
+    {"role": "user", "content": [tool_result("c-art2", made_text(_doc, 1))]},
+    {"role": "assistant", "content": [text("Both are in Artifacts. Want a backup script too?")]},
+    {"role": "user", "content": [text("Yes, and make the timer a 5 minute break.")]},
+    {"role": "assistant", "content": [
+        make_artifact_call("c-art3", "SQLite backup", "code", CODE, language="python"),
+        {"type": "tool_use", "id": "c-art4", "name": "artifact",
+         "input": {"action": "update", "id": "art-52a5a17a",
+                   "edits": [{"old": "25:00", "new": "05:00"}, {"old": "25 * 60", "new": "5 * 60"}]},
+         "summary": "update art-52a5a17a (2 edits)"}]},
+    {"role": "user", "content": [tool_result("c-art3", made_text(_code, 1)),
+                                 tool_result("c-art4", made_text(_timer, 2, "Updated"))]},
+    {"role": "assistant", "content": [text("Done: the script is there, and the timer is a **5 minute** break now.")]},
+]
+
+
+def detail(s):
+    messages = MESSAGES.get(s["id"], [])
+    return {**s, "message_count": len(messages), "context_tokens": 18400, "context_window": 200000,
+            "compact_at": 150000, "running": s["running"],
+            "usage": {"input_tokens": 1200, "output_tokens": 300, "cache_read_tokens": 18000,
+                      "cache_write_tokens": 0, "requests": 3, "total_tokens": 19500}}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):  # quiet unless asked
+        if self.server.verbose:
+            super().log_message(fmt, *args)
+
+    # plumbing ---------------------------------------------------------------------------------
+
+    def send_json(self, data, status=200):
+        body = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def body(self):
+        length = int(self.headers.get("content-length") or 0)
+        return self.rfile.read(length) if length else b""
+
+    def authorized(self):
+        return self.headers.get("authorization") == f"Bearer {TOKEN}"
+
+    def sse(self, script, after=0):
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.send_header("cache-control", "no-store")
+        self.end_headers()
+        seq = 0
+        try:
+            for delay, event in script:
+                seq += 1
+                if seq <= after:
+                    continue
+                time.sleep(delay)
+                self.wfile.write(
+                    f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+                self.wfile.flush()
+            if script is LIVE:
+                # the approval waits: keep the stream open until it is answered
+                while not answered.wait(5):
+                    self.wfile.write(b": keep-alive\n\n")
+                    self.wfile.flush()
+                for delay, event in AFTER_APPROVAL:
+                    seq += 1
+                    time.sleep(delay)
+                    self.wfile.write(
+                        f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        self.close_connection = True
+
+    # artifacts --------------------------------------------------------------------------------
+
+    def artifacts(self, method, route, query, body):
+        """GET /v1/artifacts and /v1/artifacts/{id}, PATCH, DELETE, /raw, as gary serve answers."""
+        if not route and method == "GET":
+            kind = query.get("kind") or ""
+            if kind and kind not in ("html", "svg", "markdown", "code"):
+                return self.send_json({"error": "kind must be one of html, svg, markdown, code"}, 400)
+            q = (query.get("q") or "").strip().lower()
+            found = [a for a in ARTIFACTS
+                     if (not kind or a["kind"] == kind)
+                     and (not q or q in a["title"].lower() or q in a["contents"][-1].lower())
+                     and (not query.get("agent") or a["agent"] == query["agent"])
+                     and (not query.get("session") or a["session_id"] == query["session"])]
+            found.sort(key=lambda a: (a["pinned_at"] is None, -(a["pinned_at"] or 0), -a["saved"][-1]))
+            limit = min(max(int(query.get("limit") or 200), 1), 1000)
+            return self.send_json({"artifacts": [artifact_json(a, head=True) for a in found[:limit]],
+                                   "total": len(ARTIFACTS)})
+        a = next((x for x in ARTIFACTS if route and x["id"] == route[0]), None)
+        if a is None:
+            return self.send_json({"error": f"There is no artifact '{route[0] if route else ''}'."}, 404)
+        if len(route) == 2 and route[1] == "raw" and method == "GET":
+            return self.artifact_raw(a["id"], query)
+        if len(route) != 1:
+            return self.send_json({"error": "not found"}, 404)
+        if method == "GET":
+            number = artifact_version(a, query)
+            if number is None:
+                return self.send_json({"error": "version is a whole number from 1"}, 400)
+            if number > len(a["contents"]):
+                return self.send_json({"error": f"{a['id']} has no version {number}."}, 404)
+            owner = next((s for s in SESSIONS if s["id"] == a["session_id"]), None)
+            history = [{"version": i + 1, "size": len(c.encode()), "created_at": a["saved"][i]}
+                       for i, c in enumerate(a["contents"])]
+            return self.send_json({**artifact_json(a), "shown": number, "content": a["contents"][number - 1],
+                                   "history": history, "session_title": owner["title"] if owner else None})
+        if method == "PATCH":
+            data = json.loads(body or b"{}")
+            if not isinstance(data, dict) or not data or set(data) - {"title", "pinned"}:
+                return self.send_json({"error": "send any of {title, pinned}"}, 400)
+            if "title" in data:
+                title = str(data["title"]).strip()
+                if not title:
+                    return self.send_json({"error": "An artifact needs a title."}, 400)
+                a["title"] = title[:200]
+            if "pinned" in data:
+                if not isinstance(data["pinned"], bool):
+                    return self.send_json({"error": "pinned must be true or false"}, 400)
+                a["pinned_at"] = time.time() if data["pinned"] else None
+            return self.send_json(artifact_json(a))
+        if method == "DELETE":
+            ARTIFACTS.remove(a)
+            return self.send_json({"deleted": a["id"]})
+        return self.send_json({"error": "not found"}, 404)
+
+    def artifact_raw(self, artifact_id, query):
+        a = next((x for x in ARTIFACTS if x["id"] == artifact_id), None)
+        if a is None:
+            return self.send_json({"error": f"There is no artifact '{artifact_id}'."}, 404)
+        number = artifact_version(a, query)
+        if number is None or number > len(a["contents"]):
+            return self.send_json({"error": "version is a whole number from 1"}, 400)
+        content = a["contents"][number - 1]
+        types = {"html": "text/html; charset=utf-8", "svg": "image/svg+xml; charset=utf-8"}
+        kind_type = types.get(a["kind"], "text/plain; charset=utf-8")
+        if a["kind"] == "svg" and query.get("frame") == "1":
+            content, kind_type = SVG_FRAME + content, types["html"]
+        data = content.encode()
+        self.send_response(200)
+        self.send_header("content-type", kind_type)
+        self.send_header("content-length", str(len(data)))
+        self.send_header("content-security-policy", RAW_CSP)
+        self.send_header("x-content-type-options", "nosniff")
+        self.send_header("referrer-policy", "no-referrer")
+        self.send_header("cache-control", "no-cache")
+        self.send_header("x-artifact-version", str(number))
+        self.end_headers()
+        self.wfile.write(data)
+        return None
+
+    def page_turn(self, session_id):
+        """A turn that makes a page: the card says writing, then it is made (the real events)."""
+        call = f"call_{int(time.time() * 1000)}"
+        made = artifact(f"art-{int(time.time() * 1000) % 0xFFFFFFFF:08x}", "Focus timer", "html", [(TIMER, 0)],
+                        session_id, ago=0)
+        ARTIFACTS.insert(0, made)
+        return [
+            (0.5, {"type": "text_delta", "text": "Making it now."}),
+            (0.4, {"type": "tool_writing", "id": call, "name": "artifact"}),
+            (2.0, {"type": "tool_started", "id": call, "name": "artifact", "summary": "create html: Focus timer"}),
+            (0.1, {"type": "tool_finished", "id": call, "name": "artifact", "is_error": False, "seconds": 0.003,
+                   "preview": made_text(made, 1),
+                   "artifact": {"excerpt": excerpt("html", TIMER), "id": made["id"], "version": 1,
+                                "title": "Focus timer", "kind": "html", "language": "", "action": "create"}}),
+            (0.5, {"type": "text_delta", "text": "Made it. Tap the card to open it."}),
+            (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
+            (0.1, {"type": "stream_end"}),
+        ]
+
+    # routes -----------------------------------------------------------------------------------
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def do_PATCH(self):
+        self.route("PATCH")
+
+    def do_DELETE(self):
+        self.route("DELETE")
+
+    def do_PUT(self):
+        self.route("PUT")
+
+    def route(self, method):
+        url = urlparse(self.path)
+        parts = [unquote(p) for p in url.path.split("/") if p]
+        query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if parts == ["v1", "health"]:
+            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": 19})
+        if (method == "GET" and len(parts) == 4 and parts[:2] == ["v1", "artifacts"] and parts[3] == "raw"
+                and query.get("sig")):
+            # an iframe or a web view can't carry the token: the signed path stands in
+            self.body()
+            if not hmac.compare_digest(query["sig"], sig(parts[2])):
+                return self.send_json({"error": "that link is not for this artifact"}, 403)
+            return self.artifact_raw(parts[2], query)
+        if not self.authorized():
+            self.body()
+            return self.send_json({"error": "unauthorized"}, 401)
+        body = self.body()
+        if len(parts) < 2 or parts[0] != "v1":
+            return self.send_json({"error": "not found"}, 404)
+        rest = parts[1:]
+
+        if rest == ["status"]:
+            return self.send_json({"version": "0.9.0-ci", "pid": 1, "python": "3.12",
+                                   "uptime_seconds": 86400 * 2 + 3700, "rss_bytes": 98_000_000,
+                                   "model": "claude/claude-opus-5-5", "running_turns": ["s-live"],
+                                   "mcp": {"servers": {"codemagic": 98}, "errors": {}},
+                                   "skills": 14, "memory": True, "jobs": 3, "artifacts": len(ARTIFACTS)})
+        if rest == ["agents"]:
+            return self.send_json({"agents": AGENTS})
+        if rest == ["models"]:
+            # the real daemon's shape: each provider's models by their own name, no provider
+            return self.send_json(MODELS)
+        if rest == ["usage"]:
+            return self.send_json({
+                "plan": {"windows": [
+                    {"key": "five_hour", "label": "5 hours", "percent": 38, "left": 62,
+                     "resets_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 7200))},
+                    {"key": "seven_day", "label": "Week", "percent": 64, "left": 36,
+                     "resets_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 86400 * 3))}],
+                    "fetched_at": NOW},
+                "daily": [{"day": f"2026-11-{19 + i}", "input_tokens": 0, "output_tokens": 0,
+                           "cache_read_tokens": 0, "cache_write_tokens": 0, "requests": 0,
+                           "total_tokens": v} for i, v in enumerate([120e3, 340e3, 80e3, 410e3, 260e3, 90e3, 300e3])],
+                "week_start": NOW - 86400 * 3,
+                "week": {"input_tokens": 400000, "output_tokens": 90000, "cache_read_tokens": 1100000,
+                         "cache_write_tokens": 20000, "requests": 220, "total_tokens": 1610000},
+                "by_model": [{"model": "claude/claude-opus-5-5", "total_tokens": 1200000}],
+                "month_start": NOW - 86400 * 28,
+                "month": {"input_tokens": 900000, "output_tokens": 210000, "cache_read_tokens": 3900000,
+                          "cache_write_tokens": 60000, "requests": 810, "total_tokens": 5070000},
+                "month_by_model": [{"model": "claude/claude-opus-5-5", "total_tokens": 4100000}],
+                "month_daily": month_daily(),
+                "recall": {"median_ms": 290, "answered": 40, "too_late": 1, "failed": 0},
+                "first_token_ms_median": 820, "first_token_samples": 60})
+        if rest == ["sessions"] and method == "GET":
+            q = query.get("q", "").lower()
+            # like gary serve: a session with no messages is in no list, pinned ones come first
+            listed = [s for s in SESSIONS if MESSAGES.get(s["id"])]
+            listed.sort(key=lambda s: (not s.get("pinned"), -s["updated_at"]))
+            found = [s for s in listed if q in s["title"].lower()] if q else listed
+            return self.send_json({"sessions": found[: int(query.get("limit", 30))]})
+        if rest == ["sessions"] and method == "POST":
+            data = json.loads(body or b"{}")
+            agent = next((a for a in AGENTS if a["id"] == (data.get("agent") or "gary")), None)
+            if agent is None:
+                return self.send_json({"error": f"there is no agent '{data.get('agent')}'"}, 400)
+            model = data.get("model") or agent["model"]
+            problem = check_model(model) or check_effort(data.get("effort"))
+            if problem:
+                return self.send_json({"error": problem}, 400)
+            new = session(f"s-new-{int(time.time() * 1000)}", "", agent=agent["id"], ago=0, model=model)
+            new["effort"] = data.get("effort") or None
+            SESSIONS.insert(0, new)
+            MESSAGES[new["id"]] = []
+            return self.send_json(detail(new), 201)
+        if len(rest) >= 2 and rest[0] == "sessions":
+            found = next((s for s in SESSIONS if s["id"] == rest[1]), None)
+            if found is None:
+                return self.send_json({"error": f"no session matches '{rest[1]}'"}, 404)
+            action = rest[2:]
+            if not action and method == "DELETE":
+                if found["running"]:
+                    return self.send_json({"error": "a turn is running in this session; stop it first"}, 409)
+                SESSIONS.remove(found)
+                MESSAGES.pop(found["id"], None)
+                return self.send_json({"deleted": [found["id"]]})
+            if not action:
+                data = detail(found)
+                if query.get("messages"):
+                    data["messages"] = MESSAGES.get(found["id"], [])
+                return self.send_json(data)
+            if action == ["events"]:
+                if found["id"] != "s-live":
+                    return self.send_json({"error": "no turn to attach to"}, 404)
+                return self.sse(LIVE, int(query.get("after", 0)))
+            if action == ["turns"]:
+                data = json.loads(body or b"{}")
+                MESSAGES.setdefault(found["id"], []).append(
+                    {"role": "user", "content": [text(data.get("text", ""))]})
+                if not found["title"]:
+                    found["title"] = data.get("text", "")[:60]
+                if "page" in data.get("text", "").lower():
+                    return self.sse(self.page_turn(found["id"]))
+                # slow enough for a screenshot (and the UI test) to catch Quiff at work
+                return self.sse([
+                    (0.6, {"type": "text_delta", "text": "On it. "}),
+                    (0.5, {"type": "tool_started", "id": "n1", "name": "read_file", "summary": "notes.md"}),
+                    (2.0, {"type": "tool_finished", "id": "n1", "name": "read_file", "is_error": False, "seconds": 2.0, "preview": "# Notes"}),
+                    (0.6, {"type": "text_delta", "text": "Here is what I found."}),
+                    (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
+                    (0.1, {"type": "stream_end"}),
+                ])
+            if action[0] == "approvals":
+                answered.set()
+                return self.send_json({"ok": True})
+            if action == ["interrupt"]:
+                return self.send_json({"interrupted": True})
+            if action == ["compact"]:
+                return self.send_json({"result": {"tokens_before": 18400, "tokens_after": 6100, "summarized": True}})
+            if action == ["memory"]:
+                return self.send_json({"enabled": True, "count": 3, "saving": 0, "last": "saved", "age": 4})
+            if action == ["model"] and method == "POST":
+                model = str(json.loads(body or b"{}").get("model") or "")
+                problem = check_model(model)
+                if problem:
+                    return self.send_json({"error": problem}, 400)
+                found["model"] = model
+                return self.send_json(detail(found))
+            if action == ["effort"] and method == "POST":
+                effort = json.loads(body or b"{}").get("effort") or None
+                problem = check_effort(effort)
+                if problem:
+                    return self.send_json({"error": problem}, 400)
+                found["effort"] = effort
+                return self.send_json(detail(found))
+            if action == ["pin"] and method == "POST":
+                pinned = json.loads(body or b"{}").get("pinned")
+                if not isinstance(pinned, bool):
+                    return self.send_json({"error": "send {pinned} as true or false"}, 400)
+                found["pinned"] = pinned
+                found["pinned_at"] = time.time() if pinned else None
+                return self.send_json(detail(found))
+            if action[0] == "attachments":
+                self.send_response(200)
+                self.send_header("content-type", "image/png")
+                self.send_header("content-length", str(len(PNG)))
+                self.end_headers()
+                self.wfile.write(PNG)
+                return None
+        if rest and rest[0] == "artifacts":
+            return self.artifacts(method, rest[1:], query, body)
+        if rest == ["uploads"]:
+            name = unquote(self.headers.get("x-gary-filename", "file"))
+            kind = "image" if (self.headers.get("content-type") or "").startswith("image/") else "file"
+            return self.send_json({"type": "attachment", "id": f"u{int(time.time() * 1000)}", "name": name,
+                                   "media_type": self.headers.get("content-type"), "size": len(body),
+                                   "kind": kind, "created_at": time.time()}, 201)
+        if rest == ["jobs"] and method == "POST":
+            data = json.loads(body or b"{}")
+            if not data.get("name") or not data.get("prompt") or len(str(data.get("schedule", "")).split()) != 5:
+                return self.send_json({"error": "a job needs a name, a prompt and a five-field schedule"}, 400)
+            job = {"id": f"j-{int(time.time() * 1000)}", "name": data["name"], "schedule": data["schedule"],
+                   "prompt": data["prompt"], "model": data.get("model"), "cwd": data.get("cwd") or "",
+                   "enabled": True, "created_at": time.time(), "next_run_at": time.time() + 3600,
+                   "last_run_at": None, "last_run": None}
+            JOBS.append(job)
+            return self.send_json(job, 201)
+        if rest == ["jobs"]:
+            return self.send_json({"jobs": JOBS})
+        if len(rest) >= 2 and rest[0] == "jobs":
+            job = next((j for j in JOBS if j["id"] == rest[1]), None)
+            if job is None:
+                return self.send_json({"error": "no such job"}, 404)
+            if rest[2:] == ["runs"]:
+                return self.send_json({"runs": [r for r in [job["last_run"]] if r]})
+            if rest[2:] == ["run"]:
+                return self.send_json({"started": job["id"]})
+            if method == "PATCH":
+                allowed = {"name", "schedule", "prompt", "model", "cwd", "enabled"}
+                job.update({k: v for k, v in json.loads(body or b"{}").items() if k in allowed})
+                return self.send_json(job)
+            if method == "DELETE":
+                JOBS.remove(job)
+                return self.send_json({"removed": job["id"]})
+            return self.send_json(job)
+        if rest == ["memory", "stats"]:
+            return self.send_json({"bank": "gary", "total": 11417, "kinds": {"world": 9403, "experience": 1476, "observation": 538},
+                                   "documents": 1025, "pending_consolidation": 0, "links": 48210,
+                                   "links_by_type": {"semantic": 30000, "temporal": 12000, "entity": 6000, "causal": 210}})
+        if rest == ["memory", "banks"]:
+            return self.send_json({"banks": [{"bank": "gary", "agents": ["gary"], "default": True},
+                                             {"bank": "merlin", "agents": ["merlin"], "default": False}]})
+        if rest == ["memory", "graph"]:
+            bank = query.get("bank") or "gary"
+            if bank not in ("gary", "merlin"):
+                return self.send_json({"error": f"there is no memory bank '{bank}'"}, 404)
+            nodes, edges = GRAPH if bank == "gary" else (GRAPH[0][:12], [e for e in GRAPH[1] if e[0] < 12 and e[1] < 12])
+            q = query.get("q", "").lower()
+            if q:
+                nodes = [n for n in nodes if q in n["text"].lower()]
+                edges = []
+            nodes = nodes[: int(query.get("limit", 200))]
+            if query.get("links") == "0":
+                edges = []
+            return self.send_json({"bank": bank, "total": len(nodes), "nodes": nodes, "edges": edges})
+        if rest == ["memory", "memories"]:
+            q = query.get("q", "").lower()
+            items = [m for m in MEMORIES if q in m["text"].lower()] if q else MEMORIES
+            if query.get("type"):
+                items = [m for m in items if m["fact_type"] == query["type"]]
+            return self.send_json({"items": items, "total": len(items)})
+        if len(rest) == 3 and rest[:2] == ["memory", "memories"] and method == "GET":
+            found = next((m for m in MEMORIES if m["id"] == rest[2]), None)
+            return self.send_json(found) if found else self.send_json({"error": "no such memory"}, 404)
+        if rest == ["config"] and method == "PATCH":
+            problem = merge(CONFIG, json.loads(body or b"{}"))
+            if problem:
+                return self.send_json({"error": problem}, 400)
+            return self.send_json(CONFIG)
+        if rest == ["config"]:
+            return self.send_json(CONFIG)
+        if len(rest) == 3 and rest[:2] == ["config", "secrets"]:
+            if method == "PUT":
+                if not json.loads(body or b"{}").get("value"):
+                    return self.send_json({"error": "send {value}"}, 400)
+                CONFIG["secrets"][rest[2]] = True
+            elif method == "DELETE":
+                CONFIG["secrets"][rest[2]] = False
+            for channel in CONFIG["channels"]:
+                channel["token"] = CONFIG["secrets"].get(f"GARY_{channel['name'].upper()}_TOKEN", False)
+            return self.send_json(CONFIG)
+        if rest == ["channels"]:
+            return self.send_json({"channels": CONFIG["channels"]})
+        if len(rest) == 3 and rest[0] == "channels" and rest[2] == "test":
+            channel = next((c for c in CONFIG["channels"] if c["name"] == rest[1]), None)
+            if not channel or not channel["allow"]:
+                return self.send_json({"error": "nobody is on the allow-list"}, 400)
+            return self.send_json({"sent_to": channel["allow"][0]})
+        if rest == ["skills"]:
+            return self.send_json({"root": "/home/alex/.gary/skills", "skills": SKILLS})
+        if len(rest) == 2 and rest[0] == "skills":
+            found = next((k for k in SKILLS if k["name"] == rest[1]), None)
+            if found is None:
+                return self.send_json({"error": f"no skill named '{rest[1]}'"}, 404)
+            return self.send_json({**found, "meta": {"name": found["name"], "description": found["description"],
+                                                    "version": "1.0.0", "tags": ["ops", "cron"]},
+                                   "body": SKILL_BODY, "files": ["references/units.md", "scripts/check.sh"]})
+        if rest == ["learning"]:
+            return self.send_json({**LEARNING, "agent": query.get("agent") or "gary",
+                                   **({} if (query.get("agent") or "gary") == "gary" else {"lessons": [], "log": [], "dreams": []})})
+        if rest == ["learning", "log"]:
+            return self.send_json({"log": []})
+        if len(rest) == 3 and rest[:2] == ["learning", "lessons"] and method == "PATCH":
+            lesson = next((x for x in LEARNING["lessons"] if x["id"] == int(rest[2])), None)
+            if lesson is None:
+                return self.send_json({"error": "no such lesson"}, 404)
+            data = json.loads(body or b"{}")
+            if "text" in data:
+                lesson.update(text=data["text"], status="edited", locked=True)
+            if "status" in data:
+                lesson.update(status=data["status"], locked=True, in_prompt=data["status"] != "retired")
+            return self.send_json(LEARNING)
+        if len(rest) == 4 and rest[:2] == ["learning", "log"] and rest[3] == "undo":
+            entry = next((x for x in LEARNING["log"] if x["id"] == int(rest[2])), None)
+            if entry is None:
+                return self.send_json({"error": "no such entry"}, 404)
+            entry["undone_at"] = time.time()
+            return self.send_json(LEARNING)
+        if rest == ["learning", "dream"]:
+            return self.send_json(LEARNING, 202)
+        if len(rest) == 3 and rest[:2] == ["memory", "memories"] and method in ("PATCH", "DELETE"):
+            found = next((m for m in MEMORIES if m["id"] == rest[2]), None)
+            if found is None or found["fact_type"] == "observation":
+                return self.send_json({"error": "no such memory"}, 404)
+            if method == "DELETE":
+                MEMORIES.remove(found)
+                return self.send_json({"deleted": found["id"]})
+            found.update({k: v for k, v in json.loads(body or b"{}").items() if k in ("text", "context")})
+            return self.send_json(found)
+        if rest == ["devices"] or (rest and rest[0] == "devices"):
+            if method == "POST":
+                return self.send_json({"ok": True, "push": True}, 201)
+            return self.send_json({"removed": True})
+        return self.send_json({"error": f"{method} {url.path} is not in the fake daemon"}, 404)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=7517)
+    parser.add_argument("--verbose", action="store_true")
+    args = parser.parse_args()
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server.daemon_threads = True
+    server.verbose = args.verbose
+    print(f"fake gary serve on http://127.0.0.1:{args.port}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

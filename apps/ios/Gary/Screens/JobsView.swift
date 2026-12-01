@@ -1,0 +1,454 @@
+import GaryKit
+import SwiftUI
+
+/// Jobs (from the side bar, pushed over the chat): what runs on a schedule, when it runs next,
+/// how the last run went; add, edit or delete one, run it now, pause or resume it, and open a
+/// run's session. The same as the desktop's Jobs.
+struct JobsView: View {
+    @Environment(AppModel.self) private var app
+    @State private var jobs: [Job] = []
+    @State private var problem: String?
+    @State private var loaded = false
+    @State private var adding = false
+
+    var body: some View {
+        List {
+            if let problem {
+                NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
+                    .listRowBackground(Color.clear)
+            }
+            ForEach(jobs) { job in
+                NavigationLink(value: job.id) {
+                    JobRow(job: job)
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
+                .swipeActions(edge: .trailing) {
+                    Button {
+                        Task { await toggle(job) }
+                    } label: {
+                        Label(job.enabled ? "Pause" : "Resume", systemImage: job.enabled ? "pause" : "play")
+                    }
+                    .tint(job.enabled ? Palette.planned : Palette.ok)
+                }
+                .swipeActions(edge: .leading) {
+                    Button {
+                        Task { await run(job) }
+                    } label: {
+                        Label("Run now", systemImage: "bolt")
+                    }
+                    .tint(Palette.orange)
+                }
+            }
+            if loaded && jobs.isEmpty && problem == nil {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("No jobs yet.").font(Typeface.headline)
+                    Text("A job is a prompt Gary runs on a schedule, such as a morning report or a nightly check of the server.")
+                        .font(Typeface.small)
+                        .foregroundStyle(Palette.muted)
+                    Button("New job") { adding = true }
+                        .buttonStyle(GaryButtonStyle(kind: .orange))
+                }
+                .listRowBackground(Color.clear)
+            }
+        }
+        .listStyle(.plain)
+        .refreshable { await load() }
+        .task { await load() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    adding = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("New job")
+                .accessibilityIdentifier("job-add")
+            }
+        }
+        .sheet(isPresented: $adding) {
+            JobForm(job: nil) { made in
+                jobs.append(made)
+                app.forget("/v1/jobs")
+            }
+        }
+        .navigationTitle("Jobs")
+        .navigationDestination(for: String.self) { id in
+            JobDetail(id: id, jobs: $jobs)
+        }
+        .garyScreen()
+    }
+
+    private func load() async {
+        // the jobs as they were last time first, then fresh ones
+        if !loaded, let kept = try? await app.kept?.jobs() {
+            jobs = kept
+            loaded = true
+        }
+        guard let client = app.client else { return }
+        do {
+            jobs = try await client.jobs()
+            problem = nil
+        } catch {
+            if jobs.isEmpty { problem = (error as? ApiError)?.message ?? error.localizedDescription }
+            app.noteFailure(error)
+        }
+        loaded = true
+    }
+
+    private func toggle(_ job: Job) async {
+        guard let client = app.client else { return }
+        do {
+            let changed = try await client.setJobEnabled(job.id, enabled: !job.enabled)
+            if let index = jobs.firstIndex(where: { $0.id == job.id }) { jobs[index] = changed }
+        } catch {
+            problem = (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+
+    private func run(_ job: Job) async {
+        guard let client = app.client else { return }
+        do {
+            try await client.runJob(job.id)
+            problem = nil
+        } catch {
+            problem = (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+}
+
+struct JobRow: View {
+    let job: Job
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(job.name).font(Typeface.sans(15, .semibold, relativeTo: .body)).lineLimit(1)
+                Spacer()
+                if !job.enabled {
+                    Chip(text: "paused")
+                } else if let next = job.nextRunAt {
+                    Chip(text: until(next), tone: .planned)
+                }
+            }
+            HStack(spacing: 8) {
+                Text(job.schedule).font(Typeface.mono(12, relativeTo: .footnote)).foregroundStyle(Palette.dim)
+                if let run = job.lastRun {
+                    RunStatus(run: run)
+                    Text(ago(run.startedAt)).font(Typeface.chip).foregroundStyle(Palette.dim)
+                }
+            }
+            if let line = job.lastRun?.firstLine, !line.isEmpty {
+                Text(line)
+                    .font(Typeface.small)
+                    .foregroundStyle(job.lastRun?.error != nil ? Palette.error : Palette.muted)
+                    .lineLimit(2)
+            }
+        }
+        .padding(12)
+        .garyCard(14)
+        .opacity(job.enabled ? 1 : 0.7)
+    }
+}
+
+struct RunStatus: View {
+    let run: JobRun
+
+    var body: some View {
+        switch run.status {
+        case "ok", "done", "success": Chip(text: "ok", tone: .ok)
+        case "running": Chip(text: "running", tone: .running)
+        default: Chip(text: run.status.isEmpty ? "failed" : run.status, tone: .error)
+        }
+    }
+}
+
+struct JobDetail: View {
+    let id: String
+    @Binding var jobs: [Job]
+    @Environment(AppModel.self) private var app
+    @State private var runs: [JobRun] = []
+    @State private var problem: String?
+    @State private var started = 0
+    @State private var editing = false
+    @State private var deleting = false
+    @Environment(\.dismiss) private var dismiss
+
+    private var job: Job? { jobs.first { $0.id == id } }
+
+    var body: some View {
+        ScrollView {
+            if let job {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(describeCron(job.schedule)).font(Typeface.headline)
+                        HStack {
+                            Chip(text: job.schedule, tone: .planned)
+                            if let next = job.nextRunAt, job.enabled { Chip(text: "next \(until(next))") }
+                            if !job.enabled { Chip(text: "paused") }
+                        }
+                        if let model = job.model { Text(modelLabel(model)).font(Typeface.chip).foregroundStyle(Palette.dim) }
+                        if !job.cwd.isEmpty { Text(job.cwd).font(Typeface.chip).foregroundStyle(Palette.dim) }
+                        Text(job.prompt).font(Typeface.callout).textSelection(.enabled)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .garyGlass(16)
+
+                    HStack(spacing: 10) {
+                        Button {
+                            Task { await runNow() }
+                        } label: {
+                            Label("Run now", systemImage: "bolt.fill").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(GaryButtonStyle(kind: .orange))
+                        Button {
+                            Task { await toggle() }
+                        } label: {
+                            Label(job.enabled ? "Pause" : "Resume", systemImage: job.enabled ? "pause" : "play")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(GaryButtonStyle(kind: .quiet))
+                    }
+
+                    if let problem {
+                        NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
+                    }
+
+                    SectionLabel(text: "Runs")
+                    if runs.isEmpty {
+                        Text("No runs yet.").font(Typeface.small).foregroundStyle(Palette.muted)
+                    }
+                    ForEach(runs) { run in
+                        Button {
+                            if let session = run.sessionID { app.open(session: session) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    RunStatus(run: run)
+                                    Text(ago(run.startedAt)).font(Typeface.chip).foregroundStyle(Palette.dim)
+                                    if let finished = run.finishedAt {
+                                        Text(duration(finished - run.startedAt)).font(Typeface.chip).foregroundStyle(Palette.dim)
+                                    }
+                                    Spacer()
+                                    if run.sessionID != nil {
+                                        Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Palette.dim)
+                                    }
+                                }
+                                if !run.firstLine.isEmpty {
+                                    Text(run.firstLine).font(Typeface.small).foregroundStyle(Palette.muted).lineLimit(3)
+                                }
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .garyCard(13)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(run.sessionID == nil)
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .garyScreen()
+        .navigationTitle(job?.name ?? "Job")
+        .navigationBarTitleDisplayMode(.inline)
+        .sensoryFeedback(.success, trigger: started)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { editing = true } label: { Label("Edit", systemImage: "pencil") }
+                    Button(role: .destructive) { deleting = true } label: { Label("Delete", systemImage: "trash") }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Edit or delete")
+                .accessibilityIdentifier("job-menu")
+            }
+        }
+        .sheet(isPresented: $editing) {
+            if let job {
+                JobForm(job: job) { changed in
+                    if let index = jobs.firstIndex(where: { $0.id == id }) { jobs[index] = changed }
+                    app.forget("/v1/jobs")
+                }
+            }
+        }
+        .confirmationDialog("Delete \(job?.name ?? "this job")?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await remove() } }
+        } message: {
+            Text("The job and its schedule go. Its past sessions stay in the chats.")
+        }
+        .task { await loadRuns() }
+        .refreshable { await loadRuns() }
+    }
+
+    private func loadRuns() async {
+        guard let client = app.client else { return }
+        runs = (try? await client.jobRuns(id)) ?? runs
+    }
+
+    private func runNow() async {
+        guard let client = app.client else { return }
+        do {
+            try await client.runJob(id)
+            started += 1
+            problem = nil
+            try? await Task.sleep(for: .seconds(1))
+            await loadRuns()
+        } catch {
+            problem = (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+
+    private func remove() async {
+        guard let client = app.client else { return }
+        do {
+            try await client.deleteJob(id)
+            app.forget("/v1/jobs")
+            jobs.removeAll { $0.id == id }
+            dismiss()
+        } catch {
+            problem = (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+
+    private func toggle() async {
+        guard let client = app.client, let job else { return }
+        do {
+            let changed = try await client.setJobEnabled(id, enabled: !job.enabled)
+            if let index = jobs.firstIndex(where: { $0.id == id }) { jobs[index] = changed }
+        } catch {
+            problem = (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+}
+
+/// Add or edit a job: name, schedule (cron, with a few to start from), what Gary should do, the
+/// model (or the default) and where its shell starts. gary serve checks the schedule.
+struct JobForm: View {
+    let job: Job?
+    let done: (Job) -> Void
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var schedule = "0 7 * * *"
+    @State private var prompt = ""
+    @State private var model: String?
+    @State private var cwd = ""
+    @State private var saving = false
+    @State private var problem: String?
+
+    private var valid: Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && !prompt.trimmingCharacters(in: .whitespaces).isEmpty
+            && looksLikeCron(schedule)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let problem {
+                    NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
+                        .listRowBackground(Palette.error.opacity(0.08))
+                }
+                Section("Name") {
+                    TextField("Morning report", text: $name)
+                        .font(Typeface.callout)
+                        .accessibilityIdentifier("job-name")
+                }
+                .listRowBackground(Color.white.opacity(0.05))
+                Section {
+                    TextField("0 7 * * *", text: $schedule)
+                        .font(Typeface.mono(15, relativeTo: .body))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("job-schedule")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(cronPresets.indices, id: \.self) { index in
+                                let preset = cronPresets[index]
+                                Button(preset.label) { schedule = preset.cron }
+                                    .font(Typeface.small)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(schedule == preset.cron ? Palette.orange.opacity(0.25) : Color.white.opacity(0.06)))
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Schedule")
+                } footer: {
+                    Text(looksLikeCron(schedule) ? describeCron(schedule) : "Five cron fields: minute hour day month weekday.")
+                }
+                .listRowBackground(Color.white.opacity(0.05))
+                Section("What Gary should do each time") {
+                    TextEditor(text: $prompt)
+                        .font(Typeface.callout)
+                        .frame(minHeight: 120)
+                        .scrollContentBackground(.hidden)
+                        .accessibilityIdentifier("job-prompt")
+                }
+                .listRowBackground(Color.white.opacity(0.05))
+                Section {
+                    ModelChoice(title: "Model", selection: model, allowDefault: "The default") { model = $0 }
+                    TextField("Gary's home", text: $cwd)
+                        .font(Typeface.mono(14, relativeTo: .body))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("Runs with")
+                } footer: {
+                    Text("The folder is where the job's shell starts.")
+                }
+                .listRowBackground(Color.white.opacity(0.05))
+            }
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .garyScreen()
+            .navigationTitle(job == nil ? "New job" : "Edit job")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(job == nil ? "Add" : "Save") { Task { await save() } }
+                        .disabled(!valid || saving)
+                        .accessibilityIdentifier("job-save")
+                }
+            }
+        }
+        .task { await app.loadModels() }
+        .onAppear {
+            guard let job else { return }
+            name = job.name
+            schedule = job.schedule
+            prompt = job.prompt
+            model = job.model
+            cwd = job.cwd
+        }
+    }
+
+    private func save() async {
+        guard let client = app.client else { return }
+        saving = true
+        defer { saving = false }
+        let fields = (
+            name: name.trimmingCharacters(in: .whitespaces), schedule: schedule.trimmingCharacters(in: .whitespaces),
+            prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines), cwd: cwd.trimmingCharacters(in: .whitespaces))
+        do {
+            let saved: Job
+            if let job {
+                saved = try await client.updateJob(
+                    job.id, name: fields.name, schedule: fields.schedule, prompt: fields.prompt, model: model, cwd: fields.cwd)
+            } else {
+                saved = try await client.createJob(
+                    name: fields.name, schedule: fields.schedule, prompt: fields.prompt, model: model, cwd: fields.cwd)
+            }
+            done(saved)
+            dismiss()
+        } catch {
+            problem = (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+}

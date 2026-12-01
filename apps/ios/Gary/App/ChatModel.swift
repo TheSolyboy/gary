@@ -1,0 +1,525 @@
+import GaryKit
+import Observation
+import SwiftUI
+import UIKit
+
+/// A file on its way into a message: checked, uploaded at once (so sending is quick), shown as a
+/// chip in the composer until the message goes.
+struct PendingFile: Identifiable, Equatable {
+    enum State: Equatable {
+        case uploading, ready, failed
+    }
+
+    let id = UUID()
+    var name: String
+    var size: Int
+    var kind: AttachKind
+    var preview: UIImage?
+    var state: State
+    var ref: AttachmentRef?
+    var error: String?
+}
+
+/// Quiff on its way from where it stood to under the newest message: out of the composer on a
+/// new chat's first message (a jump), or down to the new message on a later one (a hop). While
+/// it flies, the overlay draws it and the Quiff waiting at the end is hidden, so there is one.
+struct QuiffFlight: Identifiable, Equatable {
+    let id = UUID()
+    /// Where Quiff stood when it took off: its view's box, in global coordinates.
+    let from: CGRect
+    /// jump or hop; the overlay fades instead when Motion is reduced.
+    let kind: QuiffFlightKind
+    /// It left the composer (the composer keeps its place until it has landed).
+    let fromComposer: Bool
+    let started = Date()
+}
+
+/// One chat: a stored session, or a new one that starts with its first message. Opens the
+/// session with everything so far, attaches to a turn that runs (also one started on the PC),
+/// and attaches again after the app was away or the network dropped.
+@MainActor
+@Observable
+final class ChatModel {
+    enum Link: Equatable {
+        case ok, reconnecting, lost
+    }
+
+    private(set) var id: String? = nil
+    private(set) var session: SessionDetail? = nil
+    var transcript = Transcript()
+    var link: Link = .ok
+    var problem: String? = nil
+    var memory: MemoryState? = nil
+    /// The save in `memory` is this window's news (a turn just ended here), not one that was
+    /// already going when the chat was opened again: only news plays Quiff's memory animation.
+    var memoryNews = false
+    /// This window joined a turn that was already running (the chat was opened again): its
+    /// recall is over, so Quiff does not play the memory animation for it.
+    var joinedTurn = false
+    /// The session's background processes, for the strip above the composer.
+    var processes: [BackgroundProcess] = []
+    @ObservationIgnored private var processWatch: Task<Void, Never>?
+    var text = ""
+    var files: [PendingFile] = []
+    var compacting = false
+    var loading = false
+    /// The microphone is on and words go into `text`.
+    var listening = false
+
+    // a new chat: who answers, on which model and effort
+    var draftAgent: String
+    var draftModel: String? = nil
+    var draftEffort: String? = nil
+
+    // for Quiff and haptics
+    /// How the last turn ended, shown once (done or error) and then dropped.
+    var ending: QuiffState? = nil
+    /// A tool call that started, so Quiff shows it even when it ends before the next frame.
+    var pulseState: QuiffState = .idle
+    var pulseCount = 0
+    var turnsDone = 0
+    var errors = 0
+    var approvalsAsked = 0
+    /// When the turn on screen started, for the seconds next to Quiff.
+    var turnStartedAt: Date? = nil
+    /// Quiff in flight from the composer or from under the last answer (see QuiffFlight).
+    private(set) var flight: QuiffFlight? = nil
+    /// The chat opened as a new one: Quiff waits in the composer until the first message.
+    let openedNew: Bool
+    /// Where the live Quiff stands now (its view's box, global), written by the view that
+    /// holds it: the composer before the first message, the transcript after. Not observed, so
+    /// a scroll does not redraw the chat.
+    @ObservationIgnored var quiffRect: CGRect? = nil
+    /// Where the transcript's Quiff stands (global), for a flight to land on.
+    @ObservationIgnored var liveRect: CGRect? = nil
+
+    @ObservationIgnored private weak var app: AppModel?
+    @ObservationIgnored private var following: Task<Void, Never>?
+    @ObservationIgnored private var memoryWatch: Task<Void, Never>?
+    @ObservationIgnored private var endingClear: Task<Void, Never>?
+
+    init(app: AppModel, route: ChatRoute) {
+        self.app = app
+        switch route {
+        // draftAgent first: it has no default, and setting an @Observable property uses self
+        case .session(let id):
+            self.draftAgent = "gary"
+            self.openedNew = false
+            self.id = id
+        case .new(let agent):
+            self.draftAgent = agent ?? "gary"
+            self.openedNew = true
+        }
+    }
+
+    var client: GaryClient? { app?.client }
+    var isNew: Bool { id == nil }
+    var agent: Agent {
+        app?.agent(session?.summary.agentID ?? draftAgent) ?? .gary
+    }
+    /// The model this chat runs on, as "provider/model": the session's, or for a new chat the
+    /// one picked, else the agent's, else Gary's default.
+    var currentModel: String {
+        if let model = session?.summary.model, !model.isEmpty { return model }
+        if let draftModel { return draftModel }
+        if !agent.model.isEmpty { return agent.model }
+        return app?.status?.model ?? ""
+    }
+
+    /// The effort picked for this chat; nil is the default.
+    var currentEffort: String? { isNew ? draftEffort : session?.summary.effort }
+
+    /// What "Default" means here: the agent's effort, else Gary's.
+    var defaultEffort: String? { agent.effort ?? app?.models?.defaultEffort }
+
+    var title: String {
+        guard let session else { return isNew ? "New chat" : "" }
+        return sessionTitle(session.summary.title, id: session.id)
+    }
+    var uploading: Bool { files.contains { $0.state == .uploading } }
+    var readyFiles: [AttachmentRef] { files.compactMap { $0.state == .ready ? $0.ref : nil } }
+    var canSend: Bool {
+        !transcript.running && !uploading
+            && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !readyFiles.isEmpty)
+    }
+
+    /// Quiff is in the composer: a new chat before its first message, where the agent is picked.
+    /// From the first message on it is in the transcript, under the newest content.
+    var quiffInComposer: Bool { openedNew && transcript.items.isEmpty }
+
+    /// The live Quiff: the turn's state while one runs, how it ended for a moment, saving
+    /// to memory, asleep when Gary does not answer, and idle otherwise.
+    var quiffState: QuiffState {
+        if transcript.running {
+            return transcript.quiffState(memory: !joinedTurn && (memory?.enabled ?? false))
+        }
+        if let ending { return ending }
+        if !(app?.online ?? true) { return .sleeping }
+        if memoryNews, memory?.enabled == true, (memory?.saving ?? 0) > 0 { return .memory }
+        return .idle
+    }
+
+    // --- opening -----------------------------------------------------------------------------
+
+    /// Draw what is stored, and attach to the session's turn if one runs.
+    func open() async {
+        guard let id, let client else { return }
+        loading = transcript.items.isEmpty
+        defer { loading = false }
+        do {
+            let detail = try await client.session(id, messages: true)
+            session = detail
+            problem = nil
+            watchProcesses()
+            if detail.running {
+                var t = Transcript.from(messages: Transcript.beforeRunningTurn(detail.messages))
+                t.running = true
+                joinedTurn = true
+                transcript = t
+                if turnStartedAt == nil { turnStartedAt = Date() }
+                follow(client.attach(id, after: 0), after: 0)
+            } else {
+                transcript = Transcript.from(messages: detail.messages)
+                watchMemory(news: false)
+            }
+        } catch {
+            problem = message(error)
+            app?.noteFailure(error)
+        }
+    }
+
+    /// The app came back to the foreground, or the network did: attach again from the last
+    /// event seen, so nothing is drawn twice and nothing is missed.
+    func resume() {
+        guard let id, let client else { return }
+        if transcript.running {
+            follow(client.attach(id, after: transcript.seq), after: transcript.seq)
+        } else if session?.running == true || link == .lost {
+            Task { await open() }
+        }
+    }
+
+    func leave() {
+        processWatch?.cancel()
+        following?.cancel()
+        memoryWatch?.cancel()
+        endingClear?.cancel()
+    }
+
+    // --- a turn ------------------------------------------------------------------------------
+
+    func send() async {
+        let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attachments = readyFiles
+        guard canSend, let client else { return }
+        if id == nil {
+            do {
+                let created = try await client.startSession(
+                    ChatChoice(agent: draftAgent, model: draftModel, effort: draftEffort))
+                // the same chat goes on with the new session: no new screen, so nothing is lost
+                id = created.id
+                session = created
+            } catch {
+                problem = message(error)
+                errors += 1
+                return
+            }
+        }
+        guard let id else { return }
+        text = ""
+        files = []
+        problem = nil
+        ending = nil
+        // Quiff jumps out of the composer (the first message) or hops down to the new message
+        let fromComposer = quiffInComposer
+        if let from = quiffRect {
+            flight = QuiffFlight(from: from, kind: fromComposer ? .jump : .hop, fromComposer: fromComposer)
+        }
+        turnStartedAt = Date()
+        joinedTurn = false
+        transcript.startTurn(text: prompt, attachments: attachments)
+        follow(client.turn(id, text: prompt, attachments: attachments.map(\.id)), after: 0)
+        // The first message names the session; show the title while the turn runs.
+        Task {
+            try? await Task.sleep(for: .milliseconds(900))
+            await refreshSession()
+        }
+        Task { await app?.push?.askIfNeeded() }
+    }
+
+    /// The flight has landed: the Quiff at the end shows.
+    func endFlight(_ id: UUID) {
+        if flight?.id == id { flight = nil }
+    }
+
+    /// Read a turn's events until it ends, attaching again if the stream drops.
+    private func follow(_ first: AsyncThrowingStream<WireEvent, any Error>, after: Int) {
+        following?.cancel()
+        guard let id, let client else { return }
+        if processWatch == nil { watchProcesses() }  // a new chat has its id from now on
+        link = .ok
+        following = Task { [weak self] in
+            do {
+                let end = try await followTurn(
+                    first, after: after,
+                    attach: { client.attach(id, after: $0) },
+                    onEvent: { event in self?.apply(event) },
+                    onReconnecting: { _, _ in self?.link = .reconnecting },
+                    onReconnected: { self?.link = .ok })
+                guard let self, !Task.isCancelled, end != .aborted else { return }
+                self.link = end == .lost ? .lost : .ok
+                if end == .lost { self.transcript.running = false }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.transcript.fail(self.message(error))
+                self.transcript.running = false
+                self.errors += 1
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.turnEnded()
+        }
+    }
+
+    private func apply(_ event: WireEvent) {
+        let pendingBefore = transcript.pendingApprovals.count
+        transcript.apply(event)
+        switch event.type {
+        case "tool_started":
+            pulseState = quiffToolState(event.string("name"))
+            pulseCount += 1
+        case "approval_needed":
+            if transcript.pendingApprovals.count > pendingBefore { approvalsAsked += 1 }
+        case "turn_error":
+            errors += 1
+        case "tool_finished" where event.string("name") == artifactTool:
+            if let made = event["artifact"]?.objectValue, let id = made["id"]?.stringValue {
+                app?.artifactsChanged(made: ArtifactRef(id: id, version: made["version"]?.numberValue.map { Int($0) }))
+            }
+        default:
+            break
+        }
+    }
+
+    private func turnEnded() {
+        transcript.running = false
+        ending = transcript.quiffEndState
+        if ending == .done { turnsDone += 1 }
+        endingClear?.cancel()
+        endingClear = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            self?.ending = nil
+        }
+        Task { await refreshSession() }
+        watchMemory()
+        Task { await app?.refreshAgents() }
+    }
+
+    func refreshSession() async {
+        guard let id, let client else { return }
+        if let detail = try? await client.session(id) { session = detail }
+    }
+
+    /// Keep the background processes fresh while the chat is open: often while a turn or a
+    /// process runs, now and then otherwise.
+    func watchProcesses() {
+        processWatch?.cancel()
+        guard let id, let client else { return }
+        processWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                if let found = try? await client.processes(id) {
+                    guard let self, !Task.isCancelled else { return }
+                    if found != self.processes { self.processes = found }
+                }
+                let busy = self.map { $0.transcript.running || $0.processes.contains(where: \.running) } ?? false
+                try? await Task.sleep(for: .seconds(busy ? 3 : 15))
+            }
+        }
+    }
+
+    func killProcess(_ process: BackgroundProcess) async {
+        guard let id, let client else { return }
+        do {
+            try await client.killProcess(session: id, process: process.id)
+            if let found = try? await client.processes(id) { processes = found }
+        } catch {
+            problem = message(error)
+        }
+    }
+
+    /// While a finished turn is saved to memory, ask how it goes, every second.
+    private func watchMemory(news: Bool = true) {
+        memoryWatch?.cancel()
+        memoryNews = news
+        guard let id, let client else { return }
+        memoryWatch = Task { [weak self] in
+            for _ in 0..<30 {
+                guard let state = try? await client.memoryState(id) else { return }
+                guard let self, !Task.isCancelled else { return }
+                self.memory = state
+                let saving = state.enabled && (state.saving ?? 0) > 0
+                if !saving { return }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    func interrupt() async {
+        guard let id, let client else { return }
+        do {
+            try await client.interrupt(id)
+        } catch {
+            problem = message(error)
+        }
+    }
+
+    func answer(_ row: ToolRow, approved: Bool) async {
+        guard let id, let client else { return }
+        transcript.answerApproval(id: row.id, approved: approved)
+        do {
+            try await client.answer(session: id, approval: row.id, approved: approved)
+        } catch {
+            transcript.approvalFailed(id: row.id)
+            problem =
+                (error as? ApiError)?.status == 404 ? "That approval is no longer waiting." : message(error)
+            errors += 1
+        }
+    }
+
+    func reply(_ row: ToolRow, answer: String?) async {
+        guard let id, let client else { return }
+        transcript.answerQuestion(id: row.id, answer: answer)
+        do {
+            try await client.answer(session: id, question: row.id, answer: answer)
+        } catch {
+            transcript.questionFailed(id: row.id)
+            problem =
+                (error as? ApiError)?.status == 404 ? "That question is no longer waiting." : message(error)
+            errors += 1
+        }
+    }
+
+    func compact() async {
+        guard let id, let client, !compacting else { return }
+        compacting = true
+        problem = nil
+        defer { compacting = false }
+        do {
+            let answer = try await client.compact(id)
+            if let result = answer.result {
+                transcript.apply(
+                    WireEvent(
+                        "context_compacted",
+                        [
+                            "tokens_before": .number(Double(result.tokensBefore)),
+                            "tokens_after": .number(Double(result.tokensAfter)),
+                            "summarized": .bool(result.summarized),
+                        ]))
+                transcript.contextTokens = result.tokensAfter
+            } else {
+                problem = "Nothing to compact yet: the session is already small."
+            }
+            await refreshSession()
+        } catch {
+            problem = message(error)
+        }
+    }
+
+    /// Pick the model: kept as a draft on a new chat (sent with the first message), set on the
+    /// session otherwise. False, with `problem` set, when Gary refused it.
+    @discardableResult
+    func setModel(_ model: String) async -> Bool {
+        guard let id, let client else {
+            draftModel = model
+            return true
+        }
+        do {
+            session = try await client.setModel(id, model: model)
+            problem = nil
+            return true
+        } catch {
+            problem = "Could not switch to \(modelLabel(model)): \(message(error))"
+            errors += 1
+            app?.noteFailure(error)
+            return false
+        }
+    }
+
+    /// Pick the effort (nil = the default), the same way as the model.
+    @discardableResult
+    func setEffort(_ effort: String?) async -> Bool {
+        guard let id, let client else {
+            draftEffort = effort
+            return true
+        }
+        do {
+            session = try await client.setEffort(id, effort: effort)
+            problem = nil
+            return true
+        } catch {
+            problem = "Could not set effort to \(effort ?? "default"): \(message(error))"
+            errors += 1
+            app?.noteFailure(error)
+            return false
+        }
+    }
+
+    /// Who answers. A new chat just changes its draft (and drops a model picked for the other
+    /// agent); a chat that has started belongs to its agent, so another agent starts a new chat.
+    func chooseAgent(_ agent: String) {
+        if isNew {
+            if agent != draftAgent { draftModel = nil }
+            draftAgent = agent
+        } else if agent != session?.summary.agentID {
+            app?.newChat(agent: agent)
+        }
+    }
+
+    // --- files -------------------------------------------------------------------------------
+
+    /// Check a file, then upload it at once; the chip shows how it goes.
+    func add(data: Data, name: String, mediaType: String, preview: UIImage? = nil) {
+        let count = files.filter { $0.state != .failed }.count
+        let kind = attachKind(name: name, type: mediaType)
+        if let why = refuseFile(name: name, size: data.count, type: mediaType, count: count) {
+            problem = why
+            files.append(
+                PendingFile(name: name, size: data.count, kind: kind, preview: preview, state: .failed, error: why))
+            return
+        }
+        let file = PendingFile(name: name, size: data.count, kind: kind, preview: preview, state: .uploading)
+        files.append(file)
+        guard let client else { return }
+        let key = file.id
+        Task { [weak self] in
+            do {
+                let ref = try await client.upload(data, name: name, mediaType: mediaType)
+                self?.update(key) {
+                    $0.state = .ready
+                    $0.ref = ref
+                }
+                if let preview, let self { self.app?.thumbnails.keep(preview, for: ref.id) }
+            } catch {
+                let text = (error as? ApiError)?.message ?? error.localizedDescription
+                self?.problem = text
+                self?.update(key) {
+                    $0.state = .failed
+                    $0.error = text
+                }
+            }
+        }
+    }
+
+    func remove(_ file: PendingFile) {
+        files.removeAll { $0.id == file.id }
+    }
+
+    private func update(_ key: UUID, _ change: (inout PendingFile) -> Void) {
+        guard let index = files.firstIndex(where: { $0.id == key }) else { return }
+        change(&files[index])
+    }
+
+    func message(_ error: any Error) -> String {
+        (error as? ApiError)?.message ?? error.localizedDescription
+    }
+}

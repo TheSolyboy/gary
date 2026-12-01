@@ -1,0 +1,378 @@
+"""SQLite connection and schema migrations.
+
+One database file holds sessions, messages and usage (and jobs later). WAL mode lets the CLI,
+the daemon and scheduled jobs read while another process writes.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+MIGRATIONS: list[str] = [
+    # 1: sessions, messages, full-text search and usage
+    """
+    CREATE TABLE sessions (
+        id          TEXT PRIMARY KEY,
+        profile     TEXT NOT NULL DEFAULT 'default',
+        title       TEXT NOT NULL DEFAULT '',
+        model       TEXT NOT NULL,
+        cwd         TEXT NOT NULL DEFAULT '',
+        created_at  REAL NOT NULL,
+        updated_at  REAL NOT NULL
+    );
+    CREATE INDEX sessions_updated ON sessions (updated_at DESC);
+
+    CREATE TABLE messages (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id  TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        role        TEXT NOT NULL,
+        content     TEXT NOT NULL,
+        created_at  REAL NOT NULL
+    );
+    CREATE INDEX messages_session ON messages (session_id, id);
+
+    CREATE VIRTUAL TABLE messages_fts USING fts5 (
+        body,
+        session_id UNINDEXED,
+        message_id UNINDEXED,
+        tokenize = 'unicode61 remove_diacritics 0'
+    );
+
+    CREATE TABLE usage (
+        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id          TEXT REFERENCES sessions (id) ON DELETE SET NULL,
+        ts                  REAL NOT NULL,
+        model               TEXT NOT NULL,
+        input_tokens        INTEGER NOT NULL DEFAULT 0,
+        output_tokens       INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens   INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens  INTEGER NOT NULL DEFAULT 0,
+        first_token_ms      INTEGER,
+        total_ms            INTEGER
+    );
+    CREATE INDEX usage_ts ON usage (ts);
+    CREATE INDEX usage_session ON usage (session_id);
+    """,
+    # 2: compaction of long sessions. The original messages are never changed or removed.
+    # `context` holds what is sent to the model when that differs from `content` (a shortened
+    # tool result, thinking removed), and a compaction row says which stretch of messages its
+    # summary stands in for.
+    """
+    ALTER TABLE messages ADD COLUMN context TEXT;
+
+    CREATE TABLE compactions (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id     TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        created_at     REAL NOT NULL,
+        head_last_id   INTEGER NOT NULL,
+        tail_first_id  INTEGER NOT NULL,
+        summary        TEXT,
+        tokens_before  INTEGER NOT NULL DEFAULT 0,
+        tokens_after   INTEGER NOT NULL DEFAULT 0,
+        attempts       INTEGER NOT NULL DEFAULT 0,
+        reason         TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX compactions_session ON compactions (session_id, id);
+    """,
+    # 3: the system prompt a session was started with, reused word for word on every request
+    """
+    ALTER TABLE sessions ADD COLUMN system_prompt TEXT;
+    """,
+    # 4: scheduled jobs and their runs
+    """
+    CREATE TABLE jobs (
+        id           TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        schedule     TEXT NOT NULL,
+        prompt       TEXT NOT NULL,
+        model        TEXT,
+        cwd          TEXT NOT NULL DEFAULT '',
+        enabled      INTEGER NOT NULL DEFAULT 1,
+        created_at   REAL NOT NULL,
+        next_run_at  REAL,
+        last_run_at  REAL
+    );
+
+    CREATE TABLE job_runs (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        job_id       TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+        session_id   TEXT,
+        started_at   REAL NOT NULL,
+        finished_at  REAL,
+        status       TEXT NOT NULL,
+        output       TEXT NOT NULL DEFAULT '',
+        error        TEXT
+    );
+    CREATE INDEX job_runs_job ON job_runs (job_id, id);
+    """,
+    # 5: how long memory recall took before each turn, so the cost of it can be shown
+    """
+    CREATE TABLE recalls (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id  TEXT REFERENCES sessions (id) ON DELETE SET NULL,
+        ts          REAL NOT NULL,
+        ms          INTEGER NOT NULL,
+        results     INTEGER NOT NULL DEFAULT 0,
+        outcome     TEXT NOT NULL
+    );
+    CREATE INDEX recalls_ts ON recalls (ts);
+    """,
+    # 6: the reasoning effort chosen for a session with /effort. NULL means the config's.
+    """
+    ALTER TABLE sessions ADD COLUMN effort TEXT;
+    """,
+    # 7: the session's task list (the todo tool) and the project instruction files read into
+    # it, both as JSON. NULL means none.
+    """
+    ALTER TABLE sessions ADD COLUMN todos TEXT;
+    ALTER TABLE sessions ADD COLUMN context_files TEXT;
+    """,
+    # 8: subagents (a child session points at its parent and the delegate call that made it,
+    # and says how its run went) and the skills a session created or changed, as JSON.
+    """
+    ALTER TABLE sessions ADD COLUMN parent_id TEXT;
+    ALTER TABLE sessions ADD COLUMN parent_call TEXT;
+    ALTER TABLE sessions ADD COLUMN run_state TEXT;
+    ALTER TABLE sessions ADD COLUMN skill_changes TEXT;
+    CREATE INDEX sessions_parent ON sessions (parent_id);
+    """,
+    # 9: learning (docs/design/learning.md): lessons, the learning log, dreams, and on a session
+    # its kind (NULL for a chat, 'dream' for a dream's own session) and the lessons in its prompt.
+    """
+    CREATE TABLE lessons (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent         TEXT NOT NULL,
+        text          TEXT NOT NULL,
+        kind          TEXT NOT NULL DEFAULT 'rule',
+        source        TEXT NOT NULL,
+        session_id    TEXT,
+        message_id    INTEGER,
+        evidence      TEXT,
+        created_at    REAL NOT NULL,
+        updated_at    REAL NOT NULL,
+        times_shown   INTEGER NOT NULL DEFAULT 0,
+        times_used    INTEGER NOT NULL DEFAULT 0,
+        last_used_at  REAL,
+        status        TEXT NOT NULL DEFAULT 'active',
+        locked        INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX lessons_agent ON lessons (agent, status);
+
+    CREATE TABLE learning_log (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        at          REAL NOT NULL,
+        agent       TEXT NOT NULL,
+        source      TEXT NOT NULL,
+        action      TEXT NOT NULL,
+        target      TEXT NOT NULL DEFAULT '',
+        before      TEXT,
+        after       TEXT,
+        session_id  TEXT,
+        dream_id    INTEGER,
+        note        TEXT NOT NULL DEFAULT '',
+        undo        TEXT NOT NULL DEFAULT 'yes',
+        undone_at   REAL,
+        undone_by   INTEGER
+    );
+    CREATE INDEX learning_log_agent ON learning_log (agent, id);
+
+    CREATE TABLE dreams (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent        TEXT NOT NULL,
+        started_at   REAL NOT NULL,
+        finished_at  REAL,
+        status       TEXT NOT NULL,
+        since        REAL NOT NULL DEFAULT 0,
+        until        REAL NOT NULL DEFAULT 0,
+        sessions     INTEGER NOT NULL DEFAULT 0,
+        requests     INTEGER NOT NULL DEFAULT 0,
+        tokens       INTEGER NOT NULL DEFAULT 0,
+        session_id   TEXT,
+        summary      TEXT NOT NULL DEFAULT '',
+        error        TEXT
+    );
+    CREATE INDEX dreams_agent ON dreams (agent, id);
+
+    ALTER TABLE sessions ADD COLUMN kind TEXT;
+    ALTER TABLE sessions ADD COLUMN lessons TEXT;
+    """,
+    # 10: what recall put into a session's context (an estimate in tokens), and whether it was
+    # the automatic recall before a turn or the model's memory_recall
+    """
+    ALTER TABLE recalls ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE recalls ADD COLUMN source TEXT NOT NULL DEFAULT 'auto';
+    CREATE INDEX recalls_session ON recalls (session_id);
+    """,
+    # 11: a session pinned to the top of the lists, and when (NULL: not pinned)
+    """
+    ALTER TABLE sessions ADD COLUMN pinned_at REAL;
+    """,
+    # 12: who said what (docs/design/security.md). `speaker` is set only on a message a human
+    # typed (owner, channel:<platform>:<user>, job:<id>) and `said` holds exactly that text,
+    # nothing Gary added; everything else is NULL and the trust check never counts it. Jobs
+    # remember who created them, and every trust decision is logged.
+    """
+    ALTER TABLE messages ADD COLUMN speaker TEXT;
+    ALTER TABLE messages ADD COLUMN said TEXT;
+    CREATE INDEX messages_speaker ON messages (session_id, id) WHERE speaker IS NOT NULL;
+    ALTER TABLE jobs ADD COLUMN created_by TEXT NOT NULL DEFAULT 'owner';
+
+    CREATE TABLE trust_log (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts          REAL NOT NULL,
+        session_id  TEXT REFERENCES sessions (id) ON DELETE SET NULL,
+        call_id     TEXT NOT NULL,
+        tool        TEXT NOT NULL,
+        action      TEXT NOT NULL,
+        decision    TEXT NOT NULL,
+        reason      TEXT NOT NULL DEFAULT '',
+        quotes      TEXT NOT NULL DEFAULT '[]',
+        model       TEXT NOT NULL DEFAULT '',
+        ms          INTEGER,
+        outcome     TEXT
+    );
+    CREATE INDEX trust_log_ts ON trust_log (ts DESC);
+    CREATE INDEX trust_log_session ON trust_log (session_id, id);
+    """,
+    # 13: the Vault (gary/vault): items with their secret sealed under the vault key, and one
+    # row per use (a fill, a command's secret, a reveal), claimed before it runs so an
+    # interrupted use is never repeated
+    """
+    CREATE TABLE vault_items (
+        id                  TEXT PRIMARY KEY,
+        type                TEXT NOT NULL,
+        name                TEXT NOT NULL,
+        origin              TEXT NOT NULL DEFAULT '',
+        hint                TEXT NOT NULL DEFAULT '',
+        meta                TEXT NOT NULL DEFAULT '{}',
+        secret              BLOB NOT NULL,
+        created_at          REAL NOT NULL,
+        updated_at          REAL NOT NULL,
+        last_used_at        REAL,
+        last_used_session   TEXT
+    );
+    CREATE TABLE vault_use (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id     TEXT,
+        item_name   TEXT NOT NULL,
+        ts          REAL NOT NULL,
+        session_id  TEXT,
+        kind        TEXT NOT NULL,
+        state       TEXT NOT NULL,
+        detail      TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX vault_use_ts ON vault_use (id DESC);
+    """,
+    # 14: Gary's computer: one row per step, with small before/after pictures in
+    # $GARY_HOME/computer/log/<id>-before.jpg and -after.jpg
+    """
+    CREATE TABLE computer_log (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts          REAL NOT NULL,
+        session_id  TEXT,
+        action      TEXT NOT NULL,
+        decision    TEXT NOT NULL,
+        url         TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX computer_log_session ON computer_log (session_id, id);
+    """,
+    # 15: artifacts (gary/artifacts.py): a page, an SVG, a document or a code file Gary made,
+    # and every version of it. No foreign key to sessions: an artifact outlives its chat.
+    """
+    CREATE TABLE artifacts (
+        id          TEXT PRIMARY KEY,
+        session_id  TEXT,
+        agent       TEXT NOT NULL DEFAULT 'gary',
+        title       TEXT NOT NULL,
+        kind        TEXT NOT NULL,
+        language    TEXT NOT NULL DEFAULT '',
+        created_at  REAL NOT NULL,
+        updated_at  REAL NOT NULL,
+        pinned_at   REAL
+    );
+    CREATE INDEX artifacts_updated ON artifacts (updated_at DESC);
+    CREATE INDEX artifacts_session ON artifacts (session_id);
+
+    CREATE TABLE artifact_versions (
+        artifact_id  TEXT NOT NULL REFERENCES artifacts (id) ON DELETE CASCADE,
+        version      INTEGER NOT NULL,
+        content      TEXT NOT NULL,
+        size         INTEGER NOT NULL,
+        created_at   REAL NOT NULL,
+        PRIMARY KEY (artifact_id, version)
+    );
+    """,
+    # 16: the recall gate's decisions (gary/memory/gate.py): one row per later message it was
+    # asked about, with the start of the message so the log can be read, kept 30 days. The
+    # rows of a deleted chat go with it.
+    """
+    CREATE TABLE recall_gates (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts          REAL NOT NULL,
+        session_id  TEXT,
+        excerpt     TEXT NOT NULL DEFAULT '',
+        decision    TEXT NOT NULL,
+        score       REAL,
+        ms          INTEGER NOT NULL DEFAULT 0,
+        provider    TEXT NOT NULL DEFAULT '',
+        error       TEXT
+    );
+    CREATE INDEX recall_gates_ts ON recall_gates (ts);
+    CREATE INDEX recall_gates_session ON recall_gates (session_id);
+    """,
+    # 17: jobs at Hermes parity (gary/jobs): the job's kind (agent, script, gate, watch), its
+    # script and whether that runs outside the sandbox, its agent, timeout, env file, time
+    # zone, one-time run, skills, effort, where it delivers (inbox or silent) and whether a
+    # delivery pushes to the phone, the one session a `continue` job appends to, what a watch
+    # job saw last, and where an imported job came from. A job's chat is a session with
+    # kind 'job' and job_id; it is in the Inbox (the lists' Jobs group) once a run delivered
+    # into it (delivered_at), and unread until the owner opened it after that (seen_at).
+    """
+    ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent';
+    ALTER TABLE jobs ADD COLUMN script TEXT NOT NULL DEFAULT '';
+    ALTER TABLE jobs ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE jobs ADD COLUMN agent TEXT;
+    ALTER TABLE jobs ADD COLUMN timeout INTEGER;
+    ALTER TABLE jobs ADD COLUMN env_file TEXT NOT NULL DEFAULT '';
+    ALTER TABLE jobs ADD COLUMN timezone TEXT NOT NULL DEFAULT '';
+    ALTER TABLE jobs ADD COLUMN once_at REAL;
+    ALTER TABLE jobs ADD COLUMN skills TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE jobs ADD COLUMN effort TEXT;
+    ALTER TABLE jobs ADD COLUMN deliver TEXT NOT NULL DEFAULT 'inbox';
+    ALTER TABLE jobs ADD COLUMN push INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE jobs ADD COLUMN continue_session INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE jobs ADD COLUMN session_id TEXT;
+    ALTER TABLE jobs ADD COLUMN watch_hash TEXT;
+    ALTER TABLE jobs ADD COLUMN watch_output TEXT;
+    ALTER TABLE jobs ADD COLUMN source TEXT NOT NULL DEFAULT '';
+
+    ALTER TABLE job_runs ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE job_runs ADD COLUMN note TEXT NOT NULL DEFAULT '';
+
+    ALTER TABLE sessions ADD COLUMN job_id TEXT;
+    ALTER TABLE sessions ADD COLUMN delivered_at REAL;
+    ALTER TABLE sessions ADD COLUMN seen_at REAL;
+    CREATE INDEX sessions_job ON sessions (job_id);
+    """,
+]
+
+
+def connect(path: Path | str) -> sqlite3.Connection:
+    if str(path) != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=10, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA foreign_keys = ON")
+    migrate(conn)
+    return conn
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    for number, script in enumerate(MIGRATIONS, start=1):
+        if number <= version:
+            continue
+        conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")

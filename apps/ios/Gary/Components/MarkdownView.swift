@@ -1,0 +1,128 @@
+import GaryKit
+import SwiftUI
+import UIKit
+
+/// A chat answer in markdown: blocks from GaryKit, inline marks (bold, italics, code, links)
+/// through AttributedString. No dependency: what an agent writes is mostly paragraphs, lists
+/// and code.
+struct MarkdownView: View {
+    let source: String
+    var font: Font = Typeface.body
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(markdownBlocks(source).enumerated()), id: \.offset) { _, block in
+                view(for: block)
+            }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func view(for block: MarkdownBlock) -> some View {
+        switch block {
+        case .paragraph(let text):
+            Text(inline(text)).font(font).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+        case .heading(let level, let text):
+            Text(inline(text))
+                .font(Typeface.sans(level <= 1 ? 21 : level == 2 ? 18 : 16, .semibold, relativeTo: .headline))
+                .padding(.top, 4)
+        case .code(let language, let text):
+            CodeBlock(language: language, code: text)
+        case .list(let ordered, let start, let items):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(ordered ? "\(start + index)." : "•")
+                            .font(ordered ? Typeface.mono(13, relativeTo: .body) : font)
+                            .foregroundStyle(Palette.orangeLight)
+                            .frame(minWidth: 16, alignment: .trailing)
+                        Text(inline(item)).font(font).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        case .quote(let text):
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 1.5).fill(Palette.orange.opacity(0.6)).frame(width: 3)
+                Text(inline(text)).font(font).foregroundStyle(Palette.muted)
+            }
+        case .rule:
+            Rectangle().fill(Palette.line2).frame(height: 1).padding(.vertical, 4)
+        case .table(let header, let rows):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+                    GridRow {
+                        ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
+                            Text(inline(cell)).font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
+                        }
+                    }
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        GridRow {
+                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                                Text(inline(cell)).font(Typeface.sans(14, relativeTo: .subheadline))
+                            }
+                        }
+                    }
+                }
+                .padding(12)
+            }
+            .garyCard(12)
+        }
+    }
+
+    private func inline(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
+        var out = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        // inline code in Geist Mono with a faint ground
+        for run in out.runs {
+            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
+                out[run.range].font = Typeface.mono(14, relativeTo: .body)
+                out[run.range].foregroundColor = Palette.orangeLight
+            }
+            if run.link != nil {
+                out[run.range].foregroundColor = Palette.orangeLight
+            }
+        }
+        return out
+    }
+}
+
+/// A code block: mono, scrolls sideways, its language and a copy button above it.
+struct CodeBlock: View {
+    let language: String?
+    let code: String
+    @State private var copied = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(language ?? "code").font(Typeface.chip).foregroundStyle(Palette.dim)
+                Spacer()
+                Button {
+                    UIPasteboard.general.string = code
+                    copied += 1
+                } label: {
+                    Image(systemName: copied > 0 ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.muted)
+                }
+                .accessibilityLabel("Copy code")
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code)
+                    .font(Typeface.code)
+                    .foregroundStyle(Palette.text)
+                    .padding(12)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.35)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line, lineWidth: 1))
+        .sensoryFeedback(.success, trigger: copied)
+    }
+}

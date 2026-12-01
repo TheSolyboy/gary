@@ -1,0 +1,168 @@
+# The iPhone app. XcodeGen makes Gary.xcodeproj from this file; the project is never committed.
+#   brew install xcodegen && cd apps/ios && xcodegen generate
+name: Gary
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "26.0"
+  developmentLanguage: en
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: ""  # your team, for builds on a device
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    TARGETED_DEVICE_FAMILY: "1,2"
+packages:
+  GaryKit:
+    path: GaryKit
+targets:
+  Gary:
+    type: application
+    platform: iOS
+    sources:
+      - path: Gary
+        excludes: [Resources/Info.plist, Resources/Gary.entitlements, Resources/memory-stage.html]
+      # the Memory picture: the desktop's 3D Stage, bundled by scripts/build-memory-stage.sh
+      - path: Gary/Resources/memory-stage.html
+        buildPhase: resources
+      # Quiff's sprites, as scripts/mascot.py writes them (one source for every app)
+      - path: ../../assets/mascot/quiff-sprites.png
+        buildPhase: resources
+      - path: ../../assets/mascot/quiff-sprites.json
+        buildPhase: resources
+    dependencies:
+      - package: GaryKit
+      - target: GaryShare
+        embed: true
+    info:
+      path: Gary/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Gary
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Dark
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIAppFonts:
+          - PlusJakartaSans-Regular.ttf
+          - PlusJakartaSans-Medium.ttf
+          - PlusJakartaSans-SemiBold.ttf
+          - PlusJakartaSans-Bold.ttf
+          - GeistMono-Regular.ttf
+          - GeistMono-Medium.ttf
+        NSCameraUsageDescription: Gary uses the camera to scan the pairing code from the desktop app and to take photos you send in a chat.
+        NSMicrophoneUsageDescription: Gary listens while you hold the mic button, to type what you say into the message.
+        NSSpeechRecognitionUsageDescription: Gary turns what you say into text on this iPhone before you send it.
+        NSPhotoLibraryAddUsageDescription: Gary saves images from a chat to your photos when you ask it to.
+        NSLocalNetworkUsageDescription: Gary connects to gary serve on your own network when you give it a local address.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: com.example.gary
+            CFBundleURLSchemes: [gary]
+        # The Keychain group the app and the share extension keep the connection in
+        GaryKeychainGroup: $(AppIdentifierPrefix)com.example.gary.shared
+    entitlements:
+      path: Gary/Resources/Gary.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.example.gary.shared
+        aps-environment: development
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.gary
+        PRODUCT_NAME: Gary
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_EMIT_LOC_STRINGS: NO
+  GaryShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: GaryShare
+        excludes: [Info.plist, GaryShare.entitlements]
+    dependencies:
+      - package: GaryKit
+    info:
+      path: GaryShare/Info.plist
+      properties:
+        CFBundleDisplayName: Gary
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        GaryKeychainGroup: $(AppIdentifierPrefix)com.example.gary.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+    entitlements:
+      path: GaryShare/GaryShare.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.example.gary.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.gary.share
+        PRODUCT_NAME: GaryShare
+        APPLICATION_EXTENSION_API_ONLY: YES
+  GaryTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: GaryTests
+    dependencies:
+      - target: Gary
+      - package: GaryKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.gary.tests
+        GENERATE_INFOPLIST_FILE: YES
+  # Drives the real app against the fake gary serve (ci/fake_daemon.py on 127.0.0.1:7517);
+  # skips itself when the fake is not running.
+  GaryUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: GaryUITests
+    dependencies:
+      - target: Gary
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.gary.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Gary
+schemes:
+  Gary:
+    build:
+      targets:
+        Gary: all
+        GaryShare: all
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - GaryTests
+        - GaryUITests
+    run:
+      config: Debug
+    archive:
+      config: Release

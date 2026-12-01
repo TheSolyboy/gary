@@ -1,0 +1,2336 @@
+"""The HTTP API of ``gary serve``. The terminal uses it today; the desktop and phone apps later.
+
+Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``.
+
+    GET  /v1/health                               is anything there, its version and API level
+    GET  /v1/status                               version, uptime, memory, MCP servers, turns
+    GET  /v1/models                               providers and models for a picker, and efforts
+    GET  /v1/agents                               the agents in this Gary: name, colour, model,
+                                                  effort, bank, and state (idle, working,
+                                                  offline)
+    GET  /v1/sessions?limit=20&q=text             list (pinned first), or search with q; each
+                                                  says `pinned` and `pinned_at`
+    POST /v1/sessions                             {model?, cwd?, effort?, agent?}
+    GET  /v1/sessions/{id}?messages=1             id or part of it; "latest" for the newest
+    DELETE /v1/sessions/{id}                      delete it for good: messages, compactions,
+                                                  its subagents' sessions and its files (409
+                                                  while a turn runs). Usage stays, unlinked;
+                                                  memories made from it stay in the bank
+    POST /v1/sessions/{id}/pin                    {pinned}: keep it at the top of the lists
+    POST /v1/sessions/{id}/model                  {model}
+    POST /v1/sessions/{id}/effort                 {effort}: low ... max, or null for the config's
+    POST /v1/sessions/{id}/turns                  {text, cwd?, attachments?: [upload id],
+                                                  preface?: [text]} -> event stream; preface
+                                                  goes before text (skills a caller loads)
+    GET  /v1/sessions/{id}/attachments/{aid}      a file sent in the session (its bytes)
+    POST /v1/uploads                              the file's bytes as the body, its name in
+                                                  X-Gary-Filename (percent-encoded) -> {id, name,
+                                                  media_type, size, kind}; send the id with a turn
+    GET  /v1/sessions/{id}/events?after=N         attach to the turn that is running
+    POST /v1/sessions/{id}/approvals/{approval}   {approved}
+    POST /v1/sessions/{id}/questions/{question}   {answer}: the answer to a clarify question
+                                                  (null: nobody answers, the model decides)
+    POST /v1/sessions/{id}/secret/{request}       {value} | {cancel: true}: a secret_needed
+                                                  value (a passphrase, a security code), used
+                                                  once by the server, never stored or echoed
+    GET  /v1/trust                                the trust check's settings (payments locked)
+    GET  /v1/trust/log?session=&limit=&before=    its decisions, newest first
+    GET  /v1/vault                                {state, unlock, items, locked_out_until}
+    POST /v1/vault/setup | unlock | lock          {passphrase, unlock?}
+    POST /v1/vault/passphrase | mode              {old, new} | {unlock, passphrase}
+    GET/POST /v1/vault/items, PATCH/DELETE /v1/vault/items/{id}   metadata only, ever
+    POST /v1/vault/items/{id}/reveal              {passphrase}: the one route with values
+    POST /v1/vault/import | export                {csv, format?} | {passphrase}
+    GET  /v1/vault/uses                           every fill, command secret and reveal
+    GET  /v1/sessions/{id}/watch                  the session's own events (SSE): hello,
+                                                  turn_started {source}, turn_ended, processes,
+                                                  memory_saved {bank, outcome, saves, memories}
+    GET  /v1/sessions/{id}/processes              its background processes
+    GET  /v1/sessions/{id}/processes/{pid}?tail=N one, with the last N bytes of output
+    POST /v1/sessions/{id}/processes/{pid}/kill
+    POST /v1/sessions/{id}/interrupt
+    POST /v1/sessions/{id}/compact
+    POST /v1/sessions/{id}/discard                deletes it, only if it has no messages
+    GET  /v1/sessions/{id}/memory                 memories made from it, and whether it is saving
+                                                  (with what the last save made: saves, saved)
+    GET  /v1/memory/gate                          the recall gate's settings and its last 50
+                                                  decisions (works with memory off too)
+    POST /v1/memory/gate/test                     {message, previous?} -> {score, decision, ms,
+                                                  error}: asks the gate now, never logged
+    GET  /v1/memory/banks                         every bank and the agents that use it. Every
+                                                  /v1/memory/... route takes ?bank= (default:
+                                                  Gary's own bank)
+    GET  /v1/memory/stats                         the bank: counts by type, documents, links by
+                                                  type, pending consolidation
+    GET  /v1/memory/timeseries?period=7d&time_field=created_at   memories made per hour or day,
+                                                  by type (period 1h 12h 1d 7d 30d 90d)
+    GET  /v1/memory/documents?limit=10            what memories were last made from, with the
+                                                  Gary session's title when it is one
+    GET  /v1/memory/memories?type=&q=&session=&limit=&offset=   one page, newest first
+    GET  /v1/memory/entities?limit=&offset=
+    GET  /v1/memory/graph?type=&q=&session=&limit=&links=   memories and the links between them
+    GET  /v1/memory/memories/{id}                 one fact (not an observation); state says
+                                                  whether it was deleted (invalidated)
+    PATCH  /v1/memory/memories/{id}               any of {text, context, fact_type, entities}
+    DELETE /v1/memory/memories/{id}               take a fact out of memory (Hindsight
+                                                  invalidates it: see MemoryBrowser.forget)
+    GET  /v1/usage?days=28                        this week by model, tokens per day, this month
+                                                  (`month`, `month_by_model`, `month_daily`: every
+                                                  day of the month, later days empty), and `plan`:
+                                                  the Claude subscription's 5h and week windows
+    GET  /v1/jobs                                 every job with its last run, `push` (whether a
+                                                  delivery reaches a phone, and why not) and
+                                                  `scripts` (the files in the scripts folder)
+    POST /v1/jobs                                 {name, schedule | once_at, prompt?, kind?,
+                                                  script?, trusted?, agent?, model?, cwd?,
+                                                  timeout?, env_file?, timezone?, skills?,
+                                                  effort?, deliver?, push?, continue?, enabled?}
+    GET  /v1/jobs/{id}
+    PATCH  /v1/jobs/{id}                          any of those, and enabled
+    DELETE /v1/jobs/{id}
+    GET  /v1/jobs/{id}/runs                       newest first: status, output, error,
+                                                  delivered, note (why nothing was delivered)
+    POST /v1/jobs/{id}/run                        run it now (409 while it runs)
+    POST /v1/sessions/{id}/seen                   the owner opened a job's chat: not unread
+    GET  /v1/config                               the settings the apps edit, which secrets are
+                                                  set (never their values), what waits for a
+                                                  restart
+    PATCH  /v1/config                             any of {model, effort, fallback: [model],
+                                                  approval: {mode},
+                                                  memory: {enabled, auto_retain, bank, gate:
+                                                  {enabled, provider, url, model, threshold,
+                                                  first_message, timeout_ms}},
+                                                  learning: {live, dream, dream_at, dream_model},
+                                                  mcp_servers: {name: {enabled}}, agents: {id:
+                                                  {name, colour, model, effort, bank,
+                                                  prompt_text} or null}, channels: {name:
+                                                  {enabled, allow, agent}}, serve: {web},
+                                                  ui: {mascot}, artifacts: {enabled}}; written
+                                                  to config.toml with
+                                                  comments kept
+    PUT    /v1/config/secrets/{NAME}              {value}: set a secret in .env (mode 600)
+    DELETE /v1/config/secrets/{NAME}
+    GET  /v1/channels                             Telegram and Discord: on or off, allow-list,
+                                                  agent, token set or not, connected, bot name,
+                                                  last error
+    POST /v1/channels/{name}/test                 send a test message to the first allowed user
+    GET  /v1/learning?agent=gary                  lessons (and which go into a new prompt), the
+                                                  learning log, the last dreams, the next dream
+    GET  /v1/learning/log?agent=&before=&limit=   older log entries, newest first
+    PATCH  /v1/learning/lessons/{id}              {text} or {status: active|retired}: the
+                                                  person's own change (locks the lesson)
+    POST /v1/learning/log/{entry}/undo            undo one entry where that can be done
+    POST /v1/learning/dream                       {agent}: dream now (202; 409 when one runs)
+    GET  /v1/artifacts?q=&kind=&agent=&session=&limit=   newest first, pinned on top, without
+                                                  content: version count, an excerpt, the first
+                                                  lines (`head`), `raw` (a signed /raw path)
+    GET  /v1/artifacts/{id}?version=N             one, with that version's content (newest when
+                                                  unset), every version, and its session's title
+                                                  (`session_title` null: the chat was deleted)
+    PATCH  /v1/artifacts/{id}                     any of {title, pinned}
+    DELETE /v1/artifacts/{id}                     for good, every version
+    GET  /v1/artifacts/{id}/raw?version=N&sig=S   the content on its own (an svg with frame=1:
+                                                  in a page that fits it), as its own document in
+                                                  a sandbox (Content-Security-Policy: sandbox,
+                                                  no network): with the token, or with the
+                                                  `sig` the list and the detail give, so an
+                                                  <iframe src> or a new tab can open it
+    GET  /v1/skills                               installed skills: name, description, where
+    GET  /v1/skills/{name}                        one skill: its SKILL.md and its files
+    POST /v1/devices                              {token, name?, environment?, watch?}: a phone
+                                                  that wants notifications (APNs), and the session
+                                                  whose turn should notify when it ends ->
+                                                  {ok, push}: whether this Gary sends any
+    DELETE /v1/devices/{token}
+    POST /v1/web/login                            {token} -> session cookie (web UI only)
+    GET  /v1/web/session                          signed in? and the cookie's CSRF value
+    POST /v1/web/logout
+    GET  /, /assets/..., /<client route>          the web UI, when [serve] web is on
+
+Pages from the desktop app's origins (``[serve] cors_origins`` adds more) may call the API from
+a browser engine; see ``gary.server.http.cors_headers``.
+
+The memory routes read, except PATCH and DELETE on one memory, which a person asks for in the
+desktop app. When memory is off or Hindsight does not answer they say so with 503 and
+``{error, reason}``, where reason is off, not_installed, down or failed. Observations cannot be
+changed (Hindsight makes them from the facts): a PATCH or DELETE on one answers 404.
+
+A turn belongs to the daemon, not to the connection that started it: if the client goes away the
+turn keeps running, and any client can attach to it again with ``/events``. Stopping a turn is
+always an explicit ``/interrupt``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hmac
+import os
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import asdict, replace
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, unquote
+
+from gary import __version__
+from gary.agent.events import (
+    ApprovalNeeded,
+    ClarifyNeeded,
+    Event,
+    ProcessNote,
+    SecretNeeded,
+    to_wire,
+)
+from gary.artifacts import ArtifactStore
+from gary.artifacts import excerpt as artifact_excerpt
+from gary.config import DEFAULT_AGENT, EFFORTS, ConfigError
+from gary.configedit import ChangeError, ConfigEditor
+from gary.jobs.runner import Job, JobContext, JobError, JobRun, JobStore, Scheduler
+from gary.learning.dream import DreamScheduler, agent_ids
+from gary.learning.store import YOU, LearningError, LearningStore
+from gary.providers.registry import parse_model
+from gary.push import (
+    DeviceError,
+    Pusher,
+    approval_message,
+    check_device,
+    inbox_message,
+    question_message,
+    turn_message,
+)
+from gary.runtime import Runtime
+from gary.sandbox import settings as sandbox_settings
+from gary.server import web
+from gary.server.http import EventStream, HttpError, Request, Response
+from gary.store import Session, UsageTotals, month_start, week_start
+
+FINISHED_TURNS_KEPT = 32
+GRAPH_LIMIT = 50_000  # memories in one /v1/memory/graph answer, at most (`limit=all`)
+USAGE_DAYS_MAX = 366
+# Raised when a route a client may depend on is added or changed, so a client can tell a daemon
+# that is too old for it from one that is down. 2: skills, job editing, usage per day, CORS.
+# 3: one memory can be read, edited and deleted. 4: the web UI and its cookie login.
+# 5: links by type in the memory stats, memories over time, and the latest memory documents.
+# 6: attachments (uploads, turns with files, a session's files) and effort on a new session,
+#    the settings API (/v1/config), agents (/v1/agents, `agent` on sessions), and channels.
+# 7: the harness's first round: turn events retrying, model_fallback, project_context and
+#    todo_updated; `todos`, `context_files` and `models_used` on a session; `fallback` in
+#    /v1/config.
+# 8: the agentic round: background processes (routes, `processes` on a session), questions
+#    (clarify_needed, /questions), subagents (subagent_* events, `child` on approvals, parent
+#    and children on a session), skill_changed and process_note events, and /watch.
+# 9: learning: /v1/learning (lessons, the log, undo, dreams), `learning` in /v1/config, and
+#    `lessons` and `kind` on a session.
+# 10: push to the iPhone app: phones register with /v1/devices.
+# 11: memory flow: memory_recalled carries bank, ids, memories and tokens; tool_finished of
+#     memory_recall carries `memory`; /memory of a session says what the last save made
+#     (`saves`, `saved`) and /watch sends memory_saved; `memory_tokens` on a session.
+# 12: sessions can be deleted (DELETE) and pinned (/pin, `pinned` in lists, pinned first); this
+#     month's usage on /v1/usage; `serve.web` and `ui.mascot` in /v1/config.
+# 13: /v1/memory/graph takes `limit=all` (the whole bank) and `shape=compact`, answers with an
+#     ETag (304 on If-None-Match, gzip on Accept-Encoding); GET of one observation works.
+# 14: security (docs/design/security.md): tool results with outside content are data blocks;
+#     the trust check (`trust` on tool_finished, `trust_reason` on approval_needed, /v1/trust and
+#     /v1/trust/log, `trust` and `security` in /v1/config); the Vault (/v1/vault, secret_needed
+#     and secret_done events); Gary's computer (/v1/computer, computer_state).
+# 15: artifacts: /v1/artifacts (list, one with its versions, PATCH, DELETE, /raw), `artifact`
+#     on tool_finished, the tool_writing event, `artifacts` in /v1/config and /v1/status.
+# 16: the recall gate: `memory.gate` in /v1/config (PATCH memory: {gate: {...}}), GET
+#     /v1/memory/gate (settings + last decisions), POST /v1/memory/gate/test, and memory_recalled
+#     carries `skipped` and `score` (outcome `skipped`).
+# 17: jobs at Hermes parity: kinds (agent, script, gate, watch) and their fields on /v1/jobs
+#     (script, trusted, agent, timeout, env_file, timezone, once_at, skills, effort, deliver,
+#     push, continue), `push` and `scripts` on GET /v1/jobs, `delivered` and `note` on runs;
+#     the Inbox: job chats in the session lists with `job` and `unread`, POST
+#     /v1/sessions/{id}/seen, `inbox_unread` in /v1/status; a delivery pushes kind `job`.
+# 18: per-agent tools: `tools` (the allowlist, null = all), `local_tools` ({name, kind, target})
+#     and `max_steps` on /v1/agents and the agents in /v1/config (read only; set in config.toml
+#     or by `gary agents import-hermes`).
+# 19: `auto_memory` on /v1/agents and the agents in /v1/config (false: no recall before and no
+#     save after its turns; read only, set in config.toml); POST /v1/sessions/{id}/turns takes
+#     `preface` (texts put before the message, never the speaker's words: `gary -p --skill`);
+#     commands get GARY_SESSION_ID; the terminal has `gary -p --format stream-json`.
+API_LEVEL = 19
+# the logins "Save login to Vault" may keep: https, or this computer itself
+SAVEABLE = ("https://", "http://127.", "http://localhost")
+PROCESS_TAIL_MAX = 64 * 1024
+# POST /turns {preface}: texts that go before the message (skills a caller loads, like a job's)
+MAX_PREFACE = 9
+MAX_PREFACE_CHARS = 400_000
+
+
+def _agent_tools(agent: Any) -> dict[str, Any]:
+    """An agent's own tool settings, for the apps: what it may use and its local tools."""
+    return {
+        "tools": list(agent.tools) if agent.tools is not None else None,
+        "local_tools": [
+            {"name": s.name, "kind": s.kind, "target": s.url or s.script} for s in agent.local_tools
+        ],
+        "max_steps": agent.max_steps,
+        "auto_memory": agent.auto_memory,
+    }
+
+
+def session_json(session: Session, **extra: Any) -> dict[str, Any]:
+    data = asdict(session)
+    data.pop("system_prompt", None)
+    data["pinned"] = session.pinned_at is not None
+    # a job's chat: the job's id (its name is the title) and whether a delivery waits unread
+    data["job"] = session.job_id if session.kind == "job" else None
+    data["unread"] = session.unread
+    # the agent the session belongs to: its profile, where "default" (from before agents) is Gary
+    data["agent"] = DEFAULT_AGENT if session.profile in ("", "default") else session.profile
+    return {**data, **extra}
+
+
+def usage_json(totals: UsageTotals) -> dict[str, int]:
+    return {**asdict(totals), "total_tokens": totals.total_tokens}
+
+
+class ActiveTurn:
+    """One turn's events, kept so that clients can attach at any point and replay from there.
+    ``source`` is user (a client sent a message), notify (a background process ended) or
+    subagent (a delegate call runs this session as a child)."""
+
+    def __init__(self, session_id: str, source: str = "user") -> None:
+        self.session_id = session_id
+        self.source = source
+        self.events: list[dict[str, Any]] = []
+        self.done = False
+        self.changed = asyncio.Condition()
+        self.approvals: dict[str, ApprovalNeeded] = {}
+        self.questions: dict[str, ClarifyNeeded] = {}
+        self.secrets: dict[str, SecretNeeded] = {}
+        self.task: asyncio.Task[None] | None = None
+
+    def keep(self, event: Event) -> None:
+        """Remember what someone can answer."""
+        if isinstance(event, ApprovalNeeded):
+            self.approvals[event.id] = event
+        elif isinstance(event, ClarifyNeeded):
+            self.questions[event.id] = event
+        elif isinstance(event, SecretNeeded):
+            self.secrets[event.id] = event
+
+    async def publish(self, event: dict[str, Any], *, last: bool = False) -> None:
+        async with self.changed:
+            self.events.append(event)
+            self.done = self.done or last
+            self.changed.notify_all()
+
+    def put(self, event: dict[str, Any], *, last: bool = False) -> None:
+        """``publish`` from code that cannot wait: the event is in place at once, in order."""
+        self.events.append(event)
+        self.done = self.done or last
+        asyncio.get_running_loop().create_task(self._wake())
+
+    async def _wake(self) -> None:
+        async with self.changed:
+            self.changed.notify_all()
+
+    def close(self) -> None:
+        for approval in self.approvals.values():
+            approval.resolve(False)
+        for question in self.questions.values():
+            question.resolve(None)
+        for secret in self.secrets.values():
+            secret.resolve(None)
+
+    async def stream(self, after: int = 0):
+        index = max(after, 0)
+        # what had happened before this client attached comes marked `replay`: a client draws
+        # it, but does not play it again (the memory animation, sounds)
+        past = len(self.events)
+        while True:
+            async with self.changed:
+                await self.changed.wait_for(lambda seen=index: len(self.events) > seen or self.done)
+                batch = self.events[index:]
+                finished = self.done
+            for event in batch:
+                index += 1
+                yield (
+                    index,
+                    str(event["type"]),
+                    ({**event, "replay": True} if index <= past else event),
+                )
+            if finished and index >= len(self.events):
+                return
+
+
+class TurnHub:
+    def __init__(self, runtime: Runtime) -> None:
+        self.runtime = runtime
+        self.turns: dict[str, ActiveTurn] = {}
+        # clients watching a session (GET /watch): their queues, by session
+        self.watchers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
+        self._later: set[asyncio.Task[Any]] = set()
+        # told about every event of every turn (gary serve sends some of them to the phone)
+        self.on_event: Callable[[ActiveTurn, dict[str, Any]], None] | None = None
+
+    def _emit(self, turn: ActiveTurn, event: dict[str, Any]) -> None:
+        if self.on_event is None:
+            return
+        with contextlib.suppress(Exception):  # a listener must never break a turn
+            self.on_event(turn, event)
+
+    def running(self, session_id: str) -> ActiveTurn | None:
+        turn = self.turns.get(session_id)
+        return turn if turn is not None and not turn.done else None
+
+    def tell(self, session_id: str, event: dict[str, Any]) -> None:
+        for queue in self.watchers.get(session_id, ()):
+            queue.put_nowait(event)
+
+    def _register(self, turn: ActiveTurn) -> None:
+        self.turns[turn.session_id] = turn
+        finished = [key for key, value in self.turns.items() if value.done]
+        for key in finished[: max(0, len(finished) - FINISHED_TURNS_KEPT)]:
+            del self.turns[key]
+        self.tell(turn.session_id, {"type": "turn_started", "source": turn.source})
+
+    def start(
+        self,
+        session_id: str,
+        text: str,
+        cwd: Path | None,
+        attachments: list[dict[str, Any]] | None = None,
+        *,
+        source: str = "user",
+        first: list[Event] | None = None,
+        speaker: str | None = None,
+        preface: list[str] | None = None,
+    ) -> ActiveTurn:
+        """``speaker``: the human who typed ``text`` ("owner", "channel:<platform>:<user>"),
+        None for a turn no human started (see Agent.run_turn)."""
+        if self.running(session_id) or session_id in self.runtime.processes.busy:
+            raise HttpError(409, "a turn is already running in this session")
+        turn = ActiveTurn(session_id, source)
+        self._register(turn)
+        turn.task = asyncio.create_task(
+            self._run(turn, text, cwd, attachments, first or [], speaker, preface)
+        )
+        return turn
+
+    async def _run(
+        self,
+        turn: ActiveTurn,
+        text: str,
+        cwd: Path | None,
+        attachments: list[dict[str, Any]] | None = None,
+        first: list[Event] | None = None,
+        speaker: str | None = None,
+        preface: list[str] | None = None,
+    ) -> None:
+        closing: dict[str, Any] = {"type": "stream_end"}
+        session = self.runtime.store.get_session(turn.session_id)
+        agent = self.runtime.agent_for(session.profile if session else None)
+        try:
+            for event in first or []:
+                await turn.publish(to_wire(event))
+            blocks = [{"type": "text", "text": p} for p in preface or []] or None
+            async for event in agent.run_turn(
+                turn.session_id,
+                text,
+                cwd=cwd,
+                attachments=attachments,
+                speaker=speaker,
+                preface=blocks,
+            ):
+                turn.keep(event)
+                wire = to_wire(event)
+                await turn.publish(wire)
+                self._emit(turn, wire)
+        except asyncio.CancelledError:
+            closing = {"type": "interrupted"}
+        except Exception as exc:  # report it to the client instead of dying silently
+            await turn.publish({"type": "turn_error", "message": f"{type(exc).__name__}: {exc}"})
+        finally:
+            turn.close()
+            await asyncio.shield(turn.publish(closing, last=True))
+            self._emit(turn, closing)
+            self.tell(turn.session_id, {"type": "turn_ended", "source": turn.source})
+            # A background process that ended during the turn and was not told about yet.
+            self._soon(self.notify(turn.session_id))
+
+    def _soon(self, work: Any) -> None:
+        task = asyncio.get_running_loop().create_task(work)
+        self._later.add(task)
+        task.add_done_callback(self._later.discard)
+
+    # background processes and subagents --------------------------------------------------------
+
+    async def notify(self, session_id: str) -> None:
+        """Run a short turn that tells the model which of its background processes ended, if
+        the session is idle and has such notes. A running turn takes them itself."""
+        await asyncio.sleep(0)  # let the turn that just ended finish closing
+        registry = self.runtime.processes
+        if not registry.pending.get(session_id):
+            return
+        if self.running(session_id) or session_id in registry.busy:
+            return
+        session = self.runtime.store.get_session(session_id)
+        if session is None or session.parent_id is not None:
+            registry.take_notes(session_id)  # a subagent's notes die with it
+            return
+        if not registry.may_notify(session_id):
+            return  # too many already: they wait for the user's next turn
+        from gary.processes import notify_text
+
+        notices = registry.take_notes(session_id)
+        first = [ProcessNote(n.process_id, n.command, n.exit_code, n.tail) for n in notices]
+        self.start(session_id, notify_text(notices), None, source="notify", first=first)
+
+    def child_turn(self, session_id: str) -> Any:
+        """A delegate call runs a subagent in ``session_id``: its events go into a turn of its
+        own here, so a client can open the child's session and follow it live."""
+        turn = ActiveTurn(session_id, "subagent")
+        self._register(turn)
+
+        def sink(event: Event | None) -> None:
+            if event is None:
+                turn.close()
+                turn.put({"type": "stream_end"}, last=True)
+                self.tell(session_id, {"type": "turn_ended", "source": "subagent"})
+                return
+            turn.keep(event)
+            turn.put(to_wire(event))
+
+        return sink
+
+    async def interrupt(self, session_id: str) -> bool:
+        turn = self.running(session_id)
+        if turn is None or turn.task is None:
+            return False
+        turn.task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await turn.task
+        return True
+
+    async def aclose(self) -> None:
+        for session_id in list(self.turns):
+            await self.interrupt(session_id)
+
+
+def _rss_bytes() -> int | None:
+    """Resident memory of this process, where the system makes it cheap to read."""
+    try:
+        with open("/proc/self/statm", encoding="ascii") as handle:
+            return int(handle.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, AttributeError, IndexError):
+        return None
+
+
+class App:
+    def __init__(self, runtime: Runtime, token: str, *, web_root: Path | None = None) -> None:
+        self.runtime = runtime
+        self.store = runtime.store
+        self.token = token
+        self.site: web.StaticSite | None = None
+        self.web: web.WebAuth | None = None
+        if runtime.config.serve_web:
+            self.site = web.StaticSite(web_root or web.WEB_ROOT)
+            self.web = web.WebAuth(runtime.config.home, token)
+        self.hub = TurnHub(runtime)
+        runtime.set_child_sink(self.hub.child_turn)
+        runtime.on_memory_saved = lambda session_id, event: self.hub.tell(
+            session_id, {"type": "memory_saved", **event}
+        )
+        runtime.processes.on_notice = lambda notice: self.hub._soon(
+            self.hub.notify(notice.session_id)
+        )
+        runtime.processes.on_change = self._processes_changed
+        runtime.store.stop_stale_children()  # subagents a stopped daemon left running
+        self.hub.on_event = self._turn_event
+        self.pusher = Pusher(runtime.config.push, runtime.config.home)
+        self.jobs = JobStore(runtime.store)
+        self.learning = LearningStore(runtime.store.conn)
+        self.dreams = DreamScheduler(runtime, busy=lambda sid: self.hub.running(sid) is not None)
+        self.scheduler = Scheduler(
+            runtime.unattended_for,
+            self.jobs,
+            default_model=runtime.config.model,
+            ctx=self._job_context(),
+        )
+        self.started_at = time.time()
+        self.editor = ConfigEditor(runtime.config.home)
+        # the recall gate's key can be set from Settings, under the name its config gives
+        self.editor.extra_secrets = lambda: (self.runtime.config.memory.gate.api_key_env,)
+        from gary.channels import ChannelManager
+
+        self.channels = ChannelManager(self)
+        # what this process started with, to tell which changes wait for a restart
+        self.boot_config = runtime.config
+        self.boot_secrets = self._secrets_seen()
+        self._manual_runs: set[asyncio.Task[Any]] = set()
+        self._browser: Any = None
+        self._bank_browsers: dict[str, Any] = {}  # agents' own banks, by name
+        from gary.memory.graphcache import GraphCache
+
+        self.graph_cache = GraphCache()  # /v1/memory/graph answers, by bank and filter
+
+    def _processes_changed(self, session_id: str) -> None:
+        items = [p.info() for p in self.runtime.processes.of_session(session_id)]
+        self.hub.tell(session_id, {"type": "processes", "items": items})
+
+    async def aclose(self) -> None:
+        await self.channels.aclose()
+        await self.hub.aclose()
+        await self.pusher.aclose()
+        if self._browser is not None:
+            await self._browser.aclose()
+        for task in list(self._manual_runs):
+            task.cancel()
+
+    # plumbing --------------------------------------------------------------------------------
+
+    def _authorized(self, request: Request) -> bool:
+        """A right bearer token, or a web session cookie (with the CSRF check when the request
+        changes something). A wrong bearer token is never saved by a cookie."""
+        header = request.headers.get("authorization")
+        if header is not None:
+            scheme, _, given = header.partition(" ")
+            return scheme.lower() == "bearer" and hmac.compare_digest(
+                given.strip().encode(), self.token.encode()
+            )
+        session = self.web.session(request) if self.web is not None else None
+        if session is None:
+            return False
+        if request.method not in web.SAFE_METHODS and not self.web.allows(request, session):
+            raise HttpError(403, "this request did not come from Gary's own page")
+        return True
+
+    def _session(self, ref: str) -> Session:
+        session = (
+            self.store.latest_session() if ref == "latest" else self.store.resolve_session(ref)
+        )
+        if session is None:
+            raise HttpError(404, f"no session matches '{ref}'")
+        return session
+
+    async def handle(self, request: Request) -> Response | EventStream:
+        parts = [part for part in request.path.split("/") if part]
+        method = request.method
+        if parts[:1] != ["v1"]:
+            if self.site is not None and method in ("GET", "HEAD"):
+                return self.site.answer(request)
+            raise HttpError(404, "not found")
+        route = parts[1:]
+        if method == "GET" and route == ["health"]:
+            return Response(200, {"status": "ok", "version": __version__, "api": API_LEVEL})
+        if route[:1] == ["web"]:
+            if self.web is None:
+                raise HttpError(404, "the web UI is off ([serve] web = false)")
+            return self.web.handle(method, route[1:], request)
+        if (
+            method == "GET"
+            and len(route) == 3
+            and route[0] == "artifacts"
+            and route[2] == "raw"
+            and request.query.get("sig")
+        ):
+            # an <iframe src> or a new tab can't carry the token: the signed path stands in
+            if not hmac.compare_digest(str(request.query["sig"]), self._artifact_sig(route[1])):
+                raise HttpError(403, "that link is not for this artifact")
+            return self._artifact_raw(route[1], request)
+        if not self._authorized(request):
+            return Response(
+                401, {"error": "missing or wrong token"}, {"www-authenticate": "Bearer"}
+            )
+
+        if method == "GET" and route == ["status"]:
+            return Response(200, self._status())
+        if method == "GET" and route == ["usage"]:
+            usage = self._usage(_int(request.query.get("days"), 28))
+            usage["plan"] = await self._plan()
+            return Response(200, usage)
+        if method == "GET" and route == ["models"]:
+            return Response(200, await self._models())
+        if method == "GET" and route == ["agents"]:
+            return Response(200, {"agents": self._agents()})
+        if route[:1] == ["sessions"]:
+            return await self._sessions(method, route[1:], request)
+        if method == "POST" and route == ["uploads"]:
+            return self._upload(request)
+        if route[:1] == ["config"]:
+            return await self._config(method, route[1:], request)
+        if route[:1] == ["channels"]:
+            return await self._channels(method, route[1:])
+        if route[:1] == ["jobs"]:
+            return self._jobs(method, route[1:], request)
+        if route[:1] == ["skills"] and method == "GET":
+            return self._skills(route[1:])
+        if route[:2] == ["memory", "gate"]:
+            return await self._gate(method, route[2:], request)
+        if route[:1] == ["memory"]:
+            return await self._memory(method, route[1:], request)
+        if route[:1] == ["learning"]:
+            return await self._learning(method, route[1:], request)
+        if route[:1] == ["devices"]:
+            return self._devices(method, route[1:], request)
+        if route[:1] == ["trust"] and method == "GET":
+            return self._trust(route[1:], request)
+        if route[:1] == ["vault"]:
+            return self._vault(method, route[1:], request)
+        if route[:1] == ["computer"]:
+            return await self._computer(method, route[1:], request)
+        if route[:1] == ["artifacts"]:
+            return self._artifacts(method, route[1:], request)
+        raise HttpError(404, "not found")
+
+    # artifacts ---------------------------------------------------------------------------------
+
+    def _artifact_sig(self, artifact_id: str) -> str:
+        """What lets a link open one artifact without the token: a MAC of its id under the token,
+        so it opens that artifact's /raw and nothing else, and dies with the token."""
+        mac = hmac.new(self.token.encode(), f"artifact-raw:{artifact_id}".encode(), "sha256")
+        return mac.hexdigest()[:32]
+
+    def _artifact_json(self, artifact: Any, store: Any, *, head: bool = False) -> dict[str, Any]:
+        _, content = store.content(artifact.id, artifact.version)
+        data = artifact.public()
+        data["excerpt"] = artifact_excerpt(artifact.kind, content)
+        if head:
+            data["head"] = "\n".join(content[:4000].splitlines()[:14])
+        sig = self._artifact_sig(artifact.id)
+        data["raw"] = f"/v1/artifacts/{quote(artifact.id)}/raw?sig={sig}"
+        return data
+
+    def _artifacts(self, method: str, route: list[str], request: Request) -> Response:
+        from gary.artifacts import KINDS, ArtifactError, ArtifactStore, NotFound
+
+        store = ArtifactStore(self.store.conn)
+        try:
+            if not route and method == "GET":
+                query = request.query
+                kind = query.get("kind") or ""
+                if kind and kind not in KINDS:
+                    raise HttpError(400, f"kind must be one of {', '.join(KINDS)}")
+                limit = min(max(_int(query.get("limit"), 200), 1), 1000)
+                found = store.list(
+                    query=(query.get("q") or "").strip(),
+                    kind=kind,
+                    agent=query.get("agent") or "",
+                    session=query.get("session") or "",
+                    limit=limit,
+                )
+                return Response(
+                    200,
+                    {
+                        "artifacts": [self._artifact_json(a, store, head=True) for a in found],
+                        "total": store.count(),
+                    },
+                )
+            if len(route) == 1:
+                artifact = store.get(route[0])
+                if method == "GET":
+                    raw = request.query.get("version")
+                    version = None if raw in (None, "") else _int(raw, -1)
+                    if version is not None and version < 1:
+                        raise HttpError(400, "version is a whole number from 1")
+                    number, content = store.content(artifact.id, version)
+                    session = (
+                        self.store.get_session(artifact.session_id) if artifact.session_id else None
+                    )
+                    return Response(
+                        200,
+                        {
+                            **self._artifact_json(artifact, store),
+                            "shown": number,
+                            "content": content,
+                            "history": store.versions(artifact.id),
+                            "session_title": session.title if session else None,
+                        },
+                    )
+                if method == "PATCH":
+                    body = request.json()
+                    if not isinstance(body, dict) or not body or set(body) - {"title", "pinned"}:
+                        raise HttpError(400, "send any of {title, pinned}")
+                    if "title" in body:
+                        artifact = store.rename(artifact.id, body["title"])
+                    if "pinned" in body:
+                        if not isinstance(body["pinned"], bool):
+                            raise HttpError(400, "pinned must be true or false")
+                        artifact = store.set_pinned(artifact.id, body["pinned"])
+                    return Response(200, self._artifact_json(artifact, store))
+                if method == "DELETE":
+                    store.delete(artifact.id)
+                    return Response(200, {"deleted": artifact.id})
+            if len(route) == 2 and route[1] == "raw" and method == "GET":
+                return self._artifact_raw(route[0], request)
+        except NotFound as exc:
+            raise HttpError(404, str(exc)) from exc
+        except ArtifactError as exc:
+            raise HttpError(400, str(exc)) from exc
+        raise HttpError(404, "not found")
+
+    def _artifact_raw(self, artifact_id: str, request: Request) -> Response:
+        """One version as a document of its own, in a sandbox with an opaque origin."""
+        from gary.artifacts import (
+            CONTENT_TYPES,
+            RAW_CSP,
+            SVG_FRAME,
+            ArtifactStore,
+            NotFound,
+            file_name,
+        )
+
+        store = ArtifactStore(self.store.conn)
+        raw = request.query.get("version")
+        try:
+            artifact = store.get(artifact_id)
+            version = None if raw in (None, "") else _int(raw, -1)
+            if version is not None and version < 1:
+                raise HttpError(400, "version is a whole number from 1")
+            number, content = store.content(artifact.id, version)
+        except NotFound as exc:
+            raise HttpError(404, str(exc)) from exc
+        name = file_name(artifact.title, artifact.kind, artifact.language)
+        kind_type = CONTENT_TYPES[artifact.kind]
+        if artifact.kind == "svg" and request.query.get("frame") == "1":
+            # in a frame, an svg sits in a page of its own, scaled to fit, on Gary's dark ground
+            content = SVG_FRAME + content
+            kind_type = CONTENT_TYPES["html"]
+        return Response(
+            200,
+            body=content.encode("utf-8"),
+            headers={
+                "content-type": kind_type,
+                "content-security-policy": RAW_CSP,
+                "x-content-type-options": "nosniff",
+                "referrer-policy": "no-referrer",
+                "cache-control": "no-cache",
+                "content-disposition": f"inline; filename*=UTF-8''{quote(name)}",
+                "x-artifact-version": str(number),
+            },
+        )
+
+    # Gary's computer -------------------------------------------------------------------------
+
+    async def _computer(
+        self, method: str, route: list[str], request: Request
+    ) -> Response | EventStream:
+        from gary.computer import ComputerError
+
+        comp = self.runtime.computer
+        try:
+            if route == [] and method == "GET":
+                return Response(200, await comp.state())
+            if method == "GET" and route == ["log"]:
+                limit = min(max(_int(request.query.get("limit"), 100), 1), 500)
+                session = request.query.get("session") or None
+                return Response(200, {"steps": comp.log_entries(session, limit)})
+            if method == "GET" and len(route) == 3 and route[0] == "log":
+                which = route[2].removesuffix(".jpg")
+                if which not in ("before", "after") or not route[1].isdigit():
+                    raise HttpError(404, "not found")
+                path = comp.log_dir / f"{int(route[1])}-{which}.jpg"
+                if not path.is_file():
+                    raise HttpError(404, "no picture for that step")
+                return Response(200, body=path.read_bytes(), headers={"content-type": "image/jpeg"})
+            if not comp.enabled:
+                raise HttpError(403, "Gary's computer is off. Turn it on in Settings > Features.")
+            if method == "POST" and route == ["start"]:
+                await comp.ensure()
+                return Response(200, await comp.state())
+            if method == "POST" and route == ["stop"]:
+                comp.give_back()
+                await comp.backend.stop()
+                return Response(200, await comp.state())
+            if method == "POST" and route == ["reset"]:
+                comp.give_back()
+                await comp.backend.reset()
+                return Response(200, await comp.state())
+            if method == "POST" and route == ["takeover"]:
+                await comp.ensure()
+                comp.take_over()
+                return Response(200, await comp.state())
+            if method == "POST" and route == ["return"]:
+                offer = comp.give_back()
+                state = await comp.state()
+                # the offer to save the typed login; its password stays on the server
+                state["save_offer"] = (
+                    {"origin": offer["origin"], "username": offer.get("username", "")}
+                    if offer and offer.get("origin", "").startswith(SAVEABLE)
+                    else None
+                )
+                comp.pending_offer = offer or None
+                return Response(200, state)
+            if method == "POST" and route == ["save-login"]:
+                offer = getattr(comp, "pending_offer", None)
+                comp.pending_offer = None
+                if not offer:
+                    raise HttpError(404, "there is no login to save")
+                name = str(request.json().get("name") or "").strip()
+                item = self.runtime.vault.add(
+                    {
+                        "type": "login",
+                        "name": name or offer["origin"].split("://", 1)[-1],
+                        "origin": offer["origin"],
+                        "username": offer.get("username", ""),
+                        "password": offer["password"],
+                    }
+                )
+                return Response(201, item.public())
+            if method == "POST" and route == ["input"]:
+                await comp.owner_input(request.json())
+                return Response(200, {"ok": True, "url": comp.url})
+            if method == "GET" and route == ["frames"]:
+                return EventStream(self._frames(comp, _int(request.query.get("fps"), 4)))
+        except ComputerError as exc:
+            raise HttpError(409, str(exc)) from exc
+        except Exception as exc:
+            from gary.vault import VaultError
+
+            if isinstance(exc, VaultError):
+                raise HttpError(exc.status, str(exc)) from exc
+            raise
+        raise HttpError(404, "not found")
+
+    async def _frames(self, comp: Any, fps: int):
+        """The live view: JPEG frames as server-sent events, for as long as someone watches.
+        It starts nothing: a stopped computer sends one note and waits."""
+        from gary.computer import ComputerError
+
+        period = 1 / min(max(fps, 1), 10)
+        index = 0
+        while True:
+            started = asyncio.get_running_loop().time()
+            frame: dict[str, Any]
+            try:
+                if not await comp.backend.running():
+                    frame = {"type": "stopped", "owner_control": comp.owner_control}
+                    await asyncio.sleep(2)
+                else:
+                    shot = await comp.call({"op": "screenshot", "format": "jpeg", "quality": 55})
+                    if index % 4 == 0:  # the address now and then, for the bar above the view
+                        await comp.call({"op": "origin"})
+                    frame = {
+                        "type": "frame",
+                        "data": shot["data"],
+                        "width": shot.get("width"),
+                        "height": shot.get("height"),
+                        "url": comp.url,
+                        "owner_control": comp.owner_control,
+                    }
+            except ComputerError as exc:
+                frame = {"type": "error", "message": str(exc)}
+                await asyncio.sleep(2)
+            index += 1
+            yield index, str(frame["type"]), frame
+            spent = asyncio.get_running_loop().time() - started
+            await asyncio.sleep(max(0.0, period - spent))
+
+    # the Vault -------------------------------------------------------------------------------
+    # Only metadata leaves these routes, except POST .../reveal, which checks the passphrase
+    # every time (a Gary token alone never shows a secret) and is rate-limited by the Vault.
+
+    def _vault(self, method: str, route: list[str], request: Request) -> Response:
+        from gary import sandbox
+        from gary.vault import VaultError
+
+        vault = self.runtime.vault
+
+        def state() -> dict[str, Any]:
+            return {
+                **vault.status(),
+                "enabled": self.runtime.config.security.vault,
+                "auto_unlock_offered": sandbox.available() and self.runtime.config.security.sandbox,
+            }
+
+        if not self.runtime.config.security.vault and not (route == [] and method == "GET"):
+            raise HttpError(403, "The Vault is off. Turn it on in Settings > Features.")
+        try:
+            if route == [] and method == "GET":
+                return Response(200, state())
+            if route == ["setup"] and method == "POST":
+                body = request.json()
+                unlock = str(body.get("unlock") or "passphrase")
+                if unlock == "auto" and not state()["auto_unlock_offered"]:
+                    raise HttpError(400, "auto-unlock needs the terminal sandbox (Linux)")
+                vault.setup(str(body.get("passphrase") or ""), unlock)
+                return Response(200, state())
+            if route == ["unlock"] and method == "POST":
+                vault.unlock(str(request.json().get("passphrase") or ""))
+                return Response(200, state())
+            if route == ["lock"] and method == "POST":
+                vault.lock()
+                return Response(200, state())
+            if route == ["passphrase"] and method == "POST":
+                body = request.json()
+                vault.change_passphrase(str(body.get("old") or ""), str(body.get("new") or ""))
+                return Response(200, state())
+            if route == ["mode"] and method == "POST":
+                body = request.json()
+                mode = str(body.get("unlock") or "")
+                if mode == "auto" and not state()["auto_unlock_offered"]:
+                    raise HttpError(400, "auto-unlock needs the terminal sandbox (Linux)")
+                vault.set_unlock_mode(mode, str(body.get("passphrase") or ""))
+                return Response(200, state())
+            if route == ["items"] and method == "GET":
+                return Response(200, {"items": [i.public() for i in vault.items()]})
+            if route == ["items"] and method == "POST":
+                return Response(201, vault.add(request.json()).public())
+            if route == ["uses"] and method == "GET":
+                limit = min(max(_int(request.query.get("limit"), 50), 1), 500)
+                return Response(200, {"uses": vault.uses(limit)})
+            if route == ["import"] and method == "POST":
+                body = request.json()
+                kind = body.get("format") or None
+                return Response(200, vault.import_csv(str(body.get("csv") or ""), kind))
+            if route == ["export"] and method == "POST":
+                return Response(200, vault.export(str(request.json().get("passphrase") or "")))
+            if len(route) == 2 and route[0] == "items":
+                if method == "PATCH":
+                    return Response(200, vault.update(route[1], request.json()).public())
+                if method == "DELETE":
+                    vault.delete(route[1])
+                    return Response(200, {"deleted": True})
+                if method == "GET":
+                    return Response(200, vault.get(route[1]).public())
+            if (
+                len(route) == 3
+                and route[0] == "items"
+                and route[2] == "reveal"
+                and method == "POST"
+            ):
+                passphrase = str(request.json().get("passphrase") or "")
+                return Response(200, vault.reveal(route[1], passphrase))
+        except VaultError as exc:
+            raise HttpError(exc.status, str(exc)) from exc
+        raise HttpError(404, "not found")
+
+    # the recall gate --------------------------------------------------------------------------
+
+    def _gate_config(self) -> dict[str, Any]:
+        from gary.config import GATE_MODELS, GATE_URLS
+        from gary.memory.gate import key_for, needs_key
+
+        gate = self.runtime.config.memory.gate
+        return {
+            "enabled": gate.enabled,
+            "provider": gate.provider,
+            "url": gate.url,  # empty: the provider's own, below
+            "model": gate.model,
+            "threshold": gate.threshold,
+            "first_message": gate.first_message,
+            "timeout_ms": gate.timeout_ms,
+            "api_key_env": gate.api_key_env,
+            "key_set": key_for(gate) is not None,
+            "key_needed": needs_key(gate),
+            "default_urls": dict(GATE_URLS),
+            "default_models": dict(GATE_MODELS),
+        }
+
+    async def _gate(self, method: str, route: list[str], request: Request) -> Response:
+        if not route and method == "GET":
+            limit = min(max(_int(request.query.get("limit"), 50), 1), 200)
+            return Response(
+                200, {"gate": self._gate_config(), "decisions": self.store.gate_log(limit=limit)}
+            )
+        if route == ["test"] and method == "POST":
+            body = request.json()
+            message = body.get("message") if isinstance(body, dict) else None
+            previous = body.get("previous") or "" if isinstance(body, dict) else ""
+            if not isinstance(message, str) or not message.strip():
+                raise HttpError(400, "send {message} as text")
+            if not isinstance(previous, str):
+                raise HttpError(400, "previous must be text")
+            # the settings as they are now, on or off: the test box is for trying it first
+            found = await self.runtime.gate.score(
+                message, previous, settings=self.runtime.config.memory.gate
+            )
+            return Response(200, found.wire())
+        if route in ([], ["test"]):
+            raise HttpError(405, "method not allowed")
+        raise HttpError(404, "not found")
+
+    # trust -----------------------------------------------------------------------------------
+
+    def _trust_state(self) -> dict[str, Any]:
+        config = self.runtime.config
+        return {
+            "enabled": config.trust.enabled,
+            "model": config.trust.model,
+            "timeout": config.trust.timeout,
+            "payment_locked": True,  # payments always ask; not a setting
+            "approval_mode": config.approval_mode,
+        }
+
+    def _trust(self, route: list[str], request: Request) -> Response:
+        if not route:
+            return Response(200, self._trust_state())
+        if route == ["log"]:
+            limit = min(max(_int(request.query.get("limit"), 100), 1), 500)
+            before = _int(request.query.get("before"), 0) or None
+            session = request.query.get("session") or None
+            entries = self.store.trust_log(session_id=session, limit=limit, before=before)
+            titles: dict[str, str] = {}
+            for entry in entries:
+                sid = entry.get("session_id")
+                if sid and sid not in titles:
+                    found = self.store.get_session(sid)
+                    titles[sid] = found.title if found else ""
+                entry["session_title"] = titles.get(sid or "", "")
+            return Response(200, {"entries": entries})
+        raise HttpError(404, "not found")
+
+    # status and usage ------------------------------------------------------------------------
+
+    def _status(self) -> dict[str, Any]:
+        mcp = self.runtime.mcp
+        return {
+            "version": __version__,
+            "pid": os.getpid(),
+            "python": sys.version.split()[0],
+            "uptime_seconds": int(time.time() - self.started_at),
+            "rss_bytes": _rss_bytes(),
+            "model": self.runtime.config.model,
+            "running_turns": sorted(s for s in self.hub.turns if self.hub.running(s)),
+            "mcp": {
+                "servers": {name: len(tools) for name, tools in mcp.tools.items()} if mcp else {},
+                "errors": dict(mcp.errors) if mcp else {},
+            },
+            "skills": len(self.runtime.skills.skills),
+            "memory": self.runtime.memory is not None,
+            "jobs": len(self.jobs.every()),
+            "inbox_unread": self.store.unread_count(),
+            "artifacts": ArtifactStore(self.store.conn).count(),
+            "web": self.site is not None and self.site.built,
+        }
+
+    def _usage(self, days: int = 28) -> dict[str, Any]:
+        since = week_start().timestamp()
+        month = month_start().timestamp()
+        median, count = self.store.latency_since(since)
+        return {
+            "daily": self._daily(min(max(days, 1), USAGE_DAYS_MAX)),
+            "week_start": since,
+            "week": usage_json(self.store.usage_this_week()),
+            "by_model": [
+                {"model": model, **usage_json(totals)}
+                for model, totals in self.store.usage_by_model_since(since)
+            ],
+            "month_start": month,
+            "month": usage_json(self.store.usage_since(month)),
+            "month_by_model": [
+                {"model": model, **usage_json(totals)}
+                for model, totals in self.store.usage_by_model_since(month)
+            ],
+            "month_daily": self._month_daily(),
+            "recall": self.store.recall_latency_since(since),
+            "first_token_ms_median": median,
+            "first_token_samples": count,
+        }
+
+    async def _plan(self) -> dict[str, Any] | None:
+        """The Claude subscription's 5-hour and weekly windows, when a provider runs on it."""
+        from gary import plan_usage
+
+        if not plan_usage.uses_subscription(self.runtime.config):
+            return None
+        usage = await asyncio.to_thread(plan_usage.fetch)
+        return usage.to_json() if usage else None
+
+    def _daily(self, days: int) -> list[dict[str, Any]]:
+        """Tokens per local day for the last ``days`` days, today last, with empty days kept."""
+        today = date.today()
+        first = today - timedelta(days=days - 1)
+        since = datetime.combine(first, datetime.min.time()).timestamp()
+        found = dict(self.store.usage_by_day_since(since))
+        out = []
+        for offset in range(days):
+            day = (first + timedelta(days=offset)).isoformat()
+            out.append({"day": day, **usage_json(found.get(day, UsageTotals()))})
+        return out
+
+    def _month_daily(self) -> list[dict[str, Any]]:
+        """Tokens per local day for every day of the current month, the days after today
+        empty."""
+        first = month_start().date()
+        following = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+        found = dict(self.store.usage_by_day_since(month_start().timestamp()))
+        out = []
+        day = first
+        while day < following:
+            out.append(
+                {"day": day.isoformat(), **usage_json(found.get(day.isoformat(), UsageTotals()))}
+            )
+            day += timedelta(days=1)
+        return out
+
+    async def _models(self) -> dict[str, Any]:
+        """The providers that are set up and their models, for a model picker. Providers whose
+        answer is a day old are asked again first, in a thread so nothing else waits."""
+        from gary.providers.catalog import Catalog, model_groups
+
+        config = self.runtime.config
+        fetched = await asyncio.to_thread(Catalog(config).refresh)
+        used = [config.model, *(session.model for session in self.store.list_sessions(15))]
+        return {
+            "providers": [
+                {"name": group.provider, "access": group.access, "models": list(group.models)}
+                for group in model_groups(config, used, fetched)
+            ],
+            "efforts": list(EFFORTS),
+            "default_effort": config.effort,
+        }
+
+    # sessions --------------------------------------------------------------------------------
+
+    def _describe(self, session: Session, *, messages: bool = False) -> dict[str, Any]:
+        from gary.agent.compression import context_window
+
+        compression = self.runtime.config.compression
+        window = context_window(session.model, compression)
+        data = session_json(
+            session,
+            message_count=self.store.message_count(session.id),
+            context_tokens=self.store.context_tokens(session.id),
+            memory_tokens=self.store.memory_tokens(session.id),
+            context_window=window,
+            compact_at=int(window * compression.threshold),
+            usage=usage_json(self.store.usage_for_session(session.id)),
+            models_used=self.store.models_used(session.id),
+            running=self.hub.running(session.id) is not None,
+            children=[
+                {
+                    "id": child.id,
+                    "title": child.title,
+                    "parent_call": child.parent_call,
+                    "run_state": self._run_state(child),
+                    "model": child.model,
+                }
+                for child in self.store.children(session.id)
+            ],
+            processes=[p.info() for p in self.runtime.processes.of_session(session.id)],
+        )
+        if session.run_state:
+            data["run_state"] = self._run_state(session)
+        if messages:
+            data["messages"] = [self._with_summaries(m) for m in self.store.messages(session.id)]
+        return data
+
+    def _run_state(self, session: Session) -> str | None:
+        """A child marked running is only running while its turn is here."""
+        if session.run_state == "running" and self.hub.running(session.id) is None:
+            return "stopped"
+        return session.run_state
+
+    def _with_summaries(self, message: dict[str, Any]) -> dict[str, Any]:
+        """A stored message, with the one-line summary the live stream shows on each tool call
+        (``tool_started.summary``), so a client can draw old turns the way it drew them live."""
+        content = message.get("content")
+        if not isinstance(content, list) or not any(
+            isinstance(block, dict) and block.get("type") == "tool_use" for block in content
+        ):
+            return message
+        blocks = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                tool = self.runtime.tools.get(str(block.get("name")))
+                summary = ""
+                if tool is not None:
+                    with contextlib.suppress(Exception):
+                        summary = tool.summarize(block.get("input") or {})
+                block = {**block, "summary": summary}
+            blocks.append(block)
+        return {**message, "content": blocks}
+
+    async def _sessions(
+        self, method: str, route: list[str], request: Request
+    ) -> Response | EventStream:
+        store = self.store
+        if not route:
+            if method == "GET":
+                limit = _int(request.query.get("limit"), 20)
+                if request.query.get("q"):
+                    hits = store.search(request.query["q"], limit)
+                    return Response(
+                        200,
+                        {"sessions": [session_json(h.session, snippet=h.snippet) for h in hits]},
+                    )
+                return Response(
+                    200,
+                    {
+                        "sessions": [
+                            session_json(s, running=self.hub.running(s.id) is not None)
+                            for s in store.list_sessions(limit)
+                        ]
+                    },
+                )
+            if method == "POST":
+                body = request.json()
+                config = self.runtime.config
+                agent_id = body.get("agent") or DEFAULT_AGENT
+                if agent_id not in config.agents:
+                    raise HttpError(400, f"there is no agent '{agent_id}'")
+                agent = config.agent(agent_id)
+                model = body.get("model") or agent.model or config.model
+                self._check_model(model)
+                effort = body.get("effort") or None
+                if effort is not None and effort not in EFFORTS:
+                    raise HttpError(400, f"effort must be one of {', '.join(EFFORTS)}, or null")
+                # Gary's sessions keep the profile they always had; other agents' carry their id
+                profile = config.profile if agent_id == DEFAULT_AGENT else agent_id
+                session = store.create_session(
+                    model=model, cwd=str(body.get("cwd") or ""), profile=profile
+                )
+                if effort is not None:
+                    store.set_effort(session.id, effort)
+                    session = self._session(session.id)
+                return Response(201, self._describe(session))
+            raise HttpError(405, "method not allowed")
+
+        session = self._session(route[0])
+        action = route[1:] or [""]
+        if method == "GET" and action == [""]:
+            return Response(200, self._describe(session, messages="messages" in request.query))
+        if method == "DELETE" and action == [""]:
+            return Response(200, await self._delete_session(session))
+        if method == "POST" and action == ["seen"]:
+            store.mark_seen(session.id)
+            return Response(200, {"unread": False})
+        if method == "POST" and action == ["pin"]:
+            pinned = request.json().get("pinned")
+            if not isinstance(pinned, bool):
+                raise HttpError(400, "send {pinned} as true or false")
+            store.set_pinned(session.id, pinned)
+            return Response(200, self._describe(self._session(session.id)))
+        if method == "POST" and action == ["model"]:
+            model = str(request.json().get("model") or "")
+            self._check_model(model)
+            store.set_model(session.id, model)
+            return Response(200, self._describe(self._session(session.id)))
+        if method == "POST" and action == ["effort"]:
+            effort = request.json().get("effort") or None
+            if effort is not None and effort not in EFFORTS:
+                raise HttpError(400, f"effort must be one of {', '.join(EFFORTS)}, or null")
+            store.set_effort(session.id, effort)
+            return Response(200, self._describe(self._session(session.id)))
+        if method == "POST" and action == ["turns"]:
+            body = request.json()
+            text = str(body.get("text") or "")
+            ids = body.get("attachments") or []
+            if not isinstance(ids, list):
+                raise HttpError(400, "attachments must be a list of upload ids")
+            if not text.strip() and not ids:
+                raise HttpError(400, "text must not be empty")
+            preface = body.get("preface") or []
+            if (
+                not isinstance(preface, list)
+                or len(preface) > MAX_PREFACE
+                or not all(isinstance(p, str) and len(p) <= MAX_PREFACE_CHARS for p in preface)
+            ):
+                raise HttpError(
+                    400, f"preface must be a list of at most {MAX_PREFACE} texts (skills to load)"
+                )
+            if self.hub.running(session.id):
+                raise HttpError(409, "a turn is already running in this session")
+            blocks = self._attach(session, ids)
+            cwd = Path(body["cwd"]) if body.get("cwd") else None
+            if session.kind == "job":
+                store.mark_seen(session.id)  # he answers it: he has read it
+            return EventStream(
+                self.hub.start(
+                    session.id, text, cwd, blocks, speaker="owner", preface=preface
+                ).stream()
+            )
+        if method == "GET" and len(action) == 2 and action[0] == "attachments":
+            found = self.runtime.agent.uploads.get(session.id, action[1])
+            if found is None:
+                raise HttpError(404, "no such file in this session")
+            meta, path = found
+            return Response(
+                200,
+                body=path.read_bytes(),
+                headers={
+                    "content-type": meta.media_type,
+                    "cache-control": "private, max-age=86400",
+                    "content-disposition": f"inline; filename*=UTF-8''{quote(meta.name)}",
+                    "x-content-type-options": "nosniff",
+                },
+            )
+        if method == "GET" and action == ["events"]:
+            turn = self.hub.turns.get(session.id)
+            if turn is None:
+                raise HttpError(404, "no turn to attach to in this session")
+            return EventStream(turn.stream(_int(request.query.get("after"), 0)))
+        if method == "POST" and action == ["interrupt"]:
+            return Response(200, {"interrupted": await self.hub.interrupt(session.id)})
+        if method == "POST" and len(action) == 2 and action[0] == "approvals":
+            turn = self.hub.running(session.id)
+            approval = turn.approvals.get(action[1]) if turn else None
+            if approval is None or not approval.pending:
+                raise HttpError(404, "no such approval is waiting")
+            approval.resolve(bool(request.json().get("approved")))
+            return Response(200, {"ok": True})
+        if method == "POST" and len(action) == 2 and action[0] == "questions":
+            turn = self.hub.running(session.id)
+            question = turn.questions.get(action[1]) if turn else None
+            if question is None or not question.pending:
+                raise HttpError(404, "that question is no longer waiting")
+            answer = request.json().get("answer")
+            if answer is not None and not isinstance(answer, str):
+                raise HttpError(400, "answer must be a string, or null to leave it to Gary")
+            question.resolve(answer)
+            return Response(200, {"ok": True})
+        if method == "POST" and len(action) == 2 and action[0] == "secret":
+            # a value for the server only: it is used once and never stored or sent back
+            turn = self.hub.running(session.id)
+            secret = turn.secrets.get(action[1]) if turn else None
+            if secret is None or not secret.pending:
+                raise HttpError(404, "nothing is waiting for that value")
+            body = request.json()
+            if body.get("cancel"):
+                secret.resolve(None)
+            else:
+                value = body.get("value")
+                if not isinstance(value, str) or not value or len(value) > 4096:
+                    raise HttpError(400, "send {value} as a string, or {cancel: true}")
+                secret.resolve(value)
+            return Response(200, {"ok": True})
+        if method == "GET" and action == ["watch"]:
+            return EventStream(self._watch(session.id))
+        if action[:1] == ["processes"]:
+            return await self._processes(method, session.id, action[1:], request)
+        if method == "GET" and action == ["memory"]:
+            return Response(200, await self._memory_state(session.id))
+        if method == "POST" and action == ["discard"]:
+            # Only a session nobody wrote in, and not while a turn runs in it.
+            if self.hub.running(session.id):
+                return Response(200, {"discarded": False})
+            return Response(200, {"discarded": store.discard_if_empty(session.id)})
+        if method == "POST" and action == ["compact"]:
+            if self.hub.running(session.id):
+                raise HttpError(409, "a turn is running in this session")
+            result = await self.runtime.agent.compact(session.id)
+            return Response(200, {"result": asdict(result) if result else None})
+        raise HttpError(404, "not found")
+
+    async def _delete_session(self, session: Session) -> dict[str, Any]:
+        """Delete a session with its subagents and files. Refused while a turn runs in any of
+        them: the turn would write into a session that is gone."""
+        family = self.store.family(session.id)
+        if any(self.hub.running(sid) for sid in family):
+            raise HttpError(409, "a turn is running in this session; stop it first")
+        for sid in family:
+            await self.runtime.processes.kill_session(sid)
+        deleted = self.store.delete_session(session.id)
+        uploads = self.runtime.agent.uploads
+        for sid in deleted:
+            uploads.remove_session(sid)
+            self.hub.turns.pop(sid, None)
+        return {"deleted": deleted}
+
+    async def _watch(self, session_id: str):
+        """A session's own events, for as long as the client listens: what runs in it now, then
+        every turn that starts or ends (whoever started it) and every change to its processes."""
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self.hub.watchers.setdefault(session_id, set()).add(queue)
+        try:
+            turn = self.hub.running(session_id)
+            hello = {
+                "type": "hello",
+                "running": turn is not None,
+                "source": turn.source if turn else None,
+                "processes": [p.info() for p in self.runtime.processes.of_session(session_id)],
+            }
+            index = 1
+            yield index, "hello", hello
+            while True:
+                event = await queue.get()
+                index += 1
+                yield index, str(event["type"]), event
+        finally:
+            watchers = self.hub.watchers.get(session_id)
+            if watchers is not None:
+                watchers.discard(queue)
+                if not watchers:
+                    del self.hub.watchers[session_id]
+
+    async def _processes(
+        self, method: str, session_id: str, route: list[str], request: Request
+    ) -> Response:
+        registry = self.runtime.processes
+        if not route and method == "GET":
+            return Response(200, {"processes": [p.info() for p in registry.of_session(session_id)]})
+        process = registry.get(route[0], session_id) if route else None
+        if process is None:
+            raise HttpError(404, "no such process in this session (they end when Gary stops)")
+        if method == "GET" and len(route) == 1:
+            tail = min(max(_int(request.query.get("tail"), 4096), 0), PROCESS_TAIL_MAX)
+            return Response(200, process.info(tail=tail))
+        if method == "POST" and route[1:] == ["kill"]:
+            await registry.kill(process)
+            return Response(200, process.info(tail=4096))
+        raise HttpError(404, "not found")
+
+    # settings --------------------------------------------------------------------------------
+
+    async def _config(self, method: str, route: list[str], request: Request) -> Response:
+        if not route:
+            if method == "GET":
+                return Response(200, self._config_json())
+            if method == "PATCH":
+                if request.headers.get("x-gary-agent"):
+                    # Gary's own tools (web_fetch) send this header: the agent may never change
+                    # its own settings (docs/design/security.md, self-protection)
+                    raise HttpError(403, "Gary can't change its own settings")
+                try:
+                    config, restart = self.editor.change(request.json())
+                except ChangeError as exc:
+                    raise HttpError(400, str(exc)) from exc
+                self.runtime.reconfigure(config)
+                self.scheduler.default_model = config.model
+                await self.channels.apply(config)
+                return Response(200, self._config_json())
+            raise HttpError(405, "method not allowed")
+        if len(route) == 2 and route[0] == "secrets" and method in ("PUT", "DELETE"):
+            value = None
+            if method == "PUT":
+                value = request.json().get("value")
+                if not isinstance(value, str):
+                    raise HttpError(400, "send {value} as a string")
+            try:
+                self.editor.set_secret(route[1], value)
+            except ChangeError as exc:
+                raise HttpError(400, str(exc)) from exc
+            await self.channels.apply(self.runtime.config)  # a bot token works at once
+            return Response(200, self._config_json())
+        raise HttpError(404, "not found")
+
+    async def _channels(self, method: str, route: list[str]) -> Response:
+        config = self.runtime.config
+        if method == "GET" and not route:
+            return Response(200, {"channels": self.channels.status(config)})
+        if method == "POST" and len(route) == 2 and route[1] == "test":
+            if route[0] not in config.channels:
+                raise HttpError(404, f"no channel named '{route[0]}'")
+            try:
+                sent_to = await self.channels.test(config, route[0])
+            except Exception as exc:  # the platform's answer, for the person to read
+                raise HttpError(400, f"The test message did not go: {exc}") from exc
+            return Response(200, {"sent_to": sent_to})
+        raise HttpError(404, "not found")
+
+    def _secrets_seen(self) -> dict[str, str]:
+        """A fingerprint of each secret in the environment (never the value itself)."""
+        import hashlib
+
+        from gary.configedit import SECRET_NAMES
+
+        return {
+            name: hashlib.sha256(os.environ[name].encode()).hexdigest()
+            for name in SECRET_NAMES
+            if os.environ.get(name)
+        }
+
+    def _restart_needed(self) -> list[str]:
+        """Settings that differ from what this process started with and that it only reads at
+        start: memory, MCP servers, the web UI and provider keys. Changed and changed back is no
+        change."""
+        boot, now = self.boot_config, self.runtime.config
+        out = []
+        memory = (now.memory.enabled, now.memory.auto_retain, now.memory.bank)
+        if memory != (boot.memory.enabled, boot.memory.auto_retain, boot.memory.bank):
+            out.append("memory")
+        enabled = {name: server.enabled for name, server in now.mcp_servers.items()}
+        if enabled != {name: server.enabled for name, server in boot.mcp_servers.items()}:
+            out.append("mcp_servers")
+        if now.serve_web != boot.serve_web:
+            out.append("serve")
+        providers = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY")
+        seen = self._secrets_seen()
+        if any(seen.get(name) != self.boot_secrets.get(name) for name in providers):
+            out.append("secrets")
+        return out
+
+    def _providers_json(self) -> dict[str, Any]:
+        """The providers that can run a model now and how each is paid for, and whether this
+        machine has a Claude Code login the subscription could use."""
+        from gary import subscription
+        from gary.providers.catalog import MISSING, access
+
+        config = self.runtime.config
+        listed = []
+        for name, provider in sorted(config.providers.items()):
+            how = access(config, name)
+            if how != MISSING:
+                listed.append({"name": name, "type": provider.type, "access": how})
+        return {
+            "list": listed,
+            # the provider that runs on the subscription, if one does
+            "subscription": next(
+                (p["name"] for p in listed if p["access"] == "subscription"), None
+            ),
+            "claude_code_login": subscription.read_credentials() is not None,
+        }
+
+    def _config_json(self) -> dict[str, Any]:
+        config = self.runtime.config
+        mcp = self.runtime.mcp
+        servers = []
+        for name, server in config.mcp_servers.items():
+            if not server.enabled:
+                state = "off"
+            elif mcp is not None and name in mcp.tools:
+                state = "up"
+            else:
+                state = "down"
+            servers.append(
+                {
+                    "name": name,
+                    "enabled": server.enabled,
+                    "transport": "http" if server.url else "stdio",
+                    "state": state,
+                    "tools": len(mcp.tools.get(name, [])) if mcp is not None else 0,
+                    "error": (mcp.errors.get(name) if mcp is not None else None),
+                }
+            )
+        memory = config.memory
+        return {
+            "model": config.model,
+            "effort": config.effort,
+            "fallback": list(config.fallback),
+            "efforts": list(EFFORTS),
+            "approval": {"mode": config.approval_mode},
+            "memory": {
+                "enabled": memory.enabled,
+                "auto_retain": memory.auto_retain,
+                "bank": memory.bank,
+                "running": self.runtime.memory is not None,
+                "gate": self._gate_config(),
+            },
+            "mcp_servers": servers,
+            "learning": {
+                "live": config.learning.live,
+                "dream": config.learning.dream,
+                "dream_at": config.learning.dream_at,
+                "dream_model": config.learning.dream_model,
+            },
+            "agents": [
+                {
+                    "id": agent_id,
+                    "name": agent.name,
+                    "colour": agent.colour,
+                    "model": agent.model,
+                    "effort": agent.effort,
+                    "bank": agent.bank,
+                    "prompt_text": self.editor.prompt_text(agent.prompt),
+                    **_agent_tools(agent),
+                }
+                for agent_id, agent in config.agents.items()
+            ],
+            "channels": self.channels.status(config),
+            # the web UI: on in the config, and whether this process serves it now
+            "serve": {"web": config.serve_web, "web_running": self.site is not None},
+            # the terminal's own look: Quiff over the status line (read when a terminal starts)
+            "ui": {"mascot": config.ui.mascot},
+            "trust": self._trust_state(),
+            "security": self._security_state(),
+            "computer": {
+                "enabled": config.computer.enabled,
+                "idle_minutes": config.computer.idle_minutes,
+                "width": config.computer.width,
+                "height": config.computer.height,
+                "docker": self._docker_ok(),
+            },
+            "artifacts": {"enabled": config.artifacts.enabled},
+            "secrets": self.editor.secrets(),
+            "providers": self._providers_json(),
+            "restart": self._restart_needed(),
+            "path": str(self.editor.path),
+        }
+
+    def _docker_ok(self) -> bool:
+        from gary.computer import docker_available
+
+        cached = getattr(self, "_docker_seen", None)
+        if cached is None or time.time() - cached[1] > 60:
+            cached = (docker_available(), time.time())
+            self._docker_seen = cached
+        return cached[0]
+
+    def _security_state(self) -> dict[str, Any]:
+        from gary import sandbox
+
+        config = self.runtime.config
+        return {
+            "sandbox": config.security.sandbox,
+            "sandbox_available": sandbox.available(),
+            "sandbox_active": config.security.sandbox and sandbox.available(),
+            "protect": list(config.security.protect),
+            "vault": config.security.vault,
+        }
+
+    # attachments -----------------------------------------------------------------------------
+
+    def _upload(self, request: Request) -> Response:
+        from gary.attachments import AttachmentError
+
+        name = unquote(request.headers.get("x-gary-filename", "")) or "file"
+        try:
+            attachment = self.runtime.agent.uploads.save(
+                name, request.body, request.headers.get("content-type")
+            )
+        except AttachmentError as exc:
+            raise HttpError(400, str(exc)) from exc
+        return Response(201, attachment.block() | {"created_at": attachment.created_at})
+
+    def _attach(self, session: Session, ids: list[Any]) -> list[dict[str, Any]]:
+        """Claim the uploads for a turn, and refuse images the session's model cannot read
+        before the turn starts."""
+        from gary.attachments import AttachmentError
+
+        if not ids:
+            return []
+        try:
+            images, _ = self.runtime.providers.media_support(session.model)
+        except ConfigError as exc:
+            raise HttpError(400, str(exc)) from exc
+        try:
+            claimed = self.runtime.agent.uploads.claim(session.id, [str(i) for i in ids])
+        except AttachmentError as exc:
+            raise HttpError(400, str(exc)) from exc
+        if not images and any(a.kind == "image" for a in claimed):
+            from gary.strings import t
+
+            raise HttpError(400, t("error.no_images", model=session.model))
+        return [a.block() for a in claimed]
+
+    # memory ----------------------------------------------------------------------------------
+
+    @property
+    def browser(self) -> Any:
+        if self._browser is None:
+            from gary.memory.browse import MemoryBrowser
+
+            memory = self.runtime.memory
+            self._browser = MemoryBrowser(
+                self.runtime.config, client=memory.client if memory is not None else None
+            )
+        return self._browser
+
+    def _banks(self) -> list[dict[str, Any]]:
+        """Every memory bank in this Gary and the agents that use it, Gary's bank first."""
+        config = self.runtime.config
+        banks: dict[str, list[str]] = {config.memory.bank: []}
+        ids = [DEFAULT_AGENT, *(a for a in config.agents if a != DEFAULT_AGENT)]
+        for agent_id in ids:
+            agent = config.agent(agent_id)
+            banks.setdefault(str(agent.bank or config.memory.bank), []).append(agent_id)
+        return [
+            {"bank": bank, "agents": agents, "default": bank == config.memory.bank}
+            for bank, agents in banks.items()
+        ]
+
+    def _browser_for(self, bank: str | None) -> Any:
+        """The browser for one bank: Gary's own by default, or the bank of one of the agents.
+        A bank no agent uses is refused, so a typo never makes a new, empty bank."""
+        config = self.runtime.config
+        if not bank or bank == config.memory.bank or self.runtime.memory is None:
+            return self.browser
+        if bank not in {b["bank"] for b in self._banks()}:
+            raise HttpError(404, f"no agent uses the memory bank '{bank}'")
+        if bank not in self._bank_browsers:
+            from gary.memory.browse import MemoryBrowser
+
+            settings = replace(config.memory, bank=bank)
+            self._bank_browsers[bank] = MemoryBrowser(
+                replace(config, memory=settings), client=self.runtime._bank(bank).client
+            )
+        return self._bank_browsers[bank]
+
+    async def _memory_state(self, session_id: str) -> dict[str, Any]:
+        session = self.store.get_session(session_id)
+        agent = self.runtime.agent_for(session.profile if session else None)
+        if agent.memory is None:
+            return {"enabled": False}
+        from gary.memory.browse import session_state
+
+        browser = self.browser
+        if agent.memory is not self.runtime.memory:
+            bank = self.runtime.config.agent(session.profile if session else None).bank
+            browser = self._browser_for(str(bank))
+        return await session_state(agent.memory, browser, session_id)
+
+    def _agents(self) -> list[dict[str, Any]]:
+        """Every agent with its settings and state: working while a turn of one of its
+        sessions runs, offline when its model's provider is not configured."""
+        config = self.runtime.config
+        running: dict[str, int] = {}
+        for session_id in self.hub.turns:
+            if self.hub.running(session_id):
+                session = self.store.get_session(session_id)
+                agent_id = config.agent(session.profile if session else None).id
+                running[agent_id] = running.get(agent_id, 0) + 1
+        out = []
+        for agent_id in config.agents:
+            agent = config.agent(agent_id)
+            try:
+                self.runtime.providers.media_support(str(agent.model))
+                state = "working" if running.get(agent_id) else "idle"
+            except ConfigError:
+                state = "offline"
+            out.append(
+                {
+                    "id": agent.id,
+                    "name": agent.name,
+                    "colour": agent.colour,
+                    "model": agent.model,
+                    "effort": agent.effort,
+                    "bank": agent.bank,
+                    "prompt": agent.prompt,
+                    "state": state,
+                    "running": running.get(agent_id, 0),
+                    **_agent_tools(agent),
+                }
+            )
+        return out
+
+    async def _graph(self, browser: Any, request: Request) -> Response:
+        """``GET /v1/memory/graph``: kept per bank and filter (gary/memory/graphcache.py),
+        with an ETag, ``limit=all`` for the whole bank and ``shape=compact`` for the apps."""
+        from gary.memory.graphcache import compact
+
+        query = request.query
+        raw_limit = query.get("limit")
+        limit = (
+            GRAPH_LIMIT if raw_limit == "all" else min(max(_int(raw_limit, 200), 1), GRAPH_LIMIT)
+        )
+        session = query.get("session") or None
+        kind = query.get("type") or None
+        text = query.get("q") or None
+        links = query.get("links") != "0"
+        shape = "compact" if query.get("shape") == "compact" else "full"
+        if text or not links:
+            # a search: a new question each time, small, and never worth keeping (it would push
+            # the whole bank's answer out of the cache)
+            graph = await browser.graph(
+                session_id=session, kind=kind, query=text, limit=limit, links=links
+            )
+            return Response(200, compact(graph) if shape == "compact" else graph)
+        key = (browser.bank, session, kind, text, limit, links)
+
+        async def fingerprint() -> Any:
+            newest = await browser.memories(
+                session_id=session, kind=kind, query=text, limit=1, offset=0
+            )
+            items = newest.get("items") or []
+            first = items[0] if items else {}
+            return (newest.get("total"), first.get("id"), first.get("text"))
+
+        async def load() -> dict[str, Any]:
+            return await browser.graph(
+                session_id=session, kind=kind, query=text, limit=limit, links=links
+            )
+
+        entry = await self.graph_cache.get(key, fingerprint, load)
+        etag = entry.etag(shape)
+        headers = {"etag": etag, "cache-control": "no-cache"}
+        if etag in {tag.strip() for tag in request.headers.get("if-none-match", "").split(",")}:
+            return Response(304, headers=headers)
+        headers["content-type"] = "application/json"
+        if "gzip" in request.headers.get("accept-encoding", ""):
+            headers["content-encoding"] = "gzip"
+            headers["vary"] = "Accept-Encoding"
+            return Response(200, body=entry.gzipped(shape), headers=headers)
+        return Response(200, body=entry.body(shape), headers=headers)
+
+    async def _memory(self, method: str, route: list[str], request: Request) -> Response:
+        from gary.memory.browse import (
+            MemoryNotFound,
+            MemoryRefused,
+            MemoryUnavailable,
+            check_changes,
+        )
+
+        browser = self._browser_for(request.query.get("bank") or None)
+        if len(route) == 2 and route[0] == "memories":
+            memory_id = route[1]
+            try:
+                if method == "GET":
+                    try:
+                        return Response(200, await browser.memory(memory_id))
+                    except MemoryNotFound:
+                        # an observation: the engine's one-memory route does not know them, a
+                        # kept graph answer does (with its full text)
+                        found = self.graph_cache.find(browser.bank, memory_id)
+                        if found is None:
+                            raise
+                        return Response(200, found)
+                if method == "PATCH":
+                    try:
+                        changes = check_changes(request.json())
+                    except ValueError as exc:
+                        raise HttpError(400, str(exc)) from exc
+                    edited = await browser.edit(memory_id, changes)
+                    self.graph_cache.invalidate(browser.bank)
+                    return Response(200, edited)
+                if method == "DELETE":
+                    forgotten = await browser.forget(memory_id)
+                    self.graph_cache.invalidate(browser.bank)
+                    return Response(200, {"deleted": memory_id, "memory": forgotten})
+            except MemoryNotFound as exc:
+                raise HttpError(404, str(exc)) from exc
+            except MemoryRefused as exc:
+                raise HttpError(400, str(exc)) from exc
+            except MemoryUnavailable as exc:
+                return Response(503, {"error": exc.message, "reason": exc.reason})
+            raise HttpError(405, "method not allowed")
+        if method != "GET":
+            raise HttpError(405, "method not allowed")
+
+        query = request.query
+        if route == ["graph"]:
+            try:
+                return await self._graph(browser, request)
+            except MemoryUnavailable as exc:
+                return Response(503, {"error": exc.message, "reason": exc.reason})
+        limit = min(max(_int(query.get("limit"), 50), 1), 200)
+        offset = max(_int(query.get("offset"), 0), 0)
+        try:
+            if route == ["banks"]:
+                return Response(200, {"banks": self._banks()})
+            if route == ["stats"]:
+                return Response(200, await browser.stats())
+            if route == ["timeseries"]:
+                try:
+                    series = await browser.timeseries(
+                        period=query.get("period") or "7d",
+                        time_field=query.get("time_field") or "created_at",
+                    )
+                except ValueError as exc:
+                    raise HttpError(400, str(exc)) from exc
+                return Response(200, series)
+            if route == ["documents"]:
+                page = await browser.documents(limit=min(limit, 50))
+                for item in page["items"]:
+                    # Gary keeps a session's turns in one document named after the session
+                    session = self.store.get_session(item["session"] or item["id"])
+                    if session is not None:
+                        item.update(session=session.id, title=session.title, gary_session=True)
+                return Response(200, page)
+            if route == ["memories"]:
+                page = await browser.memories(
+                    session_id=query.get("session") or None,
+                    kind=query.get("type") or None,
+                    query=query.get("q") or None,
+                    limit=limit,
+                    offset=offset,
+                )
+                return Response(200, page)
+            if route == ["entities"]:
+                return Response(200, await browser.entities(limit=limit, offset=offset))
+        except MemoryUnavailable as exc:
+            return Response(503, {"error": exc.message, "reason": exc.reason})
+        raise HttpError(404, "not found")
+
+    # learning --------------------------------------------------------------------------------
+
+    def _learning_agent(self, ref: str | None) -> str:
+        config = self.runtime.config
+        agent = ref or DEFAULT_AGENT
+        if agent not in agent_ids(config):
+            raise HttpError(404, f"there is no agent '{agent}'")
+        return config.agent(agent).id
+
+    def _entry_json(self, entry: Any) -> dict[str, Any]:
+        data = entry.json()
+        session = self.store.get_session(entry.session_id) if entry.session_id else None
+        data["session_title"] = session.title if session else None
+        data["session_kind"] = session.kind if session else None
+        return data
+
+    def _learning_json(self, agent: str) -> dict[str, Any]:
+        config = self.runtime.config
+        settings = config.learning
+        lessons = self.learning.lessons(agent)
+        chosen = {
+            lesson.id
+            for lesson in self.learning.for_prompt(
+                agent, max_rules=settings.max_rules, max_chars=settings.max_chars
+            )
+        }
+        sessions = {}
+        for lesson in lessons:
+            if lesson.session_id and lesson.session_id not in sessions:
+                found = self.store.get_session(lesson.session_id)
+                sessions[lesson.session_id] = found.title if found else None
+        next_at = self.dreams.plan()
+        return {
+            "agent": agent,
+            "agents": [
+                {"id": a, "name": config.agent(a).name, "colour": config.agent(a).colour}
+                for a in agent_ids(config)
+            ],
+            "lessons": [
+                {
+                    **lesson.json(),
+                    "in_prompt": lesson.id in chosen,
+                    "session_title": sessions.get(lesson.session_id or ""),
+                }
+                for lesson in lessons
+            ],
+            "cap": {"rules": settings.max_rules, "chars": settings.max_chars},
+            "log": [self._entry_json(e) for e in self.learning.entries(agent, limit=50)],
+            "dreams": [d.json() for d in self.learning.dreams(agent, 5)],
+            "dreaming": self.dreams.running(agent),
+            "next_dream": next_at.timestamp() if next_at else None,
+            "memory": self.runtime.agent_for(agent).memory is not None,
+            "settings": {
+                "live": settings.live,
+                "dream": settings.dream,
+                "dream_at": settings.dream_at,
+                "dream_model": settings.dream_model,
+            },
+        }
+
+    def _memory_client(self, bank: str) -> Any:
+        if self.runtime.memory is None:
+            return None
+        if bank == self.runtime.config.memory.bank:
+            return self.runtime.memory.client
+        return self.runtime._bank(bank).client
+
+    async def _learning(self, method: str, route: list[str], request: Request) -> Response:
+        query = request.query
+        if method == "GET" and not route:
+            return Response(200, self._learning_json(self._learning_agent(query.get("agent"))))
+        if method == "GET" and route == ["log"]:
+            agent = self._learning_agent(query.get("agent"))
+            before = _int(query.get("before"), 0) or None
+            limit = min(max(_int(query.get("limit"), 50), 1), 200)
+            entries = self.learning.entries(agent, limit=limit, before=before)
+            return Response(200, {"log": [self._entry_json(e) for e in entries]})
+        try:
+            if method == "PATCH" and len(route) == 2 and route[0] == "lessons":
+                body = request.json()
+                lesson = self.learning.get(_int(route[1], 0))
+                if lesson is None:
+                    raise HttpError(404, f"there is no lesson #{route[1]}")
+                if set(body) - {"text", "status"} or len(body) != 1:
+                    raise HttpError(400, "send {text} or {status}")
+                if "text" in body:
+                    changed = self.learning.change(
+                        lesson.agent, lesson.id, body["text"], source=YOU
+                    )
+                else:
+                    changed = self.learning.set_status(
+                        lesson.agent, lesson.id, str(body["status"]), source=YOU
+                    )
+                return Response(200, self._learning_json(changed.agent))
+            if method == "POST" and len(route) == 3 and route[0] == "log" and route[2] == "undo":
+                entry = self.learning.entry(_int(route[1], 0))
+                if entry is None:
+                    raise HttpError(404, f"there is no log entry {route[1]}")
+                await self.learning.undo(
+                    entry.id,
+                    home=self.runtime.config.home,
+                    skills_root=self.runtime.skills.root,
+                    memory=self._memory_client,
+                )
+                self.runtime.skills.reload()
+                return Response(200, self._learning_json(entry.agent))
+        except LearningError as exc:
+            raise HttpError(409, str(exc)) from exc
+        if method == "POST" and route == ["dream"]:
+            agent = self._learning_agent(request.json().get("agent"))
+            if self.dreams.start(agent) is None:
+                raise HttpError(409, "a dream is already running for this agent")
+            return Response(202, self._learning_json(agent))
+        raise HttpError(404, "not found")
+
+    def _check_model(self, model: str) -> None:
+        try:
+            parse_model(model)
+            self.runtime.providers.resolve(model)
+        except ConfigError as exc:
+            raise HttpError(400, str(exc)) from exc
+
+    # jobs ------------------------------------------------------------------------------------
+
+    def _job_context(self) -> JobContext:
+        ctx = JobContext.for_runtime(self.runtime)
+        ctx.on_delivered = self._job_delivered
+        return ctx
+
+    def _push_state(self) -> dict[str, Any]:
+        """Whether a delivery reaches a phone, and if not, why (the Jobs page says it)."""
+        devices = len(self.pusher.devices.all())
+        if not self.pusher.enabled:
+            reason = "not set up: no APNs key in [push]"
+        elif devices == 0:
+            reason = "no phone has registered yet"
+        else:
+            reason = ""
+        return {"ready": self.pusher.enabled and devices > 0, "devices": devices, "reason": reason}
+
+    def _job_json(self, job: Job, last: JobRun | None) -> dict[str, Any]:
+        data = asdict(job)
+        data.pop("watch_output", None)
+        data["continue"] = data.pop("continue_session")
+        data["running"] = self.scheduler.running(job.id)
+        return {**data, "last_run": asdict(last) if last else None}
+
+    def _job_fields(self, body: dict[str, Any], *, creating: bool) -> dict[str, Any]:
+        """The fields of a job body, type-checked; ``JobStore`` checks that they make a job."""
+        if not isinstance(body, dict):
+            raise HttpError(400, "send the job as a JSON object")
+        fields: dict[str, Any] = {}
+        for key in ("name", "schedule", "prompt", "kind", "script", "env_file", "timezone"):
+            if key in body:
+                value = body.get(key)
+                if value is None:
+                    value = ""
+                if not isinstance(value, str):
+                    raise HttpError(400, f"{key} must be a string")
+                fields[key] = value if key == "prompt" else value.strip()
+        if creating and not fields.get("name"):
+            raise HttpError(400, "name must be a non-empty string")
+        if "name" in fields and not fields["name"]:
+            raise HttpError(400, "name must be a non-empty string")
+        for key, column in (
+            ("trusted", "trusted"),
+            ("push", "push"),
+            ("continue", "continue_session"),
+        ):
+            if key in body:
+                if not isinstance(body[key], bool):
+                    raise HttpError(400, f"{key} must be true or false")
+                fields[column] = body[key]
+        if "model" in body:
+            model = body.get("model") or None
+            if model is not None:
+                self._check_model(str(model))
+            fields["model"] = model
+        if "agent" in body:
+            agent = body.get("agent") or None
+            if agent not in (None, DEFAULT_AGENT) and agent not in self.runtime.config.agents:
+                raise HttpError(400, f"there is no agent '{agent}'")
+            fields["agent"] = None if agent == DEFAULT_AGENT else agent
+        if "effort" in body:
+            fields["effort"] = body.get("effort") or None
+        if "timeout" in body:
+            timeout = body.get("timeout")
+            if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, int)):
+                raise HttpError(400, "timeout must be whole seconds, or null")
+            fields["timeout"] = timeout
+        if "once_at" in body:
+            fields["once_at"] = _when(body.get("once_at"))
+        if "skills" in body:
+            skills = body.get("skills") or []
+            if not isinstance(skills, list) or not all(isinstance(s, str) for s in skills):
+                raise HttpError(400, "skills must be a list of names")
+            fields["skills"] = [s.strip() for s in skills if s.strip()]
+        if "deliver" in body:
+            fields["deliver"] = body.get("deliver") or "inbox"
+        if "cwd" in body:
+            fields["cwd"] = str(body.get("cwd") or "")
+        return fields
+
+    def _scripts(self) -> list[str]:
+        folder = self.runtime.config.home / "scripts"
+        try:
+            return sorted(
+                str(p.relative_to(folder))
+                for p in folder.rglob("*")
+                if p.is_file() and "__pycache__" not in p.parts and not p.name.startswith(".")
+            )
+        except OSError:
+            return []
+
+    def _jobs(self, method: str, route: list[str], request: Request) -> Response:
+        if method == "GET" and not route:
+            last = self.jobs.last_runs()
+            return Response(
+                200,
+                {
+                    "jobs": [self._job_json(job, last.get(job.id)) for job in self.jobs.every()],
+                    "push": self._push_state(),
+                    "scripts": self._scripts(),
+                    "sandbox": sandbox_settings(self.runtime.config)[0],
+                },
+            )
+        if method == "POST" and not route:
+            body = request.json()
+            fields = self._job_fields(body, creating=True)
+            enabled = body.get("enabled", True)
+            if not isinstance(enabled, bool):
+                raise HttpError(400, "enabled must be true or false")
+            try:
+                job = self.jobs.add(**fields, enabled=enabled)
+            except JobError as exc:
+                raise HttpError(400, str(exc)) from exc
+            return Response(201, self._job_json(job, None))
+        if len(route) == 1:
+            job = self.jobs.get(route[0])
+            if job is None:
+                raise HttpError(404, f"no job with id '{route[0]}'")
+            if method == "GET":
+                return Response(200, self._job_json(job, self.jobs.last_runs().get(job.id)))
+            if method == "DELETE":
+                self.jobs.remove(job.id)
+                return Response(200, {"removed": job.id})
+            if method == "PATCH":
+                body = request.json()
+                fields = self._job_fields(body, creating=False)
+                try:
+                    updated = self.jobs.update(job.id, **fields) if fields else job
+                    if "enabled" in body:
+                        self.jobs.set_enabled(job.id, bool(body["enabled"]))
+                        updated = self.jobs.get(job.id)
+                except JobError as exc:
+                    raise HttpError(400, str(exc)) from exc
+                assert updated is not None
+                return Response(200, self._job_json(updated, self.jobs.last_runs().get(job.id)))
+            raise HttpError(405, "method not allowed")
+        if len(route) == 2:
+            job = self.jobs.get(route[0])
+            if job is None:
+                raise HttpError(404, f"no job with id '{route[0]}'")
+            if method == "GET" and route[1] == "runs":
+                limit = min(_int(request.query.get("limit"), 30), 200)
+                return Response(200, {"runs": [asdict(r) for r in self.jobs.runs(job.id, limit)]})
+            if method == "POST" and route[1] == "run":
+                if self.scheduler.start(job) is None:
+                    raise HttpError(409, "this job is running already")
+                return Response(202, {"started": job.id})
+        raise HttpError(404, "not found")
+
+    # push to the phone -----------------------------------------------------------------------
+
+    def _devices(self, method: str, route: list[str], request: Request) -> Response:
+        if method == "POST" and not route:
+            body = request.json()
+            if not isinstance(body, dict):
+                raise HttpError(400, "send {token, name?, environment?, watch?}")
+            try:
+                device = check_device(body)
+            except DeviceError as exc:
+                raise HttpError(400, str(exc)) from exc
+            self.pusher.devices.save(device)
+            return Response(201, {"ok": True, "push": self.pusher.enabled})
+        if method == "DELETE" and len(route) == 1:
+            return Response(200, {"removed": self.pusher.devices.remove(route[0])})
+        raise HttpError(404, "not found")
+
+    def _turn_event(self, turn: ActiveTurn, event: dict[str, Any]) -> None:
+        """An approval or a question goes to every phone; the end of a turn to the phones that
+        watch it."""
+        kind = event.get("type")
+        if not self.pusher.enabled or kind not in (
+            "approval_needed",
+            "clarify_needed",
+            "stream_end",
+            "interrupted",
+        ):
+            return
+        session = self.store.get_session(turn.session_id)
+        agent = self.runtime.config.agent(session.profile if session else None).name
+        if kind == "approval_needed":
+            self.pusher.spawn(
+                approval_message(agent, turn.session_id, event), collapse=str(event.get("id") or "")
+            )
+            return
+        if kind == "clarify_needed":
+            self.pusher.spawn(
+                question_message(agent, turn.session_id, event), collapse=str(event.get("id") or "")
+            )
+            return
+        watching = {d.token for d in self.pusher.devices.all() if d.watch == turn.session_id}
+        if not watching:
+            return
+        title = session.title if session else ""
+        message = turn_message(agent, turn.session_id, title, list(turn.events))
+        self.pusher.spawn(message, only=lambda device: device.token in watching)
+        for token in watching:
+            self.pusher.devices.unwatch(token)
+
+    def _job_delivered(self, job: Job, run: JobRun, session_id: str) -> None:
+        """A run delivered into its chat: tell the phones, unless the job says not to."""
+        self.hub.tell(session_id, {"type": "job_delivered", "job": job.id, "run": run.id})
+        if job.push:
+            self.pusher.spawn(
+                inbox_message(job.name, run.status, run.output, run.error, session_id)
+            )
+
+    # skills ----------------------------------------------------------------------------------
+
+    def _skills(self, route: list[str]) -> Response:
+        from gary.skills.loader import parse_front_matter
+
+        skills = self.runtime.skills
+        # Skills can be added while the daemon runs; a list is cheap to build again.
+        skills.reload()
+        if not route:
+            return Response(
+                200,
+                {
+                    "root": str(skills.root),
+                    "skills": [self._skill_json(skill) for skill in skills.skills.values()],
+                },
+            )
+        if len(route) != 1:
+            raise HttpError(404, "not found")
+        skill = skills.skills.get(route[0])
+        if skill is None:
+            raise HttpError(404, f"no skill named '{route[0]}'")
+        try:
+            text = skill.file.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise HttpError(500, f"could not read the skill: {exc.strerror or exc}") from exc
+        meta, body = parse_front_matter(text)
+        return Response(
+            200,
+            {
+                **self._skill_json(skill),
+                "meta": meta,
+                "body": body,
+                "files": skills._files(skill),
+            },
+        )
+
+    def _skill_json(self, skill: Any) -> dict[str, Any]:
+        root = self.runtime.skills.root
+        try:
+            parts = skill.directory.relative_to(root).parts
+        except ValueError:
+            parts = ()
+        return {
+            "name": skill.name,
+            "description": skill.description,
+            "path": str(skill.directory),
+            # the Skills page groups by category: Gary's own skills get a group of their own
+            "category": "built in"
+            if getattr(skill, "builtin", False)
+            else (parts[0] if len(parts) > 1 else None),
+            "builtin": bool(getattr(skill, "builtin", False)),
+        }
+
+
+def _when(value: Any) -> float | None:
+    """A time from a client: epoch seconds, or an ISO 8601 date-time (without a zone it is this
+    machine's local time). None clears it."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise HttpError(400, "once_at must be a time")
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).timestamp()
+        except ValueError as exc:
+            raise HttpError(400, f"once_at: '{value}' is not an ISO date-time") from exc
+    raise HttpError(400, "once_at must be a time")
+
+
+def _int(value: str | None, default: int) -> int:
+    try:
+        return int(value) if value is not None else default
+    except ValueError as exc:
+        raise HttpError(400, f"'{value}' is not a number") from exc

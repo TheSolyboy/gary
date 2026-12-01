@@ -1,0 +1,1462 @@
+/**
+ * The client for `gary serve`. The app holds no logic of its own: everything it shows comes
+ * from these routes (see the top of gary/server/app.py).
+ */
+
+import { readSSE } from "./sse";
+import { defaultFetch } from "./transport";
+
+/** The oldest API level this app can work with. gary serve says its level on /v1/health. */
+export const MIN_API = 2;
+/** From this level a memory can be edited and deleted. */
+export const MEMORY_EDIT_API = 3;
+/** Attachments (uploads, files with a turn) and effort on a new session. */
+export const ATTACH_API = 6;
+/** Background processes, questions, subagents and the session watch stream. */
+export const AGENTIC_API = 8;
+/** Learning: lessons, the learning log with undo, dreams (/v1/learning). */
+export const LEARNING_API = 9;
+/** Sessions can be pinned and deleted; this month's usage; the web UI and mascot switches. */
+export const SESSIONS_API = 12;
+/** The whole bank in one graph answer (`limit=all`), the compact shape, ETag and 304. */
+export const GRAPH_ALL_API = 13;
+/** Artifacts: /v1/artifacts, `artifact` on tool_finished, tool_writing, the [artifacts] switch. */
+export const ARTIFACTS_API = 15;
+/** The recall gate: `memory.gate` in the config, /v1/memory/gate, `skipped` on memory_recalled. */
+export const GATE_API = 16;
+/** Jobs at Hermes parity (kinds, scripts, agents, delivery) and the Inbox of job chats. */
+export const INBOX_API = 17;
+
+/** The recall gate's settings (`memory.gate` in GET /v1/config, API 16). */
+export interface GateSettings {
+  enabled: boolean;
+  provider: "jev" | "laya" | "custom" | string;
+  /** Empty: the provider's own, in `default_urls`. */
+  url: string;
+  /** Empty: the provider's own, in `default_models`. */
+  model: string;
+  threshold: number;
+  first_message: boolean;
+  timeout_ms: number;
+  /** The .env name the key is kept under. */
+  api_key_env: string;
+  key_set: boolean;
+  /** Jev refuses a request without a key; Laya and a custom server may run without one. */
+  key_needed: boolean;
+  default_urls: Record<string, string>;
+  default_models: Record<string, string>;
+}
+
+/** One decision of the recall gate (GET /v1/memory/gate). */
+export interface GateDecision {
+  id: number;
+  ts: number;
+  session_id: string | null;
+  session_title: string | null;
+  excerpt: string;
+  decision: "skipped" | "searched" | "error" | string;
+  score: number | null;
+  ms: number;
+  provider: string;
+  error: string | null;
+}
+
+/** What POST /v1/memory/gate/test answers. Never logged. */
+export interface GateAnswer {
+  decision: "skipped" | "searched" | "error" | string;
+  score: number | null;
+  ms: number;
+  provider: string;
+  error: string | null;
+}
+
+export type ArtifactKind = "html" | "svg" | "markdown" | "code";
+
+/** One artifact in a list (GET /v1/artifacts): no content, the newest version's facts. */
+export interface ArtifactSummary {
+  id: string;
+  session_id: string | null;
+  agent: string;
+  title: string;
+  kind: ArtifactKind;
+  language: string;
+  created_at: number;
+  updated_at: number;
+  pinned: boolean;
+  pinned_at: number | null;
+  /** The newest version's number (= how many there are). */
+  version: number;
+  versions: number;
+  size: number;
+  excerpt: string;
+  /** The first lines (the list only), for a markdown or code card's picture. */
+  head?: string;
+  /** A signed path to /raw that needs no token (an iframe or a new tab can't send one). */
+  raw: string;
+}
+
+/** One artifact with one version's content (GET /v1/artifacts/{id}). */
+export interface ArtifactDetail extends ArtifactSummary {
+  /** The version whose content this is. */
+  shown: number;
+  content: string;
+  history: { version: number; size: number; created_at: number }[];
+  /** The chat that made it; null when that chat was deleted (or it had none). */
+  session_title: string | null;
+}
+
+/** What tool_finished.artifact says: the artifact tool made or changed one. */
+export interface ArtifactEvent {
+  id: string;
+  version: number;
+  title: string;
+  kind: ArtifactKind;
+  language: string;
+  action: string;
+}
+
+/** What Gary learned, for the Learning screen (GET /v1/learning). */
+export interface LearningSettings {
+  live: boolean;
+  dream: boolean;
+  dream_at: string;
+  dream_model: string | null;
+}
+
+export interface Lesson {
+  id: number;
+  agent: string;
+  text: string;
+  kind: string;
+  source: "live" | "dreaming";
+  session_id: string | null;
+  message_id: number | null;
+  evidence: { session_id: string | null; message_id: number | null }[];
+  created_at: number;
+  updated_at: number;
+  times_shown: number;
+  times_used: number;
+  last_used_at: number | null;
+  status: "active" | "retired" | "edited";
+  /** Set by the person (edited, retired or brought back): dreaming leaves it alone. */
+  locked: boolean;
+  /** In the prompt of the next new session (the cap leaves some out). */
+  in_prompt: boolean;
+  session_title: string | null;
+}
+
+export interface LogEntry {
+  id: number;
+  at: number;
+  agent: string;
+  source: "live" | "dreaming" | "you";
+  action: string;
+  target: string;
+  before: unknown;
+  after: unknown;
+  session_id: string | null;
+  session_title: string | null;
+  session_kind: string | null;
+  dream_id: number | null;
+  note: string;
+  undo: "yes" | "partial" | "no";
+  undo_note?: string;
+  undone_at: number | null;
+  undone_by: number | null;
+}
+
+export interface DreamRun {
+  id: number;
+  agent: string;
+  started_at: number;
+  finished_at: number | null;
+  status: "running" | "done" | "partial" | "skipped" | "failed" | "busy";
+  sessions: number;
+  requests: number;
+  tokens: number;
+  session_id: string | null;
+  summary: string;
+  error: string | null;
+}
+
+export interface Learning {
+  agent: string;
+  agents: { id: string; name: string; colour: string }[];
+  lessons: Lesson[];
+  cap: { rules: number; chars: number };
+  log: LogEntry[];
+  dreams: DreamRun[];
+  dreaming: boolean;
+  next_dream: number | null;
+  memory: boolean;
+  settings: LearningSettings;
+}
+
+/** The settings the apps edit (GET /v1/config). Secrets say only whether they are set. */
+export interface TrustState {
+  enabled: boolean;
+  /** Empty: the session's own model. */
+  model: string;
+  timeout: number;
+  payment_locked: boolean;
+  approval_mode: "ask" | "deny" | "allow";
+}
+
+export interface SecurityState {
+  sandbox: boolean;
+  /** Landlock works on this machine. */
+  sandbox_available: boolean;
+  /** On in the config and available: commands run sandboxed now. */
+  sandbox_active: boolean;
+  protect: string[];
+  /** The Vault on or off (Features). */
+  vault: boolean;
+}
+
+/** The Vault's state (GET /v1/vault, API 14). Never a secret. */
+export interface VaultState {
+  /** Off in Features: the screen shows only the switch. */
+  enabled: boolean;
+  state: "absent" | "locked" | "unlocked";
+  unlock: "passphrase" | "auto" | null;
+  items: number;
+  locked_out_until: number | null;
+  auto_unlock_offered: boolean;
+}
+
+/** One Vault item as lists show it: metadata only, never a value. */
+export interface VaultItem {
+  id: string;
+  type: "login" | "card" | "secret";
+  name: string;
+  origin: string;
+  hint: string;
+  username: string;
+  has_totp: boolean;
+  cardholder: string;
+  brand: string;
+  last4: string;
+  expiry: string;
+  terminal: "ask" | "always" | "never";
+  note: string;
+  created_at: number;
+  updated_at: number;
+  last_used_at: number | null;
+  last_used_session: string | null;
+}
+
+/** Gary's computer (GET /v1/computer). */
+export interface ComputerInfo {
+  enabled: boolean;
+  docker: boolean;
+  running: boolean;
+  owner_control: boolean;
+  url: string;
+  size: [number, number];
+  idle_minutes: number;
+  blocked_ranges: string[];
+  container: string;
+  image: string;
+  /** After "Return to Gary": the login the owner typed, if any (never its password). */
+  save_offer?: { origin: string; username: string } | null;
+}
+
+/** One step in the computer's action log. */
+export interface ComputerStep {
+  id: number;
+  ts: number;
+  session_id: string | null;
+  action: Record<string, unknown>;
+  decision: string;
+  url: string;
+  before: boolean;
+  after: boolean;
+}
+
+/** One trust check decision (GET /v1/trust/log). */
+export interface TrustEntry {
+  id: number;
+  ts: number;
+  session_id: string | null;
+  session_title: string;
+  call_id: string;
+  tool: string;
+  action: string;
+  decision: "allow" | "ask" | "payment" | string;
+  reason: string;
+  quotes: { message_id: number; quote: string }[];
+  model: string;
+  ms: number | null;
+  outcome: "ran" | "approved" | "denied" | "blocked" | null;
+}
+
+export interface ConfigState {
+  model: string;
+  effort: string | null;
+  /** Models that answer, in order, when the model keeps failing (API 7). */
+  fallback?: string[];
+  efforts: string[];
+  approval: { mode: "ask" | "deny" | "allow" };
+  memory: {
+    enabled: boolean;
+    auto_retain: boolean;
+    bank: string;
+    running: boolean;
+    /** The recall gate (API 16). */
+    gate?: GateSettings;
+  };
+  /** Learning switches (API 9). */
+  learning?: LearningSettings;
+  mcp_servers: {
+    name: string;
+    enabled: boolean;
+    transport: "http" | "stdio";
+    state: "up" | "down" | "off";
+    tools: number;
+    error: string | null;
+  }[];
+  /** The agents as config.toml has them (unset model, effort and bank: the defaults). */
+  agents?: {
+    id: string;
+    name: string;
+    colour: string;
+    model: string | null;
+    effort: string | null;
+    bank: string | null;
+    prompt_text: string;
+    /** API 18: the only tools it may use (null: all), and the tools only it has. */
+    tools?: string[] | null;
+    local_tools?: { name: string; kind: string; target: string }[];
+    max_steps?: number | null;
+  }[];
+  channels?: ChannelState[];
+  /** The web UI on or off in the config, and whether this daemon serves it now (API 12). */
+  serve?: { web: boolean; web_running: boolean };
+  /** The terminal's look (API 12): Quiff over the status line. */
+  ui?: { mascot: boolean };
+  /** The trust check (API 14). Payments always ask: `payment_locked` is always true. */
+  trust?: TrustState;
+  /** The terminal sandbox (API 14). */
+  security?: SecurityState;
+  /** Gary's computer (API 14). */
+  computer?: { enabled: boolean; idle_minutes: number; width: number; height: number; docker: boolean };
+  /** Artifacts (API 15): the artifact tool and its skill. */
+  artifacts?: { enabled: boolean };
+  secrets: Record<string, boolean>;
+  /** What can run a model now and how it is paid for (older daemons leave it out). */
+  providers?: {
+    list: {
+      name: string;
+      type: string;
+      access: "subscription" | "key" | "none";
+    }[];
+    /** The provider that runs on the Claude subscription, if one does. */
+    subscription: string | null;
+    /** Whether the machine Gary runs on has a Claude Code login. */
+    claude_code_login: boolean;
+  };
+  /** Changes written to config.toml that wait for gary serve to restart. */
+  restart: string[];
+  path: string;
+}
+
+/** Telegram or Discord (GET /v1/channels). */
+export interface ChannelState {
+  name: "telegram" | "discord";
+  enabled: boolean;
+  allow: string[];
+  agent: string;
+  token: boolean;
+  running: boolean;
+  connected: boolean;
+  bot: string | null;
+  last_error: string | null;
+  last_error_at: number | null;
+}
+
+/** One of the agents in this Gary (GET /v1/agents). */
+export interface Agent {
+  id: string;
+  name: string;
+  colour: string;
+  model: string;
+  effort: string | null;
+  bank: string;
+  prompt: string | null;
+  state: "idle" | "working" | "offline";
+  running: number;
+  /** API 18: the only tools it may use (null: all), and the tools only it has. */
+  tools?: string[] | null;
+  local_tools?: { name: string; kind: string; target: string }[];
+  max_steps?: number | null;
+}
+
+/** A file sent with a message, as gary serve stores it. */
+export interface AttachmentRef {
+  type: "attachment";
+  id: string;
+  name: string;
+  media_type: string;
+  size: number;
+  kind: "image" | "pdf" | "text" | "file";
+}
+
+export interface Connection {
+  url: string;
+  token: string;
+}
+
+export type ErrorKind =
+  "down" | "unauthorized" | "version" | "http" | "aborted" | "bad_url";
+
+export class ApiError extends Error {
+  constructor(
+    readonly kind: ErrorKind,
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export type Fetch = typeof fetch;
+
+// --- what the routes answer --------------------------------------------------------------------
+
+export interface Health {
+  status: string;
+  version: string;
+  api?: number;
+}
+
+export interface Status {
+  version: string;
+  pid: number;
+  python: string;
+  uptime_seconds: number;
+  rss_bytes: number | null;
+  model: string;
+  running_turns: string[];
+  mcp: { servers: Record<string, number>; errors: Record<string, string> };
+  skills: number;
+  memory: boolean;
+  jobs: number;
+  /** Job chats in the Inbox that wait unread (API 17). */
+  inbox_unread?: number;
+  /** How many artifacts there are (API 15). */
+  artifacts?: number;
+}
+
+export interface UsageTotals {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  requests: number;
+  total_tokens: number;
+}
+
+export interface DayUsage extends UsageTotals {
+  day: string;
+}
+
+/** One window of the Claude subscription, as Anthropic counts it. */
+export interface PlanWindow {
+  key:
+    "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet" | string;
+  label: string;
+  /** 0 to 100, used. */
+  percent: number;
+  left: number;
+  resets_at: string | null;
+}
+
+export interface Usage {
+  /** The Claude subscription's windows; null when no provider runs on it, or it cannot be asked. */
+  plan?: { windows: PlanWindow[]; fetched_at: number } | null;
+  daily: DayUsage[];
+  week_start: number;
+  week: UsageTotals;
+  by_model: (UsageTotals & { model: string })[];
+  /** This calendar month (API 12): its start (unix seconds), totals, models, and every day. */
+  month_start?: number;
+  month?: UsageTotals;
+  month_by_model?: (UsageTotals & { model: string })[];
+  month_daily?: DayUsage[];
+  recall: {
+    median_ms: number | null;
+    answered: number;
+    too_late: number;
+    failed: number;
+  };
+  first_token_ms_median: number | null;
+  first_token_samples: number;
+}
+
+export interface SessionSummary {
+  id: string;
+  profile: string;
+  /** The agent the session belongs to (API 6; older daemons: none, which is Gary). */
+  agent?: string;
+  title: string;
+  model: string;
+  cwd: string;
+  created_at: number;
+  updated_at: number;
+  effort: string | null;
+  running?: boolean;
+  snippet?: string;
+  /** Pinned to the top of the lists (API 12), and since when (unix seconds). */
+  pinned?: boolean;
+  pinned_at?: number | null;
+  /** The task list the model keeps with the todo tool (API 7). */
+  todos?: TodoItem[] | null;
+  /** Project instruction files read into the session (API 7): where is system or message. */
+  context_files?: { path: string; where: string }[] | null;
+  /** A job's chat in the Inbox (API 17): the job's id, and whether a delivery waits unread. */
+  job?: string | null;
+  unread?: boolean;
+  delivered_at?: number | null;
+}
+
+export interface TodoItem {
+  content: string;
+  status: "pending" | "in_progress" | "completed" | string;
+}
+
+export interface ContentBlock {
+  type: string;
+  text?: string;
+  id?: string;
+  name?: string;
+  /** An attachment's reference: its type, size in bytes and kind (image, pdf, text, file). */
+  media_type?: string;
+  size?: number;
+  kind?: string;
+  input?: unknown;
+  summary?: string;
+  tool_use_id?: string;
+  content?: unknown;
+  is_error?: boolean;
+}
+
+export interface StoredMessage {
+  role: "user" | "assistant";
+  content: ContentBlock[] | string;
+}
+
+/** A background process the model started (API 8). */
+export interface ProcessInfo {
+  id: string;
+  session_id: string;
+  command: string;
+  cwd: string;
+  pid: number;
+  notify: boolean;
+  state: "running" | "exited" | "killed" | string;
+  exit_code: number | null;
+  started: number;
+  ended: number | null;
+  output_bytes: number;
+  tail?: string;
+}
+
+/** A subagent's session, as its parent lists it (API 8). */
+export interface ChildSession {
+  id: string;
+  title: string;
+  parent_call: string | null;
+  run_state: string | null;
+  model: string;
+}
+
+export interface SessionDetail extends SessionSummary {
+  message_count: number;
+  context_tokens: number | null;
+  /** From API level 11: about how many tokens recall put into the session. */
+  memory_tokens?: number;
+  context_window: number;
+  compact_at: number;
+  usage: UsageTotals;
+  running: boolean;
+  messages?: StoredMessage[];
+  /** The models that answered in the session, first first (API 7): a fallback shows here. */
+  models_used?: string[];
+  /** API 8: a subagent's session points at its parent; a parent lists its children. */
+  parent_id?: string | null;
+  parent_call?: string | null;
+  run_state?: string | null;
+  children?: ChildSession[];
+  processes?: ProcessInfo[];
+  skill_changes?: { name: string; action: string; file: string; at: number }[] | null;
+}
+
+export interface ModelGroup {
+  name: string;
+  access: string;
+  models: string[];
+}
+
+export interface Models {
+  providers: ModelGroup[];
+  efforts: string[];
+  default_effort: string | null;
+}
+
+export interface MemoryState {
+  enabled: boolean;
+  count?: number | null;
+  /** How many turns of this session are being saved right now. */
+  saving?: number;
+  /** How the last save ended: saved or failed. */
+  last?: string | null;
+  /** Seconds since the last save ended. */
+  age?: number | null;
+  /** From API level 11: the bank, how many saves have ended, and what the last one made. */
+  bank?: string;
+  saves?: number;
+  saved?: { id: string; text: string; kind: string | null; when: string | null }[];
+}
+
+export interface MemoryStats {
+  bank: string;
+  total: number;
+  kinds: Record<string, number>;
+  documents: number;
+  pending_consolidation: number;
+  /** From API level 5: every link, and how many of each type. */
+  links?: number;
+  links_by_type?: Record<string, number>;
+}
+
+/** From this level Home can show memories over time and the latest memory documents. */
+export const MEMORY_HOME_API = 5;
+
+export const MEMORY_PERIODS = ["1d", "7d", "30d", "90d"] as const;
+export type MemoryPeriod = (typeof MEMORY_PERIODS)[number];
+
+export interface MemoryBucket {
+  /** Start of the bucket, ISO 8601 in UTC. */
+  time: string;
+  world: number;
+  experience: number;
+  observation: number;
+}
+
+export interface MemoryTimeseries {
+  bank: string;
+  period: string;
+  time_field: string;
+  /** How long one bucket is: minute, hour or day. */
+  trunc: string;
+  buckets: MemoryBucket[];
+}
+
+export interface MemoryDocument {
+  id: string;
+  created_at: string | null;
+  updated_at: string | null;
+  /** How many memories were made from it. */
+  memories: number;
+  context: string | null;
+  /** The session it came from, when its tags say so. */
+  session: string | null;
+  /** The Gary session's title, when it is one of this Gary's sessions. */
+  title: string | null;
+  gary_session: boolean;
+}
+
+export interface JobRun {
+  id: number;
+  job_id: string;
+  session_id: string | null;
+  started_at: number;
+  finished_at: number | null;
+  status: "running" | "ok" | "error" | string;
+  output: string;
+  error: string | null;
+  /** It delivered into the job's chat in the Inbox (API 17). */
+  delivered?: boolean;
+  /** Why nothing was delivered: "no output", "gate said no", "no change", "silent" (API 17). */
+  note?: string;
+}
+
+export type JobKind = "agent" | "script" | "gate" | "watch";
+
+export interface Job {
+  id: string;
+  name: string;
+  /** A cron line, or "once" for a one-time job (its time is once_at). */
+  schedule: string;
+  prompt: string;
+  model: string | null;
+  cwd: string;
+  enabled: boolean;
+  created_at: number;
+  next_run_at: number | null;
+  last_run_at: number | null;
+  last_run: JobRun | null;
+  // API 17
+  kind?: JobKind;
+  script?: string;
+  trusted?: boolean;
+  agent?: string | null;
+  timeout?: number | null;
+  env_file?: string;
+  timezone?: string;
+  once_at?: number | null;
+  skills?: string[];
+  effort?: string | null;
+  deliver?: "inbox" | "silent";
+  push?: boolean;
+  continue?: boolean;
+  session_id?: string | null;
+  source?: string;
+  running?: boolean;
+}
+
+export interface JobsAnswer {
+  jobs: Job[];
+  /** Whether a delivery reaches a phone, and why not (API 17). */
+  push?: { ready: boolean; devices: number; reason: string };
+  /** The files in the scripts folder (API 17). */
+  scripts?: string[];
+  sandbox?: boolean;
+}
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  path: string;
+  category: string | null;
+}
+
+export interface JobFields {
+  name: string;
+  schedule: string;
+  prompt: string;
+  model: string | null;
+  cwd: string;
+  kind?: JobKind;
+  script?: string;
+  trusted?: boolean;
+  agent?: string | null;
+  push?: boolean;
+  deliver?: "inbox" | "silent";
+  continue?: boolean;
+  once_at?: number | null;
+  timezone?: string;
+  timeout?: number | null;
+}
+
+export interface SkillDetail extends SkillInfo {
+  meta: Record<string, unknown>;
+  body: string;
+  files: string[];
+}
+
+export const MEMORY_KINDS = ["world", "experience", "observation"] as const;
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+
+export const LINK_TYPES = ["semantic", "temporal", "entity", "causal"] as const;
+export type LinkType = (typeof LINK_TYPES)[number];
+
+export interface Memory {
+  id: string;
+  text: string;
+  fact_type: string | null;
+  date: string | null;
+  mentioned_at: string | null;
+  occurred_start: string | null;
+  entities: string[];
+  tags: string[];
+  proof_count: number | null;
+  context: string | null;
+  document_id: string | null;
+  state?: string | null;
+  /** How many links of each type, in a graph answer. */
+  links?: Record<LinkType, number>;
+  /** From a compact graph answer: only the first words, no entities or tags (the detail panel
+   * reads the whole memory). */
+  short?: boolean;
+}
+
+/** A pair of linked memories: the indexes of both, the strongest weight, one bit per type. */
+export type GraphEdge = [number, number, number, number];
+
+export interface MemoryGraph {
+  bank: string;
+  total: number;
+  nodes: Memory[];
+  edges: GraphEdge[];
+}
+
+export interface MemoryBank {
+  bank: string;
+  /** The agents whose memories go here, Gary first when it is his. */
+  agents: string[];
+  default: boolean;
+}
+
+export interface MemoryFilter {
+  /** Another agent's bank; Gary's own when unset. */
+  bank?: string | null;
+  type?: string | null;
+  q?: string | null;
+  session?: string | null;
+  limit?: number;
+}
+
+export interface Entity {
+  id: string;
+  name: string;
+  mentions: number;
+  first_seen: string | null;
+  last_seen: string | null;
+}
+
+export interface MemoryChanges {
+  text?: string;
+  context?: string;
+  fact_type?: "world" | "experience";
+  entities?: string[];
+}
+
+export interface CompactResult {
+  result: {
+    tokens_before: number;
+    tokens_after: number;
+    summarized: boolean;
+  } | null;
+}
+
+/** One event of a turn, as gary serve sends it, with its position in the turn's stream. */
+export interface WireEvent {
+  seq: number;
+  type: string;
+  [key: string]: unknown;
+}
+
+// --- the client --------------------------------------------------------------------------------
+
+export function normalizeUrl(raw: string): string {
+  let url = raw.trim();
+  if (!url) throw new ApiError("bad_url", "Enter the server address.");
+  if (!/^[a-z]+:\/\//i.test(url)) url = `http://${url}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new ApiError("bad_url", `"${raw}" is not an address.`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ApiError(
+      "bad_url",
+      "The address must start with http:// or https://.",
+    );
+  }
+  return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+}
+
+export class GaryClient {
+  readonly base: string;
+  private readonly fetchImpl: Fetch;
+
+  constructor(
+    readonly connection: Connection,
+    fetchImpl?: Fetch,
+  ) {
+    this.base = normalizeUrl(connection.url);
+    this.fetchImpl = fetchImpl ?? defaultFetch();
+  }
+
+  private async send(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+    auth = true,
+    raw?: { data: ArrayBuffer; headers: Record<string, string> },
+    extra?: Record<string, string>,
+  ): Promise<Response> {
+    const headers: Record<string, string> = { ...(raw?.headers ?? {}), ...(extra ?? {}) };
+    // The web UI has no token: its requests carry the session cookie instead.
+    if (auth && this.connection.token.trim()) {
+      headers.Authorization = `Bearer ${this.connection.token.trim()}`;
+    }
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    let response: Response;
+    try {
+      response = await this.fetchImpl(this.base + path, {
+        method,
+        headers,
+        body: raw
+          ? raw.data
+          : body === undefined
+            ? undefined
+            : JSON.stringify(body),
+        signal,
+        cache: "no-store",
+      });
+    } catch (error) {
+      const timedOut =
+        (error as Error)?.name === "TimeoutError" ||
+        (signal?.reason as Error | undefined)?.name === "TimeoutError";
+      if (timedOut)
+        throw new ApiError(
+          "down",
+          `Gary did not answer at ${this.base} in time.`,
+        );
+      if (signal?.aborted || (error as Error)?.name === "AbortError") {
+        throw new ApiError("aborted", "Stopped.");
+      }
+      throw new ApiError("down", `Gary does not answer at ${this.base}.`);
+    }
+    if (response.status === 401) {
+      throw new ApiError("unauthorized", "The token is wrong.", 401);
+    }
+    // only asked for with If-None-Match (the memory graph): nothing changed
+    if (response.status === 304) return response;
+    if (!response.ok) {
+      let message = `${method} ${path} answered ${response.status}.`;
+      try {
+        const data = (await response.json()) as { error?: string };
+        if (data?.error) message = data.error;
+      } catch {
+        /* the body was not JSON; keep the status line */
+      }
+      throw new ApiError("http", message, response.status);
+    }
+    return response;
+  }
+
+  async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const response = await this.send(method, path, body, signal);
+    const text = await response.text();
+    return (text ? JSON.parse(text) : null) as T;
+  }
+
+  get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>("GET", path, undefined, signal);
+  }
+
+  /** Is a Gary there, and does it speak an API level this app knows? Needs no token. */
+  async health(signal?: AbortSignal): Promise<Health> {
+    const response = await this.send(
+      "GET",
+      "/v1/health",
+      undefined,
+      signal,
+      false,
+    );
+    let data: Health;
+    try {
+      data = (await response.json()) as Health;
+    } catch {
+      throw new ApiError(
+        "down",
+        `Something answers at ${this.base}, but it is not Gary.`,
+      );
+    }
+    if (data?.status !== "ok") {
+      throw new ApiError(
+        "down",
+        `Something answers at ${this.base}, but it is not Gary.`,
+      );
+    }
+    if ((data.api ?? 1) < MIN_API) {
+      throw new ApiError(
+        "version",
+        `Gary ${data.version} is too old for this app. Update Gary and restart gary serve.`,
+      );
+    }
+    return data;
+  }
+
+  /** The whole connection check: the server, its version and the token. */
+  async check(
+    signal?: AbortSignal,
+  ): Promise<{ health: Health; status: Status }> {
+    const health = await this.health(signal);
+    const status = await this.status(signal);
+    return { health, status };
+  }
+
+  status(signal?: AbortSignal) {
+    return this.get<Status>("/v1/status", signal);
+  }
+  usage(days = 28) {
+    return this.get<Usage>(`/v1/usage?days=${days}`);
+  }
+  sessions(limit = 20, q?: string) {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (q) query.set("q", q);
+    return this.get<{ sessions: SessionSummary[] }>(`/v1/sessions?${query}`);
+  }
+  session(id: string, messages = false) {
+    return this.get<SessionDetail>(
+      `/v1/sessions/${encodeURIComponent(id)}${messages ? "?messages=1" : ""}`,
+    );
+  }
+  agents() {
+    return this.get<{ agents: Agent[] }>("/v1/agents");
+  }
+  createSession(
+    body: {
+      model?: string;
+      cwd?: string;
+      effort?: string | null;
+      agent?: string;
+    } = {},
+  ) {
+    return this.request<SessionDetail>("POST", "/v1/sessions", body);
+  }
+  /** Delete a session for good (API 12); a running turn is refused with 409. */
+  deleteSession(id: string) {
+    return this.request<{ deleted: string[] }>("DELETE", `/v1/sessions/${enc(id)}`);
+  }
+  artifacts(filter: { q?: string; kind?: string; agent?: string; session?: string; limit?: number } = {}) {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filter)) if (value) params.set(key, String(value));
+    const query = params.toString();
+    return this.get<{ artifacts: ArtifactSummary[]; total: number }>(`/v1/artifacts${query ? `?${query}` : ""}`);
+  }
+
+  artifact(id: string, version?: number | null) {
+    return this.get<ArtifactDetail>(`/v1/artifacts/${enc(id)}${version ? `?version=${version}` : ""}`);
+  }
+
+  changeArtifact(id: string, change: { title?: string; pinned?: boolean }) {
+    return this.request<ArtifactSummary>("PATCH", `/v1/artifacts/${enc(id)}`, change);
+  }
+
+  deleteArtifact(id: string) {
+    return this.request<{ deleted: string }>("DELETE", `/v1/artifacts/${enc(id)}`);
+  }
+
+  /** The address of one version on its own (a sandboxed document): for an iframe or a tab. */
+  artifactUrl(artifact: Pick<ArtifactSummary, "raw" | "kind">, version?: number | null, frame = false): string {
+    const fit = frame && artifact.kind === "svg" ? "&frame=1" : "";
+    return `${this.base}${artifact.raw}${version ? `&version=${version}` : ""}${fit}`;
+  }
+
+  /** The owner opened a job's chat: it is no longer unread (API 17). */
+  seenSession(id: string) {
+    return this.request<{ unread: boolean }>("POST", `/v1/sessions/${enc(id)}/seen`);
+  }
+  pinSession(id: string, pinned: boolean) {
+    return this.request<SessionDetail>("POST", `/v1/sessions/${enc(id)}/pin`, { pinned });
+  }
+  setModel(id: string, model: string) {
+    return this.request<SessionDetail>(
+      "POST",
+      `/v1/sessions/${enc(id)}/model`,
+      { model },
+    );
+  }
+  setEffort(id: string, effort: string | null) {
+    return this.request<SessionDetail>(
+      "POST",
+      `/v1/sessions/${enc(id)}/effort`,
+      { effort },
+    );
+  }
+  models() {
+    return this.get<Models>("/v1/models");
+  }
+  interrupt(id: string) {
+    return this.request<{ interrupted: boolean }>(
+      "POST",
+      `/v1/sessions/${enc(id)}/interrupt`,
+    );
+  }
+  compact(id: string) {
+    return this.request<CompactResult>(
+      "POST",
+      `/v1/sessions/${enc(id)}/compact`,
+    );
+  }
+  answer(id: string, approvalId: string, approved: boolean) {
+    return this.request<{ ok: boolean }>(
+      "POST",
+      `/v1/sessions/${enc(id)}/approvals/${enc(approvalId)}`,
+      { approved },
+    );
+  }
+  /** Answer a question the model asked (clarify); null leaves it to the model. */
+  answerQuestion(id: string, questionId: string, answer: string | null) {
+    return this.request<{ ok: boolean }>(
+      "POST",
+      `/v1/sessions/${enc(id)}/questions/${enc(questionId)}`,
+      { answer },
+    );
+  }
+  processes(id: string) {
+    return this.get<{ processes: ProcessInfo[] }>(`/v1/sessions/${enc(id)}/processes`);
+  }
+  process(id: string, processId: string, tail = 4096) {
+    return this.get<ProcessInfo>(
+      `/v1/sessions/${enc(id)}/processes/${enc(processId)}?tail=${tail}`,
+    );
+  }
+  killProcess(id: string, processId: string) {
+    return this.request<ProcessInfo>(
+      "POST",
+      `/v1/sessions/${enc(id)}/processes/${enc(processId)}/kill`,
+    );
+  }
+  memoryState(id: string) {
+    return this.get<MemoryState>(`/v1/sessions/${enc(id)}/memory`);
+  }
+  memoryBanks() {
+    return this.get<{ banks: MemoryBank[] }>("/v1/memory/banks");
+  }
+  memoryStats(bank?: string | null) {
+    return this.get<MemoryStats>(`/v1/memory/stats${bankQuery(bank, "?")}`);
+  }
+  memoryTimeseries(
+    period: MemoryPeriod,
+    timeField = "created_at",
+    bank?: string | null,
+  ) {
+    const query = new URLSearchParams({ period, time_field: timeField });
+    if (bank) query.set("bank", bank);
+    return this.get<MemoryTimeseries>(`/v1/memory/timeseries?${query}`);
+  }
+  memoryDocuments(limit = 5, bank?: string | null) {
+    return this.get<{ bank: string; items: MemoryDocument[]; total: number }>(
+      `/v1/memory/documents?limit=${limit}${bankQuery(bank, "&")}`,
+    );
+  }
+  jobs() {
+    return this.get<JobsAnswer>("/v1/jobs");
+  }
+  createJob(fields: JobFields) {
+    return this.request<Job>("POST", "/v1/jobs", fields);
+  }
+  updateJob(id: string, fields: Partial<JobFields> & { enabled?: boolean }) {
+    return this.request<Job>("PATCH", `/v1/jobs/${enc(id)}`, fields);
+  }
+  deleteJob(id: string) {
+    return this.request<{ removed: string }>("DELETE", `/v1/jobs/${enc(id)}`);
+  }
+  jobRuns(id: string) {
+    return this.get<{ runs: JobRun[] }>(`/v1/jobs/${enc(id)}/runs`);
+  }
+  runJob(id: string) {
+    return this.request<{ started: string }>("POST", `/v1/jobs/${enc(id)}/run`);
+  }
+  skills() {
+    return this.get<{ root: string; skills: SkillInfo[] }>("/v1/skills");
+  }
+  skill(name: string) {
+    return this.get<SkillDetail>(`/v1/skills/${enc(name)}`);
+  }
+  learning(agent?: string | null) {
+    return this.get<Learning>(`/v1/learning${agent ? `?agent=${enc(agent)}` : ""}`);
+  }
+  learningLog(agent: string, before: number, limit = 50) {
+    const query = new URLSearchParams({ agent, before: String(before), limit: String(limit) });
+    return this.get<{ log: LogEntry[] }>(`/v1/learning/log?${query}`);
+  }
+  /** The person's own change to a lesson: new text, or retire or bring it back. */
+  changeLesson(id: number, change: { text: string } | { status: "active" | "retired" }) {
+    return this.request<Learning>("PATCH", `/v1/learning/lessons/${id}`, change);
+  }
+  undoEntry(id: number) {
+    return this.request<Learning>("POST", `/v1/learning/log/${id}/undo`);
+  }
+  dreamNow(agent: string) {
+    return this.request<Learning>("POST", "/v1/learning/dream", { agent });
+  }
+  memoryGraph(filter: MemoryFilter = {}, links = true, signal?: AbortSignal) {
+    const query = memoryQuery(filter);
+    if (!links) query.set("links", "0");
+    return this.get<MemoryGraph>(`/v1/memory/graph?${query}`, signal);
+  }
+  /**
+   * The memory graph as the pictures use it (API 13): the compact shape, the whole bank with
+   * `limit: "all"`, and `etag` sent as If-None-Match. `text` is the answer as it came (kept as
+   * it is in IndexedDB), null when Gary said nothing changed.
+   */
+  async memoryGraphTagged(
+    filter: Omit<MemoryFilter, "limit"> & { limit: number | "all" },
+    etag: string | null,
+    signal?: AbortSignal,
+  ): Promise<{ text: string | null; etag: string | null }> {
+    const query = memoryQuery({ ...filter, limit: undefined });
+    query.set("limit", String(filter.limit));
+    query.set("shape", "compact");
+    const response = await this.send(
+      "GET",
+      `/v1/memory/graph?${query}`,
+      undefined,
+      signal,
+      true,
+      undefined,
+      etag ? { "If-None-Match": etag } : undefined,
+    );
+    const tag = response.headers.get("etag");
+    if (response.status === 304) return { text: null, etag: tag ?? etag };
+    return { text: await response.text(), etag: tag };
+  }
+  memories(filter: MemoryFilter = {}, offset = 0) {
+    const query = memoryQuery(filter);
+    if (offset) query.set("offset", String(offset));
+    return this.get<{ items: Memory[]; total: number }>(
+      `/v1/memory/memories?${query}`,
+    );
+  }
+  memory(id: string, bank?: string | null) {
+    return this.get<Memory>(
+      `/v1/memory/memories/${enc(id)}${bankQuery(bank, "?")}`,
+    );
+  }
+  memoryEntities(limit = 12, bank?: string | null) {
+    return this.get<{ items: Entity[]; total: number }>(
+      `/v1/memory/entities?limit=${limit}${bankQuery(bank, "&")}`,
+    );
+  }
+  editMemory(id: string, changes: MemoryChanges, bank?: string | null) {
+    return this.request<Memory>(
+      "PATCH",
+      `/v1/memory/memories/${enc(id)}${bankQuery(bank, "?")}`,
+      changes,
+    );
+  }
+  deleteMemory(id: string, bank?: string | null) {
+    return this.request<{ deleted: string }>(
+      "DELETE",
+      `/v1/memory/memories/${enc(id)}${bankQuery(bank, "?")}`,
+    );
+  }
+
+  /** Start a turn and read its events. The turn lives in the daemon: stopping the read does
+   * not stop the turn, only interrupt() does. `attachments` are upload ids. */
+  async *turn(
+    id: string,
+    text: string,
+    signal?: AbortSignal,
+    attachments: string[] = [],
+  ): AsyncGenerator<WireEvent> {
+    const body = attachments.length ? { text, attachments } : { text };
+    const response = await this.send(
+      "POST",
+      `/v1/sessions/${enc(id)}/turns`,
+      body,
+      signal,
+    );
+    yield* this.events(response);
+  }
+
+  config() {
+    return this.get<ConfigState>("/v1/config");
+  }
+  vault() {
+    return this.get<VaultState>("/v1/vault");
+  }
+  vaultItems() {
+    return this.get<{ items: VaultItem[] }>("/v1/vault/items");
+  }
+  /** setup, unlock, lock, passphrase, mode, import, export: one POST each. */
+  vaultPost<T = VaultState>(action: string, body: Record<string, unknown> = {}) {
+    return this.request<T>("POST", `/v1/vault/${action}`, body);
+  }
+  addVaultItem(fields: Record<string, unknown>) {
+    return this.request<VaultItem>("POST", "/v1/vault/items", fields);
+  }
+  changeVaultItem(id: string, fields: Record<string, unknown>) {
+    return this.request<VaultItem>("PATCH", `/v1/vault/items/${enc(id)}`, fields);
+  }
+  deleteVaultItem(id: string) {
+    return this.request<{ deleted: boolean }>("DELETE", `/v1/vault/items/${enc(id)}`);
+  }
+  /** The one call that returns values: it needs the passphrase every time. */
+  revealVaultItem(id: string, passphrase: string) {
+    return this.request<Record<string, string>>("POST", `/v1/vault/items/${enc(id)}/reveal`, {
+      passphrase,
+    });
+  }
+  /** A value the server asked for (secret_needed); null cancels. */
+  giveSecret(session: string, id: string, value: string | null) {
+    return this.request<{ ok: boolean }>(
+      "POST",
+      `/v1/sessions/${enc(session)}/secret/${enc(id)}`,
+      value ? { value } : { cancel: true },
+    );
+  }
+  /** The trust check's decisions, newest first (API 14). */
+  trustLog(options: { session?: string; limit?: number; before?: number } = {}) {
+    const query = new URLSearchParams();
+    if (options.session) query.set("session", options.session);
+    if (options.limit) query.set("limit", String(options.limit));
+    if (options.before) query.set("before", String(options.before));
+    return this.get<{ entries: TrustEntry[] }>(`/v1/trust/log?${query}`);
+  }
+  /** The recall gate's settings and its last decisions, newest first (API 16). */
+  gate(limit = 50) {
+    return this.get<{ gate: GateSettings; decisions: GateDecision[] }>(`/v1/memory/gate?limit=${limit}`);
+  }
+  /** Ask the recall gate about a message now, with the settings as they are (never logged). */
+  testGate(message: string, previous = "") {
+    return this.request<GateAnswer>("POST", "/v1/memory/gate/test", { message, previous });
+  }
+  changeConfig(changes: Record<string, unknown>) {
+    return this.request<ConfigState>("PATCH", "/v1/config", changes);
+  }
+  channels() {
+    return this.get<{ channels: ChannelState[] }>("/v1/channels");
+  }
+  testChannel(name: string) {
+    return this.request<{ sent_to: string }>(
+      "POST",
+      `/v1/channels/${enc(name)}/test`,
+    );
+  }
+  /** Set a secret (a value) or remove it (null). The daemon never sends one back. */
+  setSecret(name: string, value: string | null) {
+    return value === null
+      ? this.request<ConfigState>("DELETE", `/v1/config/secrets/${enc(name)}`)
+      : this.request<ConfigState>("PUT", `/v1/config/secrets/${enc(name)}`, {
+          value,
+        });
+  }
+
+  /** Upload a file for the next message; send its id with the turn. */
+  async upload(file: File, signal?: AbortSignal): Promise<AttachmentRef> {
+    const data = await file.arrayBuffer();
+    const response = await this.send(
+      "POST",
+      "/v1/uploads",
+      undefined,
+      signal,
+      true,
+      {
+        data,
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          "X-Gary-Filename": encodeURIComponent(file.name || "file"),
+        },
+      },
+    );
+    return (await response.json()) as AttachmentRef;
+  }
+
+  /** A file sent in a session, as a blob (the app cannot put its token in an <img src>). */
+  async attachment(
+    sessionId: string,
+    attachmentId: string,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const response = await this.send(
+      "GET",
+      `/v1/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`,
+      undefined,
+      signal,
+    );
+    return response.blob();
+  }
+
+  /** Attach to the turn that runs (or last ran) in a session, from event number `after`. */
+  async *attach(
+    id: string,
+    after: number,
+    signal?: AbortSignal,
+  ): AsyncGenerator<WireEvent> {
+    const response = await this.send(
+      "GET",
+      `/v1/sessions/${enc(id)}/events?after=${after}`,
+      undefined,
+      signal,
+    );
+    yield* this.events(response);
+  }
+
+  /** Gary's computer (API 14). */
+  computer() {
+    return this.get<ComputerInfo>("/v1/computer");
+  }
+  computerPost<T = ComputerInfo>(action: string, body: Record<string, unknown> = {}) {
+    return this.request<T>("POST", `/v1/computer/${action}`, body);
+  }
+  computerLog(session?: string) {
+    const query = session ? `?session=${enc(session)}` : "";
+    return this.get<{ steps: ComputerStep[] }>(`/v1/computer/log${query}`);
+  }
+  /** A step's small picture, as a blob (the app cannot put its token in an <img src>). */
+  async computerPicture(step: number, which: "before" | "after"): Promise<Blob> {
+    const response = await this.send("GET", `/v1/computer/log/${step}/${which}.jpg`);
+    return response.blob();
+  }
+  /** The live view: calls `onFrame` with each frame until the returned function is called. */
+  computerFrames(onFrame: (frame: WireEvent) => void, fps = 4): () => void {
+    const stop = new AbortController();
+    void (async () => {
+      try {
+        const response = await this.send("GET", `/v1/computer/frames?fps=${fps}`, undefined, stop.signal);
+        for await (const frame of this.events(response)) onFrame(frame);
+      } catch {
+        // stopped, or the computer is off: the caller shows its own state
+      }
+    })();
+    return () => stop.abort();
+  }
+
+  /** A session's own events while it is open: hello, then turn_started / turn_ended (also
+   * turns started elsewhere: a process that ended, another app) and processes (API 8). */
+  async *watch(id: string, signal?: AbortSignal): AsyncGenerator<WireEvent> {
+    const response = await this.send(
+      "GET",
+      `/v1/sessions/${enc(id)}/watch`,
+      undefined,
+      signal,
+    );
+    yield* this.events(response);
+  }
+
+  private async *events(response: Response): AsyncGenerator<WireEvent> {
+    if (!response.body) throw new ApiError("down", "The stream had no body.");
+    for await (const message of readSSE(response.body)) {
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(message.data) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const seq = Number(message.id ?? 0);
+      yield {
+        ...data,
+        type: String(data.type ?? message.event),
+        seq,
+      } as WireEvent;
+    }
+  }
+}
+
+/** `?bank=x` or `&bank=x` for another agent's bank; nothing for Gary's own. */
+export function bankQuery(
+  bank: string | null | undefined,
+  lead: "?" | "&",
+): string {
+  return bank ? `${lead}bank=${encodeURIComponent(bank)}` : "";
+}
+
+export function memoryQuery(filter: MemoryFilter): URLSearchParams {
+  const query = new URLSearchParams();
+  if (filter.bank) query.set("bank", filter.bank);
+  if (filter.type) query.set("type", filter.type);
+  if (filter.q?.trim()) query.set("q", filter.q.trim());
+  if (filter.session) query.set("session", filter.session);
+  if (filter.limit) query.set("limit", String(filter.limit));
+  return query;
+}
+
+function enc(value: string): string {
+  return encodeURIComponent(value);
+}

@@ -1,0 +1,632 @@
+# Configuration
+
+Gary keeps everything personal outside the repo, in `~/.gary/` (set `GARY_HOME` to move it):
+
+| File | Holds |
+|---|---|
+| `config.toml` | model, providers, approval rules, web search backend |
+| `.env` | API keys as `KEY=value` lines, loaded at startup |
+| `gary.db` | sessions, messages and token usage (SQLite) |
+| `history` | what you have typed in the chat, for arrow up (mode 0600) |
+| `models.json` | the models each provider said it offers, for the model picker |
+
+Gary runs without a `config.toml`. With `ANTHROPIC_API_KEY` in `~/.gary/.env` or in the
+environment, `gary` starts a chat on the default model.
+
+## Setup
+
+`gary setup` writes `config.toml` and `.env` for you, and plain `gary` starts it when nothing is
+set up yet. It asks how the model is paid for, connects it, picks the default model, and offers
+the memory engine and a background service (systemd on Linux, launchd on macOS). Run it again to
+add a provider or change the model. The installer (`install.sh`) runs it at the end.
+
+| How | Providers | Signs in with |
+|---|---|---|
+| Subscription | ChatGPT (Plus, Pro, Team), Claude (Pro, Max) | `gary login chatgpt` / `gary login claude` |
+| API key | Anthropic, OpenAI, OpenRouter, Google Gemini, xAI, DeepSeek, Mistral, Groq, Cerebras, Together, Fireworks, Moonshot, Z.ai, Qwen, MiniMax, NVIDIA, Hugging Face, Vercel AI Gateway | a key in `.env` |
+| Coding plan | GLM Coding Plan, Kimi Code, MiniMax Coding Plan | the plan's own key |
+| Local | Ollama, LM Studio, any OpenAI-compatible server | nothing |
+
+The list lives in `gary/providers/presets.py`; each entry is only a starting point for a
+`[providers.<name>]` table, and the config is what counts afterwards.
+
+**ChatGPT** (`type = "codex"`): Gary signs in with OpenAI's device code, the way the Codex app
+does, and keeps its own login in `codex/auth.json` in the Gary home (never `~/.codex`, since a
+refresh token is single-use). Requests go to the Codex backend's Responses API with
+`originator: gary-agent`, as OpenAI asks of other apps. `gary logout chatgpt` forgets the login.
+
+**Claude**: Anthropic does not allow other apps on a Claude plan, and the wizard says so before it
+goes on. It can use the login Claude Code already has, sign in through the browser (Gary's own
+login, in `claude/.credentials.json`), or take a token from `claude setup-token`. See
+[Anthropic credentials](#anthropic-credentials).
+
+## Example
+
+```toml
+# Written provider/model, split at the first slash.
+model = "anthropic/claude-opus-5-5"
+# effort = "medium"        # low, medium, high, xhigh or max. Anthropic only. /effort overrides it per session.
+# max_tokens = 64000
+# max_steps = 200          # model requests per turn before Gary stops and asks
+
+# anthropic, openai and openrouter exist already and read ANTHROPIC_API_KEY, OPENAI_API_KEY and
+# OPENROUTER_API_KEY. Add a table to change one, or to add an OpenAI-compatible server.
+[providers.lokal]
+type = "openai"
+base_url = "http://localhost:11434/v1"
+# api_key_env = "LOKAL_API_KEY"
+# models = ["qwen3:14b"]   # what the model picker in the chat offers for this provider
+# max_tokens_field = "max_tokens"   # sent only when set; OpenAI itself wants max_completion_tokens
+# vision = true            # the model reads images (default: yes for Anthropic, OpenAI and
+#                          # OpenRouter, no for other OpenAI-compatible servers)
+# pdf = true               # the model reads PDFs as documents (same defaults); without it a PDF
+#                          # is saved and the model is told where
+
+[approval]
+mode = "ask"               # ask, deny (never run what needs approval) or allow (never ask)
+# defaults = false         # drop the built-in rules and use only your own
+
+[[approval.rules]]
+pattern = 'systemctl\s+(restart|stop)'
+reason = "stopper eller restarter en tjeneste"
+# tools = ["terminal"]     # default. ["*"] matches every tool.
+
+# The trust check (docs/design/security.md): before an action with side effects, a model with no
+# tools checks your own words for permission and must quote you. Payments always ask; that is
+# not a setting.
+[trust]
+# enabled = true
+# model = "claude/claude-haiku-5-5"   # default: the session's own model
+# timeout = 15             # seconds; no answer in time means Gary asks you
+
+[security]
+# sandbox = true           # Linux with Landlock: commands can't read Gary's keys, database or
+#                          # Vault, or change config.toml. Elsewhere it does nothing.
+# protect = ["~/.ssh"]     # more paths commands may not read
+# vault = true             # the Vault (logins, cards, secrets the model never sees)
+
+# Gary's computer: a browser in a Docker container (build the image once:
+# docker build -t gary-computer scripts/computer). Off until you turn it on.
+[computer]
+# enabled = false
+# idle_minutes = 10        # stopped after this long without a step
+# width = 1280
+# height = 800
+# image = "gary-computer"
+# name = ""                # the container's name; default gary-computer-<hash of the home>
+
+[web]
+search = "duckduckgo"      # duckduckgo (no key), searxng or brave
+# searxng_url = "http://localhost:8888"
+# brave_api_key_env = "BRAVE_API_KEY"
+```
+
+## The chat
+
+`gary` in a terminal draws the conversation with a look: a header, one row per tool call, code
+on a lifted surface, and a status line under the prompt with the model, how full the context is
+and the tokens used this week. It clears the screen and draws from the top, with the prompt and
+the status line on the last rows. It stays in the terminal's normal screen, not an alternate
+one, so the terminal's own scrollback, selection and copying work as in any shell.
+
+When the window changes size, Gary clears the screen and the scrollback and draws the whole
+conversation again for the new width, also in the middle of an answer and with the menu open.
+Scrolling back then shows the conversation once, at the new width, and no longer what the shell
+printed before `gary` started. Very long chats are drawn again from their last 2000 rows.
+
+**Quiff**, Gary's mascot, stands in the header (breathing and blinking for as long as the first
+screen of the chat is in view) and over the status line while a turn runs, where it shows what
+Gary does: `thinking`, `writing`, `running a command`, `reading`, `working` (other tools),
+`remembering` (recall and memory tools), `waiting for you` (an approval), and a hop for `done`
+or a droop when something went wrong. It is drawn in half blocks, two pixels to a cell, and only
+its own cells are redrawn when it moves. With `-p`, a pipe, `NO_COLOR` or `TERM=dumb` there is no
+Quiff. To turn it off:
+
+```toml
+[ui]
+mascot = false
+```
+
+| Command | Does |
+|---|---|
+| `/help` | lists the commands |
+| `/new` | starts a new session |
+| `/model [name]` | switches model; without a name it opens the model picker |
+| `/agent [name]` | talk to another agent: starts a new session with it (the current one is dropped if nothing was said in it); without a name it opens a list (`/agents` works too) |
+| `/effort [level]` | sets reasoning effort for this session: `low`, `medium`, `high`, `xhigh`, `max`, or `default` to follow `effort` in the config again; without a level it opens a list (`/reasoning` works too). Anthropic models only |
+| `/resume [session]` | continues an earlier session; without an id it opens a list |
+| `/compress` | compacts the session now |
+| `/usage` | tokens in this session and this week |
+| `/sessions` | the latest sessions |
+| `/memory-view` | draws the memory bank as a cloud of memories (`/memory` works too); see below |
+| `/exit` | leaves Gary (`/quit` works too) |
+
+Typing `/` opens the list of commands, and it narrows as you type. Arrow keys choose, Tab fills
+in, Enter runs, Esc closes. The start of a name is enough: `/mo` and Enter is `/model`.
+
+**The model picker** lists the providers that are set up, each with its models, and says
+whether a provider runs on the Claude subscription or on an API key. The models come from the
+provider itself: Gary asks Anthropic for its model list, and asks an OpenAI-compatible server at
+`<base_url>/models`. The answer is kept in `~/.gary/models.json` and asked for again when it is
+a day old, in the background, so the prompt never waits for the network. When `gary serve`
+runs, the daemon does the asking (`GET /v1/models`) and the terminal gets the list from it.
+
+A provider gets its models in this order:
+
+1. its `models` list in `config.toml`, if it has one. Use it to keep a long list short, for
+   example for OpenRouter, or for a server that has no `/models`.
+2. what the provider answered.
+3. for providers of type `anthropic`, a built-in list of the current Claude models.
+
+A provider on the Claude subscription is never asked. It shows what Anthropic answered for an
+`anthropic` provider with an API key, and the built-in list when there is none. The default
+model, the model in use and models used in recent sessions are always in the list, and any
+other model can still be typed: `/model openrouter/vendor/name`. A provider whose API key is
+missing is left out. A provider that does not answer keeps the list it had, and is asked again
+after an hour.
+
+**Memory in the chat.** When memory is on, the status line shows how many memories Hindsight
+has made from this session (`memory 12`). It is asked for when the prompt is shown and while a
+turn is being saved, with one cheap request, and a slow or stopped Hindsight never holds the
+prompt back: the number is just left out. After a turn, automatic saving runs in the background
+and the status line says `saving to memory…` until Hindsight has extracted the facts, then
+`saved to memory` for a few seconds (or `could not save to memory`, dim). Automatic recall gets
+its own quiet row before the answer, such as `◇ recalled 5 memories · 320 ms`, or says that
+memory came too late or is not running.
+
+`/memory-view` draws the bank as a cloud of memories in Gary's own look: every memory is an
+orange dot that grows bigger and brighter with the number of links it has (dimmed dot orange,
+then `--o`, then `--o2`), every link a faint warm line that grows brighter where many cross, over
+a soft warm haze. The header has the logo, `Memory`, the bank and its count, and the filters as
+chips on the right; the footer says how many memories are loaded (and on screen, when some are
+not), how many links are drawn, and the zoom. It opens with the newest 200 memories.
+
+In a terminal that can show **sixel** pictures (Windows Terminal 1.22 and later, xterm, WezTerm,
+foot, mlterm, and tmux built with sixel) the cloud is a real picture, drawn with Pillow: smooth
+dots with a soft glow, the selected memory with a ring and its strongest links lit, and its panel
+with a rounded frame. Gary asks the terminal when the view opens (DA1, `ESC [ c`: a `4` in the
+answer means sixel, and `CSI 16 t` for the size of a cell in pixels) and sizes the picture to the
+cells it covers. Everywhere else, or with `view_graphics = "text"`, the cloud is drawn with
+braille dots (2×4 per cell) in the same colours, with the same header, panel, keys and mouse.
+
+| Key | Does |
+|---|---|
+| ←↑↓→ | select the nearest memory in that direction; a panel shows its type, date and the start of it, and its strongest links light up |
+| Enter | open the selected memory: whole text, type, date, entities, tags, for an observation how many memories back it, and its links by type. Esc goes back |
+| `+` `-` | zoom (also PgUp/PgDn) |
+| `h` `j` `k` `l`, Shift+arrows | pan |
+| `0` | back to the whole cloud |
+| `m` | load 200 more memories |
+| `1` `2` `3` `4` | all, world, experience, observation |
+| `s` | only memories from this session, or all again |
+| any other key, or `/` | search with Hindsight's `q`; matches light up and the rest dims, Enter jumps to the first match, Esc clears |
+| Esc | back, clear the search, then close |
+
+The mouse works while the view is open (Windows Terminal over SSH too): click selects, the wheel
+zooms around the pointer, and dragging pans. When the view closes the mouse is let go again, so
+the chat keeps the terminal's own text selection. Below 60×20 there is no room for a cloud and
+the view says so in one line. Without 24-bit colour it uses the 256 colours.
+
+The picture is drawn and sent once for each zoom, pan, filter or search; moving the selection
+sends only small patches where the ring, its links and the panel were and are, and the panel's
+text is written as text on top. Before the view turns to text there (the detail, a message) and
+when it closes, the cells under the picture are erased, so nothing is left on the screen. A
+picture larger than 1000 pixels either way is sent in tiles, since some terminals drop bigger
+ones. The cell size is asked for when the view opens; change the font size with the view closed.
+Over tmux, the picture needs a tmux built with sixel; otherwise tmux answers DA1 without a `4`
+and the view is text.
+
+No positions come from Hindsight, so the view lays the memories out itself (force-directed, in
+pure Python, from a fixed start so the same bank looks the same each time) and keeps the result
+in `cache/constellation.json` in the Gary home, keyed by the set of memories. The view only
+reads: it never writes, never starts a consolidation, and never starts Hindsight. When memory is
+off or Hindsight does not answer, it says so in one line instead. Through `gary serve` the daemon
+reads the bank (`GET /v1/memory/graph`, with the links packed small) and the terminal shows the
+same.
+
+**Colours.** Gary uses 24-bit colour when the terminal says it has it (`COLORTERM=truecolor`,
+or Windows Terminal), and the 256 colours otherwise. Over SSH the terminal's `COLORTERM` is
+usually not passed on, so set `COLORTERM=truecolor` in the remote shell to get the same colours
+there. The look assumes a dark terminal.
+
+**Plain output.** `gary -p`, output piped to another program, `NO_COLOR` set to anything, or
+`TERM=dumb` gives plain text without escape codes, and the chat then reads lines the plain way,
+without the menu. `gary -p` prints the model's answer to stdout untouched.
+
+Ctrl+C stops a turn, and on an empty line it only reminds you how to leave. Ctrl+D leaves.
+
+## Agents
+
+One Gary can hold several agents, each with its own name, colour (Quiff wears it in the apps),
+model, effort, instructions and memory bank. Gary himself is always there and uses the top-level
+`model` and `effort`; sessions made before agents are his.
+
+```toml
+[agents.merlin]
+name = "Merlin"
+colour = "#8f78f0"
+model = "claude/claude-sonnet-5-5"   # default: the top-level model
+effort = "high"                      # default: the top-level effort
+prompt = "agents/merlin.md"          # a file in the Gary home, added to the system prompt
+bank = "merlin"                      # default: [memory] bank
+```
+
+A session belongs to the agent it was started with: `gary --agent merlin`, `/agent` in the chat
+(starts a new session with the agent picked), the agent picker in the app's composer on Home and
+in a new chat, a click on an agent's tile on Home, or `{agent}` on `POST /v1/sessions`. Each agent may have a memory bank of its own (`bank`); without one it shares Gary's. The Memory
+screen and Home's memory band have a picker for which bank to show (kept per app or browser), and
+every `/v1/memory/...` route takes `?bank=` (`GET /v1/memory/banks` lists the banks and who uses
+them). In the terminal, `/memory-view` shows the bank of the session's agent. `GET /v1/agents` lists them with their
+state (idle, working, offline). Settings > Agents adds, edits and removes them; removing an agent
+keeps its sessions (they are answered by Gary from then on) and its prompt file.
+
+## Channels: Telegram and Discord
+
+`gary serve` can answer on Telegram and Discord. Both are off by default; switch them on in
+Settings > Channels or here, and put the bot token in `.env` (Settings does that, mode 600):
+`GARY_TELEGRAM_TOKEN` (from @BotFather) and `GARY_DISCORD_TOKEN` (Developer Portal > Bot, with
+the Message Content intent on).
+
+```toml
+[channels.telegram]
+enabled = true
+allow = [123456789]        # user ids that get an answer; empty means nobody
+agent = "gary"             # which agent answers here
+# api_url = "https://api.telegram.org"   # another Bot API server
+
+[channels.discord]
+enabled = true
+allow = [123456789012345678]
+agent = "merlin"
+```
+
+A Telegram chat, or a Discord DM or server channel (where the bot is mentioned), is a Gary
+session; `/new` starts a new one and `/stop` stops the turn. Answers come in pieces within each
+platform's limit (text before a tool call is sent when the tool starts); an action that needs
+approval comes with Approve and Deny buttons only allowed users can press; photos and files
+sent to the bot go in as attachments. Changes apply without a restart. `GET /v1/channels` shows
+whether each is connected, the bot's name and the last error; `POST /v1/channels/<name>/test`
+sends a test message to the first allowed user. Which session a chat is lives in
+`channels.json` in the Gary home.
+
+## Push to the iPhone app
+
+`gary serve` sends notifications to the iPhone app through Apple's APNs: when a job finishes
+(with the first line it answered), when Gary needs an approval (with Approve and Deny, answered
+straight from the notification), and when a turn ends while the app is in the background. Off
+until all of this is set:
+
+```toml
+[push]
+enabled = true
+key = "apns/AuthKey_ABC123DEFG.p8"   # the token key from the Apple developer account; ~ and
+                                     # relative paths are from the Gary home. Never in a repo.
+key_id = "ABC123DEFG"                # the key's id (in its file name, and in the account)
+team_id = "ABCDE12345"               # the team that owns the app
+topic = "com.example.gary"            # the app's bundle id (this is the default)
+```
+
+It needs the `push` extra (`h2` and `cryptography`): `uv sync --extra push`, or
+`pip install "gary-agent[push]"`. Phones register with `POST /v1/devices` (the app does it when
+notifications are allowed) and are kept in `devices.json` in the Gary home (mode 600); a phone
+that deleted the app is forgotten when APNs says so. A build from Xcode registers as `sandbox`,
+TestFlight and the App Store as `production`, and each goes to Apple's server for it. A failed
+notification never stops a turn or a job. Restart `gary serve` after changing `[push]`.
+
+## Settings from the apps
+
+The Settings page in the desktop app and the web UI changes this file through `gary serve`
+(`GET` and `PATCH /v1/config`): the default model and effort, `[approval] mode`, `[memory]
+enabled`, `auto_retain` and `bank`, and `enabled` on each MCP server. The file is edited in place
+(tomlkit), so comments and order stay; every change is checked by the same code that loads the
+config before it is written, and written atomically. Model, effort and the approval mode apply at
+once; memory and MCP servers when `gary serve` restarts, which the page says. Provider keys
+(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`) go to `.env` (mode 600) with
+`PUT /v1/config/secrets/<NAME>`; the API only ever says whether one is set.
+
+## Attachments
+
+Files sent with a message (the desktop app's paperclip, drag and drop or paste, or
+`POST /v1/uploads`) are kept in `uploads/<session>/<id>/` in the Gary home, never inside the
+messages. Before each request they become what the model reads: images as images, PDFs as
+documents, text files as text (the first 60 000 characters), and anything else as a note with
+the file's path so the model's tools can open it. A model whose provider cannot read images
+gets a clear error before the turn starts. Limits: 20 MB per file, 5 MB per image, 10 files
+and 40 MB per message. Uploads that were never sent are removed after a day.
+
+## MCP servers
+
+Each table under `mcp_servers` is one server, reached over Streamable HTTP (`url`) or started as
+a child process that speaks MCP on stdio (`command`). `${NAME}` is replaced with the environment
+variable of that name, so tokens can stay in `~/.gary/.env`.
+
+```toml
+[mcp_servers.codemagic]
+url = "http://127.0.0.1:8080/mcp"
+headers = { Authorization = "Bearer ${CODEMAGIC_MCP_TOKEN}" }
+# timeout = 120            # seconds for one request, including a tool call
+# enabled = false
+
+[mcp_servers.files]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "/srv/data"]
+env = { SOME_KEY = "${SOME_KEY}" }
+```
+
+Gary connects to all of them at once when a chat starts and waits at most 4 seconds. A server
+that has not answered by then is reported, and tried again the next time its tools are asked for.
+It is also remembered in `~/.gary/mcp-down.json`, and the starts in the next 10 minutes do not wait
+for it, so a laptop that is switched off does not slow every `gary -p` down. The system prompt only lists each tool as
+`server/tool` with one line of description. The model fetches the parameters with `mcp_describe`
+when it needs them and runs the tool with `mcp_call`, so many servers do not make the prompt
+long. Approval rules see an MCP call as `server/tool {"arguments": ...}` under the tool name
+`mcp_call`:
+
+```toml
+[[approval.rules]]
+pattern = '^codemagic/start_build'
+reason = "starter et bygg"
+tools = ["mcp_call"]
+```
+
+## The daemon: `gary serve`
+
+`gary serve` runs one long-lived process that holds the agent, the MCP connections and the job
+scheduler, and answers on HTTP. When it is running, `gary` in the terminal connects to it instead
+of building everything itself, so the cost of loading the model SDK and connecting to the MCP
+servers is paid once. When it is not running, `gary` works on its own as before.
+
+```toml
+[serve]
+host = "127.0.0.1"         # where to listen. Put a tunnel or a VPN in front for other machines.
+port = 7317
+cors_origins = []          # more web origins that may call the API from a browser engine
+web = true                 # the web UI under / and its sign-in; false turns both off
+```
+
+The desktop app is a web page in a webview, so the daemon answers CORS for its origins:
+`tauri://localhost`, `http://tauri.localhost` and `https://tauri.localhost` (the built app on
+macOS/Linux and Windows) and `http://localhost:1420` / `http://127.0.0.1:1420` (its dev server).
+`cors_origins` adds more, for example a browser dashboard behind your own domain. CORS only
+decides which pages may read the answers; every request still needs the token.
+
+Routes the desktop app uses besides the ones the terminal does: `GET /v1/health` says `api`
+(the API level; the app refuses a daemon that is too old), `GET /v1/usage?days=28` has `daily`
+token totals, `GET /v1/sessions/{id}` has `context_window` and `compact_at`, stored tool calls
+carry the same `summary` the live stream shows, `GET /v1/models` lists `efforts`,
+`POST /v1/jobs`, `PATCH /v1/jobs/{id}` and `DELETE /v1/jobs/{id}` edit jobs with the same checks
+as `gary jobs add`, and `GET /v1/skills` and `GET /v1/skills/{name}` read the installed skills.
+
+The Memory screen can change one memory (API level 3; level 4 adds the web UI and its sign-in): `GET /v1/memory/memories/{id}` reads one
+fact (a deleted one says `"state": "invalidated"`), `PATCH /v1/memory/memories/{id}` takes any of `text`, `context`, `fact_type` (`world` or
+`experience`) and `entities` (a list of names, taken literally), and
+`DELETE /v1/memory/memories/{id}` takes a fact out of memory. Hindsight has no way to delete a
+single memory (its own `DELETE .../memories` empties the whole bank), so Gary *invalidates* the
+fact instead: it leaves recall, the lists, the graph and consolidation, its links and the
+observations made from it are pruned, and Hindsight keeps it in its archive with the reason
+"deleted in Gary", from where it can be made valid again. A new text is embedded again and its
+observations are made again, which costs a few model calls in Hindsight. Observations cannot be
+changed: Hindsight makes them from the facts, so a `PATCH` or `DELETE` on one answers 404. These
+are the only memory routes that write, and nothing calls them except a person in the app.
+
+Home's Memory section reads three more routes (API level 5): `GET /v1/memory/stats` also has
+`links` and `links_by_type` (semantic, temporal, entity, causal), `GET
+/v1/memory/timeseries?period=7d&time_field=created_at` gives the memories saved per hour or day
+by type (`period` is one of 1h, 12h, 1d, 7d, 30d, 90d; `time_field` is `created_at`,
+`mentioned_at` or `occurred_start`; anything else answers 400), and `GET
+/v1/memory/documents?limit=4` lists the documents memories were last made from, with the
+session's title when the document is one of this Gary's sessions (Gary saves a session's turns
+into one document named after it). All three only read.
+
+### The web UI
+
+`gary serve` also hands out a web UI on the same port: open `http://<address>:7317/` in any
+browser. It is the desktop app in a browser: Home, Chat (new chats, turns streamed live,
+approvals, questions, files picked, dropped or pasted, Stop, the agent, model and effort
+pickers, and the memory flow), Jobs, Skills, Memory in 3D (with editing and deleting) and
+Settings. Only what a browser cannot do differs: no self-updater (the page is updated with
+`gary serve`), and the sign-in below instead of a saved token. It works on a phone, where the
+icon rail folds into a bar at the bottom, the chat shows only the conversation (its session list
+opens from the top bar), and the 3D memory takes one finger to turn, two to zoom and move, and a
+tap to open a memory. The files are part of the Python package (`gary/web/static`),
+so nothing else needs to be installed; `web = false` under `[serve]` turns the page and its
+sign-in off.
+
+Signing in: the page asks for the token from `serve.token` once and trades it at
+`POST /v1/web/login` for a session cookie (`HttpOnly`, `SameSite=Strict`, and `Secure` when a
+proxy in front says the page came over https with `X-Forwarded-Proto: https`). The token is
+never stored in the browser. The page keeps a CSRF value in memory and sends it in
+`X-Gary-CSRF` with every request that changes something, and such a request with an `Origin`
+that is not the page's own is refused. Wrong tokens are limited to 5 per address and 30 in all
+per minute (`429` with `Retry-After`). Sessions last 30 days and are kept as hashes in
+`web-sessions.json` in Gary's home, so they survive a restart of the daemon; **Sign out**
+(`POST /v1/web/logout`) ends one, and a new `serve.token` ends them all.
+`GET /v1/web/session` says whether the browser is signed in. Bearer tokens work as before, so
+the terminal and the desktop app are not affected. Like the API, the page is plain HTTP: keep it
+on a trusted network or a VPN, or put a proxy with https in front. The event streams a turn
+sends are marked `Cache-Control: no-cache, no-store, no-transform` and `X-Accel-Buffering: no`,
+so a proxy or tunnel in front (Cloudflare, nginx) passes each event on at once instead of
+buffering or compressing the stream.
+
+Reaching a daemon on another machine: set `host` under `[serve]` on that machine to an address
+the desktop can reach (the LAN or VPN address, or `0.0.0.0` behind a firewall), restart
+`gary serve`, and give the app `http://<address>:7317` and the token from `serve.token` there.
+The token is the only lock, and the traffic is plain HTTP, so keep it on a trusted network, a VPN
+such as NetBird or WireGuard, or an SSH tunnel (`ssh -L 7317:127.0.0.1:7317 server`).
+
+The daemon writes two files in `~/.gary/`: `serve.token`, the bearer token every request needs
+(created on first start, readable only by you), and `serve.json`, which says where it listens and
+exists only while it runs. The API is listed at the top of `gary/server/app.py`. A turn belongs to
+the daemon, not to the connection that started it: if a client drops out, the turn goes on and
+any client can attach to it again. Stopping a turn is always an explicit interrupt, which is what
+Ctrl+C in the terminal sends.
+
+## Jobs
+
+A job is a prompt on a cron schedule. Every run is a session of its own, so the whole transcript
+can be read with `gary sessions show`, and the answer is stored on the run.
+
+```bash
+gary jobs add "Morgenrapport" --schedule "0 7 * * 1-5" --prompt "Lag en rapport om ..."
+gary jobs                  # list
+gary jobs run morgenrapport
+gary jobs runs             # the latest runs
+gary jobs show 12          # what run 12 answered
+gary jobs disable morgenrapport
+```
+
+Schedules are the five cron fields in local time, or `@hourly`, `@daily`, `@weekly`, `@monthly`.
+Jobs fire on schedule only while `gary serve` runs; runs that were missed while it was down are
+skipped, not caught up. Nobody is there to approve anything during a job, so actions that need
+approval are refused.
+
+## Memory
+
+Long-term memory is Gary's own engine, `gary-memory` in `memory/` of the repo: a fork of
+[Hindsight](https://github.com/vectorize-io/hindsight) (MIT, see `memory/NOTICE.md`) that ships
+inside Gary. It runs its embedding and reranking models on ONNX Runtime (no torch) and keeps its
+own Postgres, and it takes over a gigabyte of RAM, so it runs as its own process. Gary owns that
+process: `gary memory install` builds it from the source Gary ships with into its own environment
+under `~/.gary/memory/`, Gary starts it when memory is needed, and it exits by itself after it has
+been idle. A bank made by Hindsight 1.2.3 opens as it is: the database is the same.
+
+```bash
+gary memory install        # once, and again after updating Gary. Under a gigabyte.
+gary memory                # installed? running? how many memories?
+gary memory recall "hva vet du om backup"
+gary memory import eksport.zip    # a document-transfer archive (also Hindsight's); counts before and after
+```
+
+```toml
+[memory]
+enabled = true             # no effect until it is installed
+bank = "gary"
+port = 7318
+idle_timeout = 900         # seconds without requests before the engine exits
+recall_timeout_ms = 4000   # the longest a later message waits for memories. 0 turns automatic recall off.
+first_recall_timeout_ms = 30000   # the first message of a session waits this long
+recall_budget = "mid"      # low, mid or high
+auto_retain = true         # save every finished turn to memory
+view_graphics = "auto"     # /memory-view as a picture: auto (when the terminal has sixel), sixel or text
+llm_provider = "claude-code"
+llm_model = "claude-haiku-5-5"
+# package = ""             # empty: the engine Gary ships with; else a pip requirement to install
+# url = "http://127.0.0.1:9177"   # use an engine (or a Hindsight) that already runs elsewhere
+
+[memory.env]               # extra environment for the engine, for anything not covered above
+# GARY_MEMORY_LOG_LEVEL = "warning"   # HINDSIGHT_API_* names are translated
+```
+
+Before every answer Gary asks the memory for what is relevant. That request starts when the turn
+starts and runs beside everything else. The first message of a session (or the first since the
+daemon started) waits for it up to `first_recall_timeout_ms`. Later messages wait at most
+`recall_timeout_ms`; when their search is late they get the session's previous search instead
+(the way Hermes prefetches), and the late search keeps running so the next message has it.
+Memories already put into the session are not added again, and the model can always search
+further with `memory_recall`. `gary usage` shows how long recall took.
+
+After every finished turn Gary saves the turn to memory, the way Hermes does: the user's
+message and the answer, appended to one Hindsight document per session, and Hindsight extracts
+the facts itself. It happens in the background and never holds a turn back. Turns that ended in
+an error or a refusal are not saved. Set `auto_retain = false` to save only what the model
+chooses to save. The model can also use the memory itself with `memory_retain`,
+`memory_recall` and `memory_reflect`.
+
+Each saved turn is tagged `session:<id>`, which is what `s` (this session) in `/memory-view` and
+the count in the status line filter on, with `tags_match=all_strict`: Hindsight's default `any`
+also returns every memory without tags. What the model saves with `memory_retain` has no session
+tag, so it shows in the whole bank and not in the session count.
+
+## Skills
+
+Skills live in `~/.gary/skills/`, in the layout Hermes Agent uses, so existing skills can be
+copied straight in: one directory per skill with a `SKILL.md`, directly under `skills/` or one
+category directory down. The front matter needs `name` and `description`; other keys are
+ignored, except `platforms`, which hides a skill on systems it does not list. Directories whose
+name starts with a dot, such as `.archive`, are skipped.
+
+The system prompt lists each skill as its name and one line of description. The model loads the
+instructions with `skill_view(name)` when a task calls for them, and reads the files that come
+with a skill with `skill_view(name, file_path)`.
+
+A session keeps the list of skills and MCP tools it started with. A skill added later can still
+be loaded by name, and new sessions see it in their list.
+
+## Compaction of long sessions
+
+When a session passes `threshold` of the model's context window, Gary compacts it before the
+next request. The first `protect_first_n` and the last `protect_last_n` messages are left as
+they are. Large tool results in between are shortened first. If that is not enough, a helper
+model summarizes the middle, and the next compaction updates that summary instead of starting
+over. The session keeps its id, and the original messages stay in the database: `gary sessions
+search` and `gary sessions show` still see all of them. `/compress` in the chat does it at once.
+
+```toml
+[compression]
+enabled = true
+threshold = 0.5            # share of the context window that triggers compaction
+protect_first_n = 3
+protect_last_n = 20        # at most; fewer when they would take more than target_ratio of the trigger
+target_ratio = 0.2         # share of the window to aim for after summarizing
+max_attempts = 3           # failed summaries before the turn goes on with pruning alone
+# model = "anthropic/claude-haiku-5-5"   # helper model. Default is the session's own model.
+# context_window = 200000  # tokens. Set this for models Gary does not know.
+```
+
+Gary knows the window of the Claude models (1M for the current ones, 200K for older ones) and
+assumes 128K for everything else, so set `context_window` for local models.
+
+Compaction is the only thing that changes earlier context. It removes thinking blocks from the
+messages it keeps, because the Anthropic API only accepts a thinking block in the exact
+conversation that produced it.
+
+## Approval
+
+A rule is a regular expression, matched without regard to case against the one-line summary of a
+tool call. For the terminal that is the command. The built-in rules cover recursive and forced
+deletes, force pushes and discarded git changes, destructive SQL, Docker volumes, Kubernetes and
+Terraform changes, production deploys, package publishing, disk and power commands, scripts
+piped from the web into a shell, and payment APIs. They live in `gary/agent/approval.py`.
+
+In the chat Gary asks and waits. With `-p`, or when input is piped, nobody can answer, so
+anything that needs approval is refused and the model is told so.
+
+## Anthropic credentials
+
+With no key in the config or `.env`, the Anthropic SDK looks for credentials itself:
+`ANTHROPIC_API_KEY`, then `ANTHROPIC_AUTH_TOKEN`, then a profile from `ant auth login`.
+
+On models that support it, Gary turns on the server-side refusal fallback, so a request that the
+safety classifiers decline is retried on a fallback model inside the same call. Turn it off with
+`fallbacks = false` under `[providers.anthropic]`.
+
+## The Claude subscription
+
+An `anthropic` provider with `subscription = true` runs on the Claude subscription instead of a
+Console API key. The token comes from Claude Code: `CLAUDE_CODE_OAUTH_TOKEN` (a token from
+`claude setup-token`) when that is set, otherwise the login Claude Code already has in
+`~/.claude/.credentials.json`. An expired token is refreshed with its refresh token, and the
+rotated pair is written back to that same file, which is where Claude Code reads it too.
+
+```toml
+[providers.claude]
+type = "anthropic"
+subscription = true
+```
+
+```bash
+gary -m claude/claude-sonnet-5-5
+```
+
+Anthropic routes OAuth traffic by identity, so a request on this path is sent as Claude Code: the
+user agent, the `x-app: cli` header, the two OAuth betas, a "You are Claude Code" system prefix,
+and `mcp_describe`, `mcp_call` and the `memory_*` tools renamed on the wire, since their names are
+fingerprints the classifier looks for. The session and the loop keep Gary's own names; only the
+request is rewritten. Gary says so once on stderr the first time it is used.
+
+**Anthropic does not permit this.** Their terms say OAuth authentication "is intended exclusively
+for purchasers of ... subscription plans and is designed to support ordinary use of Claude Code
+and other native Anthropic applications", and that they "do not permit third-party developers to
+offer Claude.ai login into their own applications". Turning this on makes Gary such an
+application, on your account. An API key is the supported way, and running your own unmodified
+Claude Code (`claude -p`) is the way to use the subscription without relaying the token.

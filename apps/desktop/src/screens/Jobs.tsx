@@ -1,0 +1,861 @@
+/**
+ * Jobs: what Gary runs on a schedule (a prompt, a script, a script that gates a prompt, or a
+ * script it watches), their runs and what each delivered, run now, and add, edit or delete. A
+ * delivery lands in the job's chat in the Inbox (the sessions' Jobs group) with a push to the
+ * phone when that is set up.
+ */
+
+import { useEffect, useState } from "react";
+import { Icon, Spinner } from "../components/Icons";
+import { Markdown } from "../components/Markdown";
+import { ModelPicker } from "../components/Pickers";
+import { TopBar } from "../components/Shell";
+import type { Job, JobFields, JobKind, JobRun, JobsAnswer } from "../lib/api";
+import { agentOf, useAgents } from "../lib/agents";
+import { useGary, type Route } from "../lib/context";
+import { describeCron, looksLikeCron } from "../lib/cron";
+import { useCached, useTicker } from "../lib/hooks";
+import { cacheKey, invalidate } from "../lib/cache";
+import { ago, duration, homePath, modelLabel, until } from "../lib/strings";
+
+type Panel = { kind: "view" } | { kind: "new" } | { kind: "edit"; job: Job };
+
+export function Jobs({ go }: { go: (r: Route) => void }) {
+  const { client, refreshStatus, health } = useGary();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [panel, setPanel] = useState<Panel>({ kind: "view" });
+  const [openRun, setOpenRun] = useState<number | null>(null);
+  const [kick, setKick] = useState(0);
+  // opens with the jobs it showed last time (the same entry as Home's) and refreshes behind it
+  const jobs = useCached(cacheKey(client, "jobs"), () => client.jobs(), [client, kick], 5_000, { persist: true });
+  const list = jobs.data?.jobs ?? [];
+  const selected = list.find((job) => job.id === selectedId) ?? null;
+  const running = list.some((job) => job.last_run?.status === "running" || job.running);
+  const agents = useAgents(client, health.api ?? 1);
+  useTicker(true, 15_000);
+
+  useEffect(() => {
+    if (!selectedId && list.length) setSelectedId(list[0].id);
+  }, [list, selectedId]);
+
+  const runs = useCached(
+    selectedId ? cacheKey(client, `jobs:runs:${selectedId}`) : null,
+    () => (selectedId ? client.jobRuns(selectedId) : Promise.resolve({ runs: [] as JobRun[] })),
+    [client, selectedId, kick, selected?.last_run?.status, selected?.last_run?.id],
+    running ? 3_000 : 30_000,
+    { group: "job-runs", max: 12 },
+  );
+
+  const changed = async (id?: string) => {
+    // a job added, changed, run or deleted: what any screen kept of the jobs is old now
+    invalidate(cacheKey(client, "jobs"), { refetch: false });
+    setKick((k) => k + 1);
+    if (id !== undefined) setSelectedId(id);
+    await refreshStatus();
+  };
+
+  return (
+    <>
+      <TopBar crumbs={<b>Jobs</b>}>
+        <button className="ab" onClick={() => setPanel({ kind: "new" })} data-testid="new-job">
+          <Icon name="plus" small />
+          New job
+        </button>
+      </TopBar>
+      <div className="hgrid jgrid">
+        <section className="center">
+          <div className="sh">
+            <h2>Scheduled</h2>
+            <span className="mut">
+              {list.length ? `${list.length} ${list.length === 1 ? "job" : "jobs"}` : ""}
+            </span>
+          </div>
+          <div className="tbl glass jtbl" data-testid="jobs-table">
+            <div className="tr th">
+              <span>Job</span>
+              <span>Schedule</span>
+              <span>Next</span>
+              <span>Last run</span>
+            </div>
+            {jobs.error && !jobs.data && <div className="none">{jobs.error.message}</div>}
+            {jobs.data && list.length === 0 && (
+              <div className="none jempty">
+                <b>No jobs yet.</b> A job is a prompt Gary runs on a schedule, such as a morning
+                report or a nightly check of the server.{" "}
+                <button className="linkish" onClick={() => setPanel({ kind: "new" })}>
+                  Add one
+                </button>
+              </div>
+            )}
+            {list.map((job) => (
+              <button
+                key={job.id}
+                className={`tr${job.id === selectedId ? " sel" : ""}`}
+                onClick={() => {
+                  setSelectedId(job.id);
+                  setOpenRun(null);
+                  if (panel.kind === "edit") setPanel({ kind: "view" });
+                }}
+              >
+                <span className="nm">
+                  <b>{job.name}</b>
+                  <em>
+                    <i className="jkind" data-testid="job-kind">
+                      {job.kind ?? "agent"}
+                    </i>
+                    {job.agent && job.agent !== "gary" ? `${agentOf(agents, job.agent).name} · ` : ""}
+                    {((job.kind === "script" ? job.script : job.prompt || job.script) ?? "").replace(/\s+/g, " ")}
+                  </em>
+                </span>
+                <span className="nm">
+                  <b className="sched">{scheduleText(job)}</b>
+                  <em className="mono">{job.schedule === "once" ? "one time" : job.schedule}</em>
+                </span>
+                <span className="mono">
+                  {!job.enabled ? (
+                    <i className="chip idle">paused</i>
+                  ) : job.next_run_at ? (
+                    until(job.next_run_at)
+                  ) : (
+                    "–"
+                  )}
+                </span>
+                <span>
+                  <RunChip run={job.last_run} />
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {selected && (
+            <>
+              <div className="sh" style={{ marginTop: 20 }}>
+                <h2>Runs</h2>
+                <span className="mut">{selected.name}</span>
+              </div>
+              <div className="runs" data-testid="job-runs">
+                {runs.data && runs.data.runs.length === 0 && (
+                  <div className="none glass rnone">Not run yet. Run now to try it.</div>
+                )}
+                {runs.data?.runs.map((run) => (
+                  <RunRow
+                    key={run.id}
+                    run={run}
+                    open={openRun === run.id}
+                    onToggle={() => setOpenRun(openRun === run.id ? null : run.id)}
+                    onSession={(id) => go({ name: "chat", id })}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="rcol">
+          {panel.kind === "new" && (
+            <JobEditor
+              answer={jobs.data ?? undefined}
+              agents={agents.map((a) => ({ id: a.id, name: a.name }))}
+              onCancel={() => setPanel({ kind: "view" })}
+              onSaved={(job) => {
+                setPanel({ kind: "view" });
+                void changed(job.id);
+              }}
+            />
+          )}
+          {panel.kind === "edit" && (
+            <JobEditor
+              job={panel.job}
+              answer={jobs.data ?? undefined}
+              agents={agents.map((a) => ({ id: a.id, name: a.name }))}
+              onCancel={() => setPanel({ kind: "view" })}
+              onSaved={(job) => {
+                setPanel({ kind: "view" });
+                void changed(job.id);
+              }}
+            />
+          )}
+          {panel.kind === "view" && selected && (
+            <JobCard
+              job={selected}
+              answer={jobs.data ?? undefined}
+              agentName={agentOf(agents, selected.agent ?? "gary").name}
+              onOpenChat={(id) => go({ name: "chat", id })}
+              onEdit={() => setPanel({ kind: "edit", job: selected })}
+              onChanged={() => void changed()}
+              onDeleted={() => {
+                setSelectedId(null);
+                void changed();
+              }}
+              onRan={() => {
+                setOpenRun(null);
+                void changed();
+              }}
+            />
+          )}
+          {panel.kind === "view" && !selected && jobs.data && (
+            <div className="card glass">
+              <div className="ch">
+                <b>Jobs</b>
+              </div>
+              <p className="fine">
+                A job runs a prompt, a script, or a script that decides whether the prompt runs.
+                What it delivers lands in its chat in the Inbox (the Jobs group beside Chat), where
+                you can answer. Jobs run while gary serve runs.
+              </p>
+              <div className="acts" style={{ marginTop: 12 }}>
+                <button className="gen sm" onClick={() => setPanel({ kind: "new" })}>
+                  <Icon name="plus" small />
+                  New job
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
+function RunChip({ run }: { run: JobRun | null }) {
+  if (!run) return <i className="chip idle">never</i>;
+  if (run.status === "running") {
+    return (
+      <i className="chip run">
+        <Spinner />
+        running
+      </i>
+    );
+  }
+  return (
+    <span className="rchip">
+      <i className={`chip ${run.status === "ok" ? (run.delivered || run.delivered === undefined ? "ok" : "idle") : "err"}`}>
+        {run.status !== "ok" ? "failed" : run.delivered === false ? run.note || "kept" : "delivered"}
+      </i>
+      <em className="mut">{ago(run.started_at)}</em>
+    </span>
+  );
+}
+
+/** The schedule in words: a cron line described, or a one-time run's date. */
+function scheduleText(job: Job): string {
+  if (job.schedule === "once") {
+    return job.once_at
+      ? `Once, ${new Date(job.once_at * 1000).toLocaleString("en-GB", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        })}`
+      : "Once";
+  }
+  const words = describeCron(job.schedule);
+  return job.timezone ? `${words} (${job.timezone})` : words;
+}
+
+const KIND_TEXT: Record<JobKind, string> = {
+  agent: "Agent: answers the prompt",
+  script: "Script: delivers its output",
+  gate: "Gate: script first, the agent only when it has something",
+  watch: "Watch: the agent runs when the script's output changes",
+};
+
+function RunRow({
+  run,
+  open,
+  onToggle,
+  onSession,
+}: {
+  run: JobRun;
+  open: boolean;
+  onToggle: () => void;
+  onSession: (id: string) => void;
+}) {
+  const { client } = useGary();
+  const live = run.status === "running";
+  useTicker(live);
+  const took = (run.finished_at ?? Date.now() / 1000) - run.started_at;
+  // the run's session may have been deleted since: then the run shows without a link
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    if (!open || !run.session_id) return;
+    let alive = true;
+    client.session(run.session_id).then(
+      () => alive && setGone(false),
+      (error: { status?: number }) => alive && setGone(error.status === 404),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [client, open, run.session_id]);
+  const first = (run.error || run.output || "").replace(/\s+/g, " ").trim();
+  return (
+    <div className={`run glass${open ? " open" : ""}`} data-testid="job-run">
+      <button className="rhead" onClick={onToggle} aria-expanded={open}>
+        <span className={`tic ${live ? "run" : run.status === "ok" ? "ok" : "err"}`}>
+          {live ? <Spinner /> : <Icon name={run.status === "ok" ? "check" : "x"} small />}
+        </span>
+        <span className="rwhen mono">
+          {new Date(run.started_at * 1000).toLocaleString("en-GB", {
+            weekday: "short",
+            day: "numeric",
+            month: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
+        </span>
+        <span className="rfirst">
+          {live ? "running…" : first || (run.note ? <span className="jrnote">{run.note}: nothing delivered</span> : "no output")}
+        </span>
+        <em className="mono">{duration(took)}</em>
+        <Icon name={open ? "down" : "chevron"} small className="mut" />
+      </button>
+      {open && (
+        <div className="rbody" data-testid="run-output">
+          {run.error && (
+            <div className="row-note err">
+              <Icon name="x" small />
+              {run.error}
+            </div>
+          )}
+          {run.output ? (
+            <Markdown source={run.output} />
+          ) : (
+            !run.error && <p className="fine">No output.</p>
+          )}
+          {run.session_id && gone && (
+            <p className="fine" data-testid="run-session-gone">
+              Its session was deleted.
+            </p>
+          )}
+          {run.session_id && !gone && (
+            <div className="acts">
+              <button className="ab" onClick={() => onSession(run.session_id!)} data-testid="run-open-chat">
+                <Icon name="chat" small />
+                {run.delivered ? "Open in the Inbox" : "Open the session"}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function JobCard({
+  job,
+  answer,
+  agentName,
+  onOpenChat,
+  onEdit,
+  onChanged,
+  onDeleted,
+  onRan,
+}: {
+  job: Job;
+  answer?: JobsAnswer;
+  agentName: string;
+  onOpenChat: (id: string) => void;
+  onEdit: () => void;
+  onChanged: () => void;
+  onDeleted: () => void;
+  onRan: () => void;
+}) {
+  const { client, status } = useGary();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    setConfirm(false);
+    setProblem(null);
+  }, [job.id]);
+
+  const act = async (name: string, action: () => Promise<unknown>, then: () => void) => {
+    setBusy(name);
+    setProblem(null);
+    try {
+      await action();
+      then();
+    } catch (caught) {
+      setProblem((caught as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const running = job.last_run?.status === "running" || Boolean(job.running);
+  const kind = job.kind ?? "agent";
+  const push = answer?.push;
+  const pushText =
+    job.push === false || job.deliver === "silent"
+      ? "off for this job"
+      : !push
+        ? "on"
+        : push.ready
+          ? `on (${push.devices} ${push.devices === 1 ? "phone" : "phones"})`
+          : push.reason.startsWith("not set up")
+            ? "not set up"
+            : `on, but ${push.reason}`;
+
+  return (
+    <div className="card glass" data-testid="job-card">
+      <div className="ch jch">
+        <b>{job.name}</b>
+        <em className={job.enabled ? "o" : ""}>{job.enabled ? "on" : "paused"}</em>
+        <button
+          className="tb sm"
+          aria-label="Delete job"
+          title="Delete job"
+          onClick={() => setConfirm(true)}
+          data-testid="delete-job"
+        >
+          <Icon name="trash" small />
+        </button>
+      </div>
+      {job.prompt && <div className="jprompt">{job.prompt}</div>}
+      <div className="kv" data-testid="job-kind-row">
+        <span>Kind</span>
+        <b title={KIND_TEXT[kind]}>{KIND_TEXT[kind].split(":")[0]}</b>
+      </div>
+      {kind !== "agent" && (
+        <div className="kv">
+          <span>Script</span>
+          <b className="mono" title={job.trusted ? "runs outside the sandbox" : "runs in the sandbox"}>
+            {job.script} <i className="mut">{job.trusted ? "trusted" : answer?.sandbox === false ? "no sandbox here" : "sandboxed"}</i>
+          </b>
+        </div>
+      )}
+      <div className="kv">
+        <span>Schedule</span>
+        <b>{scheduleText(job)}</b>
+      </div>
+      {job.schedule !== "once" && (
+        <div className="kv">
+          <span>Cron</span>
+          <b className="mono">{job.schedule}</b>
+        </div>
+      )}
+      <div className="kv">
+        <span>Agent</span>
+        <b>{agentName}</b>
+      </div>
+      <div className="kv">
+        <span>Delivers to</span>
+        <b>
+          {job.deliver === "silent" ? "kept on the job (failures to the Inbox)" : "the Inbox"}
+          {job.continue ? ", one chat" : ""}
+        </b>
+      </div>
+      <div className="kv" data-testid="job-push">
+        <span>Push to iPhone</span>
+        <b className={`jpush${pushText === "on" || pushText.startsWith("on (") ? "" : " off"}`} title={push?.reason || undefined}>
+          {pushText}
+        </b>
+      </div>
+      <div className="kv">
+        <span>Next run</span>
+        <b className="mono">
+          {job.enabled && job.next_run_at
+            ? new Date(job.next_run_at * 1000).toLocaleString("en-GB", {
+                weekday: "short",
+                hour: "2-digit",
+                minute: "2-digit",
+              })
+            : "–"}
+        </b>
+      </div>
+      <div className="kv">
+        <span>Model</span>
+        <b>
+          {job.model
+            ? modelLabel(job.model)
+            : `default (${status ? modelLabel(status.model) : "…"})`}
+        </b>
+      </div>
+      <div className="kv">
+        <span>Directory</span>
+        {job.cwd ? (
+          <b className="mono" title={job.cwd}>
+            {homePath(job.cwd)}
+          </b>
+        ) : (
+          <b className="mut">where gary serve runs</b>
+        )}
+      </div>
+      {job.source && (
+        <div className="kv">
+          <span>Imported</span>
+          <b className="mono mut">{job.source.replace(/^hermes:/, "from Hermes ")}</b>
+        </div>
+      )}
+      {job.last_run?.delivered && job.last_run.session_id && (
+        <div className="acts" style={{ marginTop: 8 }}>
+          <button className="ab" onClick={() => onOpenChat(job.last_run!.session_id!)} data-testid="job-open-chat">
+            <Icon name="chat" small />
+            Open its chat
+          </button>
+        </div>
+      )}
+      {problem && (
+        <div className="row-note err" style={{ marginTop: 8 }}>
+          <Icon name="x" small />
+          {problem}
+        </div>
+      )}
+      {confirm ? (
+        <div className="confirm" data-testid="job-confirm">
+          <b>Delete {job.name}?</b>
+          <span>The job and its schedule go. Its past sessions stay in Chat.</span>
+          <div className="acts">
+            <button
+              className="ab danger solid"
+              disabled={busy !== null}
+              data-testid="job-delete-confirm"
+              onClick={() => void act("delete", () => client.deleteJob(job.id), onDeleted)}
+            >
+              {busy === "delete" ? <Spinner /> : <Icon name="trash" small />}
+              Delete
+            </button>
+            <button className="ab" onClick={() => setConfirm(false)}>
+              Keep it
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="acts jacts">
+          <button
+            className="gen sm"
+            disabled={busy !== null || running}
+            data-testid="run-now"
+            onClick={() => void act("run", () => client.runJob(job.id), onRan)}
+          >
+            {busy === "run" || running ? <Spinner /> : <Icon name="play" small />}
+            {running ? "Running" : "Run now"}
+          </button>
+          <button
+            className="ab"
+            disabled={busy !== null}
+            onClick={() =>
+              void act(
+                "pause",
+                () => client.updateJob(job.id, { enabled: !job.enabled }),
+                onChanged,
+              )
+            }
+          >
+            <Icon name={job.enabled ? "pause" : "play"} small />
+            {job.enabled ? "Pause" : "Resume"}
+          </button>
+          <button className="ab" onClick={onEdit} data-testid="edit-job">
+            <Icon name="pen" small />
+            Edit
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const PRESETS: [string, string][] = [
+  ["Every morning", "0 7 * * *"],
+  ["Weekdays", "0 7 * * 1-5"],
+  ["Hourly", "0 * * * *"],
+  ["Sundays", "0 8 * * 0"],
+];
+
+const KINDS: JobKind[] = ["agent", "script", "gate", "watch"];
+
+/** A unix time as the value of a datetime-local input (local time), and back. */
+function toLocalInput(stamp: number | null | undefined): string {
+  if (!stamp) return "";
+  const d = new Date(stamp * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function JobEditor({
+  job,
+  answer,
+  agents,
+  onCancel,
+  onSaved,
+}: {
+  job?: Job;
+  answer?: JobsAnswer;
+  agents: { id: string; name: string }[];
+  onCancel: () => void;
+  onSaved: (job: Job) => void;
+}) {
+  const { client, status } = useGary();
+  const [fields, setFields] = useState<JobFields>({
+    name: job?.name ?? "",
+    schedule: job && job.schedule !== "once" ? job.schedule : "0 7 * * *",
+    prompt: job?.prompt ?? "",
+    model: job?.model ?? null,
+    cwd: job?.cwd ?? "",
+    kind: job?.kind ?? "agent",
+    script: job?.script ?? "",
+    trusted: job?.trusted ?? false,
+    agent: job?.agent ?? null,
+    push: job?.push ?? true,
+    deliver: job?.deliver ?? "inbox",
+    continue: job?.continue ?? false,
+    once_at: job?.once_at ?? null,
+  });
+  const [once, setOnce] = useState(job?.schedule === "once");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const kind = fields.kind ?? "agent";
+  const scripts = answer?.scripts ?? [];
+  const valid =
+    fields.name.trim() &&
+    (kind === "script" || fields.prompt.trim()) &&
+    (kind === "agent" || (fields.script ?? "").trim()) &&
+    (once ? Boolean(fields.once_at) : looksLikeCron(fields.schedule));
+  useEffect(() => setProblem(null), [fields]);
+
+  const save = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const body: Partial<JobFields> = {
+        ...fields,
+        name: fields.name.trim(),
+        schedule: once ? "" : fields.schedule.trim(),
+        once_at: once ? fields.once_at : null,
+        cwd: fields.cwd.trim(),
+      };
+      const saved = job ? await client.updateJob(job.id, body) : await client.createJob(body as JobFields);
+      onSaved(saved);
+    } catch (caught) {
+      setProblem((caught as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="card glass jedit" data-testid="job-editor">
+      <div className="ch">
+        <b>{job ? `Edit ${job.name}` : "New job"}</b>
+      </div>
+      <div className="field">
+        <label htmlFor="job-name">Name</label>
+        <div className="inp sans">
+          <input
+            id="job-name"
+            value={fields.name}
+            placeholder="Morning report"
+            onChange={(e) => setFields({ ...fields, name: e.target.value })}
+          />
+        </div>
+      </div>
+      <div className="field">
+        <label>Kind</label>
+        <div className="jkinds" role="radiogroup" aria-label="Kind" data-testid="job-kinds">
+          {KINDS.map((k) => (
+            <button
+              key={k}
+              role="radio"
+              aria-checked={kind === k}
+              className={kind === k ? "on" : ""}
+              title={KIND_TEXT[k]}
+              onClick={() => setFields({ ...fields, kind: k })}
+            >
+              {k}
+            </button>
+          ))}
+        </div>
+        <span className="hint">{KIND_TEXT[kind]}</span>
+      </div>
+      {kind !== "agent" && (
+        <div className="field">
+          <label htmlFor="job-script">Script</label>
+          <div className="inp">
+            <input
+              id="job-script"
+              list="job-scripts"
+              value={fields.script ?? ""}
+              spellCheck={false}
+              placeholder="check.py" title="A file in the Gary home's scripts folder"
+              onChange={(e) => setFields({ ...fields, script: e.target.value })}
+            />
+            <datalist id="job-scripts">
+              {scripts.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </div>
+          <div className="jchecks">
+            <label title="Outside the sandbox: for scripts that need sudo or Gary's protected files">
+              <input
+                type="checkbox"
+                checked={Boolean(fields.trusted)}
+                onChange={(e) => setFields({ ...fields, trusted: e.target.checked })}
+              />
+              Trusted (no sandbox)
+            </label>
+          </div>
+        </div>
+      )}
+      <div className="field">
+        <label htmlFor="job-schedule">When</label>
+        <div className="presets">
+          <button className={!once ? "on" : ""} onClick={() => setOnce(false)}>
+            On a schedule
+          </button>
+          <button className={once ? "on" : ""} onClick={() => setOnce(true)} data-testid="job-once">
+            One time
+          </button>
+        </div>
+        {once ? (
+          <div className="inp">
+            <input
+              id="job-schedule"
+              type="datetime-local"
+              value={toLocalInput(fields.once_at)}
+              onChange={(e) =>
+                setFields({ ...fields, once_at: e.target.value ? new Date(e.target.value).getTime() / 1000 : null })
+              }
+            />
+          </div>
+        ) : (
+          <>
+            <div className="inp">
+              <input
+                id="job-schedule"
+                value={fields.schedule}
+                spellCheck={false}
+                onChange={(e) => setFields({ ...fields, schedule: e.target.value })}
+              />
+            </div>
+            <span className="hint">
+              {looksLikeCron(fields.schedule)
+                ? describeCron(fields.schedule)
+                : "Five fields: minute hour day month weekday"}
+            </span>
+            <div className="presets">
+              {PRESETS.map(([label, cron]) => (
+                <button
+                  key={cron}
+                  className={fields.schedule.trim() === cron ? "on" : ""}
+                  onClick={() => setFields({ ...fields, schedule: cron })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+      {kind !== "script" && (
+        <div className="field">
+          <label htmlFor="job-prompt">Prompt</label>
+          <textarea
+            id="job-prompt"
+            className="ta"
+            rows={5}
+            value={fields.prompt}
+            placeholder={kind === "agent" ? "What Gary should do each time" : "What to do with the script's output"}
+            onChange={(e) => setFields({ ...fields, prompt: e.target.value })}
+          />
+        </div>
+      )}
+      <div className="field">
+        <label>Agent</label>
+        <div className="jkinds" data-testid="job-agents">
+          {(agents.length ? agents : [{ id: "gary", name: "Gary" }]).map((a) => (
+            <button
+              key={a.id}
+              className={(fields.agent ?? "gary") === a.id ? "on" : ""}
+              onClick={() => setFields({ ...fields, agent: a.id === "gary" ? null : a.id })}
+            >
+              {a.name}
+            </button>
+          ))}
+        </div>
+      </div>
+      {kind !== "script" && (
+        <div className="field">
+          <label>Model</label>
+          <div className="mrowpick">
+            <ModelPicker
+              model={fields.model ?? status?.model ?? ""}
+              onPick={(model) => setFields({ ...fields, model })}
+              className="ab"
+              up
+            />
+            {fields.model ? (
+              <button className="linkish" onClick={() => setFields({ ...fields, model: null })}>
+                Use the default
+              </button>
+            ) : (
+              <span className="hint">the agent's default</span>
+            )}
+          </div>
+        </div>
+      )}
+      <div className="field">
+        <label>Delivery</label>
+        <div className="jchecks">
+          <label>
+            <input
+              type="checkbox"
+              checked={fields.deliver !== "silent"}
+              onChange={(e) => setFields({ ...fields, deliver: e.target.checked ? "inbox" : "silent" })}
+            />
+            To the Inbox
+          </label>
+          <label title={answer?.push?.reason || undefined}>
+            <input
+              type="checkbox"
+              checked={Boolean(fields.push) && fields.deliver !== "silent"}
+              disabled={fields.deliver === "silent"}
+              onChange={(e) => setFields({ ...fields, push: e.target.checked })}
+            />
+            Push to iPhone{answer?.push && !answer.push.ready ? " (not set up)" : ""}
+          </label>
+          <label title="Every run goes into one chat that grows">
+            <input
+              type="checkbox"
+              checked={Boolean(fields.continue)}
+              onChange={(e) => setFields({ ...fields, continue: e.target.checked })}
+            />
+            One chat for every run
+          </label>
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="job-cwd">Directory</label>
+        <div className="inp">
+          <input
+            id="job-cwd"
+            value={fields.cwd}
+            spellCheck={false}
+            placeholder="/home/you/project (optional)"
+            onChange={(e) => setFields({ ...fields, cwd: e.target.value })}
+          />
+        </div>
+      </div>
+      {problem && (
+        <div className="row-note err" data-testid="job-error">
+          <Icon name="x" small />
+          {problem}
+        </div>
+      )}
+      <div className="acts" style={{ marginTop: 10 }}>
+        <button
+          className="gen sm"
+          disabled={!valid || busy}
+          onClick={() => void save()}
+          data-testid="save-job"
+        >
+          {busy ? <Spinner /> : <Icon name="check" small />}
+          {job ? "Save" : "Add job"}
+        </button>
+        <button className="ab" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}

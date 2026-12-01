@@ -1,0 +1,352 @@
+/**
+ * The sessions beside a chat: search, New chat, and the sessions in groups (Pinned, then by
+ * time: Today, Yesterday, ...), the open one marked. Each row has a menu (the ⋯ button, or a
+ * right-click) to pin or delete it; delete asks in the row itself. It belongs to Chat; the
+ * window itself has no session sidebar.
+ */
+
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { SESSIONS_API, type SessionSummary } from "../lib/api";
+import { forgetChat, useGary, type Route } from "../lib/context";
+import { agentOf, useAgents } from "../lib/agents";
+import { useCached } from "../lib/hooks";
+import { cacheKey, invalidate } from "../lib/cache";
+import { INBOX_SHOWN, ago, groupSessions, isJobSession, sessionTitle, splitInbox } from "../lib/strings";
+import { Icon } from "./Icons";
+
+interface MenuAt {
+  id: string;
+  x: number;
+  y: number;
+}
+
+const MENU_W = 170;
+
+export function SessionPane({
+  current,
+  go,
+  onOpen,
+}: {
+  current: string | null;
+  go: (r: Route) => void;
+  /** A session or New chat was picked (also the one already open). */
+  onOpen?: () => void;
+}) {
+  const { client, version, health, touch } = useGary();
+  const api = health.api ?? 1;
+  const agents = useAgents(client, api);
+  // an older daemon cannot pin or delete: no menu at all
+  const manage = api >= SESSIONS_API;
+  const [query, setQuery] = useState("");
+  const [shown, setShown] = useState("");
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [working, setWorking] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
+  // what was just changed, shown before the list comes back
+  const [gone, setGone] = useState<Set<string>>(() => new Set());
+  const [pins, setPins] = useState<Record<string, boolean>>({});
+  const [allJobs, setAllJobs] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShown(query.trim()), 200);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  // the list opens with what it showed last time and refreshes behind it; searches too, but
+  // only the plain list is kept across a restart
+  const list = useCached(
+    cacheKey(client, `sessions:40:${shown}`),
+    () => client.sessions(40, shown || undefined),
+    [client, version, shown],
+    shown ? undefined : 15_000,
+    { persist: !shown, group: shown ? "session-search" : undefined, max: 8 },
+  );
+  useEffect(() => setPins({}), [list.data]);
+
+  // the menu closes on a click outside it, on Escape, and when the list scrolls
+  useEffect(() => {
+    if (!menu) return;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.key !== "Escape") return;
+      if (event.type === "mousedown" && menuRef.current?.contains(event.target as Node)) return;
+      setMenu(null);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    window.addEventListener("resize", close);
+    document.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+      window.removeEventListener("resize", close);
+      document.removeEventListener("scroll", close, true);
+    };
+  }, [menu]);
+  useEffect(() => {
+    menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+  }, [menu]);
+
+  const sessions: SessionSummary[] = (list.data?.sessions ?? [])
+    .filter((s) => !gone.has(s.id))
+    .map((s) => (s.id in pins ? { ...s, pinned: pins[s.id] } : s));
+  // the Inbox: job chats a run delivered into, apart from the chats (Pinned ones stay pinned)
+  const { chats, inbox: delivered } = splitInbox(sessions);
+  const inbox = delivered.filter((session) => !session.pinned);
+  const unreadCount = inbox.filter((session) => session.unread).length;
+  const open = (id: string | null) => {
+    onOpen?.();
+    go({ name: "chat", id });
+  };
+
+  const openMenu = (id: string, x: number, y: number) => {
+    setProblem(null);
+    setAsking(null);
+    setMenu({
+      id,
+      x: Math.max(8, Math.min(x, window.innerWidth - MENU_W - 8)),
+      y: Math.max(8, Math.min(y, window.innerHeight - 100)),
+    });
+  };
+
+  const pin = async (session: SessionSummary) => {
+    setMenu(null);
+    const next = !session.pinned;
+    setPins((p) => ({ ...p, [session.id]: next }));
+    try {
+      await client.pinSession(session.id, next);
+      invalidate(cacheKey(client, "sessions"));
+      touch();
+    } catch (error) {
+      setPins((p) => ({ ...p, [session.id]: !next }));
+      setProblem({ id: session.id, text: (error as Error).message });
+    }
+  };
+
+  const remove = async (session: SessionSummary) => {
+    setWorking(session.id);
+    setProblem(null);
+    try {
+      await client.deleteSession(session.id);
+      setGone((g) => new Set(g).add(session.id));
+      setAsking(null);
+      forgetChat(session.id);
+      invalidate(cacheKey(client, "sessions"));
+      touch();
+      if (session.id === current) open(null);
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      setProblem({
+        id: session.id,
+        text: status === 409 ? "It is running. Stop it first." : (error as Error).message,
+      });
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  // a search answers by relevance, so its hits are not grouped by time
+  const row = (session: SessionSummary) => {
+    const title = sessionTitle(session.title, session.id);
+    if (asking === session.id) {
+      const why = problem?.id === session.id ? problem.text : null;
+      return (
+        <div
+          key={session.id}
+          className="srow sask"
+          role="group"
+          aria-label={`Delete ${title}?`}
+          data-testid="session-delete-ask"
+        >
+          <span className={why ? "bad" : ""}>{why ?? "Delete this chat?"}</span>
+          {!why && (
+            <button
+              className="ab sm danger solid"
+              onClick={() => void remove(session)}
+              disabled={working === session.id}
+              data-testid="session-delete-confirm"
+              autoFocus
+            >
+              Delete
+            </button>
+          )}
+          <button
+            className="ab sm"
+            onClick={() => {
+              setAsking(null);
+              setProblem(null);
+            }}
+            data-testid="session-delete-cancel"
+          >
+            Cancel
+          </button>
+        </div>
+      );
+    }
+    const unread = Boolean(session.job && session.unread);
+    return (
+      <div
+        key={session.id}
+        className={`srow-w${menu?.id === session.id ? " menu" : ""}`}
+        data-testid="session-row"
+        data-pinned={session.pinned ? "true" : undefined}
+        data-unread={unread ? "true" : undefined}
+        onContextMenu={
+          manage
+            ? (event) => {
+                event.preventDefault();
+                openMenu(session.id, event.clientX, event.clientY);
+              }
+            : undefined
+        }
+      >
+        <button
+          className={`srow${session.id === current ? " sel" : ""}${unread ? " unread" : ""}`}
+          aria-current={session.id === current ? "true" : undefined}
+          onClick={() => open(session.id)}
+          title={session.snippet ? session.snippet.replace(/[[\]]/g, "") : session.title}
+        >
+          <b
+            className={`st${session.running ? " run" : unread ? " new" : isJobSession(session.title, session.job) ? " m" : ""}`}
+            aria-label={unread ? "unread" : undefined}
+          />
+          <span>{title}</span>
+          {session.agent && session.agent !== "gary" && (
+            <i
+              className="sagent"
+              style={
+                {
+                  "--agent": agentOf(agents, session.agent).colour,
+                } as React.CSSProperties
+              }
+              data-testid="session-agent"
+            >
+              {agentOf(agents, session.agent).name}
+            </i>
+          )}
+          <em>{ago(session.job ? (session.delivered_at ?? session.updated_at) : session.updated_at)}</em>
+        </button>
+        {manage && (
+          <button
+            className="smore"
+            aria-label={`More for ${title}`}
+            aria-haspopup="menu"
+            aria-expanded={menu?.id === session.id}
+            title="Pin or delete"
+            data-testid="session-more"
+            onMouseDown={(event) => menu?.id === session.id && event.stopPropagation()}
+            onClick={(event) => {
+              if (menu?.id === session.id) return setMenu(null);
+              const box = event.currentTarget.getBoundingClientRect();
+              openMenu(session.id, box.right - MENU_W, box.bottom + 4);
+            }}
+          >
+            <Icon name="more" small />
+          </button>
+        )}
+        {problem?.id === session.id && (
+          <div className="srow-err" role="alert">
+            {problem.text}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const target = menu ? sessions.find((s) => s.id === menu.id) : null;
+
+  return (
+    <aside className="spane" data-testid="session-pane" aria-label="Sessions">
+      <div className="spane-h">
+        <button className="newc" onClick={() => open(null)} data-testid="new-chat">
+          <Icon name="plus" small />
+          <span>New chat</span>
+        </button>
+        <label className="srch">
+          <Icon name="search" small />
+          <input
+            value={query}
+            placeholder="Search sessions"
+            aria-label="Search sessions"
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+          />
+        </label>
+      </div>
+      <div className="spane-l" data-testid="recent">
+        {list.error && <div className="none">{list.error.message}</div>}
+        {!list.error && list.data && sessions.length === 0 && (
+          <div className="none">{shown ? "No session matches." : "No sessions yet."}</div>
+        )}
+        {!shown && inbox.length > 0 && (
+          <section className="sgroup" data-testid="session-group" data-group="Jobs">
+            <h4>
+              <Icon name="jobs" small />
+              Jobs
+              {unreadCount > 0 && (
+                <i className="sgnew" data-testid="inbox-unread">
+                  {unreadCount} new
+                </i>
+              )}
+            </h4>
+            {(allJobs ? inbox : inbox.slice(0, INBOX_SHOWN)).map(row)}
+            {inbox.length > INBOX_SHOWN && (
+              <button className="smorejobs" onClick={() => setAllJobs(!allJobs)} data-testid="inbox-more">
+                {allJobs ? "Fewer" : `${inbox.length - INBOX_SHOWN} more`}
+              </button>
+            )}
+          </section>
+        )}
+        {shown
+          ? sessions.map(row)
+          : groupSessions([...chats, ...delivered.filter((session) => session.pinned)]).map(({ group, sessions: runOf }, index) => (
+              <section
+                className="sgroup"
+                key={`${index}-${group}`}
+                data-testid="session-group"
+                data-group={group}
+              >
+                <h4>
+                  {group === "Pinned" && <Icon name="pin" small />}
+                  {group}
+                </h4>
+                {runOf.map(row)}
+              </section>
+            ))}
+      </div>
+      {menu &&
+        target &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="pop floating smenu"
+            role="menu"
+            aria-label={sessionTitle(target.title, target.id)}
+            style={{ left: menu.x, top: menu.y, width: MENU_W }}
+            data-testid="session-menu"
+          >
+            <button role="menuitem" onClick={() => void pin(target)} data-testid="session-pin">
+              <Icon name="pin" small />
+              {target.pinned ? "Unpin" : "Pin"}
+            </button>
+            <button
+              role="menuitem"
+              className="danger"
+              onClick={() => {
+                setMenu(null);
+                setProblem(null);
+                setAsking(target.id);
+              }}
+              data-testid="session-delete"
+            >
+              <Icon name="trash" small />
+              Delete
+            </button>
+          </div>,
+          document.body,
+        )}
+    </aside>
+  );
+}

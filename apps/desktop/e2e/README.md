@@ -1,0 +1,92 @@
+# End-to-end tests
+
+`app.spec.ts` drives the built UI in headless Chromium against a real `gary serve`, takes a
+screenshot of every screen, and runs one real chat turn: a harmless `ls`, then an `rm -rf` of a
+folder the test makes, which waits for the Approve button. The page is reloaded while the
+approval waits, to prove that the app attaches to the running turn again.
+
+```bash
+npm run build
+npx playwright install chromium            # once
+GARY_E2E_URL=http://127.0.0.1:7517 \
+GARY_E2E_HOME=/path/to/a/throwaway/gary/home \
+GARY_E2E_SCRATCH=/path/to/a/scratch/dir \
+GARY_E2E_SHOTS=/where/the/pngs/go \
+npx playwright test
+```
+
+- Use a throwaway Gary home (its `serve.token` is read from `GARY_E2E_HOME`) whose default
+  model is cheap, such as `claude/claude-haiku-5-5`. One run costs one short turn.
+- The UI is served by `vite preview` on port 1420, which `gary serve` allows by default.
+- The tests skip themselves when no token is given, so `npx playwright test` is safe in CI.
+
+`phase-b.spec.ts` covers Jobs (add with a bad and a good schedule, run now on the model, read the
+output, edit, pause, delete), Skills, Memory and Settings. The Memory test on `GARY_E2E_URL` only
+reads, and fails if the page sends a PATCH or DELETE. Editing and deleting runs only against a
+second daemon whose bank may be written:
+
+```bash
+GARY_E2E_MEM_URL=http://127.0.0.1:7519 \
+GARY_E2E_MEM_HOME=/path/to/a/home/whose/bank/is/a/test/bank \
+GARY_E2E_MEM_BANK=gary-desk-test \
+npx playwright test e2e/phase-b.spec.ts
+```
+
+The test refuses to run unless that daemon's bank is the one named in `GARY_E2E_MEM_BANK`, and
+never on banks `gary` or `hermes`.
+
+## The 3D memory view
+
+`memory3d.spec.ts` (same config and variables as above) reads the desk daemon's memory and
+fails on any write: the view turning by itself, a drag that turns it and stops the turning, the
+wheel, hover and click (the detail opens and the camera flies to the memory), a link in the
+panel, search, a type filter, the keyboard, the reset button, the flat map on request (and
+remembered), reduced motion (the loop goes to sleep), the loop stopping while the page is
+hidden, the flat map with a note when WebGL is blocked, a made-up graph of 500 and 2000
+memories (fps and open time go to `memory-3d-fps.json`), and a short video
+(`memory-3d.webm`). Headless Chromium draws WebGL with SwiftShader on the CPU
+(`--use-angle=swiftshader --enable-unsafe-swiftshader`, set in both configs), so its fps say
+how the view scales, not what a GPU does.
+
+## Home's Memory band
+
+`home-memory.spec.ts` (same config and variables) checks Home's Memory band against the desk
+daemon and fails on any request that is not a read: the numbers match `/v1/memory/stats`, the
+small 3D picture turns on screen and sleeps when scrolled away or with reduced motion, the
+range switch (one column per bucket, at most 30), the latest documents and where a click on one
+leads, the flat picture without WebGL, and one plain line when memory is off or down (the
+daemon's answers are changed in the page for those).
+
+## The web UI
+
+`web.spec.ts` drives the web UI as `gary serve` hands it out (no Vite server: build it with
+`npm run build:web`; the daemon serves the files from disk), at desktop size and as a Pixel 7,
+with its own config. It runs real chat turns, so the daemon's memory must be a throwaway bank,
+and its config needs a second agent (`GARY_E2E_AGENT`, default `seneca`):
+
+```bash
+GARY_E2E_URL=http://127.0.0.1:7517 GARY_E2E_HOME=/path/to/a/throwaway/home \
+GARY_E2E_MEM_URL=http://127.0.0.1:7517 GARY_E2E_MEM_HOME=/path/to/a/throwaway/home \
+GARY_E2E_MEM_BANK=gary-webchat-test GARY_E2E_SHOTS=/where/the/pngs/go \
+npx playwright test -c playwright.web.config.ts
+```
+
+It signs in with a wrong and then the right token, checks the cookie (`HttpOnly`,
+`SameSite=Strict`) and that no token is stored in the page, and that Home is the app's Home.
+Chat, all through the cookie (every write is checked for the CSRF header and no token): a turn
+started from Home's prompt (desktop) or New chat in the top bar (phone), streamed, with the memory
+flow's hits and dots; the session list beside the chat (over it on the phone); an old
+`#/sessions/<id>` link opening the chat; one `rm -rf` approved and one denied (the folders are
+checked); a file picked, one dropped and one pasted, read by the model; Stop on a running
+command; Ctrl K's New chat, another agent and an effort, stored on the session. Then a job
+paused and deleted (the cookie and CSRF path), Skills, the memory read only (fails on any write;
+on the phone it pinches and taps the constellation through Chromium touch events), editing and
+deleting a memory only on the test bank, Settings and sign-out (the old cookie is dead), and
+last, on the phone only, the rate limit on wrong tokens. That locks signing in from 127.0.0.1 for
+a minute, so wait before running it again. The chat tests cost about seven short turns.
+
+## The README pictures
+
+`shoot-readme.mjs` takes the README's screenshots against a demo daemon with made-up data
+(`scripts/readme_demo/`), and `shoot-readme-art.mjs` draws the banner and the hero picture from
+`docs/readme/src/`.

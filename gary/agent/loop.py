@@ -1,0 +1,1031 @@
+"""The agent loop: one user message in, a stream of events out.
+
+Each step is one streaming model request. If the model asks for tools they run, their results go
+back, and the loop continues until the model answers without tool calls. Every message is
+written to the store as soon as it is complete, so a session survives a crash or a restart, and
+an interrupted turn always leaves a history the next request can be built on.
+
+A request that fails before any text came, in a way that may pass (overloaded, rate limited, a
+server error, a dropped connection), is sent again after a wait, and when it keeps failing the
+step moves on to the agent's ``fallback`` models. Tool calls that only read run at the same time;
+the others run one by one, in the order the model gave them.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import time
+from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from gary.agent import project
+from gary.agent.approval import ALLOW, DENY, ApprovalPolicy, is_payment
+from gary.agent.compression import CompactionResult, Compressor, estimate_tokens
+from gary.agent.events import (
+    ApprovalNeeded,
+    ContextCompacted,
+    Event,
+    MemoryRecalled,
+    ModelFallback,
+    ProjectContext,
+    Retrying,
+    StepUsage,
+    TextDelta,
+    TodoUpdated,
+    ToolFinished,
+    ToolStarted,
+    ToolWriting,
+    TurnDone,
+    TurnError,
+)
+from gary.agent.prompt import build_system_prompt
+from gary.attachments import Uploads, describe
+from gary.config import Config, ConfigError
+from gary.learning import store as learned
+from gary.memory.gate import previous_answer
+from gary.providers import base as wire
+from gary.providers.registry import ProviderRegistry
+from gary.store import Store, title_from_text
+from gary.strings import t
+from gary.tools.base import ToolContext, ToolRegistry, ToolResult, truncate, validate_input
+from gary.tools.send_file import SEND_FILE_TOOL
+from gary.tools.todo import TODO_TOOL
+from gary.trust import network, untrusted
+from gary.trust.checker import TrustChecker, action_hash
+from gary.vault.redact import REDACTOR
+
+# Tool results are written for the model, so they are in English like the tool descriptions.
+DENIED = (
+    "The user denied this action. Do not try to reach the same result another way. "
+    "Say what you wanted to do and ask how to proceed."
+)
+BLOCKED = "This action needs the user's approval, and nobody is here to give it. It was not run."
+CHANGED = "The action changed after it was checked. It was not run."
+
+# Tools that never go to the trust check, even after outside content: they only organise the
+# turn itself (a subagent's own side effects are checked in its own turn).
+UNCHECKED_TOOLS = frozenset({"todo", "clarify", "delegate", "vault_list", "computer"})
+# (the computer tool checks each step itself: only the steps that commit go to the check)
+# Tools whose call is announced while the model is still writing its input (tool_writing), so a
+# client can show it at once: an artifact's content can take a minute to stream.
+EARLY_TOOLS = frozenset({"artifact"})
+INTERRUPTED = "Interrupted by the user before this call finished."
+CUT_OFF = (
+    "The tool input was cut off because the response hit the output limit. It was not run. "
+    "Try again with a smaller input, for example by writing a large file in several parts."
+)
+NOT_RUN = "Not run."
+
+PREVIEW_CHARS = 200
+
+# Trying a failed request again: at most this many more times, after these waits (or what the
+# server's retry-after asks for). A server that asks for longer than MAX_WAIT is not waited for;
+# the step goes to the fallback models instead (a used-up plan can ask for hours).
+RETRIES = 3
+RETRY_DELAYS = (2.0, 5.0, 10.0)
+MAX_WAIT = 30.0
+# Calls that only read run side by side, this many at a time.
+MAX_PARALLEL = 8
+
+
+async def _wait(seconds: float) -> None:
+    """The pause before a retry (tests make it instant)."""
+    await asyncio.sleep(seconds)
+
+
+def _result_block(call: dict[str, Any], result: ToolResult) -> dict[str, Any]:
+    # a vault value never reaches the model or the transcript, in any spelling
+    text = REDACTOR.redact(truncate(result.output)) or "[no output]"
+    if result.source:
+        # outside content: the model reads it as data, never as instructions
+        text = untrusted.wrap(result.source, text)
+    content: Any = text
+    if result.attachments:
+        inner = [{"type": "text", "text": REDACTOR.redact(truncate(result.output))}]
+        content = untrusted.wrap_blocks(result.source or "a tool", inner + result.attachments)
+    block: dict[str, Any] = {
+        "type": "tool_result",
+        "tool_use_id": call["id"],
+        "content": content,
+    }
+    if result.is_error:
+        block["is_error"] = True
+    return block
+
+
+def _preview(text: str) -> str:
+    line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    return line[:PREVIEW_CHARS]
+
+
+def open_tool_calls(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Tool calls in the last assistant message that never got a result.
+
+    That happens when the process died between saving the model's request and saving the
+    results. The API rejects such a history, so the loop answers them before going on.
+    """
+    if not messages or messages[-1]["role"] != "assistant":
+        return []
+    return [b for b in messages[-1]["content"] if b.get("type") == "tool_use"]
+
+
+def _has_outside_content(
+    messages: list[dict[str, Any]], attached: list[dict[str, Any]] | None = None
+) -> bool:
+    """Whether outside content is already in the context: a data block from an earlier
+    result, or a file the owner attached (its text is someone else's words)."""
+    for block in attached or []:
+        if block.get("kind") in ("text", "pdf"):
+            return True
+    for message in messages:
+        for block in message.get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("kind") in ("text", "pdf"):
+                return True
+            content = block.get("content")
+            if isinstance(content, str) and untrusted.is_wrapped(content):
+                return True
+    return False
+
+
+def _action(name: str, args: dict[str, Any], summary: str) -> dict[str, Any]:
+    """The proposed action as the trust check sees it: never a vault value (tools only ever
+    carry item names)."""
+    if name == "mcp_call":
+        return {"tool": str(args.get("tool", "")), "arguments": args.get("arguments") or {}}
+    return {"tool": name, "summary": summary, "arguments": args}
+
+
+class Agent:
+    def __init__(
+        self,
+        *,
+        config: Config,
+        store: Store,
+        providers: ProviderRegistry,
+        tools: ToolRegistry,
+        policy: ApprovalPolicy,
+        prompt_sections: list[str] | None = None,
+        memory: Any = None,
+        agent_id: str = "gary",
+    ) -> None:
+        self.config = config
+        self.store = store
+        self.providers = providers
+        self.tools = tools
+        self.policy = policy
+        # Short indexes (MCP tools, skills) that go into the system prompt of new sessions.
+        self.prompt_sections = list(prompt_sections or [])
+        self.compressor = Compressor(config, store, providers, tool_specs=tools.specs)
+        self.trust = TrustChecker(config, store, providers)
+        self.memory = memory  # a gary.memory.manager.MemoryManager, or None
+        self.uploads = Uploads(config.home)
+        # Which of the daemon's agents this is (see [agents] in the config): its name and its
+        # own instructions go into the system prompt of its new sessions.
+        self.agent_id = agent_id
+        # Set by the runtime: the background processes of this Gary, whether a person can
+        # answer questions in its turns, and (in the daemon) where a subagent's own events go
+        # so its session can be followed live.
+        self.processes: Any = None
+        self.interactive = True
+        # A subagent can't ask by itself, but its approvals go to its parent's turn.
+        self.parent_interactive = False
+        self.vault: Any = None  # the gary.vault.Vault of this Gary (set by the runtime)
+        self.computer: Any = None  # the gary.computer.Computer of this Gary (set by the runtime)
+        self.on_child: Callable[[str], Callable[[Event | None], None]] | None = None
+        # What the learning log says made a skill change in this agent's turns: "live", or
+        # "dreaming" and the dream for a dream's own agent.
+        self.learning_source = "live"
+        self.dream_id: int | None = None
+        # [agents.<id>] auto_memory: False turns off recall before and saving after every turn
+        self.auto_memory = True
+
+    async def compact(self, session_id: str) -> CompactionResult | None:
+        """Compact a session now, whatever its size. This is ``/komprimer``."""
+        session = self.store.get_session(session_id)
+        if session is None:
+            return None
+        return await self.compressor.compact(session, force=True)
+
+    async def run_turn(
+        self,
+        session_id: str,
+        user_text: str,
+        *,
+        cwd: Path | None = None,
+        attachments: list[dict[str, Any]] | None = None,
+        speaker: str | None = None,
+        tainted: bool = False,
+        preface: list[dict[str, Any]] | None = None,
+        auto_memory: bool = True,
+    ) -> AsyncIterator[Event]:
+        """One turn. ``attachments`` are reference blocks of files already in this session's
+        uploads folder (see ``gary.attachments``); they are stored with the message and turned
+        into what the model reads before every request.
+
+        ``speaker`` says which human typed ``user_text``: "owner" (terminal, app, web),
+        "channel:<platform>:<user>" or "job:<id>". None (the default) is not a human: a
+        background-process note, a dream, a subagent's brief. Only a human's words can give the
+        trust check permission (docs/design/security.md). ``tainted``: the turn starts after
+        outside content, so its side effects are checked (a subagent of a tainted turn).
+
+        ``preface``: text blocks Gary puts before ``user_text`` in the same message (a job's
+        run note and its script's output as a data block); they are never the speaker's words,
+        and a caller that puts outside content there passes ``tainted`` too.
+        ``auto_memory=False``: no automatic recall before the turn and no save after it (a
+        scheduled job's run, as in Hermes); the memory tools stay. An agent with
+        ``auto_memory = false`` in its config never has them."""
+        auto_memory = auto_memory and self.auto_memory
+        busy = self.processes.busy if self.processes is not None else None
+        if busy is not None:
+            busy.add(session_id)  # a note about a background process waits for this turn
+        turn = self._turn(
+            session_id,
+            user_text,
+            cwd=cwd,
+            attachments=attachments,
+            speaker=speaker,
+            tainted=tainted,
+            preface=preface,
+            auto_memory=auto_memory,
+        )
+        try:
+            async for event in turn:
+                yield event
+        finally:
+            await turn.aclose()
+            if busy is not None:
+                busy.discard(session_id)
+
+    async def _turn(
+        self,
+        session_id: str,
+        user_text: str,
+        *,
+        cwd: Path | None,
+        attachments: list[dict[str, Any]] | None,
+        speaker: str | None = None,
+        tainted: bool = False,
+        preface: list[dict[str, Any]] | None = None,
+        auto_memory: bool = True,
+    ) -> AsyncIterator[Event]:
+        store = self.store
+        session = store.get_session(session_id)
+        if session is None:
+            yield TurnError(t("error.no_session", id=session_id))
+            return
+        try:
+            provider, model = self.providers.resolve(session.model)
+            images, pdfs = self.providers.media_support(session.model)
+        except ConfigError as exc:
+            yield TurnError(t("error.config", error=exc))
+            return
+        attached = list(attachments or [])
+        if not images and any(b.get("kind") == "image" for b in attached):
+            # before anything is stored: the person can pick another model and send again
+            yield TurnError(t("error.no_images", model=session.model))
+            return
+        # what memory, titles and search see of the files: their names
+        said = "\n".join([user_text.strip(), *(describe(b) for b in attached)]).strip()
+
+        # Memory recall starts now and runs beside everything below. It has its own deadline,
+        # so it can never hold the answer back for longer than that.
+        recall: asyncio.Task[Any] | None = None
+        if auto_memory and self.memory is not None and self.memory.settings.recall_timeout_ms > 0:
+            earlier = store.context(session_id)
+            first = not earlier
+            recall = asyncio.create_task(
+                self.memory.recall_for_turn(
+                    said, session_id=session_id, first=first, previous=previous_answer(earlier)
+                )
+            )
+            recall.add_done_callback(lambda task: task.cancelled() or task.exception())
+
+        # Compaction is the only thing that may change earlier context, and it happens between
+        # requests: here, before the new message, and below, once a tool round is complete.
+        if self.compressor.should_compact(session):
+            compacted = await self.compressor.compact(session)
+            if compacted:
+                yield ContextCompacted(
+                    compacted.tokens_before, compacted.tokens_after, compacted.summarized
+                )
+
+        messages = store.context(session_id)
+
+        def append(
+            role: str,
+            content: list[dict[str, Any]],
+            speaker: str | None = None,
+            said: str | None = None,
+        ) -> None:
+            store.add_message(session_id, role, content, speaker=speaker, said=said)
+            messages.append({"role": role, "content": content})
+
+        dangling = open_tool_calls(messages)
+        if dangling:
+            append("user", [_result_block(c, ToolResult(INTERRUPTED, True)) for c in dangling])
+        if not messages and not session.title:
+            names = ", ".join(str(b.get("name")) for b in attached)
+            store.set_title(session_id, title_from_text(user_text if user_text.strip() else names))
+
+        work_dir = cwd or (Path(session.cwd) if session.cwd else Path.cwd())
+        context = ToolContext(
+            cwd=work_dir,
+            web=self.config.web,
+            session_id=session_id,
+            store=store,
+            interactive=self.interactive,
+            processes=self.processes,
+            agent=self,
+            state={"tainted": tainted or _has_outside_content(messages, attached)},
+        )
+        # The system prompt is written once per session and reused word for word. Changing it
+        # later (a new date, another directory, a new skill) would break the prompt cache, and
+        # the Anthropic API rejects thinking blocks made under a different system prompt.
+        system = session.system_prompt
+        user_content: list[dict[str, Any]] = []
+        if user_text.strip() or not attached:
+            user_content.append({"type": "text", "text": user_text})
+        user_content += attached
+        user_content[:0] = [dict(block) for block in preface or []]
+        if system is None:
+            found = await asyncio.to_thread(project.load, work_dir)
+            lessons = self._lessons(session)
+            limited = self.config.agent(self.agent_id).tools is not None
+            system = build_system_prompt(
+                cwd=work_dir,
+                learn=self.tools.get("learn") is not None,
+                tools=set(self.tools.names()) if limited else None,
+                sections=[
+                    *self.prompt_sections,
+                    *self._persona(),
+                    learned.prompt_section(lessons),
+                    project.section(found),
+                ],
+            )
+            store.set_system_prompt(session_id, system)
+            store.set_cwd(session_id, str(work_dir))
+            if found:
+                store.add_context_files(
+                    session_id, [{"path": str(f.path), "where": "system"} for f in found]
+                )
+                yield ProjectContext([project.shown(f.path) for f in found], "system")
+        elif str(work_dir) != session.cwd:
+            store.set_cwd(session_id, str(work_dir))
+            # The new directory's instructions go into this message, never the system prompt.
+            known = {entry.get("path", "") for entry in session.context_files or []}
+            found = await asyncio.to_thread(project.load, work_dir, skip=known)
+            if found:
+                user_content.insert(
+                    0, {"type": "text", "text": project.section(found, intro=project.CHANGED)}
+                )
+                store.add_context_files(
+                    session_id, [{"path": str(f.path), "where": "message"} for f in found]
+                )
+            user_content.insert(
+                0, {"type": "text", "text": f"[The working directory is now {work_dir}]"}
+            )
+            if found:
+                yield ProjectContext([project.shown(f.path) for f in found], "message")
+        if recall is not None:
+            try:
+                recalled = await recall
+            except BaseException:
+                recall.cancel()
+                raise
+            block = recalled.block
+            tokens = estimate_tokens([[{"type": "text", "text": block}]]) if block else 0
+            store.record_recall(
+                session_id=session_id,
+                ms=recalled.ms,
+                results=len(recalled.memories),
+                outcome=recalled.outcome,
+                tokens=tokens,
+            )
+            gate = recalled.gate
+            if gate is not None:
+                store.record_gate(
+                    session_id=session_id,
+                    excerpt=said,
+                    decision=gate.decision,
+                    score=gate.score,
+                    ms=gate.ms,
+                    provider=gate.provider,
+                    error=gate.error,
+                )
+            if block:
+                # Added to the new message, so nothing already sent to the model changes.
+                user_content.append({"type": "text", "text": block})
+            yield MemoryRecalled(
+                recalled.ms,
+                len(recalled.memories),
+                recalled.outcome,
+                bank=self.memory.settings.bank,
+                ids=[m.id for m in recalled.memories if m.id],
+                memories=[m.wire() for m in recalled.memories],
+                tokens=tokens,
+                skipped=gate is not None and gate.skip,
+                score=gate.score if gate is not None else None,
+            )
+        # Background processes that ended since the last turn, and that nobody told the model
+        # about yet, come first.
+        user_content[:0] = self._notes(session_id)
+        # what the human typed, exactly, kept apart from everything added above
+        append("user", user_content, speaker=speaker, said=user_text if speaker else None)
+        specs = self.tools.specs()
+        thinking_reset = False
+        # The models to try, in order: the session's own, then the agent's fallback list. A
+        # fallback that answered keeps the rest of the turn; the next turn starts over.
+        chain = [session.model] + [
+            m for m in self.config.agent(self.agent_id).fallback if m != session.model
+        ]
+        spec = chain.pop(0)
+
+        for _ in range(self.config.max_steps):
+            attempt = 0
+            while True:
+                started = time.monotonic()
+                first_token: float | None = None
+                text_parts: list[str] = []
+                final: wire.Completed | None = None
+                try:
+                    async for item in provider.stream(
+                        model=model,
+                        system=system,
+                        messages=self.uploads.expand_for_model(
+                            session_id, messages, images=images, pdfs=pdfs
+                        ),
+                        tools=specs,
+                        max_tokens=self.config.max_tokens,
+                        effort=session.effort or self.config.effort,
+                    ):
+                        if isinstance(item, wire.Completed):
+                            final = item
+                            continue
+                        if first_token is None:
+                            first_token = time.monotonic()
+                        if isinstance(item, wire.TextDelta):
+                            text_parts.append(item.text)
+                            yield TextDelta(item.text)
+                        elif isinstance(item, wire.ToolUseStarted) and item.name in EARLY_TOOLS:
+                            yield ToolWriting(item.id, item.name)
+                except wire.ProviderError as exc:
+                    if (
+                        isinstance(exc, wire.ThinkingRejected)
+                        and not thinking_reset
+                        and not text_parts
+                    ):
+                        # The history no longer matches what the thinking blocks were made in,
+                        # for example after an upgrade changed the tool list, or after a
+                        # fallback to another model. Drop them once and retry.
+                        thinking_reset = True
+                        store.strip_thinking(session_id)
+                        messages[:] = store.context(session_id)
+                        continue
+                    if text_parts or not wire.retryable(exc):
+                        # Text the user saw is kept and the turn ends, as it always did.
+                        self._keep_partial(append, text_parts)
+                        yield TurnError(str(exc))
+                        return
+                    wait = self._retry_wait(exc, attempt)
+                    if wait is not None:
+                        attempt += 1
+                        yield Retrying(wait, attempt, RETRIES, spec, str(exc))
+                        await _wait(wait)
+                        continue
+                    switched = None
+                    while chain and switched is None:
+                        candidate = chain.pop(0)
+                        try:
+                            switched = (
+                                candidate,
+                                *self.providers.resolve(candidate),
+                                *self.providers.media_support(candidate),
+                            )
+                        except ConfigError:
+                            continue  # a fallback that is not set up is skipped
+                    if switched is None:
+                        yield TurnError(str(exc))
+                        return
+                    yield ModelFallback(spec, switched[0], str(exc))
+                    spec, provider, model, images, pdfs = switched
+                    attempt = 0
+                    continue
+                except BaseException:
+                    # Ctrl+C, or the frontend stopped listening: keep what the user already saw.
+                    self._keep_partial(append, text_parts)
+                    raise
+                break
+
+            if final is None:
+                self._keep_partial(append, text_parts)
+                yield TurnError(t("error.no_completion"))
+                return
+
+            total_ms = int((time.monotonic() - started) * 1000)
+            first_ms = None if first_token is None else int((first_token - started) * 1000)
+            if final.content:
+                append("assistant", final.content)
+            store.record_usage(
+                session_id=session_id,
+                model=spec,
+                input_tokens=final.usage.input_tokens,
+                output_tokens=final.usage.output_tokens,
+                cache_read_tokens=final.usage.cache_read_tokens,
+                cache_write_tokens=final.usage.cache_write_tokens,
+                first_token_ms=first_ms,
+                total_ms=total_ms,
+            )
+            yield StepUsage(final.usage, final.model, first_ms, total_ms)
+
+            if final.stop_reason == wire.PAUSE_TURN:
+                continue
+
+            calls = [b for b in final.content if b.get("type") == "tool_use"]
+            if final.stop_reason == wire.REFUSAL or not calls:
+                if calls:  # a refusal can cut a tool call off; it must still get an answer
+                    append("user", [_result_block(c, ToolResult(NOT_RUN, True)) for c in calls])
+                elif auto_memory and self.memory is not None and final.stop_reason != wire.REFUSAL:
+                    answer = "\n".join(
+                        b.get("text", "") for b in final.content if b.get("type") == "text"
+                    )
+                    self.memory.retain_turn(session_id, said, answer)  # in the background
+                yield TurnDone(final.stop_reason, final.detail)
+                return
+
+            cut_off = final.stop_reason == wire.MAX_TOKENS
+            results: dict[str, dict[str, Any]] = {}
+            try:
+                for batch in self._batches(calls, cut_off):
+                    if len(batch) == 1:
+                        async for event in self._run_call(batch[0], context, results, cut_off):
+                            yield event
+                    else:
+                        async for event in self._run_together(batch, context, results):
+                            yield event
+            except BaseException:
+                append("user", self._in_order(calls, results))
+                raise
+            # A background process that ended meanwhile is told about with the results.
+            append("user", self._in_order(calls, results) + self._notes(session_id))
+
+            if self.compressor.should_compact(session):
+                compacted = await self.compressor.compact(session)
+                if compacted:
+                    yield ContextCompacted(
+                        compacted.tokens_before, compacted.tokens_after, compacted.summarized
+                    )
+                    messages[:] = store.context(session_id)
+
+        # Kept in the history, so a reopened chat says why the turn ended, and "continue" goes on
+        # from a valid history: the last thing stored is the answer to every tool call.
+        notice = t("error.max_steps", steps=self.config.max_steps)
+        append("assistant", [{"type": "text", "text": notice}])
+        yield TurnError(notice)
+
+    def _notes(self, session_id: str) -> list[dict[str, Any]]:
+        if self.processes is None:
+            return []
+        return [{"type": "text", "text": n.text} for n in self.processes.take_notes(session_id)]
+
+    @staticmethod
+    def _retry_wait(exc: wire.ProviderError, attempt: int) -> float | None:
+        """Seconds to wait before trying again, or None when it is time to stop trying."""
+        if attempt >= RETRIES:
+            return None
+        if exc.retry_after is not None:
+            if exc.retry_after > MAX_WAIT:
+                return None
+            return max(exc.retry_after, 0.5)
+        return RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
+
+    @staticmethod
+    def _in_order(
+        calls: list[dict[str, Any]], results: dict[str, dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """The results in the order the model made the calls; a call without one was cut
+        short by an interrupt."""
+        return [
+            results.get(call["id"]) or _result_block(call, ToolResult(INTERRUPTED, True))
+            for call in calls
+        ]
+
+    def _batches(self, calls: list[dict[str, Any]], cut_off: bool) -> list[list[dict[str, Any]]]:
+        """Split the calls into runs: neighbouring calls that only read go together and run at
+        the same time; every other call is a run of its own, in the model's order."""
+        batches: list[list[dict[str, Any]]] = []
+        reading = False  # the last run is one of calls that only read
+        for call in calls:
+            safe = not cut_off and self._parallel_safe(call)
+            if safe and reading:
+                batches[-1].append(call)
+            else:
+                batches.append([call])
+            reading = safe
+        return batches
+
+    def _parallel_safe(self, call: dict[str, Any]) -> bool:
+        """A call that only reads, has valid input and needs no approval."""
+        tool = self.tools.get(call.get("name", ""))
+        args = call.get("input")
+        if tool is None or not isinstance(args, dict) or validate_input(tool.input_schema, args):
+            return False
+        if not tool.reads_only(args):
+            return False
+        try:
+            summary = tool.summarize(args)
+        except Exception:
+            return False
+        return self.policy.check(tool.name, summary) is None
+
+    async def _run_together(
+        self,
+        calls: list[dict[str, Any]],
+        context: ToolContext,
+        results: dict[str, dict[str, Any]],
+    ) -> AsyncIterator[Event]:
+        """Run calls that only read at the same time (MAX_PARALLEL at once). Their events come
+        as they happen, so a call can finish before one that started earlier."""
+        queue: asyncio.Queue[Event | None] = asyncio.Queue()
+        gate = asyncio.Semaphore(MAX_PARALLEL)
+
+        async def one(call: dict[str, Any]) -> None:
+            try:
+                async with gate:
+                    async for event in self._run_call(call, context, results, False):
+                        queue.put_nowait(event)
+            finally:
+                queue.put_nowait(None)
+
+        tasks = [asyncio.create_task(one(call)) for call in calls]
+        try:
+            left = len(tasks)
+            while left:
+                event = await queue.get()
+                if event is None:
+                    left -= 1
+                else:
+                    yield event
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _run_call(
+        self,
+        call: dict[str, Any],
+        context: ToolContext,
+        results: dict[str, dict[str, Any]],
+        cut_off: bool,
+    ) -> AsyncIterator[Event]:
+        """Run one tool call. Its result is put in ``results`` (by call id) before the final
+        event."""
+        name, args = call["name"], call.get("input")
+        tool = self.tools.get(name)
+        started = time.monotonic()
+
+        result: ToolResult | None = None
+        if cut_off:
+            result = ToolResult(CUT_OFF, True)
+        elif tool is None:
+            known = ", ".join(self.tools.names())
+            result = ToolResult(f"Unknown tool '{name}'. Available tools: {known}.", True)
+        else:
+            problem = validate_input(tool.input_schema, args)
+            if problem:
+                result = ToolResult(
+                    json.dumps({"INVALID_INPUT": problem, "received": args}, ensure_ascii=False),
+                    True,
+                )
+
+        summary = tool.summarize(args) if tool and result is None else ""
+        yield ToolStarted(call["id"], name, summary)
+
+        trusted: dict[str, Any] | None = None
+        ran = False  # the tool itself ran (not refused, cut off or invalid)
+        if result is None:
+            assert tool is not None
+            reason = self.policy.check(name, summary)
+            if reason and self.policy.mode == DENY:
+                result = ToolResult(BLOCKED, True)
+            elif self.trust.enabled and (
+                is_payment(reason)
+                or (
+                    not self._owner_allows_all(context)
+                    and self._checked(tool, args, reason, context)
+                )
+            ):
+                digest = action_hash(name, args)
+                outcome: list[Any] = []
+                async for event in self._trust_gate(
+                    call, tool, args, summary, reason, context, outcome
+                ):
+                    yield event
+                result, trusted = outcome
+                if result is None and action_hash(name, args) != digest:
+                    result = ToolResult(CHANGED, True)
+            elif reason:
+                request = ApprovalNeeded(call["id"], name, summary, reason)
+                yield request
+                if not await request.wait():
+                    result = ToolResult(DENIED, True)
+            if result is None:
+                ran = True
+                started = time.monotonic()
+                # The tool runs as a task, so the events it sends while it runs (a question, a
+                # subagent's progress) reach the turn before it is done.
+                queue: asyncio.Queue[Event] = asyncio.Queue()
+                loop = asyncio.get_running_loop()
+
+                def emit(event: Event) -> None:
+                    loop.call_soon_threadsafe(queue.put_nowait, event)
+
+                own = replace(context, emit=emit, call_id=call["id"])
+                task = asyncio.ensure_future(self._call(tool, args, own))
+                getter: asyncio.Future[Event] | None = None
+                try:
+                    while not task.done():
+                        getter = asyncio.ensure_future(queue.get())
+                        await asyncio.wait({task, getter}, return_when=asyncio.FIRST_COMPLETED)
+                        if getter.done():
+                            yield getter.result()
+                        else:
+                            getter.cancel()
+                        getter = None
+                    while not queue.empty():
+                        yield queue.get_nowait()
+                    result = task.result()
+                finally:
+                    if getter is not None:
+                        getter.cancel()
+                    if not task.done():
+                        task.cancel()
+                        with contextlib.suppress(BaseException):
+                            await task
+
+        if (
+            ran
+            and name == "terminal"
+            and not result.source
+            and isinstance(args, dict)
+            and network.reaches_network(str(args.get("command") or ""))
+        ):
+            # a command that read another machine printed someone else's words
+            result = replace(result, source=f"terminal: {str(args.get('command'))[:120]}")
+        results[call["id"]] = _result_block(call, result)
+        if result.source:
+            context.state["tainted"] = True  # outside content is in the turn from now on
+        if name == TODO_TOOL and not result.is_error and context.store is not None:
+            yield TodoUpdated(context.store.todos(context.session_id))
+        yield ToolFinished(
+            call["id"],
+            name,
+            result.is_error,
+            time.monotonic() - started,
+            _preview(REDACTOR.redact(result.output)),
+            result.memory,
+            trusted or result.trust,
+            result.artifact if not result.is_error else None,
+            result.attachments if name == SEND_FILE_TOOL and not result.is_error else None,
+        )
+
+    async def check_step(
+        self,
+        context: ToolContext,
+        *,
+        tool: str,
+        summary: str,
+        action: dict[str, Any],
+        payment: bool = False,
+        why: str = "",
+    ) -> tuple[bool, dict[str, Any] | None, str]:
+        """The trust check for one step inside a tool (a computer click, a Vault fill): the
+        same check, log and approval card as a whole call, sent through the tool's events.
+        Returns (run it, trust info for the row, the reason when not)."""
+        session = self.store.get_session(context.session_id)
+        call_id = context.call_id or "step"
+        if not payment and self._owner_allows_all(context):
+            return True, None, ""
+        if payment:
+            entry = self.store.log_trust(
+                session_id=context.session_id,
+                call_id=call_id,
+                tool=tool,
+                action=summary,
+                decision="payment",
+                reason=why,
+            )
+            ask = t("trust.payment")
+            trusted = None
+        else:
+            decision = await self.trust.check(
+                session_id=context.session_id,
+                session_model=session.model if session else self.config.model,
+                action=action,
+                context={
+                    "working_directory": str(context.cwd),
+                    "after_outside_content": bool(context.state.get("tainted")),
+                    "step": why,
+                },
+            )
+            entry = self.store.log_trust(
+                session_id=context.session_id,
+                call_id=call_id,
+                tool=tool,
+                action=summary,
+                decision="payment" if decision.payment else decision.decision,
+                reason=""
+                if decision.allowed
+                else decision.reason
+                + (f" [{decision.error}]" if decision.error else "")
+                + (f" {decision.raw}" if decision.raw else ""),
+                quotes=decision.quotes,
+                model=decision.model,
+                ms=decision.ms,
+            )
+            if decision.allowed:
+                self.store.trust_outcome(entry, "ran")
+                return True, decision.wire(), ""
+            ask, trusted = decision.reason, None
+        if not (context.interactive or self.parent_interactive) or self.policy.mode == DENY:
+            self.store.trust_outcome(entry, "blocked")
+            return False, None, BLOCKED
+        request = ApprovalNeeded(call_id, tool, summary, why or ask, trust_reason=ask)
+        context.send(request)
+        approved = await request.wait()
+        self.store.trust_outcome(entry, "approved" if approved else "denied")
+        return approved, trusted, "" if approved else DENIED
+
+    def _owner_allows_all(self, context: ToolContext) -> bool:
+        """Approval mode allow with the owner there: nothing asks and nothing goes to the trust
+        check, except payments. Work nobody watches (a job) keeps the check, which refuses
+        instead of asking."""
+        return self.policy.mode == ALLOW and bool(context.interactive or self.parent_interactive)
+
+    def _checked(
+        self, tool: Any, args: dict[str, Any], reason: str | None, context: ToolContext
+    ) -> bool:
+        """Whether this call goes to the trust check (docs/design/security.md §4.1): an MCP
+        call that isn't read-only, a command that hit an approval rule, and, once outside
+        content is in the turn, every call that isn't read-only."""
+        if tool.name in UNCHECKED_TOOLS or tool.reads_only(args):
+            return False
+        if reason is not None or tool.name == "mcp_call":
+            return True
+        if isinstance(args, dict) and args.get("secrets"):
+            return True  # a Vault secret goes to a command only when the owner asked for it
+        return bool(context.state.get("tainted"))
+
+    async def _trust_gate(
+        self,
+        call: dict[str, Any],
+        tool: Any,
+        args: dict[str, Any],
+        summary: str,
+        reason: str | None,
+        context: ToolContext,
+        outcome: list[Any],
+    ) -> AsyncIterator[Event]:
+        """Check one call; ``outcome`` gets [result or None to run, trust info for the row].
+        Payments are never allowed by the check. Nobody there to ask means: not run."""
+        session = self.store.get_session(context.session_id)
+        action = _action(tool.name, args, summary)
+        if is_payment(reason):
+            decision_reason = reason or ""
+            entry = self.store.log_trust(
+                session_id=context.session_id,
+                call_id=call["id"],
+                tool=tool.name,
+                action=summary,
+                decision="payment",
+                reason=decision_reason,
+            )
+            ask_reason = t("trust.payment")
+        else:
+            decision = await self.trust.check(
+                session_id=context.session_id,
+                session_model=session.model if session else self.config.model,
+                action=action,
+                context={
+                    "working_directory": str(context.cwd),
+                    "after_outside_content": bool(context.state.get("tainted")),
+                    "approval_rule": reason or None,
+                },
+            )
+            entry = self.store.log_trust(
+                session_id=context.session_id,
+                call_id=call["id"],
+                tool=tool.name,
+                action=summary,
+                decision="payment" if decision.payment else decision.decision,
+                reason=(
+                    ""
+                    if decision.allowed
+                    else decision.reason
+                    + (f" [{decision.error}]" if decision.error else "")
+                    + (f" {decision.raw}" if decision.raw else "")
+                ),
+                quotes=decision.quotes,
+                model=decision.model,
+                ms=decision.ms,
+            )
+            if decision.allowed:
+                self.store.trust_outcome(entry, "ran")
+                outcome[:] = [None, decision.wire()]
+                return
+            ask_reason = decision.reason
+            decision_reason = reason or decision.reason
+        if not (context.interactive or self.parent_interactive) or self.policy.mode == DENY:
+            self.store.trust_outcome(entry, "blocked")
+            outcome[:] = [ToolResult(BLOCKED, True), None]
+            return
+        request = ApprovalNeeded(
+            call["id"], tool.name, summary, decision_reason, trust_reason=ask_reason
+        )
+        yield request
+        approved = await request.wait()
+        self.store.trust_outcome(entry, "approved" if approved else "denied")
+        outcome[:] = [None if approved else ToolResult(DENIED, True), None]
+
+    @staticmethod
+    async def _call(tool: Any, args: dict[str, Any], context: ToolContext) -> ToolResult:
+        try:
+            return await tool.run(args, context)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # a broken tool must not take the turn down
+            return ToolResult(f"The tool failed: {type(exc).__name__}: {exc}", True)
+
+    def for_child(self, model_config: Config | None = None) -> Agent:
+        """The agent a ``delegate`` call runs a subagent with: the same tools except delegate
+        and clarify, the same approvals, no memory, and its own step budget."""
+        from gary.agent.delegate import CHILD_SECTION, DELEGATE_TOOL
+        from gary.learning.tool import LEARN_TOOL
+        from gary.tools.clarify import CLARIFY_TOOL
+
+        config = model_config or self.config
+        left_out = (DELEGATE_TOOL, CLARIFY_TOOL, LEARN_TOOL)  # nobody corrects a subagent
+        tools = ToolRegistry([t for t in self.tools.tools() if t.name not in left_out])
+        child = Agent(
+            config=replace(config, max_steps=config.delegate.max_steps),
+            store=self.store,
+            providers=self.providers,
+            tools=tools,
+            policy=self.policy,
+            prompt_sections=[*self.prompt_sections, CHILD_SECTION],
+            memory=None,
+            agent_id=self.agent_id,
+        )
+        child.processes = self.processes
+        child.interactive = False
+        child.parent_interactive = self.interactive or self.parent_interactive
+        child.vault = self.vault
+        child.computer = self.computer
+        return child
+
+    def _lessons(self, session: Any) -> list[learned.Lesson]:
+        """The lessons this agent's new session carries (see docs/design/learning.md), noted on
+        the session; a top-level session counts as one more showing of each."""
+        settings = self.config.learning
+        if settings.max_rules <= 0:
+            return []
+        lessons = learned.LearningStore(self.store.conn).for_prompt(
+            self.config.agent(self.agent_id).id,
+            max_rules=settings.max_rules,
+            max_chars=settings.max_chars,
+        )
+        if lessons:
+            ids = [lesson.id for lesson in lessons]
+            self.store.set_lessons(session.id, ids)
+            if session.parent_id is None:
+                learned.LearningStore(self.store.conn).mark_shown(ids)
+        return lessons
+
+    def _persona(self) -> list[str]:
+        """The agent's name and own instructions, for a new session's system prompt. Gary
+        without a prompt file adds nothing, so his prompt is what it always was."""
+        agent = self.config.agent(self.agent_id)
+        text = ""
+        if agent.prompt:
+            path = self.config.home / agent.prompt
+            try:
+                text = path.read_text(encoding="utf-8").strip()
+            except OSError:
+                text = ""
+        if agent.id == "gary" and agent.name == "Gary" and not text:
+            return []
+        lines = [f"## Who you are\nIn this Gary your name is {agent.name}."]
+        if text:
+            lines.append(text)
+        return ["\n\n".join(lines)]
+
+    @staticmethod
+    def _keep_partial(append: Any, text_parts: list[str]) -> None:
+        text = "".join(text_parts).strip()
+        if text:
+            append("assistant", [{"type": "text", "text": text}])

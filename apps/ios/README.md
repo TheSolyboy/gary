@@ -1,0 +1,76 @@
+# Gary for iPhone
+
+The SwiftUI app in `apps/ios`. It talks to `gary serve` over HTTP and SSE
+with the serve token, the same routes the desktop app uses.
+
+| path | what |
+|---|---|
+| `project.yml` | XcodeGen project: the app, the share extension, the unit tests. `Gary.xcodeproj` is generated, never committed |
+| `GaryKit/` | everything that is not a screen: API client, SSE parser, following a turn, transcript reducer, Quiff states, markdown blocks, Keychain |
+| `Gary/` | the app: screens, components, theme, push |
+| `GaryShare/` | the share extension: share a photo, a PDF or text from another app into a new chat |
+| `GaryTests/` | unit tests (Swift Testing), hosted in the app on a simulator |
+| `ci/` | the fake gary serve and the screenshot script the iOS workflow runs |
+| `scripts/fonts.py` | makes the bundled TTFs from the desktop app's @fontsource packages |
+| `memory-stage/`, `scripts/build-memory-stage.sh` | the Memory picture: the desktop's 3D Stage bundled into `Gary/Resources/memory-stage.html` |
+
+## Layout
+
+One chat screen, no tab bar. The app opens on a new chat. Top left: the side bar (search, Jobs,
+the chats by Pinned / Today / Yesterday / Earlier with swipe to pin or delete, and Settings, the
+connection and the Claude plan at the bottom; a drag from the left edge opens it too). Top middle:
+the agent, model and effort; a tap opens the picker. Top right: new chat and Memory.
+
+Quiff waits in a new chat's composer (where the agent is picked). With the first message it jumps
+into the transcript (crouch, arc, land; a fade under Reduced motion) and from then on works under
+the newest content with the state and the seconds; later messages make it hop down. There is one
+live Quiff on screen at a time (`Components/QuiffFlight.swift`, maths in GaryKit `QuiffJump`).
+
+Artifacts (API 15): an `artifact` call is a card in the chat; a tap opens it in a sheet (html and
+svg in a `WKWebView` on the daemon's signed `/raw` link with a non-persistent store, links leave to
+Safari; markdown and code as text) with the version picker, Copy and Share. The side bar's
+Artifacts page lists them all (search, kind filter, pinned first, swipe to pin or delete).
+
+## Memory picture
+
+Memory is the desktop's own engine, not a Swift copy: `memory-stage/page.ts` imports
+`apps/desktop/src/components/memory3d/stage.ts` (with `lib/graph.ts`, `graph3d.ts`, `clusters.ts`)
+and rolldown bundles it into one HTML file that a `WKWebView` loads. Swift fetches
+`/v1/memory/graph?limit=150` with the token and hands the JSON to the page (`window.gary.setGraph`);
+the page posts `ready` (with the legend's colours), `select` and `fail` back. After changing any
+of those sources, rebuild and commit the HTML:
+
+```sh
+apps/ios/scripts/build-memory-stage.sh      # needs apps/desktop/node_modules
+```
+
+`tests/test_memory_stage.py` fails when the committed HTML is older than its sources.
+
+## Build
+
+```sh
+brew install xcodegen
+cd apps/ios && xcodegen generate && open Gary.xcodeproj
+```
+
+CI (`.github/workflows/ios.yml`) generates the project on `macos-15` with Xcode 26, runs the tests
+on one simulator, then starts `ci/fake_daemon.py` and screenshots every screen.
+
+## Launch arguments
+
+The app reads these from the launch arguments (UserDefaults), so CI opens a screen without typing.
+A connection given this way is never saved.
+
+| argument | what |
+|---|---|
+| `-garyURL http://127.0.0.1:7517 -garyToken t` | connect to this daemon |
+| `-garyPage memory` | open over the chat: `sidebar`, `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `settings-<page>` (`settings-features`, `settings-voice`, ...) |
+| `-garySpeech nb-NO` | start with this speech language for voice input |
+| `-garySession s-live` | open this session instead of a new chat |
+| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice`, `picker`, `artifact-sheet` (the chat's first artifact opens) |
+| `-garyMotion reduced` | full, system, reduced |
+
+## Fonts
+
+Plus Jakarta Sans and Geist Mono (SIL Open Font License 1.1, licences next to the files in
+`Gary/Resources/Fonts`), Latin subset, converted from WOFF by `scripts/fonts.py`.

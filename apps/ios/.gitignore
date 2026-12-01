@@ -1,0 +1,6 @@
+Gary.xcodeproj/
+build/
+DerivedData/
+*.xcresult
+.swiftpm/
+GaryKit/.build/

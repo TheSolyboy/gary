@@ -1,0 +1,479 @@
+import GaryKit
+import Observation
+import SwiftUI
+import UIKit
+
+/// The chat on screen: a session, or a new chat with an agent picked.
+enum ChatRoute: Hashable {
+    case session(String)
+    case new(agent: String?)
+}
+
+/// What is pushed over the chat: Memory (the top-right button), and the side bar's pages (the
+/// same set as the desktop's icon rail: Home, Jobs, Skills, Learning, Memory, Artifacts,
+/// Settings).
+enum AppPage: Hashable {
+    case home, jobs, skills, learning, memory, artifacts, settings
+    /// One Settings page (Settings > Features links straight to Memory, Learning, Channels).
+    case setting(SettingsPage)
+}
+
+/// The app's state that every screen shares: the connection, the agents, which chat is open and
+/// what is pushed over it, the side bar, and the Motion setting.
+@MainActor
+@Observable
+final class AppModel {
+    enum Phase: Equatable {
+        case starting
+        case connect
+        case ready
+    }
+
+    var phase: Phase = .starting
+    private(set) var client: GaryClient? = nil
+    /// The same Gary, answered only from what this phone kept (AnswerCache): screens read it
+    /// first to show the last data at once, then ask `client` for fresh data.
+    private(set) var kept: GaryClient? = nil
+    @ObservationIgnored private var answers: AnswerCache? = nil
+    /// The whole bank's memory graph per bank, kept in Caches/ (too big for `answers`).
+    @ObservationIgnored private(set) var graphs: GraphStore? = nil
+    private(set) var health: Health? = nil
+    var status: Status? = nil
+    var agents: [Agent] = []
+    var models: Models? = nil
+    /// Why the model list could not be read (shown in the picker, with Retry).
+    var modelsProblem: String? = nil
+    var loadingModels = false
+    /// The Claude plan's windows (5 hours, week), for the side bar and Settings.
+    var plan: [PlanWindow] = []
+    /// The last call to Gary failed with "down".
+    var online = true
+    /// The chat on screen. The app opens on a new one; a cold launch always does.
+    var route: ChatRoute = .new(agent: nil)
+    /// Changes with every chat opened, so the chat screen starts fresh.
+    var chatKey = UUID()
+    /// Pages pushed over the chat (AppPage values, and a job's id inside Jobs).
+    var path = NavigationPath()
+    var sidebarOpen = false
+    /// Goes up each time the keyboard must go down (the side bar, a sheet, a pushed page, the
+    /// app going to the background); the composer clears its focus when it changes.
+    private(set) var keyboardDismissals = 0
+    /// The speech language for voice input: a BCP-47 identifier, or "" for the phone's own.
+    private(set) var speechLanguage: String
+    private(set) var motion: MotionSetting
+    /// The connection error to show on the Connect screen when the saved one stopped working.
+    var connectProblem: String? = nil
+    /// Pictures of files sent from this phone, so a sent message shows them without a download.
+    let thumbnails = ThumbnailCache()
+
+    let launch = LaunchOptions()
+    let store: ConnectionStore
+    /// Push for this phone; set by the app delegate.
+    @ObservationIgnored var push: PushCenter? = nil
+
+    init() {
+        store = ConnectionStore(accessGroup: Bundle.main.object(forInfoDictionaryKey: "GaryKeychainGroup") as? String)
+        motion = MotionSetting(rawValue: UserDefaults.standard.string(forKey: "gary.motion") ?? "") ?? .full
+        speechLanguage = UserDefaults.standard.string(forKey: AppModel.speechKey) ?? ""
+        if let forced = launch.speech { speechLanguage = forced }
+        if let forced = launch.motion { motion = forced }
+    }
+
+    var connection: Connection? { client?.connection }
+
+    // --- connecting --------------------------------------------------------------------------
+
+    /// At launch: the connection from the launch arguments (CI) or the Keychain, checked once.
+    func start() async {
+        guard let saved = launch.connection ?? store.load() else {
+            phase = .connect
+            return
+        }
+        // what this phone kept of this Gary: the side bar, Settings and Memory show it at once
+        use(saved)
+        if let kept {
+            if let list = try? await kept.agents() { agents = list }
+            if let usage = try? await kept.usage(days: 1) { plan = usage.plan?.windows ?? [] }
+        }
+        do {
+            try await connect(saved, save: false)
+            if let session = launch.session ?? Router.takePending() { open(session: session) }
+            switch launch.page {
+            case "sidebar"?: sidebarOpen = true
+            case "memory"?, "memory-list"?: show(.memory)
+            case "jobs"?: show(.jobs)
+            case "settings"?: show(.settings)
+            case "home"?: show(.home)
+            case "skills"?: show(.skills)
+            case "learning"?: show(.learning)
+            case "artifacts"?: show(.artifacts)
+            case let page? where page.hasPrefix("artifact-"):
+                show(.artifacts)
+                path.append(ArtifactPageRoute(id: String(page.dropFirst("artifact-".count))))
+            case let page? where page.hasPrefix("settings-"):
+                if let setting = SettingsPage(rawValue: String(page.dropFirst("settings-".count))) {
+                    show(.settings)
+                    path.append(AppPage.setting(setting))
+                }
+            default: break
+            }
+        } catch {
+            // Keep the saved connection: Gary may only be down for now.
+            connectProblem = (error as? ApiError)?.message ?? error.localizedDescription
+            if (error as? ApiError)?.kind == .down, client != nil {
+                online = false
+                phase = .ready
+            } else {
+                client = nil
+                kept = nil
+                phase = .connect
+            }
+        }
+    }
+
+    /// Check a connection (health, then the token) and, when it works, keep it.
+    func connect(_ connection: Connection, save: Bool = true) async throws {
+        let client = try GaryClient(connection: connection)
+        let (health, status) = try await client.check()
+        if save, launch.connection == nil { try store.save(client.connection) }
+        // another Gary than the one kept: nothing of the last one may show
+        if let current = self.client?.connection, current != client.connection { forgetKept() }
+        use(client.connection)
+        self.health = health
+        self.status = status
+        online = true
+        connectProblem = nil
+        phase = .ready
+        await refreshAgents()
+        Task { await self.loadModels() }
+        Task { await self.refreshPlan() }
+        Task { await self.push?.sync() }
+    }
+
+    /// Talk to `connection` through a client that keeps its answers (AnswerCache), with a second
+    /// client that only reads what was kept.
+    private func use(_ connection: Connection) {
+        // the address as the client writes it, so the folder is the same at every launch
+        guard let plain = try? GaryClient(connection: connection) else {
+            client = nil
+            kept = nil
+            return
+        }
+        let cache = AnswerCache(folder: AnswerCache.folder(for: plain.connection))
+        answers = cache
+        graphs = GraphStore(folder: GraphStore.folder(for: plain.connection))
+        client = try? GaryClient(
+            connection: plain.connection,
+            transport: RecordingTransport(inner: URLSessionTransport.standard(), cache: cache))
+        kept = try? GaryClient(connection: plain.connection, transport: ReplayTransport(cache: cache))
+    }
+
+    /// Forget every answer kept, in memory and in Caches/ (disconnect, another Gary).
+    private func forgetKept() {
+        answers?.clear()
+        AnswerCache.removeAll()
+        answers = nil
+        kept = nil
+        graphs?.clear()
+        GraphStore.removeAll()
+        graphs = nil
+    }
+
+    /// A change made from this phone (a pin, a delete, a setting): the kept answers under
+    /// `path` are old now.
+    func forget(_ path: String) {
+        answers?.forget(path)
+    }
+
+    func disconnect() {
+        try? store.clear()
+        forgetKept()
+        client = nil
+        health = nil
+        status = nil
+        agents = []
+        models = nil
+        config = nil
+        plan = []
+        path = NavigationPath()
+        sidebarOpen = false
+        route = .new(agent: nil)
+        chatKey = UUID()
+        phase = .connect
+    }
+
+    // --- shared data ---------------------------------------------------------------------------
+
+    func refreshAgents() async {
+        guard let client else { return }
+        do {
+            agents = try await client.agents()
+            online = true
+        } catch {
+            noteFailure(error)
+        }
+    }
+
+    func refreshStatus() async {
+        guard let client else { return }
+        do {
+            status = try await client.status()
+            online = true
+        } catch {
+            noteFailure(error)
+        }
+    }
+
+    /// The providers' models and the efforts, for the picker. A failure is kept in
+    /// `modelsProblem` so the picker can say so and try again; it is never swallowed.
+    func loadModels(force: Bool = false) async {
+        guard let client, !loadingModels, force || models == nil else { return }
+        loadingModels = true
+        defer { loadingModels = false }
+        do {
+            models = try await client.models()
+            modelsProblem = nil
+            online = true
+        } catch {
+            modelsProblem = (error as? ApiError)?.message ?? error.localizedDescription
+            noteFailure(error)
+        }
+    }
+
+    func refreshPlan() async {
+        guard let client else { return }
+        if let usage = try? await client.usage(days: 1) { plan = usage.plan?.windows ?? [] }
+    }
+
+    // --- settings (gary serve's config.toml, shared by every Settings page) -------------------
+
+    /// GET /v1/config as last read or changed; nil until the first answer (or a kept one).
+    var config: ConfigState? = nil
+    /// Why the settings could not be read or a change was refused, for the page on screen.
+    var configProblem: String? = nil
+    var savingConfig = false
+
+    /// The kept settings at once, then fresh ones.
+    func loadConfig() async {
+        if config == nil, let kept = try? await kept?.config() { config = kept }
+        guard let client else { return }
+        do {
+            config = try await client.config()
+            configProblem = nil
+            online = true
+        } catch {
+            // a kept copy stays on screen when the refresh fails
+            if config == nil {
+                configProblem = "Could not read gary serve's settings: " + ((error as? ApiError)?.message ?? error.localizedDescription)
+            }
+            noteFailure(error)
+        }
+    }
+
+    /// Send one change (PATCH /v1/config); the pages show what Gary then holds. Answers whether
+    /// Gary took it.
+    @discardableResult
+    func changeConfig(_ changes: [String: JSONValue]) async -> Bool {
+        guard let client else { return false }
+        savingConfig = true
+        defer { savingConfig = false }
+        do {
+            config = try await client.changeConfig(changes)
+            configProblem = nil
+            // agents, banks, models and the kept settings may have changed with it
+            forget("/v1/config")
+            forget("/v1/agents")
+            forget("/v1/memory/banks")
+            await refreshAgents()
+            return true
+        } catch {
+            configProblem = (error as? ApiError)?.message ?? error.localizedDescription
+            return false
+        }
+    }
+
+    /// Set (a value) or remove (nil) a secret in gary serve's .env. Gary never sends one back.
+    @discardableResult
+    func setSecret(_ name: String, value: String?) async -> Bool {
+        guard let client else { return false }
+        do {
+            config = try await client.setSecret(name, value: value)
+            configProblem = nil
+            forget("/v1/config")
+            return true
+        } catch {
+            configProblem = (error as? ApiError)?.message ?? error.localizedDescription
+            return false
+        }
+    }
+
+    // --- a message to start with ---------------------------------------------------------------
+
+    /// Text a new chat opens with in its composer (Home's quick actions); taken once.
+    private var draft: String? = nil
+
+    func newChat(agent: String? = nil, draft text: String) {
+        newChat(agent: agent)
+        draft = text
+    }
+
+    func takeDraft() -> String? {
+        defer { draft = nil }
+        return draft
+    }
+
+    func agent(_ id: String?) -> Agent {
+        Agent.of(agents, id: id)
+    }
+
+    /// Goes up when an artifact was made, changed, renamed, pinned or deleted: the Artifacts
+    /// page reloads, and the side bar's count with it.
+    private(set) var artifactsVersion = 0
+    /// The artifact a chat made or changed last, and a count that goes up with each: a viewer
+    /// showing that artifact moves to its newest version.
+    private(set) var madeArtifact: ArtifactRef? = nil
+    private(set) var artifactsMade = 0
+
+    func artifactsChanged(made: ArtifactRef? = nil) {
+        forget("/v1/artifacts")
+        artifactsVersion += 1
+        if let made {
+            madeArtifact = made
+            artifactsMade += 1
+        }
+        Task { await refreshStatus() }
+    }
+
+    /// Remember that Gary did not answer, so screens can say so.
+    func noteFailure(_ error: any Error) {
+        if let error = error as? ApiError, error.kind == .down { online = false }
+    }
+
+    // --- the keyboard ---------------------------------------------------------------------------
+
+    /// Put the keyboard away before anything covers the chat. A keyboard left up while the chat
+    /// is pushed off screen came back over a chat that no longer made room for it: the composer
+    /// sat under the keyboard (round 3). So focus never outlives the chat being on screen.
+    func dismissKeyboard() {
+        keyboardDismissals += 1
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    /// Open or close the side bar; opening it puts the keyboard away first.
+    func setSidebar(_ open: Bool) {
+        if open { dismissKeyboard() }
+        sidebarOpen = open
+    }
+
+    // --- navigation ----------------------------------------------------------------------------
+
+    /// Open a session (from the side bar, a notification, a job run or a deep link).
+    func open(session: String) {
+        dismissKeyboard()
+        route = .session(session)
+        chatKey = UUID()
+        path = NavigationPath()
+        sidebarOpen = false
+    }
+
+    /// A fresh new chat; nothing is stored until its first message.
+    func newChat(agent: String? = nil) {
+        dismissKeyboard()
+        route = .new(agent: agent)
+        chatKey = UUID()
+        path = NavigationPath()
+        sidebarOpen = false
+    }
+
+    /// Push a page over the chat (from the side bar, or Memory from the top bar).
+    func show(_ page: AppPage) {
+        dismissKeyboard()
+        sidebarOpen = false
+        path = NavigationPath()
+        path.append(page)
+        shownPage = page
+    }
+
+    /// The page show() last pushed (the side bar marks it while it is still open).
+    private(set) var shownPage: AppPage? = nil
+
+    /// gary://connect?... (a pairing code scanned by the Camera app) and gary://session/<id>.
+    func handle(url: URL) {
+        if let connection = parsePairing(url.absoluteString) {
+            phase = .connect
+            pendingPairing = connection
+            return
+        }
+        if url.scheme == "gary", url.host == "session" {
+            let id = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if !id.isEmpty { open(session: id) }
+        }
+    }
+
+    /// A pairing link that arrived from outside, for the Connect screen to fill in.
+    var pendingPairing: Connection? = nil
+
+    // --- motion --------------------------------------------------------------------------------
+
+    func setMotion(_ value: MotionSetting) {
+        motion = value
+        UserDefaults.standard.set(value.rawValue, forKey: "gary.motion")
+    }
+
+    // --- voice ---------------------------------------------------------------------------------
+
+    static let speechKey = "gary.speechLanguage"
+
+    /// Choose the speech language for every recording ("" is the phone's own language).
+    func setSpeechLanguage(_ id: String) {
+        speechLanguage = id
+        UserDefaults.standard.set(id, forKey: AppModel.speechKey)
+    }
+}
+
+/// What the app was launched with: in CI the screenshots start the app pointed at a fake daemon
+/// on the runner, on a given screen, without typing. Read from launch arguments
+/// (`-garyURL http://127.0.0.1:7517 -garyToken t -garyPage memory -garySession s1 -garyDemo x`).
+struct LaunchOptions {
+    let connection: Connection?
+    /// sidebar, home, jobs, skills, learning, memory, memory-list, artifacts, artifact-<id>,
+    /// settings or settings-<page>.
+    let page: String?
+    let session: String?
+    /// A state a screen should open in for a screenshot (tools-open, attachments, voice, ...).
+    let demo: String?
+    let motion: MotionSetting?
+    /// A speech language to start with (`-garySpeech nb-NO`), for the Voice screenshot.
+    let speech: String?
+
+    init(defaults: UserDefaults = .standard) {
+        if let url = defaults.string(forKey: "garyURL"), let token = defaults.string(forKey: "garyToken") {
+            connection = Connection(url: url, token: token)
+        } else {
+            connection = nil
+        }
+        page = defaults.string(forKey: "garyPage")
+        session = defaults.string(forKey: "garySession")
+        demo = defaults.string(forKey: "garyDemo")
+        motion = defaults.string(forKey: "garyMotion").flatMap(MotionSetting.init(rawValue:))
+        speech = defaults.string(forKey: "garySpeech")
+    }
+}
+
+/// Small pictures of attachments: the ones this phone sent, and the ones downloaded once.
+@MainActor
+final class ThumbnailCache {
+    private let cache = NSCache<NSString, UIImage>()
+
+    init() {
+        cache.countLimit = 120
+    }
+
+    func keep(_ image: UIImage, for id: String) {
+        cache.setObject(image, forKey: id as NSString)
+    }
+
+    func image(for id: String) -> UIImage? {
+        cache.object(forKey: id as NSString)
+    }
+}

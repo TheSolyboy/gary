@@ -1,0 +1,408 @@
+import GaryKit
+import PhotosUI
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+/// The paperclip: camera, photo library or Files, several at once. Each file is checked, scaled
+/// when it is a photo, and uploaded at once; the composer shows it as a chip.
+struct AttachButton: View {
+    let chat: ChatModel
+    @State private var camera = false
+    @State private var photos = false
+    @State private var files = false
+    @State private var picked: [PhotosPickerItem] = []
+
+    var body: some View {
+        Menu {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button {
+                    camera = true
+                } label: {
+                    Label("Take photo", systemImage: "camera")
+                }
+            }
+            Button {
+                photos = true
+            } label: {
+                Label("Photo library", systemImage: "photo.on.rectangle")
+            }
+            Button {
+                files = true
+            } label: {
+                Label("Files", systemImage: "folder")
+            }
+        } label: {
+            Image(systemName: "paperclip")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Palette.muted)
+                .frame(width: 34, height: 38)
+        }
+        .accessibilityLabel("Attach")
+        .disabled(chat.transcript.running)
+        .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: maxFiles, matching: .images)
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            Task { await addPhotos(items) }
+        }
+        .fileImporter(isPresented: $files, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            Task { await addFiles(urls) }
+        }
+        .fullScreenCover(isPresented: $camera) {
+            CameraView { image in
+                camera = false
+                guard let image else { return }
+                Task {
+                    if let file = ImagePrep.photo(image) { add(file) }
+                }
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    private func addPhotos(_ items: [PhotosPickerItem]) async {
+        for (index, item) in items.enumerated() {
+            guard let data = try? await item.loadTransferable(type: Data.self) else {
+                chat.problem = "That photo could not be read."
+                continue
+            }
+            let type = item.supportedContentTypes.first
+            let name = photoName(type?.preferredFilenameExtension ?? "jpg", now: Date().addingTimeInterval(Double(index)))
+            if let file = ImagePrep.file(data: data, name: name, type: type) { add(file) }
+        }
+    }
+
+    private func addFiles(_ urls: [URL]) async {
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else {
+                chat.problem = "\(url.lastPathComponent) could not be read."
+                continue
+            }
+            let type = UTType(filenameExtension: url.pathExtension)
+            if let file = ImagePrep.file(data: data, name: url.lastPathComponent, type: type) { add(file) }
+        }
+    }
+
+    private func add(_ file: PreparedFile) {
+        chat.add(data: file.data, name: file.name, mediaType: file.mediaType, preview: file.thumbnail)
+    }
+}
+
+/// The files in the composer, before they go: a thumbnail or an icon, the name and size, how
+/// the upload goes, and a button to take one out.
+struct PendingFilesRow: View {
+    let chat: ChatModel
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(chat.files) { file in
+                    HStack(spacing: 8) {
+                        FileIcon(kind: file.kind, image: file.preview)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(file.name)
+                                .font(Typeface.sans(13, .medium, relativeTo: .footnote))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Group {
+                                switch file.state {
+                                case .uploading: Text("uploading")
+                                case .ready: Text(sizeText(file.size))
+                                case .failed: Text(file.error ?? "failed").foregroundStyle(Palette.error)
+                                }
+                            }
+                            .font(Typeface.chip)
+                            .foregroundStyle(Palette.dim)
+                            .lineLimit(1)
+                        }
+                        .frame(maxWidth: 150, alignment: .leading)
+                        if file.state == .uploading {
+                            ProgressView().controlSize(.mini).tint(Palette.orange)
+                        }
+                        Button {
+                            chat.remove(file)
+                        } label: {
+                            Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Palette.muted)
+                        }
+                        .accessibilityLabel("Remove \(file.name)")
+                    }
+                    .padding(8)
+                    .garyCard(11)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11)
+                            .strokeBorder(file.state == .failed ? Palette.error.opacity(0.6) : .clear, lineWidth: 1))
+                }
+            }
+        }
+    }
+}
+
+/// The files sent with a message: pictures as thumbnails (tap to see them), others as chips.
+struct AttachmentStrip: View {
+    let files: [AttachmentRef]
+    let session: String?
+    @State private var shown: AttachmentRef?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(files) { file in
+                    if file.kind == "image" {
+                        Button {
+                            shown = file
+                        } label: {
+                            Thumbnail(file: file, session: session)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Image \(file.name)")
+                    } else {
+                        HStack(spacing: 6) {
+                            FileIcon(kind: AttachKind(rawValue: file.kind) ?? .file, image: nil)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(file.name).font(Typeface.sans(13, .medium, relativeTo: .footnote)).lineLimit(1)
+                                Text(sizeText(file.size)).font(Typeface.chip).foregroundStyle(Palette.dim)
+                            }
+                        }
+                        .padding(8)
+                        .garyCard(11)
+                    }
+                }
+            }
+        }
+        .defaultScrollAnchor(.trailing)
+        .sheet(item: $shown) { file in
+            ImageSheet(file: file, session: session)
+        }
+    }
+}
+
+/// A sent picture: from this phone's cache, or downloaded once with the token.
+struct Thumbnail: View {
+    let file: AttachmentRef
+    let session: String?
+    var side: CGFloat = 72
+    @Environment(AppModel.self) private var app
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06))
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "photo").foregroundStyle(Palette.dim)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line, lineWidth: 1))
+        .task(id: file.id) { await load() }
+    }
+
+    private func load() async {
+        if let cached = app.thumbnails.image(for: file.id) {
+            image = cached
+            return
+        }
+        guard let session, let client = app.client,
+            let data = try? await client.attachment(session: session, id: file.id),
+            let full = UIImage(data: data)
+        else { return }
+        let small = ImagePrep.thumbnail(full, side: 240)
+        app.thumbnails.keep(small, for: file.id)
+        image = small
+    }
+}
+
+struct ImageSheet: View {
+    let file: AttachmentRef
+    let session: String?
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    ProgressView().tint(Palette.orange)
+                }
+            }
+            .navigationTitle(file.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .task {
+            image = app.thumbnails.image(for: file.id)
+            guard let session, let client = app.client,
+                let data = try? await client.attachment(session: session, id: file.id),
+                let full = UIImage(data: data)
+            else { return }
+            image = full
+        }
+    }
+}
+
+struct FileIcon: View {
+    let kind: AttachKind
+    let image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: 15))
+                    .foregroundStyle(kind == .pdf ? Palette.error : Palette.orangeLight)
+            }
+        }
+        .frame(width: 34, height: 34)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .accessibilityHidden(true)
+    }
+
+    private var symbol: String {
+        switch kind {
+        case .image: "photo"
+        case .pdf: "doc.richtext"
+        case .text: "doc.text"
+        case .file: "doc"
+        }
+    }
+}
+
+/// The camera, for one photo.
+struct CameraView: UIViewControllerRepresentable {
+    let onImage: (UIImage?) -> Void
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(onImage: onImage) }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let onImage: (UIImage?) -> Void
+
+        init(onImage: @escaping (UIImage?) -> Void) {
+            self.onImage = onImage
+        }
+
+        func imagePickerController(
+            _ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            onImage(info[.originalImage] as? UIImage)
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            onImage(nil)
+        }
+    }
+}
+
+/// Pictures for the CI screenshots of the composer, drawn so no photo has to be committed.
+@MainActor
+enum DemoImages {
+    static let receipt: UIImage? = draw(size: CGSize(width: 120, height: 160)) { context, size in
+        UIColor(white: 0.96, alpha: 1).setFill()
+        context.fill(CGRect(origin: .zero, size: size))
+        UIColor(white: 0.55, alpha: 1).setFill()
+        for row in 0..<9 {
+            let width = row % 3 == 0 ? size.width * 0.7 : size.width * 0.5
+            context.fill(CGRect(x: 14, y: 18 + CGFloat(row) * 14, width: width, height: 5))
+        }
+    }
+
+    static let photo: UIImage? = draw(size: CGSize(width: 160, height: 120)) { context, size in
+        let colours = [UIColor(red: 0.95, green: 0.56, blue: 0.17, alpha: 1).cgColor,
+                       UIColor(red: 0.2, green: 0.1, blue: 0.06, alpha: 1).cgColor]
+        if let gradient = CGGradient(colorsSpace: nil, colors: colours as CFArray, locations: [0, 1]) {
+            context.cgContext.drawLinearGradient(
+                gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+        }
+    }
+
+    private static func draw(size: CGSize, _ body: (UIGraphicsImageRendererContext, CGSize) -> Void) -> UIImage {
+        UIGraphicsImageRenderer(size: size).image { context in body(context, size) }
+    }
+}
+
+/// Files the model sent to the chat (send_file): an image as wide as the answer, opening big on
+/// a tap; any other file as a chip.
+struct SentFilesView: View {
+    let files: [AttachmentRef]
+    let session: String?
+    @State private var shown: AttachmentRef?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(files) { file in
+                if file.kind == "image" {
+                    Button {
+                        shown = file
+                    } label: {
+                        SentImage(file: file, session: session)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Image \(file.name) from Gary")
+                } else {
+                    AttachmentStrip(files: [file], session: session)
+                }
+            }
+        }
+        .sheet(item: $shown) { file in
+            ImageSheet(file: file, session: session)
+        }
+    }
+}
+
+/// A picture the model sent, at its own shape, downloaded once with the token.
+struct SentImage: View {
+    let file: AttachmentRef
+    let session: String?
+    @Environment(AppModel.self) private var app
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+            } else {
+                RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06))
+                    .frame(height: 180)
+                    .overlay(ProgressView().tint(Palette.orange))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: 420, alignment: .leading)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.line, lineWidth: 1))
+        .task(id: file.id) { await load() }
+    }
+
+    private func load() async {
+        guard let session, let client = app.client,
+            let data = try? await client.attachment(session: session, id: file.id),
+            let full = UIImage(data: data)
+        else { return }
+        image = ImagePrep.thumbnail(full, side: 1600)
+    }
+}

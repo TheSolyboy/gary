@@ -1,0 +1,1174 @@
+import GaryKit
+import SwiftUI
+
+/// One Settings page. The gary serve pages wait for the config (kept copy first); the app's own
+/// pages (Appearance, Voice, Notifications, Connection, About) work without it.
+struct SettingsPageView: View {
+    let page: SettingsPage
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Form {
+            if page.needsConfig {
+                notes
+            }
+            content
+        }
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .garyScreen()
+        .navigationTitle(page.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            if page.needsConfig { await app.loadConfig() }
+            if page == .general || page == .agents { await app.loadModels() }
+        }
+        .refreshable { if page.needsConfig { await app.loadConfig() } }
+    }
+
+    /// Why a change was refused, and what waits for gary serve to restart.
+    @ViewBuilder
+    private var notes: some View {
+        if let problem = app.configProblem {
+            Section {
+                NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
+                    .onTapGesture { app.configProblem = nil }
+                    .accessibilityIdentifier("settings-problem")
+            }
+            .listRowBackground(Palette.error.opacity(0.08))
+        }
+        if let restart = app.config?.restart, !restart.isEmpty {
+            Section {
+                NoteRow(icon: "arrow.clockwise", text: "Waits for gary serve to restart: \(restart.joined(separator: ", "))")
+            }
+            .listRowBackground(Palette.orange.opacity(0.08))
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if page.needsConfig, app.config == nil {
+            Section {
+                if app.configProblem == nil {
+                    HStack(spacing: 8) {
+                        ProgressView().tint(Palette.orange)
+                        Text("Reading gary serve's settings…").font(Typeface.small).foregroundStyle(Palette.muted)
+                    }
+                }
+                Button("Try again") { Task { await app.loadConfig() } }
+            }
+            .listRowBackground(Color.white.opacity(0.05))
+        } else {
+            switch page {
+            case .general: GeneralPage(config: app.config!)
+            case .features: FeaturesPage(config: app.config!)
+            case .agents: AgentsPage(config: app.config!)
+            case .providers: ProvidersPage(config: app.config!)
+            case .memory: MemorySettingsPage(config: app.config!)
+            case .learning: LearningSettingsPage(config: app.config!)
+            case .tools: ToolsPage(config: app.config!)
+            case .channels: ChannelsPage(config: app.config!)
+            case .appearance: AppearancePage()
+            case .voice: VoicePage()
+            case .notifications: NotificationsPage()
+            case .connection: ConnectionPage()
+            case .about: AboutPage()
+            }
+        }
+    }
+}
+
+// --- shared rows -------------------------------------------------------------------------------
+
+/// "X is off — turn it on": what a page shows instead of dead controls.
+struct OffBar: View {
+    let name: String
+    let what: String
+    let turnOn: () -> Void
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("\(name) is off").font(Typeface.headline)
+                Text(what).font(Typeface.small).foregroundStyle(Palette.muted)
+                Button("Turn it on", action: turnOn)
+                    .buttonStyle(GaryButtonStyle(kind: .orange))
+                    .accessibilityIdentifier("off-bar-on")
+            }
+            .padding(.vertical, 4)
+        }
+        .listRowBackground(Palette.orange.opacity(0.1))
+    }
+}
+
+/// A switch with a name and a line under it.
+struct SettingToggle: View {
+    let title: String
+    var hint: String? = nil
+    let on: Bool
+    var disabled = false
+    let change: (Bool) -> Void
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { on }, set: { change($0) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(Typeface.callout)
+                if let hint { Text(hint).font(Typeface.small).foregroundStyle(Palette.muted) }
+            }
+        }
+        .tint(Palette.orange)
+        .disabled(disabled)
+    }
+}
+
+/// A write-only secret: set or not set, a field to give a new one, and Remove.
+struct SecretRow: View {
+    let name: String
+    let label: String
+    let set: Bool
+    @Environment(AppModel.self) private var app
+    @State private var editing = false
+    @State private var value = ""
+    @State private var saving = false
+    @State private var removing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).font(Typeface.callout)
+                    Text(set ? "set" : "not set")
+                        .font(Typeface.chip)
+                        .foregroundStyle(set ? Palette.ok : Palette.dim)
+                }
+                Spacer()
+                if !editing {
+                    Button(set ? "Replace" : "Set") { editing = true }
+                        .buttonStyle(.borderless)
+                    if set {
+                        Button("Remove", role: .destructive) { removing = true }
+                            .buttonStyle(.borderless)
+                    }
+                }
+            }
+            if editing {
+                SecureField(set ? "A new value" : "Paste it here", text: $value)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(Typeface.mono(14, relativeTo: .body))
+                    .accessibilityLabel(label)
+                HStack {
+                    Button("Cancel") {
+                        editing = false
+                        value = ""
+                    }
+                    .buttonStyle(.borderless)
+                    Spacer()
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        if saving { ProgressView().tint(Palette.orange) } else { Text("Save") }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(value.trimmingCharacters(in: .whitespaces).isEmpty || saving)
+                }
+            }
+        }
+        .confirmationDialog("Remove \(label)?", isPresented: $removing, titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { Task { await app.setSecret(name, value: nil) } }
+        } message: {
+            Text("It is deleted from gary serve's .env.")
+        }
+        .accessibilityIdentifier("secret-\(name)")
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        if await app.setSecret(name, value: value.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            value = ""
+            editing = false
+        }
+    }
+}
+
+/// Pick a model as provider/model, or (with `allowDefault`) none: the default.
+struct ModelChoice: View {
+    let title: String
+    let selection: String?
+    var allowDefault: String? = nil
+    let pick: (String?) -> Void
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Picker(selection: Binding(get: { selection ?? "" }, set: { pick($0.isEmpty ? nil : $0) })) {
+            if let allowDefault { Text(allowDefault).tag("") }
+            ForEach(options, id: \.self) { spec in
+                Text(modelLabel(spec)).tag(spec)
+            }
+        } label: {
+            Text(title).font(Typeface.callout)
+        }
+        .pickerStyle(.navigationLink)
+        if app.models == nil, let problem = app.modelsProblem {
+            Text("Could not read the models: \(problem)").font(Typeface.small).foregroundStyle(Palette.error)
+        }
+    }
+
+    private var options: [String] {
+        var list = app.models?.all ?? []
+        if let selection, !selection.isEmpty, !list.contains(selection) { list.insert(selection, at: 0) }
+        return list
+    }
+}
+
+/// A one-line text setting with its own Save (bank, dream model, allowed ids).
+struct TextSetting: View {
+    let title: String
+    var hint: String? = nil
+    var placeholder = ""
+    let value: String
+    var mono = true
+    let save: (String) -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(Typeface.callout)
+            HStack {
+                TextField(placeholder, text: $text)
+                    .font(mono ? Typeface.mono(14, relativeTo: .body) : Typeface.callout)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onSubmit(commit)
+                if text != value {
+                    Button("Save", action: commit).buttonStyle(.borderless)
+                }
+            }
+            if let hint { Text(hint).font(Typeface.small).foregroundStyle(Palette.muted) }
+        }
+        .onAppear { text = value }
+        .onChange(of: value) { _, now in text = now }
+    }
+
+    private func commit() {
+        focused = false
+        if text != value { save(text.trimmingCharacters(in: .whitespaces)) }
+    }
+}
+
+private let dim = Color.white.opacity(0.05)
+
+// --- Gary --------------------------------------------------------------------------------------
+
+struct GeneralPage: View {
+    let config: ConfigState
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Section {
+            ModelChoice(title: "Default model", selection: config.model) { model in
+                if let model { Task { await app.changeConfig(["model": .string(model)]) } }
+            }
+            Picker(selection: Binding(
+                get: { config.effort ?? "" },
+                set: { value in Task { await app.changeConfig(["effort": value.isEmpty ? .null : .string(value)]) } }
+            )) {
+                Text("Default").tag("")
+                ForEach(config.efforts.isEmpty ? app.models?.efforts ?? [] : config.efforts, id: \.self) {
+                    Text($0.capitalized).tag($0)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Default effort").font(Typeface.callout)
+                    Text("How hard the model thinks first.").font(Typeface.small).foregroundStyle(Palette.muted)
+                }
+            }
+        } header: {
+            Text("New chats")
+        } footer: {
+            Text("What a new chat starts with. A chat can change its own model and effort from the chip at the top.")
+        }
+        .listRowBackground(dim)
+        .disabled(app.savingConfig)
+
+        if let fallback = config.fallback {
+            Section {
+                ForEach(Array(fallback.enumerated()), id: \.offset) { index, spec in
+                    HStack {
+                        Text("\(index + 1)").font(Typeface.chip).foregroundStyle(Palette.dim)
+                        Text(modelLabel(spec)).font(Typeface.callout)
+                        Spacer()
+                        Text(spec).font(Typeface.chip).foregroundStyle(Palette.dim).lineLimit(1)
+                    }
+                }
+                .onDelete { offsets in
+                    var list = fallback
+                    list.remove(atOffsets: offsets)
+                    save(list)
+                }
+                .onMove { from, to in
+                    var list = fallback
+                    list.move(fromOffsets: from, toOffset: to)
+                    save(list)
+                }
+                Menu {
+                    ForEach((app.models?.all ?? []).filter { !fallback.contains($0) && $0 != config.model }, id: \.self) { spec in
+                        Button(modelLabel(spec)) { save(fallback + [spec]) }
+                    }
+                } label: {
+                    Label("Add a fallback model", systemImage: "plus")
+                }
+                .accessibilityIdentifier("fallback-add")
+            } header: {
+                Text("Fallback models")
+            } footer: {
+                Text(fallback.isEmpty
+                    ? "None: when the model stays down, the turn fails."
+                    : "Used in order when the model stays down. Swipe to remove, hold and drag to reorder.")
+            }
+            .listRowBackground(dim)
+        }
+    }
+
+    private func save(_ list: [String]) {
+        Task { await app.changeConfig(["fallback": .array(list.map { .string($0) })]) }
+    }
+}
+
+struct FeaturesPage: View {
+    let config: ConfigState
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Section {
+            ForEach(features) { feature in
+                if let on = feature.read(config) {
+                    row(feature, on: on)
+                }
+            }
+        } footer: {
+            Text("Every part of Gary that can be switched on and off. Changes are saved in gary serve's config.toml.")
+        }
+        .listRowBackground(dim)
+    }
+
+    private func row(_ feature: Feature, on: Bool) -> some View {
+        let blocked = blockedBy(feature, config)
+        return VStack(alignment: .leading, spacing: 6) {
+            SettingToggle(
+                title: feature.name,
+                hint: blocked.map { "Needs \($0.name)." } ?? feature.description,
+                on: on && blocked == nil,
+                disabled: blocked != nil || app.savingConfig
+            ) { value in
+                Task { await app.changeConfig(feature.patch(value)) }
+            }
+            HStack(spacing: 10) {
+                if let when = feature.whenItApplies, blocked == nil {
+                    Text(when).font(Typeface.chip).foregroundStyle(Palette.dim)
+                }
+                Spacer()
+                if let section = feature.section {
+                    NavigationLink(value: AppPage.setting(section)) {
+                        Text("Settings").font(Typeface.chip).foregroundStyle(Palette.orange)
+                    }
+                    .fixedSize()
+                }
+            }
+        }
+        .accessibilityIdentifier("feature-\(feature.id)")
+    }
+}
+
+private let swatches = ["#8f78f0", "#6cb6ff", "#5bd68a", "#e0c341", "#ff7a66", "#d96bd1", "#4fd1c5", "#b8a99a"]
+
+struct AgentsPage: View {
+    let config: ConfigState
+    @Environment(AppModel.self) private var app
+    @State private var editing: AgentEdit?
+    @State private var removing: ConfigState.AgentConfig?
+
+    var body: some View {
+        Section {
+            ForEach(config.agents ?? []) { agent in
+                Button {
+                    editing = AgentEdit(agent: agent)
+                } label: {
+                    HStack(spacing: 12) {
+                        Circle().fill(Color(hexString: agent.colour) ?? Palette.orange).frame(width: 12, height: 12)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(agent.name).font(Typeface.callout)
+                                Text(agent.id).font(Typeface.chip).foregroundStyle(Palette.dim)
+                            }
+                            Text(line(agent)).font(Typeface.small).foregroundStyle(Palette.muted).lineLimit(2)
+                        }
+                        Spacer()
+                        Image(systemName: "pencil").font(.system(size: 13)).foregroundStyle(Palette.dim)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .swipeActions {
+                    if agent.id != "gary" {
+                        Button(role: .destructive) { removing = agent } label: { Label("Remove", systemImage: "trash") }
+                    }
+                }
+                .accessibilityIdentifier("agent-\(agent.id)")
+            }
+            Button {
+                editing = AgentEdit(agent: nil)
+            } label: {
+                Label("Add an agent", systemImage: "plus")
+            }
+            .accessibilityIdentifier("agent-add")
+        } footer: {
+            Text("Several agents in one Gary, each with its own name, colour, model, instructions and memory bank. Pick one for a new chat from the chip at the top of the chat.")
+        }
+        .listRowBackground(dim)
+        .sheet(item: $editing) { edit in
+            AgentForm(edit: edit, config: config)
+        }
+        .confirmationDialog(
+            "Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            titleVisibility: .visible, presenting: removing
+        ) { agent in
+            Button("Remove \(agent.name)", role: .destructive) {
+                Task { await app.changeConfig(["agents": .object([agent.id: .null])]) }
+            }
+        } message: { _ in
+            Text("Its sessions stay.")
+        }
+    }
+
+    private func line(_ agent: ConfigState.AgentConfig) -> String {
+        var parts = [agent.model.map(modelLabel) ?? "\(modelLabel(config.model)) (default)"]
+        if let effort = agent.effort { parts.append(effort) }
+        if let bank = agent.bank, bank != config.memory?.bank { parts.append("bank \(bank)") }
+        if !agent.promptText.isEmpty { parts.append("own instructions") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+struct AgentEdit: Identifiable {
+    let agent: ConfigState.AgentConfig?
+    var id: String { agent?.id ?? "+new" }
+}
+
+/// Add or edit an agent. Gary's own name, colour and model stay as they are (the defaults).
+struct AgentForm: View {
+    let edit: AgentEdit
+    let config: ConfigState
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var colour = swatches[0]
+    @State private var model: String?
+    @State private var effort: String?
+    @State private var bank = ""
+    @State private var prompt = ""
+    @State private var saving = false
+
+    private var gary: Bool { edit.agent?.id == "gary" }
+    private var id: String { edit.agent?.id ?? agentSlug(name) }
+    private var taken: Bool { edit.agent == nil && (config.agents ?? []).contains { $0.id == id } }
+    private var valid: Bool { gary || (!name.trimmingCharacters(in: .whitespaces).isEmpty && isAgentID(id) && !taken) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let problem = app.configProblem {
+                    NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
+                        .listRowBackground(Palette.error.opacity(0.08))
+                }
+                if !gary {
+                    Section {
+                        TextField("Name", text: $name)
+                            .font(Typeface.callout)
+                            .accessibilityIdentifier("agent-name")
+                        swatchRow
+                    } header: {
+                        Text("Agent")
+                    } footer: {
+                        Text(edit.agent != nil ? "id \(id)" : id.isEmpty ? "Shown in chats and on Home." : "id \(id)\(taken ? " is taken" : "")")
+                    }
+                    .listRowBackground(dim)
+                    Section("Model") {
+                        ModelChoice(title: "Model", selection: model, allowDefault: "The default, \(modelLabel(config.model))") { model = $0 }
+                        Picker("Effort", selection: Binding(get: { effort ?? "" }, set: { effort = $0.isEmpty ? nil : $0 })) {
+                            Text("Default").tag("")
+                            ForEach(config.efforts, id: \.self) { Text($0.capitalized).tag($0) }
+                        }
+                    }
+                    .listRowBackground(dim)
+                }
+                Section {
+                    TextField(config.memory?.bank ?? "gary", text: $bank)
+                        .font(Typeface.mono(14, relativeTo: .body))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } header: {
+                    Text("Memory bank")
+                } footer: {
+                    Text("Empty shares Gary's bank. Letters, digits, - and _.")
+                }
+                .listRowBackground(dim)
+                Section {
+                    TextEditor(text: $prompt)
+                        .font(Typeface.callout)
+                        .frame(minHeight: 140)
+                        .scrollContentBackground(.hidden)
+                } header: {
+                    Text("Instructions")
+                } footer: {
+                    Text("Added to the system prompt of this agent's chats.")
+                }
+                .listRowBackground(dim)
+            }
+            .scrollContentBackground(.hidden)
+            .garyScreen()
+            .navigationTitle(edit.agent.map { "Edit \($0.name)" } ?? "A new agent")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await save() } }
+                        .disabled(!valid || saving)
+                        .accessibilityIdentifier("agent-save")
+                }
+            }
+        }
+        .onAppear {
+            app.configProblem = nil
+            guard let agent = edit.agent else { return }
+            name = agent.name
+            colour = agent.colour
+            model = agent.model
+            effort = agent.effort
+            bank = agent.bank ?? ""
+            prompt = agent.promptText
+        }
+    }
+
+    private var swatchRow: some View {
+        HStack(spacing: 10) {
+            ForEach(swatches, id: \.self) { swatch in
+                Button {
+                    colour = swatch
+                } label: {
+                    Circle()
+                        .fill(Color(hexString: swatch) ?? Palette.orange)
+                        .frame(width: 26, height: 26)
+                        .overlay(Circle().strokeBorder(.white, lineWidth: swatch == colour.lowercased() ? 2 : 0))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(swatch)
+                .accessibilityAddTraits(swatch == colour.lowercased() ? .isSelected : [])
+            }
+            ColorPicker("Any colour", selection: Binding(
+                get: { Color(hexString: colour) ?? Palette.orange },
+                set: { colour = hexString($0) ?? colour }
+            ), supportsOpacity: false)
+            .labelsHidden()
+        }
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        let bankValue: JSONValue = bank.trimmingCharacters(in: .whitespaces).isEmpty ? .null : .string(bank.trimmingCharacters(in: .whitespaces))
+        var fields: [String: JSONValue] = ["bank": bankValue, "prompt_text": .string(prompt)]
+        if !gary {
+            fields["name"] = .string(name.trimmingCharacters(in: .whitespaces))
+            fields["colour"] = .string(colour.lowercased())
+            fields["model"] = model.map { .string($0) } ?? .null
+            fields["effort"] = effort.map { .string($0) } ?? .null
+        }
+        if await app.changeConfig(["agents": .object([id: .object(fields)])]) { dismiss() }
+    }
+}
+
+/// "#rrggbb" of a colour the colour picker gave.
+func hexString(_ colour: Color) -> String? {
+    let resolved = colour.resolve(in: EnvironmentValues())
+    let channel = { (value: Float) in String(format: "%02x", Int((min(max(value, 0), 1) * 255).rounded())) }
+    return "#" + channel(resolved.red) + channel(resolved.green) + channel(resolved.blue)
+}
+
+struct ProvidersPage: View {
+    let config: ConfigState
+    @Environment(AppModel.self) private var app
+    @State private var asking = false
+
+    var body: some View {
+        Section {
+            if let providers = config.providers {
+                let on = providers.subscription != nil
+                SettingToggle(title: "Use your Claude plan", hint: hint(providers), on: on || asking, disabled: app.savingConfig) { value in
+                    if value { asking = true } else { Task { await set(false) } }
+                }
+                .accessibilityIdentifier("subscription-switch")
+                if asking && !on {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Gary passes your Claude Code login on as if it came from Claude Code. Anthropic does not allow that, and it is your account at stake.")
+                            .font(Typeface.small)
+                        HStack {
+                            Button("Turn on anyway") { Task { await set(true) } }
+                                .buttonStyle(GaryButtonStyle(kind: .orange))
+                                .accessibilityIdentifier("subscription-confirm")
+                            Button("Cancel") { asking = false }
+                                .buttonStyle(GaryButtonStyle(kind: .quiet))
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                if !app.plan.isEmpty {
+                    PlanCard(windows: app.plan)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .listRowBackground(Color.clear)
+                }
+            } else {
+                Text("Update Gary on the server to manage the subscription here.").font(Typeface.small).foregroundStyle(Palette.muted)
+            }
+        } header: {
+            Text("Claude plan")
+        }
+        .listRowBackground(dim)
+
+        Section {
+            ForEach(providerKeys.indices, id: \.self) { index in
+                let key = providerKeys[index]
+                SecretRow(name: key.name, label: key.label, set: config.secrets[key.name] == true)
+            }
+        } header: {
+            Text("API keys")
+        } footer: {
+            Text("Kept in the .env file of Gary's home, which only its owner can read. Gary never sends a key back, so this page only knows whether one is set.")
+        }
+        .listRowBackground(dim)
+
+        if let list = config.providers?.list, !list.isEmpty {
+            Section("Providers in use") {
+                ForEach(list) { provider in
+                    HStack {
+                        Text(provider.name).font(Typeface.mono(14, relativeTo: .body))
+                        Text(provider.type).font(Typeface.chip).foregroundStyle(Palette.dim)
+                        Spacer()
+                        Chip(text: provider.access, tone: provider.access == "none" ? .error : provider.access == "subscription" ? .running : .ok)
+                    }
+                }
+            }
+            .listRowBackground(dim)
+        }
+    }
+
+    private func hint(_ providers: ConfigState.Providers) -> String {
+        let on = providers.subscription != nil
+        if on && providers.claudeCodeLogin {
+            return "On. Models under \"\(providers.subscription!)\" run on your Claude plan, signed in as Claude Code on the server."
+        }
+        if on { return "On, but Claude Code is not signed in on the machine Gary runs on. Run claude there and log in." }
+        if providers.claudeCodeLogin { return "Run Claude on your Claude plan with the Claude Code login on the server, instead of an API key." }
+        return "Runs Claude on your Claude plan. Needs Claude Code signed in on the machine Gary runs on."
+    }
+
+    private func set(_ on: Bool) async {
+        await app.changeConfig(["claude_subscription": .bool(on)])
+        asking = false
+        // the providers' models changed
+        await app.loadModels(force: true)
+    }
+}
+
+// --- Capabilities ------------------------------------------------------------------------------
+
+struct MemorySettingsPage: View {
+    let config: ConfigState
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let memory = config.memory {
+            if !memory.enabled {
+                OffBar(name: "Memory", what: "Turn it on to recall and save. Nothing in the bank was deleted.") {
+                    Task { await app.changeConfig(["memory": .object(["enabled": .bool(true)])]) }
+                }
+                if memory.running {
+                    Section { Chip(text: "still running until gary serve restarts", tone: .running) }
+                        .listRowBackground(dim)
+                }
+            } else {
+                Section {
+                    HStack {
+                        Text("Status").font(Typeface.callout)
+                        Spacer()
+                        Chip(
+                            text: memory.running ? "on, bank \(memory.bank)" : "on in the config, not running",
+                            tone: memory.running ? .ok : .running)
+                    }
+                    SettingToggle(title: "Memory", on: memory.enabled, disabled: app.savingConfig) { on in
+                        Task { await app.changeConfig(["memory": .object(["enabled": .bool(on)])]) }
+                    }
+                    SettingToggle(
+                        title: "Save every turn", hint: "Each finished turn goes into memory by itself.",
+                        on: memory.autoRetain ?? false, disabled: app.savingConfig
+                    ) { on in
+                        Task { await app.changeConfig(["memory": .object(["auto_retain": .bool(on)])]) }
+                    }
+                    TextSetting(title: "Bank", hint: "Letters, digits, - and _.", value: memory.bank) { bank in
+                        guard !bank.isEmpty else { return }
+                        Task { await app.changeConfig(["memory": .object(["bank": .string(bank)])]) }
+                    }
+                } footer: {
+                    Text("Gary recalls before it answers and keeps what was said. Changes here take effect when gary serve restarts. Turning memory off deletes nothing.")
+                }
+                .listRowBackground(dim)
+                Section {
+                    Button { app.show(.memory) } label: { Label("Open Memory", systemImage: "circle.hexagongrid") }
+                }
+                .listRowBackground(dim)
+            }
+        }
+    }
+}
+
+struct LearningSettingsPage: View {
+    let config: ConfigState
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let learning = config.learning {
+            if !learning.live && !learning.dream {
+                OffBar(name: "Learning", what: "Nothing is learned from corrections, and there is no nightly dream.") {
+                    Task { await app.changeConfig(["learning": .object(["live": .bool(true), "dream": .bool(true)])]) }
+                }
+            }
+            Section {
+                SettingToggle(title: "Learn from corrections", hint: "Keeps the rule when you correct Gary.", on: learning.live, disabled: app.savingConfig) { on in
+                    Task { await app.changeConfig(["learning": .object(["live": .bool(on)])]) }
+                }
+                SettingToggle(
+                    title: "Dream every night", hint: "Looks over the day's sessions and tidies lessons, skills and memory.",
+                    on: learning.dream, disabled: app.savingConfig
+                ) { on in
+                    Task { await app.changeConfig(["learning": .object(["dream": .bool(on)])]) }
+                }
+                if learning.dream {
+                    DatePicker(
+                        selection: Binding(get: { clock(learning.dreamAt) }, set: { date in
+                            let at = clockText(date)
+                            if at != learning.dreamAt { Task { await app.changeConfig(["learning": .object(["dream_at": .string(at)])]) } }
+                        }),
+                        displayedComponents: .hourAndMinute
+                    ) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Dream at").font(Typeface.callout)
+                            Text("Local time on the machine Gary runs on.").font(Typeface.small).foregroundStyle(Palette.muted)
+                        }
+                    }
+                    TextSetting(
+                        title: "Dream model", hint: "provider/model. Empty: each agent's own model.",
+                        placeholder: "the agent's own", value: learning.dreamModel ?? ""
+                    ) { model in
+                        Task { await app.changeConfig(["learning": .object(["dream_model": model.isEmpty ? .null : .string(model)])]) }
+                    }
+                }
+            } footer: {
+                Text("What Gary learns goes into the log on the Learning page, where you can change or undo it. Nothing is announced.")
+            }
+            .listRowBackground(dim)
+            Section {
+                Button { app.show(.learning) } label: { Label("Open Learning", systemImage: "graduationcap") }
+            }
+            .listRowBackground(dim)
+        } else {
+            Section { Text("This Gary is too old to learn. Update Gary and restart gary serve.").font(Typeface.small) }
+                .listRowBackground(dim)
+        }
+    }
+
+    private func clock(_ text: String) -> Date {
+        let parts = text.split(separator: ":").compactMap { Int($0) }
+        return Calendar.current.date(bySettingHour: parts.first ?? 3, minute: parts.count > 1 ? parts[1] : 30, second: 0, of: Date()) ?? Date()
+    }
+
+    private func clockText(_ date: Date) -> String {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+}
+
+struct ToolsPage: View {
+    let config: ConfigState
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let mode = config.approval?.mode ?? "ask"
+        Section {
+            Picker("Dangerous actions", selection: Binding(get: { mode }, set: { value in
+                if value != mode { Task { await app.changeConfig(["approval": .object(["mode": .string(value)])]) } }
+            })) {
+                ForEach(approvalModes.indices, id: \.self) { index in
+                    Text(approvalModes[index].label).tag(approvalModes[index].value)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("approval-mode")
+            Text(approvalModes.first { $0.value == mode }?.hint ?? "").font(Typeface.small).foregroundStyle(Palette.muted)
+        } header: {
+            Text("Dangerous actions")
+        }
+        .listRowBackground(dim)
+
+        Section {
+            if config.mcpServers.isEmpty {
+                Text("None in config.toml. Add them under [mcp_servers.name] with a url or a command.")
+                    .font(Typeface.small).foregroundStyle(Palette.muted)
+            }
+            ForEach(config.mcpServers) { server in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(server.name).font(Typeface.mono(14, .medium, relativeTo: .body))
+                        Chip(text: server.state, tone: server.state == "up" ? .ok : server.state == "down" ? .error : .plain)
+                        Spacer()
+                        Toggle("\(server.name) on", isOn: Binding(get: { server.enabled }, set: { on in
+                            Task { await app.changeConfig(["mcp_servers": .object([server.name: .object(["enabled": .bool(on)])])]) }
+                        }))
+                        .labelsHidden()
+                        .tint(Palette.orange)
+                    }
+                    Text(mcpLine(server)).font(Typeface.small).foregroundStyle(Palette.muted)
+                }
+                .accessibilityIdentifier("mcp-\(server.name)")
+            }
+        } header: {
+            Text("MCP servers")
+        } footer: {
+            Text("Switching a server on or off takes effect when gary serve restarts.")
+        }
+        .listRowBackground(dim)
+    }
+
+    private func mcpLine(_ server: ConfigState.McpServer) -> String {
+        var line = server.transport == "http" ? "HTTP" : "stdio"
+        if server.state == "up" { line += " · \(server.tools) tools" }
+        if server.state == "down", let error = server.error { line += " · \(error)" }
+        return line
+    }
+}
+
+struct ChannelsPage: View {
+    let config: ConfigState
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if (config.channels ?? []).isEmpty {
+            Section { Text("This Gary has no channels. Update Gary on the server.").font(Typeface.small) }
+                .listRowBackground(dim)
+        }
+        ForEach(config.channels ?? []) { channel in
+            ChannelSection(channel: channel, agents: config.agents ?? [])
+        }
+        .task {
+            // while a bot connects, ask again every few seconds so the page shows when it is in
+            while !Task.isCancelled {
+                let connecting = (app.config?.channels ?? []).contains { $0.running && !$0.connected }
+                try? await Task.sleep(for: .seconds(connecting ? 2 : 10))
+                if let fresh = try? await app.client?.channels(), app.config != nil { app.config?.channels = fresh }
+            }
+        }
+    }
+}
+
+struct ChannelSection: View {
+    let channel: ConfigState.Channel
+    let agents: [ConfigState.AgentConfig]
+    @Environment(AppModel.self) private var app
+    @State private var testing = false
+    @State private var tested: String?
+
+    private var title: String { channel.name == "telegram" ? "Telegram" : channel.name == "discord" ? "Discord" : channel.name.capitalized }
+
+    var body: some View {
+        Section {
+            SettingToggle(title: title, hint: "Talk to Gary from \(title).", on: channel.enabled, disabled: app.savingConfig) { on in
+                change(["enabled": .bool(on)])
+            }
+            HStack {
+                Text("Status").font(Typeface.callout)
+                Spacer()
+                status
+            }
+            if let error = channel.lastError, !error.isEmpty {
+                Text(error).font(Typeface.small).foregroundStyle(Palette.error)
+            }
+            SecretRow(name: channelTokenName(channel.name), label: tokenLabel, set: channel.token)
+            TextSetting(title: "Allowed user ids", hint: who, placeholder: "12345, 67890", value: channel.allow.joined(separator: ", ")) { text in
+                let ids = text.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
+                change(["allow": .array(ids.map { .string($0) })])
+            }
+            Picker("Agent", selection: Binding(get: { channel.agent }, set: { change(["agent": .string($0)]) })) {
+                ForEach(agents) { Text($0.name).tag($0.id) }
+                if !agents.contains(where: { $0.id == channel.agent }) { Text(channel.agent).tag(channel.agent) }
+            }
+            Button {
+                Task { await test() }
+            } label: {
+                HStack {
+                    Text("Send a test message")
+                    if testing { ProgressView().tint(Palette.orange) }
+                }
+            }
+            .disabled(!channel.token || channel.allow.isEmpty || !channel.connected || testing)
+            if let tested { Text(tested).font(Typeface.small).foregroundStyle(Palette.muted) }
+        } header: {
+            Text(title)
+        } footer: {
+            Text("Only the user ids on the allow-list get an answer; with an empty list nobody does.")
+        }
+        .listRowBackground(dim)
+        .accessibilityIdentifier("channel-\(channel.name)")
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if !channel.enabled {
+            Chip(text: "off")
+        } else if !channel.token {
+            Chip(text: "needs a token", tone: .error)
+        } else if !channel.running {
+            Chip(text: "starts after restart", tone: .running)
+        } else if channel.connected {
+            Chip(text: "connected" + (channel.bot.map { " as \($0)" } ?? ""), tone: .ok)
+        } else {
+            Chip(text: "connecting", tone: .running)
+        }
+    }
+
+    private var tokenLabel: String {
+        channel.name == "telegram" ? "Bot token (from @BotFather)" : "Bot token (Developer Portal > Bot)"
+    }
+
+    private var who: String {
+        channel.name == "telegram"
+            ? "Your user id: send any message to @userinfobot in Telegram."
+            : "Your user id: Developer Mode on, then long-press yourself > Copy User ID."
+    }
+
+    private func change(_ fields: [String: JSONValue]) {
+        Task { await app.changeConfig(["channels": .object([channel.name: .object(fields)])]) }
+    }
+
+    private func test() async {
+        guard let client = app.client else { return }
+        testing = true
+        defer { testing = false }
+        do {
+            let to = try await client.testChannel(channel.name)
+            tested = "Sent to \(to)."
+        } catch {
+            tested = (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+}
+
+// --- App ---------------------------------------------------------------------------------------
+
+struct AppearancePage: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Section {
+            Picker("Motion", selection: Binding(get: { app.motion }, set: { app.setMotion($0) })) {
+                ForEach(MotionSetting.allCases, id: \.self) { setting in
+                    VStack(alignment: .leading) {
+                        Text(setting.label)
+                        Text(setting.hint).font(Typeface.small).foregroundStyle(Palette.muted)
+                    }
+                    .tag(setting)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } header: {
+            Text("Motion")
+        } footer: {
+            Text("Quiff, spinners, the waveform and the memory cloud. Full moves even when iOS asks for less motion.")
+        }
+        .listRowBackground(dim)
+    }
+}
+
+/// Settings > Voice: the language the mic listens in.
+struct VoicePage: View {
+    @Environment(AppModel.self) private var app
+    @State private var query = ""
+
+    var body: some View {
+        let chosen = app.speechLanguage
+        Section {
+            HStack {
+                Text("Speech language").font(Typeface.callout)
+                Spacer()
+                Text(name(chosen)).font(Typeface.callout).foregroundStyle(Palette.orange)
+            }
+            Text(VoiceInput.onDevice(chosen)
+                ? "This language can also be recognised on the iPhone itself, but Gary uses Apple's servers: they are much better at Norwegian."
+                : "Recognised by Apple's servers; this language has no on-device model.")
+                .font(Typeface.small)
+                .foregroundStyle(Palette.muted)
+                .accessibilityIdentifier("speech-on-device")
+        } footer: {
+            Text("Every recording uses it. Touch and hold the mic in a chat to switch quickly.")
+        }
+        .listRowBackground(dim)
+
+        Section {
+            TextField("Find a language", text: $query)
+                .font(Typeface.callout)
+                .autocorrectionDisabled()
+            ForEach(shown) { choice in
+                Button {
+                    app.setSpeechLanguage(choice.id)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(choice.name).font(Typeface.callout)
+                            Text(choice.id.isEmpty ? "The phone's language (\(Locale.current.identifier))" : choice.id)
+                                .font(Typeface.chip).foregroundStyle(Palette.dim)
+                        }
+                        Spacer()
+                        if choice.id == chosen {
+                            Image(systemName: "checkmark").foregroundStyle(Palette.orange)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(choice.id == chosen ? .isSelected : [])
+                .accessibilityIdentifier("speech-\(choice.id.isEmpty ? "automatic" : choice.id)")
+            }
+        } header: {
+            Text("Languages")
+        }
+        .listRowBackground(dim)
+    }
+
+    private var shown: [SpeechChoice] {
+        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !needle.isEmpty else { return VoiceInput.choices }
+        return VoiceInput.choices.filter { $0.name.lowercased().contains(needle) || $0.id.lowercased().contains(needle) }
+    }
+
+    private func name(_ id: String) -> String {
+        VoiceInput.choices.first { $0.id == id }?.name ?? id
+    }
+}
+
+struct NotificationsPage: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Section {
+            if let push = app.push {
+                HStack {
+                    Text("Notifications").font(Typeface.callout)
+                    Spacer()
+                    Text(push.allowed == true ? "on" : push.allowed == false ? "off" : "not asked")
+                        .font(Typeface.mono(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                }
+                if push.allowed == nil {
+                    Button("Allow notifications") { Task { await push.askIfNeeded() } }
+                } else if push.allowed == false {
+                    Button("Open iOS Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                }
+                if let problem = push.problem {
+                    Text(problem).font(Typeface.small).foregroundStyle(Palette.muted)
+                }
+            } else {
+                Text("Notifications are not set up in this build.").font(Typeface.small).foregroundStyle(Palette.muted)
+            }
+        } footer: {
+            Text("When a job finishes, when Gary needs an approval, and when a turn ends while Gary is in the background.")
+        }
+        .listRowBackground(dim)
+    }
+}
+
+struct ConnectionPage: View {
+    @Environment(AppModel.self) private var app
+    @State private var forget = false
+
+    var body: some View {
+        Section {
+            row("Server") {
+                HStack(spacing: 6) {
+                    Circle().fill(app.online ? Palette.ok : Palette.error).frame(width: 7, height: 7)
+                    Text(app.connection?.url ?? "").font(Typeface.mono(13, relativeTo: .footnote)).lineLimit(1)
+                }
+            }
+            if let health = app.health {
+                row("Gary") { Text("\(health.version), API \(health.api ?? 1)").font(Typeface.mono(13, relativeTo: .footnote)) }
+            }
+            if let path = app.config?.path, !path.isEmpty {
+                row("Config") { Text(homePath(path)).font(Typeface.mono(13, relativeTo: .footnote)).lineLimit(1) }
+            }
+            StatusLine()
+            Button("Connect to another Gary") { app.phase = .connect }
+            Button("Forget the token", role: .destructive) { forget = true }
+        } footer: {
+            Text("The token is kept in the iPhone's Keychain. The share extension reads it from there.")
+        }
+        .listRowBackground(dim)
+        .task { await app.refreshStatus() }
+        .confirmationDialog("Forget this Gary?", isPresented: $forget, titleVisibility: .visible) {
+            Button("Forget the token", role: .destructive) { app.disconnect() }
+        } message: {
+            Text("The address and token are removed from this iPhone. Pair again to come back.")
+        }
+    }
+
+    private func row<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
+        HStack {
+            Text(label).font(Typeface.callout)
+            Spacer()
+            value().foregroundStyle(Palette.muted)
+        }
+    }
+}
+
+struct AboutPage: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Section {
+            HStack {
+                Text("App").font(Typeface.callout)
+                Spacer()
+                Text(appVersion).font(Typeface.mono(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+            }
+            if let health = app.health {
+                HStack {
+                    Text("Gary").font(Typeface.callout)
+                    Spacer()
+                    Text("\(health.version), API \(health.api ?? 1)").font(Typeface.mono(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                }
+            }
+            Text("Gary, with Quiff. The iPhone app of Gary's core on your own server.")
+                .font(Typeface.small).foregroundStyle(Palette.muted)
+        }
+        .listRowBackground(dim)
+    }
+
+    private var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
+    }
+}

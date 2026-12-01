@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["apps/**", ".github/workflows/desktop.yml"]
+  pull_request:
+    paths-ignore: ["apps/**", ".github/workflows/desktop.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # search_files is tested with ripgrep and with the pure Python fallback
+      - run: sudo apt-get update && sudo apt-get install -y ripgrep
+      - run: uv sync --locked
+      - run: uv run ruff check gary tests
+      - run: uv run ruff format --check gary tests
+      - run: uv run python -m pytest -q

@@ -1,0 +1,48 @@
+model = "claude/claude-sonnet-5-5"
+effort = "medium"
+
+[serve]
+port = 7527
+
+[providers.claude]
+type = "openai"
+base_url = "http://127.0.0.1:7528/v1"
+api_key_env = "DEMO_KEY"
+models = ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"]
+
+[memory]
+enabled = true
+url = "http://127.0.0.1:7538"
+bank = "gary"
+auto_retain = false
+
+[learning]
+dream = false
+
+[trust]
+enabled = false
+
+[agents.merlin]
+name = "Merlin"
+colour = "#5b8def"
+model = "claude/claude-sonnet-5-5"
+
+[agents.percival]
+name = "Percival"
+colour = "#5bd68a"
+model = "claude/claude-haiku-5-5"
+
+[mcp_servers.calendar]
+command = "python3"
+args = ["/tmp/gary-demo/demo_mcp.py", "calendar"]
+
+[mcp_servers.github]
+command = "python3"
+args = ["/tmp/gary-demo/demo_mcp.py", "github"]
+
+[mcp_servers.home-assistant]
+command = "python3"
+args = ["/tmp/gary-demo/demo_mcp.py", "home-assistant"]
+
+[computer]
+enabled = true

@@ -1,0 +1,153 @@
+import GaryKit
+import SwiftUI
+
+@main
+struct GaryApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(model)
+                .preferredColorScheme(.dark)
+                .onOpenURL { model.handle(url: $0) }
+                .task {
+                    delegate.attach(model)
+                    await model.start()
+                }
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            switch model.phase {
+            case .starting:
+                ZStack {
+                    GaryBackground()
+                    QuiffView(state: .idle, scale: 4)
+                }
+            case .connect:
+                ConnectView()
+            case .ready:
+                MainShell()
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: model.phase)
+        .environment(\.garyMotion, model.motion.allows(systemReduced: reduceMotion))
+    }
+}
+
+/// One chat screen, like the Claude and ChatGPT apps: no tab bar. The side bar (Home, Jobs,
+/// Skills, Learning, Memory, the chats, Settings) slides in from the left, from the top-left
+/// button or a drag from the left edge, and pushes the chat aside; its pages are pushed over
+/// the chat.
+struct MainShell: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.garyMotion) private var motion
+    @Environment(\.scenePhase) private var scenePhase
+    /// How far a drag has moved the side bar from where it rests (open or closed).
+    @State private var drag: CGFloat = 0
+
+    var body: some View {
+        @Bindable var app = app
+        GeometryReader { proxy in
+            let width = min(330, proxy.size.width * 0.84)
+            let shown = min(max((app.sidebarOpen ? width : 0) + drag, 0), width)
+            ZStack(alignment: .leading) {
+                NavigationStack(path: $app.path) {
+                    ChatView(route: app.route)
+                        .id(app.chatKey)
+                        .navigationDestination(for: AppPage.self) { page in
+                            switch page {
+                            case .home: HomeView()
+                            case .jobs: JobsView()
+                            case .skills: SkillsView()
+                            case .learning: LearningView()
+                            case .memory: MemoryScreen()
+                            case .artifacts: ArtifactsView()
+                            case .settings: SettingsView()
+                            case .setting(let section): SettingsPageView(page: section)
+                            }
+                        }
+                        // an artifact from the Artifacts page (and -garyPage artifact-<id>)
+                        .navigationDestination(for: ArtifactPageRoute.self) { route in
+                            ArtifactViewer(ref: ArtifactRef(id: route.id))
+                        }
+                }
+                .tint(Palette.orange)
+                .overlay {
+                    // the chat dims while the side bar is out; a tap on it closes the bar
+                    Color.black
+                        .opacity(0.5 * shown / width)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(app.sidebarOpen)
+                        .onTapGesture { close() }
+                        .accessibilityHidden(true)
+                }
+                .offset(x: shown)
+                .accessibilityHidden(app.sidebarOpen)
+
+                SideBar()
+                    .frame(width: width)
+                    .offset(x: shown - width)
+                    .accessibilityHidden(!app.sidebarOpen)
+            }
+            .overlay(alignment: .leading) {
+                // a drag from the left edge opens the bar; only on the chat itself, since on a
+                // pushed page the same edge swipe goes back
+                if !app.sidebarOpen && app.path.isEmpty {
+                    Color.clear
+                        .frame(width: 16)
+                        .padding(.top, 110)
+                        .padding(.bottom, 130)
+                        .contentShape(Rectangle())
+                        .gesture(edgeDrag(width))
+                }
+            }
+            .simultaneousGesture(closeDrag(width), including: app.sidebarOpen ? .all : .subviews)
+            // the keyboard never stays up over the side bar or a pushed page (see dismissKeyboard)
+            .onChange(of: app.sidebarOpen) { _, open in if open { app.dismissKeyboard() } }
+            .onChange(of: app.path) { _, _ in app.dismissKeyboard() }
+            .onChange(of: scenePhase) { _, phase in if phase == .background { app.dismissKeyboard() } }
+            .animation(motion ? .spring(duration: 0.32, bounce: 0.08) : nil, value: app.sidebarOpen)
+            .animation(motion ? .interactiveSpring() : nil, value: drag)
+        }
+    }
+
+    private func close() {
+        app.sidebarOpen = false
+    }
+
+    private func edgeDrag(_ width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                if drag == 0 { app.dismissKeyboard() }
+                drag = max(0, value.translation.width)
+            }
+            .onEnded { value in
+                let open = value.translation.width > width * 0.35 || value.predictedEndTranslation.width > width * 0.6
+                drag = 0
+                app.setSidebar(open)
+            }
+    }
+
+    private func closeDrag(_ width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 18)
+            .onChanged { value in
+                // only a sideways drag to the left moves the bar; a scroll in the list does not
+                guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                drag = min(0, value.translation.width)
+            }
+            .onEnded { value in
+                let shut = value.translation.width < -width * 0.3 || value.predictedEndTranslation.width < -width * 0.5
+                drag = 0
+                if shut && abs(value.translation.width) > abs(value.translation.height) { close() }
+            }
+    }
+}

@@ -1,0 +1,744 @@
+import Foundation
+
+// What gary serve answers (see the top of gary/server/app.py and apps/desktop/src/lib/api.ts).
+// Fields a daemon may leave out are optional, so an answer from a slightly different version
+// still decodes.
+
+public struct Connection: Codable, Sendable, Equatable {
+    public var url: String
+    public var token: String
+
+    public init(url: String, token: String) {
+        self.url = url
+        self.token = token
+    }
+}
+
+public struct Health: Decodable, Sendable, Equatable {
+    public var status: String
+    public var version: String
+    public var api: Int?
+}
+
+public struct Status: Decodable, Sendable, Equatable {
+    public var version: String
+    public var uptimeSeconds: Double?
+    public var rssBytes: Int?
+    public var model: String
+    public var runningTurns: [String]
+    public var skills: Int?
+    public var memory: Bool?
+    public var jobs: Int?
+    /// How many artifacts there are (API 15; nil before).
+    public var artifacts: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case version, model, skills, memory, jobs, artifacts
+        case uptimeSeconds = "uptime_seconds"
+        case rssBytes = "rss_bytes"
+        case runningTurns = "running_turns"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(String.self, forKey: .version)
+        uptimeSeconds = try c.decodeIfPresent(Double.self, forKey: .uptimeSeconds)
+        rssBytes = try c.decodeIfPresent(Int.self, forKey: .rssBytes)
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        runningTurns = try c.decodeIfPresent([String].self, forKey: .runningTurns) ?? []
+        skills = try c.decodeIfPresent(Int.self, forKey: .skills)
+        memory = try c.decodeIfPresent(Bool.self, forKey: .memory)
+        jobs = try c.decodeIfPresent(Int.self, forKey: .jobs)
+        artifacts = try c.decodeIfPresent(Int.self, forKey: .artifacts)
+    }
+}
+
+/// One of the agents in this Gary (GET /v1/agents).
+public struct Agent: Decodable, Sendable, Equatable, Identifiable, Hashable {
+    public var id: String
+    public var name: String
+    public var colour: String
+    public var model: String
+    public var effort: String?
+    public var bank: String
+    public var state: String
+    public var running: Int
+
+    public init(
+        id: String, name: String, colour: String, model: String = "", effort: String? = nil,
+        bank: String = "", state: String = "idle", running: Int = 0
+    ) {
+        self.id = id
+        self.name = name
+        self.colour = colour
+        self.model = model
+        self.effort = effort
+        self.bank = bank
+        self.state = state
+        self.running = running
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, colour, model, effort, bank, state, running
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        colour = try c.decodeIfPresent(String.self, forKey: .colour) ?? Agent.garyColour
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        effort = try c.decodeIfPresent(String.self, forKey: .effort)
+        bank = try c.decodeIfPresent(String.self, forKey: .bank) ?? ""
+        state = try c.decodeIfPresent(String.self, forKey: .state) ?? "idle"
+        running = try c.decodeIfPresent(Int.self, forKey: .running) ?? 0
+    }
+
+    /// Gary's own orange: Gary stays the Quiff he always was.
+    public static let garyColour = "#f2902b"
+    public static let gary = Agent(id: "gary", name: "Gary", colour: garyColour)
+
+    /// The agent a session belongs to, by its `agent` (or profile); Gary when it is not known.
+    public static func of(_ list: [Agent], id: String?) -> Agent {
+        let key = (id == nil || id == "" || id == "default") ? "gary" : id!
+        if let found = list.first(where: { $0.id == key }) { return found }
+        if key == "gary" { return gary }
+        return Agent(id: key, name: key, colour: garyColour)
+    }
+}
+
+/// A file sent with a message, as gary serve stores it.
+public struct AttachmentRef: Codable, Sendable, Equatable, Identifiable, Hashable {
+    public var type: String
+    public var id: String
+    public var name: String
+    public var mediaType: String
+    public var size: Int
+    public var kind: String
+
+    public init(id: String, name: String, mediaType: String, size: Int, kind: String) {
+        self.type = "attachment"
+        self.id = id
+        self.name = name
+        self.mediaType = mediaType
+        self.size = size
+        self.kind = kind
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type, id, name, size, kind
+        case mediaType = "media_type"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decodeIfPresent(String.self, forKey: .type) ?? "attachment"
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "file"
+        mediaType = try c.decodeIfPresent(String.self, forKey: .mediaType) ?? ""
+        size = try c.decodeIfPresent(Int.self, forKey: .size) ?? 0
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "file"
+    }
+}
+
+public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hashable {
+    public var id: String
+    public var profile: String
+    public var agent: String?
+    public var title: String
+    public var model: String
+    public var cwd: String
+    public var createdAt: Double
+    public var updatedAt: Double
+    public var effort: String?
+    public var running: Bool?
+    public var snippet: String?
+    /// Pinned to the top of the list (API 12); nil from an older daemon.
+    public var pinned: Bool?
+    /// The job whose runs this chat holds (API 17); nil for an ordinary chat.
+    public var job: String?
+
+    /// A job's chat: it belongs on the Jobs page, not in the chat list.
+    public var isJob: Bool { (job ?? "").isEmpty == false || isJobSession(title) }
+
+    public init(
+        id: String, title: String, model: String = "", agent: String? = nil,
+        updatedAt: Double = 0, running: Bool? = nil, pinned: Bool? = nil
+    ) {
+        self.id = id
+        self.profile = agent ?? "default"
+        self.agent = agent
+        self.title = title
+        self.model = model
+        self.cwd = ""
+        self.createdAt = updatedAt
+        self.updatedAt = updatedAt
+        self.effort = nil
+        self.running = running
+        self.snippet = nil
+        self.pinned = pinned
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, profile, agent, title, model, cwd, effort, running, snippet, pinned, job
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        profile = try c.decodeIfPresent(String.self, forKey: .profile) ?? "default"
+        agent = try c.decodeIfPresent(String.self, forKey: .agent)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd) ?? ""
+        createdAt = try c.decodeIfPresent(Double.self, forKey: .createdAt) ?? 0
+        updatedAt = try c.decodeIfPresent(Double.self, forKey: .updatedAt) ?? createdAt
+        effort = try c.decodeIfPresent(String.self, forKey: .effort)
+        running = try c.decodeIfPresent(Bool.self, forKey: .running)
+        snippet = try c.decodeIfPresent(String.self, forKey: .snippet)
+        pinned = try? c.decodeIfPresent(Bool.self, forKey: .pinned)
+        job = try? c.decodeIfPresent(String.self, forKey: .job)
+    }
+
+    /// The agent the session belongs to: `agent`, or its profile for an older daemon.
+    public var agentID: String {
+        if let agent, !agent.isEmpty { return agent }
+        return profile == "" || profile == "default" ? "gary" : profile
+    }
+}
+
+public struct ContentBlock: Decodable, Sendable, Equatable {
+    public var type: String
+    public var text: String?
+    public var id: String?
+    public var name: String?
+    public var mediaType: String?
+    public var size: Int?
+    public var kind: String?
+    public var summary: String?
+    public var toolUseID: String?
+    public var content: JSONValue?
+    public var isError: Bool?
+    /// A tool call's input (an artifact card is drawn from it).
+    public var input: JSONValue?
+
+    public init(
+        type: String, text: String? = nil, id: String? = nil, name: String? = nil,
+        mediaType: String? = nil, size: Int? = nil, kind: String? = nil, summary: String? = nil,
+        toolUseID: String? = nil, content: JSONValue? = nil, isError: Bool? = nil, input: JSONValue? = nil
+    ) {
+        self.type = type
+        self.text = text
+        self.id = id
+        self.name = name
+        self.mediaType = mediaType
+        self.size = size
+        self.kind = kind
+        self.summary = summary
+        self.toolUseID = toolUseID
+        self.content = content
+        self.isError = isError
+        self.input = input
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type, text, id, name, size, kind, summary, content, input
+        case mediaType = "media_type"
+        case toolUseID = "tool_use_id"
+        case isError = "is_error"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decodeIfPresent(String.self, forKey: .type) ?? "text"
+        text = try? c.decodeIfPresent(String.self, forKey: .text)
+        id = try? c.decodeIfPresent(String.self, forKey: .id)
+        name = try? c.decodeIfPresent(String.self, forKey: .name)
+        mediaType = try? c.decodeIfPresent(String.self, forKey: .mediaType)
+        size = try? c.decodeIfPresent(Int.self, forKey: .size)
+        kind = try? c.decodeIfPresent(String.self, forKey: .kind)
+        summary = try? c.decodeIfPresent(String.self, forKey: .summary)
+        toolUseID = try? c.decodeIfPresent(String.self, forKey: .toolUseID)
+        content = try c.decodeIfPresent(JSONValue.self, forKey: .content)
+        isError = try? c.decodeIfPresent(Bool.self, forKey: .isError)
+        input = try? c.decodeIfPresent(JSONValue.self, forKey: .input)
+    }
+
+    /// This block as an attachment reference, when it is one.
+    public var attachment: AttachmentRef? {
+        guard type == "attachment", let id else { return nil }
+        return AttachmentRef(
+            id: id, name: name ?? "file", mediaType: mediaType ?? "", size: size ?? 0,
+            kind: kind ?? "file")
+    }
+}
+
+public struct StoredMessage: Decodable, Sendable, Equatable {
+    public var role: String
+    public var content: [ContentBlock]
+
+    public init(role: String, content: [ContentBlock]) {
+        self.role = role
+        self.content = content
+    }
+
+    public init(role: String, text: String) {
+        self.role = role
+        self.content = [ContentBlock(type: "text", text: text)]
+    }
+
+    enum CodingKeys: String, CodingKey { case role, content }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        role = try c.decode(String.self, forKey: .role)
+        if let blocks = try? c.decode([ContentBlock].self, forKey: .content) {
+            content = blocks
+        } else {
+            let text = (try? c.decode(String.self, forKey: .content)) ?? ""
+            content = [ContentBlock(type: "text", text: text)]
+        }
+    }
+}
+
+public struct UsageTotals: Decodable, Sendable, Equatable {
+    public var inputTokens: Int
+    public var outputTokens: Int
+    public var cacheReadTokens: Int
+    public var cacheWriteTokens: Int
+    public var requests: Int
+    public var totalTokens: Int
+
+    enum CodingKeys: String, CodingKey {
+        case requests
+        case inputTokens = "input_tokens"
+        case outputTokens = "output_tokens"
+        case cacheReadTokens = "cache_read_tokens"
+        case cacheWriteTokens = "cache_write_tokens"
+        case totalTokens = "total_tokens"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        inputTokens = try c.decodeIfPresent(Int.self, forKey: .inputTokens) ?? 0
+        outputTokens = try c.decodeIfPresent(Int.self, forKey: .outputTokens) ?? 0
+        cacheReadTokens = try c.decodeIfPresent(Int.self, forKey: .cacheReadTokens) ?? 0
+        cacheWriteTokens = try c.decodeIfPresent(Int.self, forKey: .cacheWriteTokens) ?? 0
+        requests = try c.decodeIfPresent(Int.self, forKey: .requests) ?? 0
+        totalTokens =
+            try c.decodeIfPresent(Int.self, forKey: .totalTokens)
+            ?? (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens)
+    }
+}
+
+public struct SessionDetail: Decodable, Sendable, Equatable {
+    public var summary: SessionSummary
+    public var messageCount: Int
+    public var contextTokens: Int?
+    public var contextWindow: Int?
+    public var compactAt: Int?
+    public var running: Bool
+    public var messages: [StoredMessage]
+
+    public var id: String { summary.id }
+
+    enum CodingKeys: String, CodingKey {
+        case running, messages
+        case messageCount = "message_count"
+        case contextTokens = "context_tokens"
+        case contextWindow = "context_window"
+        case compactAt = "compact_at"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        summary = try SessionSummary(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        messageCount = try c.decodeIfPresent(Int.self, forKey: .messageCount) ?? 0
+        contextTokens = try c.decodeIfPresent(Int.self, forKey: .contextTokens)
+        contextWindow = try c.decodeIfPresent(Int.self, forKey: .contextWindow)
+        compactAt = try c.decodeIfPresent(Int.self, forKey: .compactAt)
+        running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
+        messages = try c.decodeIfPresent([StoredMessage].self, forKey: .messages) ?? []
+    }
+}
+
+public struct ModelGroup: Decodable, Sendable, Equatable, Hashable {
+    public var name: String
+    public var access: String?
+    public var models: [String]
+
+    public init(name: String, access: String? = nil, models: [String]) {
+        self.name = name
+        self.access = access
+        self.models = models
+    }
+
+    /// The models as the daemon takes them: "provider/model". GET /v1/models lists each
+    /// provider's models by their own name ("claude-opus-5-5" under "claude"), but every session
+    /// route refuses a model without its provider ("model must be written provider/model"). A
+    /// name that already starts with this provider is kept as it is.
+    public var specs: [String] {
+        models.map { $0.hasPrefix(name + "/") ? $0 : "\(name)/\($0)" }
+    }
+}
+
+public struct Models: Decodable, Sendable, Equatable {
+    public var providers: [ModelGroup]
+    public var efforts: [String]
+    public var defaultEffort: String?
+
+    enum CodingKeys: String, CodingKey {
+        case providers, efforts
+        case defaultEffort = "default_effort"
+    }
+
+    public init(providers: [ModelGroup] = [], efforts: [String] = [], defaultEffort: String? = nil) {
+        self.providers = providers
+        self.efforts = efforts
+        self.defaultEffort = defaultEffort
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        providers = try c.decodeIfPresent([ModelGroup].self, forKey: .providers) ?? []
+        efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
+        defaultEffort = try c.decodeIfPresent(String.self, forKey: .defaultEffort)
+    }
+
+    /// Every model as "provider/model", the way the session routes take them, without repeats.
+    public var all: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for group in providers {
+            for spec in group.specs where seen.insert(spec).inserted { out.append(spec) }
+        }
+        return out
+    }
+}
+
+public struct MemoryState: Decodable, Sendable, Equatable {
+    public var enabled: Bool
+    public var count: Int?
+    public var saving: Int?
+    public var last: String?
+    public var age: Double?
+}
+
+public struct CompactResult: Decodable, Sendable, Equatable {
+    public struct Result: Decodable, Sendable, Equatable {
+        public var tokensBefore: Int
+        public var tokensAfter: Int
+        public var summarized: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case summarized
+            case tokensBefore = "tokens_before"
+            case tokensAfter = "tokens_after"
+        }
+    }
+
+    public var result: Result?
+}
+
+/// One window of the Claude subscription, as Anthropic counts it.
+public struct PlanWindow: Decodable, Sendable, Equatable, Identifiable {
+    public var key: String
+    public var label: String
+    public var percent: Double
+    public var resetsAt: String?
+
+    public var id: String { key }
+
+    enum CodingKeys: String, CodingKey {
+        case key, label, percent
+        case resetsAt = "resets_at"
+    }
+}
+
+public struct Usage: Decodable, Sendable, Equatable {
+    public struct Plan: Decodable, Sendable, Equatable {
+        public var windows: [PlanWindow]
+    }
+
+    public struct Day: Decodable, Sendable, Equatable {
+        public var day: String
+        public var totalTokens: Int
+
+        public init(day: String, totalTokens: Int) {
+            self.day = day
+            self.totalTokens = totalTokens
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case day
+            case totalTokens = "total_tokens"
+        }
+    }
+
+    /// Tokens of one model (`by_model` this week, `month_by_model` this month), most first.
+    public struct ByModel: Decodable, Sendable, Equatable {
+        public var model: String
+        public var totalTokens: Int
+
+        enum CodingKeys: String, CodingKey {
+            case model
+            case totalTokens = "total_tokens"
+        }
+    }
+
+    public var plan: Plan?
+    public var week: UsageTotals?
+    public var daily: [Day]
+    /// This month so far (API 12; older daemons leave it out).
+    public var month: UsageTotals?
+    /// Every day of this month, later days empty (API 12).
+    public var monthDaily: [Day]?
+    public var byModel: [ByModel]
+    public var monthByModel: [ByModel]?
+
+    enum CodingKeys: String, CodingKey {
+        case plan, week, daily, month
+        case monthDaily = "month_daily"
+        case byModel = "by_model"
+        case monthByModel = "month_by_model"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        plan = try? c.decodeIfPresent(Plan.self, forKey: .plan)
+        week = try? c.decodeIfPresent(UsageTotals.self, forKey: .week)
+        daily = (try? c.decodeIfPresent([Day].self, forKey: .daily)) ?? []
+        month = try? c.decodeIfPresent(UsageTotals.self, forKey: .month)
+        monthDaily = try? c.decodeIfPresent([Day].self, forKey: .monthDaily)
+        byModel = (try? c.decodeIfPresent([ByModel].self, forKey: .byModel)) ?? []
+        monthByModel = try? c.decodeIfPresent([ByModel].self, forKey: .monthByModel)
+    }
+}
+
+public struct JobRun: Decodable, Sendable, Equatable, Identifiable {
+    public var id: Int
+    public var jobID: String
+    public var sessionID: String?
+    public var startedAt: Double
+    public var finishedAt: Double?
+    public var status: String
+    public var output: String
+    public var error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, status, output, error
+        case jobID = "job_id"
+        case sessionID = "session_id"
+        case startedAt = "started_at"
+        case finishedAt = "finished_at"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id)
+        jobID = try c.decodeIfPresent(String.self, forKey: .jobID) ?? ""
+        sessionID = try c.decodeIfPresent(String.self, forKey: .sessionID)
+        startedAt = try c.decodeIfPresent(Double.self, forKey: .startedAt) ?? 0
+        finishedAt = try c.decodeIfPresent(Double.self, forKey: .finishedAt)
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
+        output = try c.decodeIfPresent(String.self, forKey: .output) ?? ""
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    /// The first line of what the run said, for a list.
+    public var firstLine: String {
+        let text = (error?.isEmpty == false ? error! : output)
+        return text.split(separator: "\n").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+    }
+}
+
+public struct Job: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var schedule: String
+    public var prompt: String
+    public var model: String?
+    /// Where the job's shell starts; empty is Gary's home.
+    public var cwd: String
+    public var enabled: Bool
+    public var nextRunAt: Double?
+    public var lastRunAt: Double?
+    public var lastRun: JobRun?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, schedule, prompt, model, enabled, cwd
+        case nextRunAt = "next_run_at"
+        case lastRunAt = "last_run_at"
+        case lastRun = "last_run"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        schedule = try c.decodeIfPresent(String.self, forKey: .schedule) ?? ""
+        prompt = try c.decodeIfPresent(String.self, forKey: .prompt) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        cwd = (try? c.decodeIfPresent(String.self, forKey: .cwd)) ?? ""
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        nextRunAt = try c.decodeIfPresent(Double.self, forKey: .nextRunAt)
+        lastRunAt = try c.decodeIfPresent(Double.self, forKey: .lastRunAt)
+        lastRun = try c.decodeIfPresent(JobRun.self, forKey: .lastRun)
+    }
+}
+
+public struct MemoryStats: Decodable, Sendable, Equatable {
+    public var bank: String
+    public var total: Int
+    public var kinds: [String: Int]
+    public var documents: Int
+    public var links: Int?
+
+    enum CodingKeys: String, CodingKey { case bank, total, kinds, documents, links }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bank = try c.decodeIfPresent(String.self, forKey: .bank) ?? ""
+        total = try c.decodeIfPresent(Int.self, forKey: .total) ?? 0
+        kinds = try c.decodeIfPresent([String: Int].self, forKey: .kinds) ?? [:]
+        documents = try c.decodeIfPresent(Int.self, forKey: .documents) ?? 0
+        links = try c.decodeIfPresent(Int.self, forKey: .links)
+    }
+}
+
+public struct Memory: Decodable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var text: String
+    public var factType: String?
+    public var date: String?
+    public var mentionedAt: String?
+    public var entities: [String]
+    public var context: String?
+    public var state: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, text, date, entities, context, state
+        case factType = "fact_type"
+        case mentionedAt = "mentioned_at"
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        factType = try c.decodeIfPresent(String.self, forKey: .factType)
+        date = try c.decodeIfPresent(String.self, forKey: .date)
+        mentionedAt = try c.decodeIfPresent(String.self, forKey: .mentionedAt)
+        entities = (try? c.decodeIfPresent([String].self, forKey: .entities)) ?? []
+        context = try c.decodeIfPresent(String.self, forKey: .context)
+        state = try c.decodeIfPresent(String.self, forKey: .state)
+    }
+
+    public init(
+        id: String, text: String, factType: String? = nil, date: String? = nil,
+        mentionedAt: String? = nil, entities: [String] = [], context: String? = nil,
+        state: String? = nil
+    ) {
+        self.id = id
+        self.text = text
+        self.factType = factType
+        self.date = date
+        self.mentionedAt = mentionedAt
+        self.entities = entities
+        self.context = context
+        self.state = state
+    }
+}
+
+public struct MemoryPage: Decodable, Sendable, Equatable {
+    public var items: [Memory]
+    public var total: Int
+}
+
+/// One memory bank (GET /v1/memory/banks): Gary's own, or another agent's.
+public struct MemoryBank: Decodable, Sendable, Equatable, Identifiable, Hashable {
+    public var bank: String
+    public var agents: [String]
+    public var isDefault: Bool
+
+    public var id: String { bank }
+
+    enum CodingKeys: String, CodingKey {
+        case bank, agents
+        case isDefault = "default"
+    }
+
+    public init(bank: String, agents: [String] = [], isDefault: Bool = false) {
+        self.bank = bank
+        self.agents = agents
+        self.isDefault = isDefault
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bank = try c.decode(String.self, forKey: .bank)
+        agents = (try? c.decodeIfPresent([String].self, forKey: .agents)) ?? []
+        isDefault = (try? c.decodeIfPresent(Bool.self, forKey: .isDefault)) ?? false
+    }
+}
+
+/// GET /v1/memory/graph: the memories and their links. The app reads the memories (for the
+/// legend and the detail sheet); the links stay in `raw`, which goes to the Memory picture as
+/// it came.
+public struct MemoryGraph: Sendable, Equatable {
+    public var bank: String
+    public var total: Int
+    public var nodes: [Memory]
+    public var raw: Data
+
+    struct Head: Decodable {
+        var bank: String?
+        var total: Int?
+        var nodes: [Memory]
+    }
+
+    struct Shape: Decodable { var shape: String? }
+
+    /// The compact answer (API 13, `shape=compact`): one array per memory, named by `fields`.
+    struct Compact: Decodable {
+        var bank: String?
+        var total: Int?
+        var fields: [String]
+        var nodes: [[JSONValue]]
+    }
+
+    public init(raw: Data) throws {
+        self.raw = raw
+        if (try? JSONDecoder().decode(Shape.self, from: raw))?.shape == "compact" {
+            let compact = try JSONDecoder().decode(Compact.self, from: raw)
+            let at = { (name: String) in compact.fields.firstIndex(of: name) ?? -1 }
+            let (id, type, saved, text) = (at("id"), at("fact_type"), at("saved"), at("text"))
+            let stamp = ISO8601DateFormatter()
+            nodes = compact.nodes.map { row in
+                let cell = { (k: Int) in k >= 0 && k < row.count ? row[k] : JSONValue.null }
+                let when = cell(saved).numberValue.map { stamp.string(from: Date(timeIntervalSince1970: $0)) }
+                return Memory(
+                    id: cell(id).stringValue ?? "", text: cell(text).stringValue ?? "",
+                    factType: cell(type).stringValue, date: when, mentionedAt: when)
+            }
+            bank = compact.bank ?? ""
+            total = compact.total ?? nodes.count
+            return
+        }
+        let head = try JSONDecoder().decode(Head.self, from: raw)
+        bank = head.bank ?? ""
+        total = head.total ?? head.nodes.count
+        nodes = head.nodes
+    }
+
+    public var ids: [String] { nodes.map(\.id) }
+
+    /// How many of each type, for the legend.
+    public var kinds: [String: Int] {
+        var out: [String: Int] = [:]
+        for node in nodes { out[node.factType ?? "other", default: 0] += 1 }
+        return out
+    }
+}

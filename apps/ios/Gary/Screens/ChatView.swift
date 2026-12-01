@@ -1,0 +1,637 @@
+import GaryKit
+import SwiftUI
+
+/// The chat: the app's one main screen. Opens the session with everything so far and attaches to
+/// a turn that runs there, also one started on the PC; attaches again when the app comes back to
+/// the foreground. A new chat stores nothing until its first message.
+struct ChatView: View {
+    let route: ChatRoute
+    @Environment(AppModel.self) private var app
+    @State private var chat: ChatModel?
+
+    var body: some View {
+        Group {
+            if let chat {
+                ChatScreen(chat: chat)
+            } else {
+                Color.clear
+            }
+        }
+        .garyScreen()
+        .task {
+            guard chat == nil else { return }
+            let model = ChatModel(app: app, route: route)
+            if let draft = app.takeDraft() { model.text = draft }
+            chat = model
+            await model.open()
+            demo(model)
+        }
+    }
+
+    /// The states the screenshots show (see apps/ios/ci/screenshots.sh).
+    private func demo(_ model: ChatModel) {
+        switch app.launch.demo {
+        case "attachments":
+            model.text = "Compare these two, please."
+            model.files = [
+                PendingFile(name: "receipt.jpg", size: 482_113, kind: .image, preview: DemoImages.receipt, state: .ready),
+                PendingFile(name: "invoice-1124.pdf", size: 88_213, kind: .pdf, state: .ready),
+                PendingFile(name: "IMG_2210.HEIC", size: 2_410_000, kind: .image, preview: DemoImages.photo, state: .uploading),
+            ]
+        default:
+            break
+        }
+    }
+}
+
+struct ChatScreen: View {
+    @Bindable var chat: ChatModel
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.garyMotion) private var motion
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var atBottom = true
+    @State private var appeared = false
+    @State private var choosing = false
+    /// The artifact a card opened, in a sheet over the chat.
+    @State private var artifact: ArtifactRef?
+
+    var body: some View {
+        let blocks = chatBlocks(chat.transcript.items)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                if chat.isNew && chat.transcript.items.isEmpty {
+                    NewChatHeader(chat: chat)
+                }
+                ForEach(blocks) { block in
+                    if case .user(_, let text, let files)? = block.user {
+                        UserBubble(text: text, attachments: files, session: chat.session?.id)
+                    } else {
+                        // the newest answer has the live Quiff under it instead of a portrait
+                        AgentBlock(
+                            agent: chat.agent, items: block.items, label: modelLabel(chat.currentModel),
+                            openTools: app.launch.demo == "tools-open",
+                            portrait: chat.quiffInComposer || block.id != blocks.last?.id,
+                            onAnswer: { row, approved in Task { await chat.answer(row, approved: approved) } },
+                            onReply: { row, answer in Task { await chat.reply(row, answer: answer) } },
+                            onOpenArtifact: { ref in openArtifact(ref) },
+                            session: chat.session?.id)
+                    }
+                }
+                if chat.loading {
+                    HStack {
+                        Spacer()
+                        ProgressView().tint(Palette.orange)
+                        Spacer()
+                    }
+                }
+                // once the chat has started, Quiff works here, under the newest content
+                if !chat.quiffInComposer {
+                    LiveQuiffRow(chat: chat)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        // a tap on the transcript (not on a button in it) puts the keyboard away
+        .onTapGesture { app.dismissKeyboard() }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
+        } action: { _, bottom in
+            atBottom = bottom
+        }
+        .onChange(of: chat.transcript) { _, _ in
+            // keep the newest text in view, unless the user scrolled up to read
+            if atBottom { position.scrollTo(edge: .bottom) }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !atBottom && !chat.transcript.items.isEmpty {
+                Button {
+                    if motion {
+                        withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
+                    } else {
+                        position.scrollTo(edge: .bottom)
+                    }
+                } label: {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 40, height: 40)
+                        .garyGlass(20)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 16)
+                .padding(.bottom, 10)
+                .accessibilityLabel("Scroll to the newest")
+                .accessibilityIdentifier("scroll-to-bottom")
+                .transition(.opacity)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Composer(chat: chat)
+        }
+        // Quiff in flight from the composer (or from under the last answer) to the new message
+        .overlay {
+            if let flight = chat.flight {
+                QuiffFlightOverlay(chat: chat, flight: flight)
+                    .id(flight.id)
+            }
+        }
+        .sheet(item: $artifact) { ref in
+            NavigationStack {
+                ArtifactViewer(ref: ref, inChat: true)
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        // the transcript showed through the title bar when scrolled; a hard edge keeps it clean
+        .scrollEdgeEffectStyle(.hard, for: .top)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    app.setSidebar(true)
+                } label: {
+                    Image(systemName: "sidebar.left")
+                }
+                .accessibilityLabel("Chats and settings")
+                .accessibilityIdentifier("sidebar")
+            }
+            ToolbarItem(placement: .principal) {
+                ChoiceChip(chat: chat) {
+                    app.dismissKeyboard()
+                    choosing = true
+                }
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    app.newChat()
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                }
+                .accessibilityLabel("New chat")
+                .accessibilityIdentifier("new-chat")
+                Button {
+                    app.show(.memory)
+                } label: {
+                    Image(systemName: "circle.hexagongrid")
+                }
+                .accessibilityLabel("Memory")
+                .accessibilityIdentifier("memory")
+            }
+        }
+        .sheet(isPresented: $choosing) {
+            ChoiceSheet(chat: chat)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sensoryFeedback(.warning, trigger: chat.approvalsAsked)
+        .sensoryFeedback(.success, trigger: chat.turnsDone)
+        .sensoryFeedback(.error, trigger: chat.errors)
+        .onAppear {
+            if appeared { chat.resume() }
+            appeared = true
+            if app.launch.demo == "picker" { choosing = true }
+        }
+        .task(id: chat.transcript.items.count) {
+            // the artifact screenshot: the first card's artifact opens by itself
+            guard app.launch.demo == "artifact-sheet", artifact == nil else { return }
+            for item in chat.transcript.items {
+                if case .artifact(_, let card) = item, let id = card.id {
+                    openArtifact(ArtifactRef(id: id, version: card.version))
+                    return
+                }
+            }
+        }
+        .onDisappear { chat.leave() }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                app.push?.setWatch(nil)
+                chat.resume()
+            case .background:
+                app.dismissKeyboard()
+                // a turn that ends while the app is away sends a notification (gary serve, API 10)
+                app.push?.setWatch(chat.transcript.running ? chat.session?.id : nil)
+            default:
+                break
+            }
+        }
+    }
+
+    /// Open an artifact over the chat; the keyboard goes down first.
+    private func openArtifact(_ ref: ArtifactRef) {
+        app.dismissKeyboard()
+        artifact = ref
+    }
+}
+
+/// The top bar's middle: the chat's title, and who answers on which model and effort. A tap
+/// opens the picker.
+struct ChoiceChip: View {
+    let chat: ChatModel
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 1) {
+                Text(chat.title)
+                    .font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
+                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Circle().fill(Palette.agent(chat.agent)).frame(width: 7, height: 7)
+                    Text(chipText)
+                        .font(Typeface.chip)
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Palette.dim)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 2)
+            .frame(maxWidth: 230)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // the bar has a fixed height: the chip stops growing at the largest normal size
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .accessibilityLabel(
+            "\(chat.agent.name), \(modelLabel(chat.currentModel)), effort \(chat.currentEffort ?? "default")")
+        .accessibilityHint("Change agent, model or effort")
+        .accessibilityIdentifier("choice-chip")
+    }
+
+    private var chipText: String {
+        var parts = [chat.agent.name]
+        let model = modelLabel(chat.currentModel)
+        if !model.isEmpty { parts.append(model) }
+        parts.append(chat.currentEffort ?? "default")
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Agent, model and effort for this chat (and compacting, once it has started). On a new chat
+/// the choice is a draft the first message sends; on a started one it is set at once, and a
+/// refusal is shown here instead of closing.
+struct ChoiceSheet: View {
+    @Bindable var chat: ChatModel
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var busy: String?
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let problem {
+                    NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
+                        .listRowBackground(Palette.error.opacity(0.08))
+                        .accessibilityIdentifier("choice-problem")
+                }
+                agents
+                models
+                efforts
+                if !chat.isNew { context }
+            }
+            .listStyle(.insetGrouped)
+            .garyScreen()
+            .navigationTitle(chat.isNew ? "New chat" : "This chat")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .task { await app.loadModels() }
+    }
+
+    private var agents: some View {
+        Section {
+            ForEach(app.agents.isEmpty ? [Agent.gary] : app.agents) { agent in
+                Button {
+                    let started = !chat.isNew
+                    chat.chooseAgent(agent.id)
+                    if started { dismiss() }
+                } label: {
+                    HStack(spacing: 10) {
+                        Circle().fill(Palette.agent(agent)).frame(width: 9, height: 9)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(agent.name).font(Typeface.callout)
+                            Text(modelLabel(agent.model)).font(Typeface.chip).foregroundStyle(Palette.dim)
+                        }
+                        Spacer()
+                        if agent.id == chat.agent.id { check }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(agent.id == chat.agent.id ? .isSelected : [])
+            }
+        } header: {
+            Text("Agent")
+        } footer: {
+            Text(chat.isNew ? "Who answers this chat." : "A chat belongs to its agent: another agent starts a new chat.")
+        }
+        .listRowBackground(Color.white.opacity(0.05))
+    }
+
+    @ViewBuilder
+    private var models: some View {
+        if let groups = app.models?.providers, !groups.isEmpty {
+            ForEach(groups, id: \.name) { group in
+                Section {
+                    ForEach(group.specs, id: \.self) { spec in
+                        modelRow(spec)
+                    }
+                } header: {
+                    HStack {
+                        Text("Model · \(group.name)")
+                        if let access = group.access { Chip(text: access) }
+                    }
+                }
+                .listRowBackground(Color.white.opacity(0.05))
+            }
+        } else {
+            Section("Model") {
+                if let failed = app.modelsProblem {
+                    NoteRow(icon: "exclamationmark.triangle", text: "Could not read the models: \(failed)", error: true)
+                    Button("Try again") { Task { await app.loadModels(force: true) } }
+                } else if app.loadingModels || app.models == nil {
+                    HStack(spacing: 8) {
+                        ProgressView().tint(Palette.orange)
+                        Text("Asking the providers…").font(Typeface.small).foregroundStyle(Palette.muted)
+                    }
+                } else {
+                    Text("No provider is set up in this Gary.").font(Typeface.small).foregroundStyle(Palette.muted)
+                }
+            }
+            .listRowBackground(Color.white.opacity(0.05))
+        }
+    }
+
+    private func modelRow(_ spec: String) -> some View {
+        let current = spec == chat.currentModel
+        return Button {
+            pick(spec) { await chat.setModel(spec) }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(modelLabel(spec)).font(Typeface.callout)
+                    Text(spec).font(Typeface.chip).foregroundStyle(Palette.dim)
+                }
+                Spacer()
+                if busy == spec {
+                    ProgressView().tint(Palette.orange)
+                } else if current {
+                    check
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy != nil || chat.transcript.running)
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .accessibilityIdentifier("model-\(spec)")
+    }
+
+    private var efforts: some View {
+        Section {
+            effortRow(nil, label: "Default" + (chat.defaultEffort.map { " (\($0))" } ?? ""))
+            ForEach(app.models?.efforts ?? [], id: \.self) { effort in
+                effortRow(effort, label: effort.capitalized)
+            }
+        } header: {
+            Text("Effort")
+        } footer: {
+            Text("How hard the model thinks before it answers.")
+        }
+        .listRowBackground(Color.white.opacity(0.05))
+    }
+
+    private func effortRow(_ effort: String?, label: String) -> some View {
+        let key = "effort:" + (effort ?? "")
+        let current = effort == chat.currentEffort
+        return Button {
+            pick(key) { await chat.setEffort(effort) }
+        } label: {
+            HStack {
+                Text(label).font(Typeface.callout)
+                Spacer()
+                if busy == key {
+                    ProgressView().tint(Palette.orange)
+                } else if current {
+                    check
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy != nil || chat.transcript.running)
+        .accessibilityAddTraits(current ? .isSelected : [])
+        .accessibilityIdentifier("effort-\(effort ?? "default")")
+    }
+
+    private var context: some View {
+        Section("Context") {
+            if let tokens = chat.transcript.contextTokens ?? chat.session?.contextTokens {
+                HStack {
+                    Text("In use").font(Typeface.callout)
+                    Spacer()
+                    Text("\(compactNumber(tokens)) tokens")
+                        .font(Typeface.mono(13, relativeTo: .footnote))
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+            Button {
+                Task { await chat.compact() }
+            } label: {
+                Label("Compact now", systemImage: "arrow.down.right.and.arrow.up.left")
+            }
+            .disabled(chat.transcript.running || chat.compacting)
+        }
+        .listRowBackground(Color.white.opacity(0.05))
+    }
+
+    private var check: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Palette.orange)
+    }
+
+    /// Run a change. On a new chat it only changes the draft and the sheet stays open for the
+    /// next pick; on a started chat it goes to Gary, closes when done, and a refusal stays here.
+    private func pick(_ key: String, _ change: @escaping @MainActor () async -> Bool) {
+        busy = key
+        problem = nil
+        Task { @MainActor in
+            let ok = await change()
+            busy = nil
+            if !ok {
+                problem = chat.problem ?? "Gary refused that."
+            } else if !chat.isNew {
+                dismiss()
+            }
+        }
+    }
+}
+
+/// A new chat before its first message: a line, and a few things to ask. Quiff waits in the
+/// composer (one per screen) and jumps into the chat with the first message.
+struct NewChatHeader: View {
+    @Bindable var chat: ChatModel
+
+    private let suggestions = [
+        "What needs my attention today?",
+        "Check the server's disk space",
+        "Summarise my last chat",
+    ]
+
+    var body: some View {
+        let words = greeting(hour: Calendar.current.component(.hour, from: Date()))
+        VStack(alignment: .leading, spacing: 16) {
+            Text(words.hello)
+                .font(Typeface.label)
+                .foregroundStyle(Palette.muted)
+            Text("\(words.first) \(Text(words.second).foregroundStyle(Palette.orangeLight))")
+                .font(Typeface.sans(32, .regular, relativeTo: .largeTitle))
+                .tracking(-0.8)
+                .accessibilityAddTraits(.isHeader)
+            Text("Type, or tap the mic and talk to \(chat.agent.name).")
+                .font(Typeface.callout)
+                .foregroundStyle(Palette.muted)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(suggestions, id: \.self) { suggestion in
+                    Button {
+                        chat.text = suggestion
+                    } label: {
+                        Text(suggestion)
+                            .font(Typeface.callout)
+                            .multilineTextAlignment(.leading)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 9)
+                            .garyCard(12)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.top, 36)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Where a message is written: Quiff before a new chat's first message (after that it works in
+/// the transcript), the connection's notes, the files, then attach, the text (up to six lines),
+/// voice and Send (white) or Stop in one row.
+struct Composer: View {
+    @Bindable var chat: ChatModel
+    @Environment(AppModel.self) private var app
+    @FocusState private var focused: Bool
+
+    /// Something to say about the connection.
+    private var linkNote: Bool { chat.link != .ok || !app.online }
+    /// Quiff jumped out of here and is still in the air: keep its place so nothing moves under
+    /// the jump.
+    private var leaving: Bool { chat.flight?.fromComposer == true }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if chat.quiffInComposer || leaving || linkNote {
+                HStack(spacing: 8) {
+                    if chat.quiffInComposer {
+                        QuiffDock(chat: chat)
+                    } else if leaving {
+                        Color.clear
+                            .frame(width: chat.flight?.from.width ?? 62, height: chat.flight?.from.height ?? 38)
+                            .accessibilityHidden(true)
+                    }
+                    Spacer(minLength: 4)
+                    switch chat.link {
+                    case .reconnecting:
+                        Chip(text: "reconnecting", tone: .running)
+                    case .lost:
+                        Button("Reload") { Task { await chat.open() } }
+                            .font(Typeface.chip)
+                            .foregroundStyle(Palette.error)
+                    case .ok:
+                        if !app.online { Chip(text: "Gary does not answer", tone: .error) }
+                    }
+                }
+            }
+            ProcessStrip(chat: chat)
+            if !chat.files.isEmpty {
+                PendingFilesRow(chat: chat)
+            }
+            if let problem = chat.problem {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle").font(.system(size: 12))
+                    Text(problem)
+                        .font(Typeface.small)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                }
+                .foregroundStyle(Palette.error)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Palette.error.opacity(0.1)))
+                .contentShape(Rectangle())
+                .onTapGesture { chat.problem = nil }
+                .accessibilityIdentifier("chat-problem")
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                AttachButton(chat: chat)
+                TextField("Message \(chat.agent.name)", text: $chat.text, axis: .vertical)
+                    .font(Typeface.body)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("composer")
+                VoiceButton(chat: chat)
+                if chat.transcript.running {
+                    Button {
+                        Task { await chat.interrupt() }
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .frame(width: 38, height: 38)
+                            .background(Circle().fill(Color.white.opacity(0.1)))
+                            .overlay(Circle().strokeBorder(Palette.line2, lineWidth: 1))
+                    }
+                    .accessibilityLabel("Stop")
+                    .accessibilityIdentifier("stop")
+                } else {
+                    Button {
+                        Task { await chat.send() }
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Color(hex: 0x1a120c))
+                            .frame(width: 38, height: 38)
+                            .background(Circle().fill(Palette.whiteButton))
+                            .opacity(chat.canSend ? 1 : 0.4)
+                    }
+                    .disabled(!chat.canSend)
+                    .accessibilityLabel("Send")
+                    .accessibilityIdentifier("send")
+                }
+            }
+        }
+        .padding(12)
+        .garyGlass(20)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+        // the side bar, a sheet or a pushed page asked for the keyboard to go down
+        .onChange(of: app.keyboardDismissals) { _, _ in focused = false }
+        // never keep focus while the chat is off screen: SwiftUI would bring the keyboard back
+        // over a chat that no longer makes room for it
+        .onDisappear { focused = false }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("composer-box")
+    }
+}

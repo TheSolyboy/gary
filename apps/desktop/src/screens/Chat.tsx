@@ -1,0 +1,1054 @@
+/** Chat: one session, streaming over SSE, with tool rows, approvals, interrupt and compaction. */
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Icon, Spinner } from "../components/Icons";
+import { AgentPicker, EffortPicker, ModelPicker } from "../components/Pickers";
+import { SessionPane } from "../components/SessionPane";
+import { TopBar } from "../components/Shell";
+import {
+  ContextCard,
+  GaryBlock,
+  LiveAlone,
+  LiveQuiff,
+  ProcessesCard,
+  SessionCard,
+  ToolsCard,
+  TurnQuiff,
+  UserBubble,
+  groupBlocks,
+  useTurnQuiff,
+  type TurnQuiffState,
+} from "../components/Transcript";
+import { QuiffFlight, type Flight } from "../components/QuiffFlight";
+import { PendingFiles, rememberPreview, type PendingFile } from "../components/Attachments";
+import { MemoryFlowCard, MemoryFlowLayer, useMemoryFlow } from "../components/MemoryFlow";
+import {
+  AGENTIC_API,
+  ApiError,
+  ATTACH_API,
+  type AttachmentRef,
+  type MemoryState,
+  type ProcessInfo,
+  type SessionDetail,
+  type WireEvent,
+} from "../lib/api";
+import { agentOf, useAgents } from "../lib/agents";
+import { setMemoryBank } from "../lib/memoryBank";
+import { attachKind, pastedName, refuse } from "../lib/attach";
+import { handOff, openSettings, rememberChat, takeHandoff, useGary, type Route } from "../lib/context";
+import { followTurn } from "../lib/follow";
+import { ArtifactViewer } from "../components/Artifact";
+import { ARTIFACTS_KEY, clampShare, shareAt } from "../lib/artifacts";
+import { cacheKey, invalidate } from "../lib/cache";
+import { usePref } from "../lib/prefs";
+import { autoGrow } from "../lib/hooks";
+import { QUIFF_LABEL, quiffBox, type QuiffSize } from "../lib/quiff";
+import { feetOf, type FlightKind, type Point } from "../lib/quiffJump";
+import { useMotion } from "../lib/motion";
+import { modelLabel, sessionTitle } from "../lib/strings";
+import {
+  answerApproval,
+  answerQuestion,
+  giveSecret,
+  applyEvent,
+  approvalFailed,
+  beforeRunningTurn,
+  emptyTranscript,
+  fromMessages,
+  questionFailed,
+  startTurn,
+  type Transcript,
+} from "../lib/transcript";
+
+const SAVED_SECONDS = 6;
+
+type Link = "ok" | "reconnecting" | "lost";
+
+export function Chat({
+  id,
+  agent: startAgent,
+  go,
+}: {
+  id: string | null;
+  /** For a new chat: the agent it starts with (from Home's tiles or a link). */
+  agent?: string;
+  go: (r: Route) => void;
+}) {
+  const { client, status, touch, online, health, refreshStatus } = useGary();
+  const canAttach = (health.api ?? 1) >= ATTACH_API;
+  const agents = useAgents(client, health.api ?? 1);
+  const [draftAgent, setDraftAgent] = useState(startAgent ?? "gary");
+  useEffect(() => {
+    if (!id && startAgent) setDraftAgent(startAgent);
+  }, [id, startAgent]);
+  const [session, setSession] = useState<SessionDetail | null>(null);
+  const [t, setT] = useState<Transcript>(emptyTranscript);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [link, setLink] = useState<Link>("ok");
+  const [text, setText] = useState("");
+  const [draftModel, setDraftModel] = useState<string | null>(null);
+  const [draftEffort, setDraftEffort] = useState<string | null>(null);
+  const [files, setFiles] = useState<PendingFile[]>([]);
+  const [dragging, setDragging] = useState(false);
+  /** A phone: the session list over the chat, opened from the top bar. */
+  const [listOpen, setListOpen] = useState(false);
+  useEffect(() => setListOpen(false), [id, startAgent]);
+  const picker = useRef<HTMLInputElement>(null);
+  const fileKey = useRef(0);
+  const [memory, setMemory] = useState<MemoryState | null>(null);
+  /** The save in `memory` is news here (a turn ended in this window), not one already going when
+   * the chat was opened: only news makes Quiff play his memory animation. */
+  const [memoryNews, setMemoryNews] = useState(false);
+  const [processes, setProcesses] = useState<ProcessInfo[]>([]);
+  const [compacting, setCompacting] = useState(false);
+  const agentic = (health.api ?? 1) >= AGENTIC_API;
+  const runningNow = useRef(false);
+  runningNow.current = t.running;
+  const follow = useRef<AbortController | null>(null);
+  const feed = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const stick = useRef(true);
+  const memoryTimer = useRef<number | undefined>(undefined);
+  /** The memory flow's event handler, current on every render (`run` is made once per session). */
+  const flowEvent = useRef<(event: WireEvent) => void>(() => {});
+  /** The chat column: where the live Quiff is looked for when a message is sent. */
+  const chatBox = useRef<HTMLElement>(null);
+  /** The live Quiff's place in the transcript, where a flight lands. */
+  const slot = useRef<HTMLSpanElement>(null);
+  /** The session a new chat just made, whose first message is on its way: until it is drawn,
+   * Quiff stays in the composer's agent picker, as in a new chat. */
+  const newChat = useRef<string | null>(null);
+  /** Quiff in flight from where it stood to under the new message. */
+  const [flight, setFlight] = useState<Flight | null>(null);
+  /** Set by a send, taken by the render that draws the new message: where the flight starts. */
+  const takeOff = useRef<{ from: Point; fromSize: QuiffSize; kind: FlightKind } | null>(null);
+  const flightKey = useRef(0);
+  const moving = useMotion();
+  /** The artifact open in the panel beside the chat (its version; null: the newest). */
+  const [panel, setPanel] = useState<{ id: string; version: number | null } | null>(null);
+  const [savedShare, saveShare] = usePref("artifactShare");
+  const [share, setShare] = useState(() => clampShare(savedShare));
+  const grid = useRef<HTMLDivElement>(null);
+  /** The artifact tool made or changed one: show it at once, and let every list know. */
+  const artifactMade = useCallback(
+    (event: WireEvent) => {
+      const made = event.artifact as { id?: unknown } | undefined;
+      if (event.type !== "tool_finished" || !made || typeof made !== "object" || !made.id) return;
+      invalidate(cacheKey(client, ARTIFACTS_KEY));
+      setPanel({ id: String(made.id), version: null });
+      void refreshStatus();
+    },
+    [client, refreshStatus],
+  );
+
+  const refreshSession = useCallback(async () => {
+    if (!id) return;
+    try {
+      setSession(await client.session(id));
+    } catch {
+      /* the next turn or reload will try again */
+    }
+  }, [client, id]);
+
+  const watchMemory = useCallback(
+    (sessionId: string, news = true) => {
+      window.clearTimeout(memoryTimer.current);
+      setMemoryNews(news);
+      const ask = async () => {
+        try {
+          const state = await client.memoryState(sessionId);
+          setMemory(state);
+          if (state.enabled && (state.saving ?? 0) > 0) {
+            memoryTimer.current = window.setTimeout(ask, 1000);
+          } else if (state.last === "saved" && (state.age ?? 99) < SAVED_SECONDS) {
+            memoryTimer.current = window.setTimeout(ask, (SAVED_SECONDS - (state.age ?? 0)) * 1000 + 100);
+          }
+        } catch {
+          setMemory(null);
+        }
+      };
+      void ask();
+    },
+    [client],
+  );
+
+  /** Read a turn's events until it ends, attaching again if the stream drops. */
+  const run = useCallback(
+    async (
+      sessionId: string,
+      open: (signal: AbortSignal) => AsyncIterable<WireEvent>,
+      after = 0,
+      joined = false,
+    ) => {
+      follow.current?.abort();
+      const controller = new AbortController();
+      follow.current = controller;
+      const { signal } = controller;
+      try {
+        const end = await followTurn(
+          open(signal),
+          {
+            attach: (from) => client.attach(sessionId, from, signal),
+            onEvent: (event) => {
+              setT((prev) => applyEvent(prev, event));
+              // a turn joined while it runs (the chat opened again) replays its events: its
+              // recall is over, and its dots must not fly again
+              // and what happened before this window attached comes marked `replay`
+              if (!event.replay && !(joined && event.type === "memory_recalled")) flowEvent.current(event);
+              artifactMade(event);
+            },
+            onReconnecting: () => setLink("reconnecting"),
+            onReconnected: () => setLink("ok"),
+            signal,
+          },
+          after,
+        );
+        if (end === "aborted") return;
+        setLink(end === "lost" ? "lost" : "ok");
+      } catch (error) {
+        if (signal.aborted) return;
+        setT((prev) =>
+          applyEvent({ ...prev }, { type: "turn_error", seq: 0, message: (error as Error).message }),
+        );
+      }
+      if (signal.aborted) return;
+      setT((prev) => ({ ...prev, running: false }));
+      touch();
+      void refreshSession();
+      watchMemory(sessionId);
+    },
+    [client, touch, refreshSession, watchMemory, artifactMade],
+  );
+
+  /** Files picked, dropped or pasted: checked, then uploaded at once so sending is quick. */
+  const filesNow = useRef<PendingFile[]>([]);
+  filesNow.current = files;
+  const addFiles = useCallback(
+    (list: File[]) => {
+      let count = filesNow.current.filter((f) => f.state !== "failed").length;
+      const added: PendingFile[] = [];
+      for (const file of list) {
+        fileKey.current += 1;
+        const key = `f${fileKey.current}`;
+        const kind = attachKind(file.name, file.type);
+        const why = refuse(file, count);
+        const preview = kind === "image" && !why ? URL.createObjectURL(file) : null;
+        added.push({
+          key,
+          name: file.name,
+          size: file.size,
+          kind,
+          preview,
+          state: why ? "failed" : "uploading",
+          error: why ?? undefined,
+        });
+        if (why) {
+          setProblem(why);
+          continue;
+        }
+        count += 1;
+        client.upload(file).then(
+          (ref) => {
+            if (preview) rememberPreview(ref.id, preview);
+            setFiles((all) => all.map((f) => (f.key === key ? { ...f, state: "ready", ref } : f)));
+          },
+          (error: Error) => {
+            setProblem(error.message);
+            setFiles((all) =>
+              all.map((f) => (f.key === key ? { ...f, state: "failed", error: error.message } : f)),
+            );
+          },
+        );
+      }
+      setFiles((all) => [...all, ...added]);
+    },
+    [client],
+  );
+
+  const removeFile = (key: string) => {
+    setFiles((all) => {
+      const gone = all.find((f) => f.key === key);
+      if (gone?.preview && !gone.ref) URL.revokeObjectURL(gone.preview);
+      return all.filter((f) => f.key !== key);
+    });
+  };
+
+  const uploading = files.some((f) => f.state === "uploading");
+  const ready = files.filter((f) => f.state === "ready" && f.ref).map((f) => f.ref as AttachmentRef);
+
+  const send = useCallback(
+    async (raw: string, given?: AttachmentRef[]) => {
+      const prompt = raw.trim();
+      const attachments = given ?? ready;
+      if (!prompt && !attachments.length) return;
+      if (!given && uploading) return;
+      if (!id) {
+        try {
+          const created = await client.createSession({
+            ...(draftModel ? { model: draftModel } : {}),
+            ...(draftEffort ? { effort: draftEffort } : {}),
+            ...(draftAgent !== "gary" ? { agent: draftAgent } : {}),
+          });
+          handOff(created.id, { text: prompt, attachments });
+          newChat.current = created.id;
+          setText("");
+          setFiles([]);
+          touch();
+          go({ name: "chat", id: created.id });
+        } catch (error) {
+          setProblem((error as Error).message);
+        }
+        return;
+      }
+      setText("");
+      if (!given) setFiles([]);
+      if (box.current) box.current.style.height = "auto";
+      stick.current = true;
+      takeOff.current = standing(chatBox.current, moving);
+      setT((prev) => startTurn(prev, prompt, attachments));
+      touch();
+      const ids = attachments.map((a) => a.id);
+      void run(id, (signal) => client.turn(id, prompt, signal, ids));
+      // The first message names the session; show the title while the turn runs.
+      window.setTimeout(() => void refreshSession(), 800);
+    },
+    [id, client, draftModel, draftEffort, draftAgent, go, run, touch, refreshSession, ready, uploading, moving],
+  );
+
+  // Open a session: draw what is stored, and attach to its turn if one is running.
+  useEffect(() => {
+    follow.current?.abort();
+    window.clearTimeout(memoryTimer.current);
+    setT(emptyTranscript());
+    setSession(null);
+    setProblem(null);
+    setLink("ok");
+    setMemory(null);
+    setProcesses([]);
+    stick.current = true;
+    setFlight(null);
+    takeOff.current = null;
+    setPanel(null);
+    if (!id) return;
+    let cancelled = false;
+    (async () => {
+      let detail: SessionDetail;
+      try {
+        detail = await client.session(id, true);
+      } catch (error) {
+        if (!cancelled) setProblem((error as Error).message);
+        return;
+      }
+      if (cancelled) return;
+      setSession(detail);
+      setProcesses(detail.processes ?? []);
+      if (detail.unread) {
+        // a job's delivery, opened: it is read now (the Inbox dot goes)
+        void client.seenSession(id).then(
+          () => invalidate(cacheKey(client, "sessions")),
+          () => undefined,
+        );
+      }
+      const messages = detail.messages ?? [];
+      const handed = takeHandoff(id);
+      if (detail.running) {
+        setT({ ...fromMessages(beforeRunningTurn(messages), detail.children), running: true });
+        void run(id, (signal) => client.attach(id, 0, signal), 0, true);
+        watchMemory(id, false);
+      } else {
+        setT(fromMessages(messages, detail.children));
+        watchMemory(id, false);
+        if (handed) void send(handed.text, handed.attachments ?? []);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      follow.current?.abort();
+    };
+    // `send` and `run` change with the session; this effect is about opening it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, client]);
+
+  /** A turn started without this window (a background process ended, or another app sent a
+   * message): draw what is stored and follow the rest live. */
+  const followElsewhere = useCallback(async () => {
+    if (!id || runningNow.current) return;
+    try {
+      const detail = await client.session(id, true);
+      if (runningNow.current || !detail.running) return;
+      setSession(detail);
+      setT({ ...fromMessages(beforeRunningTurn(detail.messages ?? []), detail.children), running: true });
+      void run(id, (signal) => client.attach(id, 0, signal));
+    } catch {
+      /* the next event or reload tries again */
+    }
+  }, [client, id, run]);
+
+  // Watch the session while it is open: processes that start and end, and turns that start
+  // elsewhere. Reconnects with a pause when the stream drops.
+  useEffect(() => {
+    if (!id || !agentic) return;
+    const controller = new AbortController();
+    (async () => {
+      while (!controller.signal.aborted) {
+        try {
+          for await (const event of client.watch(id, controller.signal)) {
+            if (event.type === "hello" || event.type === "processes") {
+              const items = (event.type === "hello" ? event.processes : event.items) as ProcessInfo[] | undefined;
+              if (items) setProcesses(items);
+            }
+            if (event.type === "turn_started" || (event.type === "hello" && event.running)) {
+              void followElsewhere();
+            }
+            if (event.type === "memory_saved") flowEvent.current(event);
+          }
+        } catch {
+          /* dropped; try again below */
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      }
+    })();
+    return () => controller.abort();
+  }, [client, id, agentic, followElsewhere]);
+
+  useEffect(() => () => window.clearTimeout(memoryTimer.current), []);
+  useEffect(() => {
+    if (id) rememberChat(id);
+  }, [id]);
+
+  // Keep the newest text in view unless the user scrolled up to read.
+  useLayoutEffect(() => {
+    const el = feed.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [t]);
+
+  const interrupt = useCallback(async () => {
+    if (!id) return;
+    try {
+      await client.interrupt(id);
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  }, [client, id]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && t.running && !document.querySelector(".pop")) void interrupt();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [t.running, interrupt]);
+
+  const answer = async (approvalId: string, approved: boolean) => {
+    if (!id) return;
+    setT((prev) => answerApproval(prev, approvalId, approved));
+    try {
+      await client.answer(id, approvalId, approved);
+    } catch (error) {
+      setT((prev) => approvalFailed(prev, approvalId));
+      setProblem(
+        error instanceof ApiError && error.status === 404
+          ? "That approval is no longer waiting."
+          : (error as Error).message,
+      );
+    }
+  };
+
+  const secret = async (secretId: string, value: string | null) => {
+    if (!id) return;
+    setT((prev) => giveSecret(prev, secretId, value === null));
+    try {
+      await client.giveSecret(id, secretId, value);
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  };
+
+  const reply = async (questionId: string, text: string | null) => {
+    if (!id) return;
+    setT((prev) => answerQuestion(prev, questionId, text));
+    try {
+      await client.answerQuestion(id, questionId, text);
+    } catch (error) {
+      const gone = error instanceof ApiError && error.status === 404;
+      setT((prev) => questionFailed(prev, questionId, gone));
+      if (!gone) setProblem((error as Error).message);
+    }
+  };
+
+  const openSession = (sessionId: string) => go({ name: "chat", id: sessionId });
+  const child = Boolean(session?.parent_id);
+
+  const compact = async () => {
+    if (!id || compacting) return;
+    setCompacting(true);
+    setProblem(null);
+    try {
+      const { result } = await client.compact(id);
+      if (result) {
+        setT((prev) =>
+          applyEvent(prev, {
+            type: "context_compacted",
+            seq: 0,
+            tokens_before: result.tokens_before,
+            tokens_after: result.tokens_after,
+            summarized: result.summarized,
+          }),
+        );
+        setT((prev) => ({ ...prev, contextTokens: result.tokens_after }));
+      } else {
+        setProblem("Nothing to compact yet: the session is already small.");
+      }
+      await refreshSession();
+    } catch (error) {
+      setProblem((error as Error).message);
+    } finally {
+      setCompacting(false);
+    }
+  };
+
+  const pickModel = async (model: string) => {
+    if (!id) {
+      setDraftModel(model);
+      return;
+    }
+    try {
+      setSession(await client.setModel(id, model));
+      touch();
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  };
+
+  const pickEffort = async (effort: string | null) => {
+    if (!id) {
+      setDraftEffort(effort);
+      return;
+    }
+    try {
+      setSession(await client.setEffort(id, effort));
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  };
+
+  const agent = agentOf(agents, id ? (session?.agent ?? session?.profile) : draftAgent);
+  const model = session?.model ?? draftModel ?? (agent.model || status?.model) ?? "";
+  const title = session ? sessionTitle(session.title, session.id) : id ? "…" : "New session";
+  const blocks = groupBlocks(t.items);
+  const waitingFirst = t.running && t.items[t.items.length - 1]?.kind === "user";
+  const flow = useMemoryFlow({
+    client,
+    bank: agent.bank || null,
+    sessionId: id,
+    memory,
+    running: t.running,
+    // until the session's memory state has come (a new chat's first turn), the daemon's says
+    enabled: Boolean(memory ? memory.enabled : status?.memory),
+    storedTokens: session?.memory_tokens,
+  });
+  flowEvent.current = flow.handle;
+  const quiff = useTurnQuiff({
+    t,
+    memory: Boolean(status?.memory),
+    saving: Boolean(memoryNews && memory?.enabled && (memory.saving ?? 0) > 0),
+    online,
+  });
+  /** Before a new chat's first message Quiff waits in the agent picker; after, it lives in the
+   * transcript under the newest answer (a subagent's session has no composer: always there). */
+  const inComposer = !child && blocks.length === 0 && (!id || newChat.current === id);
+  // the render that draws the new message sends Quiff on its way there
+  useLayoutEffect(() => {
+    const start = takeOff.current;
+    if (!start || inComposer) return;
+    takeOff.current = null;
+    flightKey.current += 1;
+    setFlight({ key: flightKey.current, ...start, to: () => landing(slot.current), view: () => shown(feed.current) });
+  });
+  const flying = flight !== null || takeOff.current !== null;
+  // while it leaves the composer, its place in the picker stays (empty), so the pill does not
+  // jump under the crouch; the agent's dot comes when it has landed
+  const leaving = !inComposer && (flight ?? takeOff.current)?.fromSize === "compact";
+  const live = inComposer ? null : (
+    <LiveQuiff
+      q={quiff}
+      colour={agent.colour}
+      title={agent.name}
+      hidden={flying}
+      slot={slot}
+      status={<LiveStatus quiff={quiff} memory={memory} />}
+    />
+  );
+  const lastBlock = blocks[blocks.length - 1];
+  const liveIn = live && lastBlock && lastBlock.user === undefined ? lastBlock.key : null;
+
+  return (
+    <>
+      <TopBar
+        crumbs={
+          <>
+            <b className="crumb-root">Chat</b>
+            <span className="sl">/</span>
+            {agent.id !== "gary" && (
+              <i className="sagent" style={{ "--agent": agent.colour } as React.CSSProperties} data-testid="chat-agent">
+                {agent.name}
+              </i>
+            )}
+            <b data-testid="chat-title">{title}</b>
+          </>
+        }
+      >
+        {/* only on a phone, where the session list is folded away */}
+        <button
+          className="tb cnarrow"
+          aria-label="Sessions"
+          aria-expanded={listOpen}
+          title="Sessions"
+          onClick={() => setListOpen((open) => !open)}
+          data-testid="sessions-toggle"
+        >
+          <Icon name={listOpen ? "x" : "chat"} small />
+        </button>
+        <button
+          className="tb cnarrow"
+          aria-label="New chat"
+          title="New chat"
+          onClick={() => go({ name: "chat", id: null })}
+          data-testid="new-chat-top"
+        >
+          <Icon name="plus" small />
+        </button>
+      </TopBar>
+      <div
+        ref={grid}
+        className={`cgrid listed${listOpen ? " panes-open" : ""}${panel ? " art-on" : ""}`}
+        style={panel ? ({ "--chat-fr": `${(1 - share).toFixed(3)}fr`, "--art-fr": `${share.toFixed(3)}fr` } as React.CSSProperties) : undefined}
+      >
+        <SessionPane current={id} go={go} onOpen={() => setListOpen(false)} />
+        <section
+          ref={chatBox}
+          className={`chat${dragging ? " dragging" : ""}`}
+          onDragEnter={(e) => {
+            if (canAttach && e.dataTransfer.types.includes("Files")) setDragging(true);
+          }}
+          onDragOver={(e) => {
+            if (!canAttach || !e.dataTransfer.types.includes("Files")) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+          }}
+          onDrop={(e) => {
+            if (!canAttach || !e.dataTransfer.files.length) return;
+            e.preventDefault();
+            setDragging(false);
+            addFiles([...e.dataTransfer.files]);
+          }}
+        >
+          {dragging && (
+            <div className="dropzone" data-testid="dropzone">
+              <Icon name="clip" />
+              Drop to attach
+            </div>
+          )}
+          <div
+            className="feed"
+            ref={feed}
+            data-testid="feed"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+            }}
+          >
+            {!id && (
+              <div className="empty-chat">
+                <h2>New session</h2>
+                <p>
+                  {agent.name} answers with {model ? modelLabel(model) : "the default model"}. Type below
+                  to start.
+                </p>
+              </div>
+            )}
+            {blocks.map((block) =>
+              block.user !== undefined ? (
+                <UserBubble key={block.key} block={block} sessionId={id} />
+              ) : (
+                <GaryBlock
+                  key={block.key}
+                  agent={agent}
+                  items={block.items}
+                  label={
+                    t.running && block === blocks[blocks.length - 1]
+                      ? "now"
+                      : session
+                        ? modelLabel(session.model)
+                        : ""
+                  }
+                  onAnswer={answer}
+                  onQuestion={reply}
+                  sessionId={id ?? null}
+                  onSecret={secret}
+                  openSession={openSession}
+                  openArtifact={(artifactId, version) => setPanel({ id: artifactId, version: version ?? null })}
+                  shownArtifact={panel?.id ?? null}
+                  live={block.key === liveIn ? live : undefined}
+                />
+              ),
+            )}
+            {waitingFirst && <GaryBlock items={[]} label="now" onAnswer={answer} agent={agent} live={live} />}
+            {live && !liveIn && !waitingFirst && lastBlock && <LiveAlone live={live} />}
+          </div>
+          {(link !== "ok" || !online || problem) && (
+            <div className={`banner${link === "lost" || problem ? " err" : ""}`} data-testid="banner">
+              {link === "reconnecting" || (!online && t.running) ? <Spinner /> : <Icon name="x" small />}
+              <span className="grow">
+                {link === "reconnecting"
+                  ? "The connection dropped. Attaching to the turn again…"
+                  : link === "lost"
+                    ? "The connection dropped and the daemon no longer has this turn. Reload the session to see what was saved."
+                    : !online
+                      ? "Gary does not answer. The app keeps trying."
+                      : problem}
+              </span>
+              {problem && (
+                <button className="ab" onClick={() => setProblem(null)}>
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
+          {child ? (
+            <div className="ro-foot glass" data-testid="subagent-note">
+              <span>
+                {t.running ? "A subagent at work. This page follows along." : "A subagent's session. Its report went to"}
+              </span>
+              {!t.running && session?.parent_id && (
+                <button className="ab" onClick={() => openSession(session.parent_id!)} data-testid="back-to-parent">
+                  the parent session
+                </button>
+              )}
+            </div>
+          ) : (
+          <div className="composer glass">
+            <PendingFiles files={files} onRemove={removeFile} />
+            <textarea
+              ref={box}
+              rows={1}
+              value={text}
+              placeholder={
+                t.running
+                  ? `${agent.name} is working. Esc stops ${agent.id === "gary" ? "him" : "it"}.`
+                  : id
+                    ? `Reply to ${agent.name} …`
+                    : `Ask ${agent.name} …`
+              }
+              aria-label="Message"
+              onChange={(e) => {
+                setText(e.target.value);
+                autoGrow(e.target);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (!t.running) void send(text);
+                }
+              }}
+              onPaste={(e) => {
+                if (!canAttach) return;
+                const pasted = [...e.clipboardData.files];
+                if (!pasted.length) return;
+                e.preventDefault();
+                addFiles(
+                  pasted.map((f) =>
+                    f.name && f.name !== "image.png" ? f : new File([f], pastedName(f.type), { type: f.type }),
+                  ),
+                );
+              }}
+            />
+            <div className="prow">
+              <div className="ctools">
+                {/* a new chat: the live Quiff waits here, by the agent you pick; once the chat
+                    has begun it lives in the transcript and the picker shows the agent's colour */}
+                <AgentPicker
+                  agents={agents.length ? agents : [agent]}
+                  agent={agent}
+                  face={
+                    inComposer || leaving ? (
+                      <TurnQuiff q={quiff} colour={agent.colour} title={agent.name} hidden={leaving} />
+                    ) : (
+                      <i
+                        className="agent-dot"
+                        style={{ "--agent": agent.colour } as React.CSSProperties}
+                        data-testid="agent-dot"
+                        aria-hidden="true"
+                      />
+                    )
+                  }
+                  note={id ? "Another agent starts a new chat." : undefined}
+                  onManage={() => openSettings(go, "agents")}
+                  onPick={(a) => {
+                    if (id) {
+                      go({ name: "chat", id: null, agent: a.id });
+                      return;
+                    }
+                    setDraftAgent(a.id);
+                    setDraftModel(null);
+                    setDraftEffort(null);
+                  }}
+                />
+                {canAttach && (
+                  <>
+                    <button
+                      className="cbtn"
+                      title="Attach files or images"
+                      aria-label="Attach files"
+                      onClick={() => picker.current?.click()}
+                      data-testid="attach"
+                    >
+                      <Icon name="clip" small />
+                    </button>
+                    <input
+                      ref={picker}
+                      type="file"
+                      multiple
+                      hidden
+                      data-testid="file-input"
+                      onChange={(e) => {
+                        addFiles([...(e.target.files ?? [])]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </>
+                )}
+                {model && <ModelPicker model={model} onPick={pickModel} className="pill sm" up />}
+                <EffortPicker
+                  effort={id ? (session?.effort ?? null) : draftEffort}
+                  onPick={pickEffort}
+                  className="pill sm"
+                  up
+                />
+              </div>
+              {/* what Gary is doing shows by Quiff in the transcript; here only the hint */}
+              <FitHint text={t.running ? "" : "Shift+Enter for a new line"} />
+              {t.running ? (
+                <button
+                  className="ab"
+                  // the focus stays in the composer, so a phone's keyboard stays up
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void interrupt()}
+                  data-testid="stop"
+                >
+                  <Icon name="stop" small />
+                  Stop
+                </button>
+              ) : (
+                <button
+                  className="gen"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void send(text)}
+                  disabled={(!text.trim() && !ready.length) || uploading}
+                  data-testid="send"
+                >
+                  <Icon name="send" small />
+                  Send
+                </button>
+              )}
+            </div>
+          </div>
+          )}
+        </section>
+        {panel ? (
+          <>
+            <div
+              className="art-split"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Panel width"
+              tabIndex={0}
+              data-testid="artifact-divider"
+              onPointerDown={(e) => {
+                const left = chatBox.current?.getBoundingClientRect().left ?? 0;
+                const right = grid.current?.getBoundingClientRect().right ?? window.innerWidth;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                document.body.classList.add("art-dragging");
+                let last = share;
+                const move = (ev: PointerEvent) => {
+                  last = shareAt(ev.clientX, left, right);
+                  setShare(last);
+                };
+                const up = () => {
+                  document.body.classList.remove("art-dragging");
+                  window.removeEventListener("pointermove", move);
+                  window.removeEventListener("pointerup", up);
+                  saveShare(last);
+                };
+                window.addEventListener("pointermove", move);
+                window.addEventListener("pointerup", up);
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                const next = clampShare(share + (e.key === "ArrowLeft" ? 0.03 : -0.03));
+                setShare(next);
+                saveShare(next);
+              }}
+            />
+            <section className="art-panel glass" data-testid="artifact-panel">
+              <ArtifactViewer
+                id={panel.id}
+                version={panel.version}
+                onVersion={(version) => setPanel({ id: panel.id, version })}
+                onClose={() => setPanel(null)}
+                go={go}
+                onChanged={() => setPanel(null)}
+              />
+            </section>
+          </>
+        ) : (
+        <section className="rcol">
+          {memory?.enabled && (
+            <MemoryFlowCard
+              flow={flow.card}
+              onOpen={
+                session
+                  ? () => {
+                      // the session's memories are in its agent's bank
+                      setMemoryBank(agent.bank || null);
+                      go({ name: "memory", session: session.id });
+                    }
+                  : undefined
+              }
+            />
+          )}
+          <ContextCard
+            session={session}
+            tokens={t.contextTokens ?? session?.context_tokens ?? null}
+            running={t.running}
+            compacting={compacting}
+            onCompact={() => void compact()}
+            memoryTokens={memory?.enabled ? flow.tokens : null}
+          />
+          <SessionCard session={session} running={t.running} openSession={openSession} />
+          {id && agentic && (
+            <ProcessesCard
+              processes={processes}
+              client={client}
+              sessionId={id}
+              onChanged={(changed) =>
+                setProcesses((all) => all.map((p) => (p.id === changed.id ? { ...p, ...changed } : p)))
+              }
+            />
+          )}
+          <ToolsCard t={t} />
+        </section>
+        )}
+        <MemoryFlowLayer fx={flow.fx} />
+      </div>
+      {flight && (
+        <QuiffFlight
+          key={flight.key}
+          flight={flight}
+          colour={agent.colour}
+          rest={quiff.state}
+          onDone={() => setFlight(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/** What the live Quiff is doing, next to it in the transcript: the state and seconds while a
+ * turn runs, then what memory does with it, or how it ended (once). */
+function LiveStatus({ quiff, memory }: { quiff: TurnQuiffState; memory: MemoryState | null }) {
+  if (quiff.running) {
+    return (
+      <span className="cstat live" data-testid="turn-label">
+        <b>{QUIFF_LABEL[quiff.label]}</b>
+        <em className="mono">{quiff.seconds ?? 0}s</em>
+      </span>
+    );
+  }
+  if (memory?.enabled && (memory.saving ?? 0) > 0) {
+    return (
+      <span className="cstat" data-testid="memory-status">
+        saving to memory…
+      </span>
+    );
+  }
+  if (memory?.enabled && memory.last === "saved" && (memory.age ?? 99) < SAVED_SECONDS) {
+    return (
+      <span className="cstat saved" data-testid="memory-status">
+        <Icon name="check" small />
+        saved to memory
+      </span>
+    );
+  }
+  if (memory?.enabled && memory.last === "failed" && (memory.age ?? 99) < SAVED_SECONDS) {
+    return <span className="cstat">could not save to memory</span>;
+  }
+  if (quiff.label === "done" || quiff.label === "error" || quiff.label === "sleeping") {
+    return (
+      <span className="cstat live after" data-testid="turn-label">
+        <b>{QUIFF_LABEL[quiff.label]}</b>
+      </span>
+    );
+  }
+  return null;
+}
+
+/** The composer's hint, shown only while it fits whole beside the pickers and Send: a narrow
+ * window hides it rather than cutting it off mid-word. */
+function FitHint({ text }: { text: string }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const words = useRef<HTMLSpanElement>(null);
+  const [fits, setFits] = useState(true);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => setFits(!words.current || words.current.scrollWidth <= el.clientWidth + 0.5);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [text]);
+  return (
+    <span className="cstat hint" ref={box} data-testid="composer-hint" data-fits={fits ? "1" : "0"}>
+      <span ref={words} className={fits ? "" : "hint-off"} aria-hidden={fits ? undefined : true}>
+        {text}
+      </span>
+    </span>
+  );
+}
+
+/** Where the live Quiff stands right now, as a flight's start: its feet on screen and its size.
+ * A jump from the composer, a hop from under an answer, a fade when Motion is reduced. */
+function standing(
+  root: HTMLElement | null,
+  moving: boolean,
+): { from: Point; fromSize: QuiffSize; kind: FlightKind } | null {
+  const el = root?.querySelector<HTMLElement>('[data-testid="turn-quiff"]');
+  const canvas = el?.querySelector("canvas");
+  if (!el || !canvas) return null;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const size: QuiffSize = el.dataset.place === "composer" ? "compact" : "full";
+  return {
+    from: feetOf(rect, size, quiffBox(size), 2),
+    fromSize: size,
+    kind: !moving ? "fade" : size === "compact" ? "jump" : "hop",
+  };
+}
+
+/** Where a flight lands: the feet of the Quiff waiting under the new message (hidden till then). */
+function landing(el: HTMLElement | null): Point | null {
+  const canvas = el?.querySelector("canvas");
+  const rect = canvas?.getBoundingClientRect();
+  if (!rect || !rect.width || !rect.height) return null;
+  return feetOf(rect, "full", quiffBox("full"), 2);
+}
+
+function shown(el: HTMLElement | null): { left: number; top: number; right: number; bottom: number } | null {
+  const rect = el?.getBoundingClientRect();
+  return rect ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } : null;
+}
