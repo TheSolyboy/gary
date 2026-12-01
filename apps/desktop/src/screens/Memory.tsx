@@ -440,6 +440,16 @@ export function MemoryScreen({
                 {picture.reason && (
                   <div className="mflat" data-testid="memory-flat-note">
                     {picture.reason}
+                    {failed && (
+                      <button
+                        type="button"
+                        className="mflat-retry"
+                        data-testid="memory-try-3d"
+                        onClick={() => setFailed(false)}
+                      >
+                        Try 3D again
+                      </button>
+                    )}
                   </div>
                 )}
                 <div className="mhint">

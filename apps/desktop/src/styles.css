@@ -3239,6 +3239,20 @@ button.ab:hover:not(:disabled) {
   box-shadow: inset 0 0 0 1px var(--line2);
   pointer-events: none;
 }
+.mflat-retry {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line2);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--o2);
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.mflat-retry:hover {
+  background: rgba(242, 144, 43, 0.12);
+}
 .kbars {
   display: flex;
   flex-direction: column;

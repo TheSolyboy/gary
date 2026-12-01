@@ -324,8 +324,15 @@ function backdrop(): CanvasTexture {
 export interface StageEvents {
   onSelect(index: number): void;
   onHover(index: number, x: number, y: number): void;
-  onFail(): void;
+  /** The 3D view can't go on: it could not start ("start"), or the GPU context is gone ("lost"). */
+  onFail(why: "start" | "lost"): void;
 }
+
+/** How long a lost GPU context may take to come back before the view gives up. */
+const RESTORE_WAIT_MS = 5000;
+/** Losses within LOSS_WINDOW_MS beyond this many mean the GPU can't hold the view. */
+const LOSSES_ALLOWED = 3;
+const LOSS_WINDOW_MS = 60_000;
 
 interface Flight {
   fromPos: Vector3;
@@ -358,6 +365,7 @@ export class Stage {
   private height = 1;
   private frame = 0;
   private running = false;
+  private contextLost = false;
   private visible = true;
   private onScreen = true;
   private last = 0;
@@ -664,9 +672,34 @@ export class Stage {
     const leave = (event: PointerEvent) => {
       if (event.pointerType !== "touch" && this.pointers === 0) this.setHover(-1);
     };
+    // A lost context is usually the browser taking the GPU back for a moment (a driver reset,
+    // too many WebGL pages open, the laptop waking up). three.js rebuilds everything when the
+    // context comes back, so wait for that and draw again; only a context that stays gone, or
+    // one lost again and again, makes the view give up for the flat map.
+    let restoreTimer = 0;
+    const losses: number[] = [];
     const lost = (event: Event) => {
       event.preventDefault();
-      this.events.onFail();
+      this.sleep();
+      this.contextLost = true;
+      const now = performance.now();
+      losses.push(now);
+      while (losses.length && now - losses[0] > LOSS_WINDOW_MS) losses.shift();
+      if (losses.length > LOSSES_ALLOWED) {
+        this.events.onFail("lost");
+        return;
+      }
+      window.clearTimeout(restoreTimer);
+      restoreTimer = window.setTimeout(() => {
+        if (this.contextLost && !this.disposed) this.events.onFail("lost");
+      }, RESTORE_WAIT_MS);
+    };
+    const restored = () => {
+      window.clearTimeout(restoreTimer);
+      this.contextLost = false;
+      if (this.disposed) return;
+      this.resize();
+      this.wake();
     };
     const visibility = () => {
       this.visible = !document.hidden;
@@ -681,6 +714,7 @@ export class Stage {
       canvas.addEventListener("pointerleave", leave);
     }
     canvas.addEventListener("webglcontextlost", lost);
+    canvas.addEventListener("webglcontextrestored", restored);
     document.addEventListener("visibilitychange", visibility);
     const observer = new ResizeObserver(() => this.resize());
     observer.observe(this.box);
@@ -697,6 +731,8 @@ export class Stage {
       window.removeEventListener("pointercancel", cancel);
       canvas.removeEventListener("pointerleave", leave);
       canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", restored);
+      window.clearTimeout(restoreTimer);
       document.removeEventListener("visibilitychange", visibility);
       observer.disconnect();
       seen.disconnect();
@@ -1149,7 +1185,7 @@ export class Stage {
   /** Start the loop if it may run: on screen, page visible. */
   wake() {
     this.quietSince = performance.now();
-    if (this.disposed || this.running || !this.visible || !this.onScreen) return;
+    if (this.disposed || this.contextLost || this.running || !this.visible || !this.onScreen) return;
     this.running = true;
     this.last = performance.now();
     this.frame = requestAnimationFrame(this.tick);
