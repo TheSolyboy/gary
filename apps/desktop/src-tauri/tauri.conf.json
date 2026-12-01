@@ -50,7 +50,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIyMUY4RDdBQjExOUUxQzQKUldURTRSbXhlbzBmSXZYeWN6aDQvZ3hQSU1LSEZidnFTL3dWc2V1V0NzVEV4MTE2VEFLSEZRRWgK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlBOTcxMjYxREZFQ0UwRkMKUldUODRPemZZUktYbWtOOXJPYlBWbUpTYXc4aEhUK1ZjTkRsU3FqNUs2dzh5UisvekUyangxeUEK",
       "endpoints": [
         "https://github.com/TheSolyboy/gary/releases/latest/download/latest.json"
       ],
