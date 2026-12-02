@@ -35,7 +35,17 @@ final class QuiffArtifactsTests: XCTestCase {
         // the jump takes 0.75 s; look the whole time
         var counts: [Int] = []
         let until = Date().addingTimeInterval(1.6)
-        while Date() < until { counts.append(quiffs.count) }
+        var described = false
+        while Date() < until {
+            let n = quiffs.count
+            counts.append(n)
+            if n != 1 && !described {
+                described = true
+                for e in quiffs.allElementsBoundByIndex {
+                    print("DIAG quiff value=\(String(describing: e.value)) frame=\(e.frame) type=\(e.elementType.rawValue)")
+                }
+            }
+        }
         XCTAssertFalse(counts.isEmpty)
         XCTAssertTrue(counts.allSatisfy { $0 == 1 }, "not one Quiff at every moment: \(counts)")
 
@@ -62,6 +72,7 @@ final class QuiffArtifactsTests: XCTestCase {
         let card = app.descendants(matching: .any).matching(identifier: "artifact-card").firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         keep(app, "artifact-card")
+        if !card.isHittable { print("DIAG card frame=\(card.frame)\n\(app.debugDescription)") }
         card.tap()
         let viewer = app.descendants(matching: .any).matching(identifier: "artifact-viewer").firstMatch
         XCTAssertTrue(viewer.waitForExistence(timeout: 5))
@@ -85,6 +96,7 @@ final class QuiffArtifactsTests: XCTestCase {
         let row = app.descendants(matching: .any).matching(identifier: "artifact-art-7472f1f1").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         keep(app, "artifacts-page")
+        if !app.buttons["artifacts-kind-code"].isHittable { print("DIAG chips\n\(app.debugDescription)") }
         app.buttons["artifacts-kind-code"].tap()
         let code = app.descendants(matching: .any).matching(identifier: "artifact-art-6ed61233").firstMatch
         XCTAssertTrue(code.waitForExistence(timeout: 5))
