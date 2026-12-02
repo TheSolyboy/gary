@@ -276,12 +276,12 @@ api = serve.api
 
 
 @pytest.fixture
-def with_cato(provider, home):
+def with_pip(provider, home):
     (home / "config.toml").write_text(_local_config(home), encoding="utf-8")
     return provider
 
 
-def test_the_api_shows_an_agents_tools(with_cato, api):
+def test_the_api_shows_an_agents_tools(with_pip, api):
     listed = {a["id"]: a for a in api.get("/v1/agents").json()["agents"]}
     pip = listed["pip"]
     assert pip["tools"] == ["web_*", "memory_*"] and pip["max_steps"] == 4

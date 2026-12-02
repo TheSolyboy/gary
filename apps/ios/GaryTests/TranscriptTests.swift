@@ -131,10 +131,10 @@ struct StoredSessionTests {
             ContentBlock(type: "tool_use", id: "b", name: "terminal", summary: "rm x"),
         ]),
         StoredMessage(role: "user", content: [
-            ContentBlock(type: "tool_result", toolUseID: "a", content: "     1\tsolve"),
+            ContentBlock(type: "tool_result", toolUseID: "a", content: "     1\thomebox"),
             ContentBlock(type: "tool_result", toolUseID: "b", content: "The user denied this action.", isError: true),
         ]),
-        StoredMessage(role: "assistant", content: [ContentBlock(type: "text", text: "It says `solve`.")]),
+        StoredMessage(role: "assistant", content: [ContentBlock(type: "text", text: "It says `homebox`.")]),
         StoredMessage(role: "user", text: summaryPrefix + "We talked."),
     ]
 
@@ -145,7 +145,7 @@ struct StoredSessionTests {
         #expect(rows.map(\.name) == ["read_file", "terminal"])
         #expect(rows[0].summary == "/etc/hostname")
         #expect(rows[0].status == .ok)
-        #expect(rows[0].preview == "solve")
+        #expect(rows[0].preview == "homebox")
         #expect(rows[1].status == .denied)
         #expect(t.text(at: 3) == "We talked.")
         #expect(t.toolCounts.map { $0.0 } == ["read_file", "terminal"])

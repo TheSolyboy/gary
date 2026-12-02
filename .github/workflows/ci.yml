@@ -25,6 +25,7 @@ jobs:
       # search_files is tested with ripgrep and with the pure Python fallback
       - run: sudo apt-get update && sudo apt-get install -y ripgrep
       - run: uv sync --locked
+      - run: uv run python scripts/check_private.py
       - run: uv run ruff check gary tests
       - run: uv run ruff format --check gary tests
       - run: uv run python -m pytest -q

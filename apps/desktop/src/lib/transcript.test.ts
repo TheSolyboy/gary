@@ -149,11 +149,11 @@ describe("stored sessions", () => {
     {
       role: "user",
       content: [
-        { type: "tool_result", tool_use_id: "a", content: "     1\tsolve" },
+        { type: "tool_result", tool_use_id: "a", content: "     1\thomebox" },
         { type: "tool_result", tool_use_id: "b", content: "The user denied this action.", is_error: true },
       ],
     },
-    { role: "assistant", content: [{ type: "text", text: "It says `solve`." }] },
+    { role: "assistant", content: [{ type: "text", text: "It says `homebox`." }] },
     { role: "user", content: [{ type: "text", text: `${SUMMARY_PREFIX}We talked.` }] },
   ];
 
@@ -181,7 +181,7 @@ describe("stored sessions", () => {
     expect(t.items.map((i) => i.kind)).toEqual(["user", "tools", "text", "summary"]);
     expect(t.items[1]).toMatchObject({
       tools: [
-        { name: "read_file", summary: "/etc/hostname", status: "ok", preview: "solve" },
+        { name: "read_file", summary: "/etc/hostname", status: "ok", preview: "homebox" },
         { name: "terminal", status: "denied" },
       ],
     });
