@@ -14,7 +14,9 @@ def _err(status: int, body: object, message: str = "Overloaded") -> anthropic.AP
 
 
 def test_mid_stream_overload_is_a_529_and_retryable():
-    exc = _err(200, {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}})
+    exc = _err(
+        200, {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}
+    )
     status = _real_status(exc)
     assert status == 529
     assert retryable(ProviderError("x", status=status))
