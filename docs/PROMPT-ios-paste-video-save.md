@@ -98,9 +98,11 @@ copied to its own temp folder). It is checked by file size before it is read. It
 memory-mapped and uploaded as it is, with `videoMediaType(forName:)` (.mov is video/quicktime,
 .mp4 and .m4v are video/mp4). `AttachKind.video` is new and shows the `film` icon in the tray
 and in sent messages. Unknown kinds still fall back to `.file`. `refuseFile` gives videos the
-95 MB limit with "<name> is <size>; videos can be at most 95 MB." Note: the server's
-`MAX_TURN_BYTES` (40 MB per message, `gary/attachments.py`) also has to allow a big video. That is
-server-side and not touched here.
+95 MB limit with "<name> is <size>; videos can be at most 95 MB." This matches the server
+(d58f066: `MAX_VIDEO_BYTES` 95 MB, 120 MB per message). One gap: the server counts every
+`video/*` type and common video extension as a video, but the app only counts
+.mov/.mp4/.m4v (and their three media types). A .webm picked in Files still gets the app's 20 MB
+file limit.
 
 **3. No Share on pictures: done.** Removed both `ShareLink`s (the context menu and the row) in
 `Attachments.swift`. Artifacts were not touched.
