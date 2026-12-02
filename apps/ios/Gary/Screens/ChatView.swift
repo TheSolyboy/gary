@@ -21,10 +21,14 @@ struct ChatView: View {
         .task {
             guard chat == nil else { return }
             let model = ChatModel(app: app, route: route)
-            // Home's quick start, else what was typed here last time and not sent
-            model.text = app.takeDraft() ?? Drafts().load(model.draftKey)
+            // a message from Home's composer, Home's quick start, else what was typed here last
+            // time and not sent
+            let start = app.takeStart()
+            model.text = start?.text ?? app.takeDraft() ?? Drafts().load(model.draftKey)
+            if let start { model.files = start.files }
             chat = model
             await model.open()
+            if start != nil { await model.send() }
             demo(model)
         }
     }
@@ -569,7 +573,7 @@ struct Composer: View {
             }
             ProcessStrip(chat: chat)
             if !chat.files.isEmpty {
-                PendingFilesRow(chat: chat)
+                PendingFilesRow(tray: chat)
             }
             if let problem = chat.problem {
                 HStack(alignment: .top, spacing: 6) {
@@ -588,7 +592,7 @@ struct Composer: View {
                 .accessibilityIdentifier("chat-problem")
             }
             HStack(alignment: .bottom, spacing: 8) {
-                AttachButton(chat: chat)
+                AttachButton(tray: chat)
                 TextField("Message \(chat.agent.name)", text: $chat.text, axis: .vertical)
                     .font(Typeface.body)
                     .lineLimit(1...6)

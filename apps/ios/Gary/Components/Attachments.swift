@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 /// once. Each file is checked, scaled when it is a photo, and uploaded at once; the composer
 /// shows it as a chip.
 struct AttachButton: View {
-    let chat: ChatModel
+    let tray: any FileTray
     @State private var camera = false
     @State private var photos = false
     @State private var files = false
@@ -47,7 +47,7 @@ struct AttachButton: View {
                 .frame(width: 34, height: 38)
         }
         .accessibilityLabel("Attach")
-        .disabled(chat.transcript.running)
+        .disabled(tray.attachLocked)
         .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: maxFiles, matching: .images)
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
@@ -73,7 +73,7 @@ struct AttachButton: View {
     private func addPhotos(_ items: [PhotosPickerItem]) async {
         for (index, item) in items.enumerated() {
             guard let data = try? await item.loadTransferable(type: Data.self) else {
-                chat.problem = "That photo could not be read."
+                tray.problem = "That photo could not be read."
                 continue
             }
             let type = item.supportedContentTypes.first
@@ -87,7 +87,7 @@ struct AttachButton: View {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             guard let data = try? Data(contentsOf: url) else {
-                chat.problem = "\(url.lastPathComponent) could not be read."
+                tray.problem = "\(url.lastPathComponent) could not be read."
                 continue
             }
             let type = UTType(filenameExtension: url.pathExtension)
@@ -99,7 +99,7 @@ struct AttachButton: View {
     private func paste() {
         let images = UIPasteboard.general.images ?? []
         guard !images.isEmpty else {
-            chat.problem = "There is no picture to paste."
+            tray.problem = "There is no picture to paste."
             return
         }
         for (index, image) in images.prefix(maxFiles).enumerated() {
@@ -108,19 +108,19 @@ struct AttachButton: View {
     }
 
     private func add(_ file: PreparedFile) {
-        chat.add(data: file.data, name: file.name, mediaType: file.mediaType, preview: file.thumbnail)
+        tray.add(data: file.data, name: file.name, mediaType: file.mediaType, preview: file.thumbnail)
     }
 }
 
 /// The files in the composer, before they go: a thumbnail or an icon, the name and size, how
 /// the upload goes, and a button to take one out.
 struct PendingFilesRow: View {
-    let chat: ChatModel
+    let tray: any FileTray
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(chat.files) { file in
+                ForEach(tray.files) { file in
                     HStack(spacing: 8) {
                         FileIcon(kind: file.kind, image: file.preview)
                         VStack(alignment: .leading, spacing: 2) {
@@ -144,7 +144,7 @@ struct PendingFilesRow: View {
                             ProgressView().controlSize(.mini).tint(Palette.orange)
                         }
                         Button {
-                            chat.remove(file)
+                            tray.remove(file)
                         } label: {
                             Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(Palette.muted)

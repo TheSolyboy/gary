@@ -20,6 +20,66 @@ struct PendingFile: Identifiable, Equatable {
     var error: String?
 }
 
+/// What the paperclip and the file chips work on: a chat's composer, or Home's. Files are
+/// checked and uploaded at once (so sending is quick); the chips show how each goes.
+@MainActor
+protocol FileTray: AnyObject, Sendable {
+    var files: [PendingFile] { get set }
+    var problem: String? { get set }
+    var client: GaryClient? { get }
+    var thumbnails: ThumbnailCache? { get }
+    /// No files can be added now (a turn runs).
+    var attachLocked: Bool { get }
+}
+
+extension FileTray {
+    var uploading: Bool { files.contains { $0.state == .uploading } }
+    var readyFiles: [AttachmentRef] { files.compactMap { $0.state == .ready ? $0.ref : nil } }
+
+    /// Check a file, then upload it at once; the chip shows how it goes.
+    func add(data: Data, name: String, mediaType: String, preview: UIImage? = nil) {
+        let count = files.filter { $0.state != .failed }.count
+        let kind = attachKind(name: name, type: mediaType)
+        if let why = refuseFile(name: name, size: data.count, type: mediaType, count: count) {
+            problem = why
+            files.append(
+                PendingFile(name: name, size: data.count, kind: kind, preview: preview, state: .failed, error: why))
+            return
+        }
+        let file = PendingFile(name: name, size: data.count, kind: kind, preview: preview, state: .uploading)
+        files.append(file)
+        guard let client else { return }
+        let key = file.id
+        let thumbnails = self.thumbnails
+        Task { [weak self] in
+            do {
+                let ref = try await client.upload(data, name: name, mediaType: mediaType)
+                self?.updateFile(key) {
+                    $0.state = .ready
+                    $0.ref = ref
+                }
+                if let preview { thumbnails?.keep(preview, for: ref.id) }
+            } catch {
+                let text = (error as? ApiError)?.message ?? error.localizedDescription
+                self?.problem = text
+                self?.updateFile(key) {
+                    $0.state = .failed
+                    $0.error = text
+                }
+            }
+        }
+    }
+
+    func remove(_ file: PendingFile) {
+        files.removeAll { $0.id == file.id }
+    }
+
+    fileprivate func updateFile(_ key: UUID, _ change: (inout PendingFile) -> Void) {
+        guard let index = files.firstIndex(where: { $0.id == key }) else { return }
+        change(&files[index])
+    }
+}
+
 /// Quiff on its way from where it stood to under the newest message: out of the composer on a
 /// new chat's first message (a jump), or down to the new message on a later one (a hop). While
 /// it flies, the overlay draws it and the Quiff waiting at the end is hidden, so there is one.
@@ -39,7 +99,7 @@ struct QuiffFlight: Identifiable, Equatable {
 /// and attaches again after the app was away or the network dropped.
 @MainActor
 @Observable
-final class ChatModel {
+final class ChatModel: FileTray {
     enum Link: Equatable {
         case ok, reconnecting, lost
     }
@@ -144,8 +204,6 @@ final class ChatModel {
         Drafts().save(draftKey, text)
     }
 
-    var uploading: Bool { files.contains { $0.state == .uploading } }
-    var readyFiles: [AttachmentRef] { files.compactMap { $0.state == .ready ? $0.ref : nil } }
     var canSend: Bool {
         !transcript.running && !uploading
             && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !readyFiles.isEmpty)
@@ -486,49 +544,11 @@ final class ChatModel {
         }
     }
 
-    // --- files -------------------------------------------------------------------------------
+    // --- files (FileTray: add, remove, uploading and readyFiles are shared with Home) ---------
 
-    /// Check a file, then upload it at once; the chip shows how it goes.
-    func add(data: Data, name: String, mediaType: String, preview: UIImage? = nil) {
-        let count = files.filter { $0.state != .failed }.count
-        let kind = attachKind(name: name, type: mediaType)
-        if let why = refuseFile(name: name, size: data.count, type: mediaType, count: count) {
-            problem = why
-            files.append(
-                PendingFile(name: name, size: data.count, kind: kind, preview: preview, state: .failed, error: why))
-            return
-        }
-        let file = PendingFile(name: name, size: data.count, kind: kind, preview: preview, state: .uploading)
-        files.append(file)
-        guard let client else { return }
-        let key = file.id
-        Task { [weak self] in
-            do {
-                let ref = try await client.upload(data, name: name, mediaType: mediaType)
-                self?.update(key) {
-                    $0.state = .ready
-                    $0.ref = ref
-                }
-                if let preview, let self { self.app?.thumbnails.keep(preview, for: ref.id) }
-            } catch {
-                let text = (error as? ApiError)?.message ?? error.localizedDescription
-                self?.problem = text
-                self?.update(key) {
-                    $0.state = .failed
-                    $0.error = text
-                }
-            }
-        }
-    }
-
-    func remove(_ file: PendingFile) {
-        files.removeAll { $0.id == file.id }
-    }
-
-    private func update(_ key: UUID, _ change: (inout PendingFile) -> Void) {
-        guard let index = files.firstIndex(where: { $0.id == key }) else { return }
-        change(&files[index])
-    }
+    var thumbnails: ThumbnailCache? { app?.thumbnails }
+    /// No files are added while a turn runs.
+    var attachLocked: Bool { transcript.running }
 
     func message(_ error: any Error) -> String {
         (error as? ApiError)?.message ?? error.localizedDescription

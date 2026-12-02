@@ -67,6 +67,8 @@ final class AppModel {
     let thumbnails = ThumbnailCache()
     /// Pictures of chats downloaded once, as files for Save and Share.
     let pictures = PictureFiles()
+    /// Home's composer: its text and files stay while other pages are open.
+    let homeComposer = HomeComposer()
 
     let launch = LaunchOptions()
     let store: ConnectionStore
@@ -79,6 +81,7 @@ final class AppModel {
         speechLanguage = UserDefaults.standard.string(forKey: AppModel.speechKey) ?? ""
         if let forced = launch.speech { speechLanguage = forced }
         if let forced = launch.motion { motion = forced }
+        homeComposer.app = self
     }
 
     var connection: Connection? { client?.connection }
@@ -322,6 +325,25 @@ final class AppModel {
     func takeDraft() -> String? {
         defer { draft = nil }
         return draft
+    }
+
+    /// A message from Home's composer for the new chat it opens, sent at once; taken once.
+    struct ChatStart {
+        var text: String
+        var files: [PendingFile]
+    }
+
+    @ObservationIgnored private var start: ChatStart? = nil
+
+    /// Open a new chat that sends `text` and the (uploaded) `files` as its first message.
+    func startChat(text: String, files: [PendingFile]) {
+        newChat()
+        start = ChatStart(text: text, files: files)
+    }
+
+    func takeStart() -> ChatStart? {
+        defer { start = nil }
+        return start
     }
 
     func agent(_ id: String?) -> Agent {

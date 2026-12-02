@@ -1,9 +1,11 @@
 import GaryKit
+import Observation
 import SwiftUI
 
-/// Home (from the side bar), the desktop's Home on a phone: the agents (a tap starts a chat with
-/// one), quick starts, what runs now and next, the Claude plan, the month's usage as one strip of
-/// days, Gary's status, and the recent sessions. Every card paints what this phone kept at once
+/// Home (from the side bar), the desktop's Home on a phone: a composer (the message, with its
+/// files, starts a new chat), the agents (a tap starts a chat with one), quick starts, what
+/// runs now and next, the Claude plan, the month's usage as one strip of days, Gary's status,
+/// and the recent sessions. Every card paints what this phone kept at once
 /// and refreshes behind it. No Quiff here: the one Quiff lives by the chat's composer.
 struct HomeView: View {
     @Environment(AppModel.self) private var app
@@ -18,6 +20,7 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
+                HomeComposerBox(composer: app.homeComposer)
                 agentsCard
                 quickStarts
                 RunningCard(sessions: sessions, jobs: jobs)
@@ -227,6 +230,101 @@ struct HomeView: View {
             }
         }
         if let config = try? await client.config() { app.config = config }
+    }
+}
+
+/// Home's composer: text (kept as Home's own draft) and files (attached, photographed or
+/// pasted), which go with the first message of a new chat with Gary.
+@MainActor
+@Observable
+final class HomeComposer: FileTray {
+    var text: String
+    var files: [PendingFile] = []
+    var problem: String? = nil
+    @ObservationIgnored weak var app: AppModel?
+
+    init() {
+        text = Drafts().load(Drafts.home)
+    }
+
+    var client: GaryClient? { app?.client }
+    var thumbnails: ThumbnailCache? { app?.thumbnails }
+    var attachLocked: Bool { false }
+    var canSend: Bool {
+        !uploading && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !readyFiles.isEmpty)
+    }
+
+    func keepDraft() {
+        Drafts().save(Drafts.home, text)
+    }
+
+    /// Open a new chat that sends this at once; Home's composer is empty again.
+    func send() {
+        guard canSend, let app else { return }
+        app.startChat(text: text.trimmingCharacters(in: .whitespacesAndNewlines), files: files.filter { $0.state == .ready })
+        Drafts().save(Drafts.home, "")
+        text = ""
+        files = []
+        problem = nil
+    }
+}
+
+/// Where Home's message is written: the files, attach, the text and Send, like the chat's.
+struct HomeComposerBox: View {
+    @Bindable var composer: HomeComposer
+    @Environment(AppModel.self) private var app
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !composer.files.isEmpty {
+                PendingFilesRow(tray: composer)
+            }
+            if let problem = composer.problem {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle").font(.system(size: 12))
+                    Text(problem)
+                        .font(Typeface.small)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                }
+                .foregroundStyle(Palette.error)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Palette.error.opacity(0.1)))
+                .contentShape(Rectangle())
+                .onTapGesture { composer.problem = nil }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                AttachButton(tray: composer)
+                TextField("Ask Gary, or give him a job", text: $composer.text, axis: .vertical)
+                    .font(Typeface.body)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("home-composer")
+                Button {
+                    focused = false
+                    composer.send()
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(hex: 0x1a120c))
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(Palette.whiteButton))
+                        .opacity(composer.canSend ? 1 : 0.4)
+                }
+                .disabled(!composer.canSend)
+                .accessibilityLabel("Send")
+                .accessibilityIdentifier("home-send")
+            }
+        }
+        .padding(12)
+        .garyGlass(20)
+        // what is typed stays when Home is left and opened again
+        .onChange(of: composer.text) { _, _ in composer.keepDraft() }
+        .onChange(of: app.keyboardDismissals) { _, _ in focused = false }
+        .onDisappear { focused = false }
     }
 }
 
