@@ -6,8 +6,9 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The paperclip: camera, photo library or Files, several at once. Each file is checked, scaled
-/// when it is a photo, and uploaded at once; the composer shows it as a chip.
+/// The paperclip: camera, photo library, Files or a picture pasted from the clipboard, several at
+/// once. Each file is checked, scaled when it is a photo, and uploaded at once; the composer
+/// shows it as a chip.
 struct AttachButton: View {
     let chat: ChatModel
     @State private var camera = false
@@ -33,6 +34,11 @@ struct AttachButton: View {
                 files = true
             } label: {
                 Label("Files", systemImage: "folder")
+            }
+            Button {
+                paste()
+            } label: {
+                Label("Paste picture", systemImage: "doc.on.clipboard")
             }
         } label: {
             Image(systemName: "paperclip")
@@ -86,6 +92,18 @@ struct AttachButton: View {
             }
             let type = UTType(filenameExtension: url.pathExtension)
             if let file = ImagePrep.file(data: data, name: url.lastPathComponent, type: type) { add(file) }
+        }
+    }
+
+    /// The pictures on the clipboard (iOS asks once whether Gary may paste).
+    private func paste() {
+        let images = UIPasteboard.general.images ?? []
+        guard !images.isEmpty else {
+            chat.problem = "There is no picture to paste."
+            return
+        }
+        for (index, image) in images.prefix(maxFiles).enumerated() {
+            if let file = ImagePrep.pasted(image, now: Date().addingTimeInterval(Double(index))) { add(file) }
         }
     }
 

@@ -41,6 +41,37 @@
             return PreparedFile(data: data, name: name, mediaType: mediaType, thumbnail: nil)
         }
 
+        /// A pasted picture: as PNG when that is within the 5 MB limit (a screenshot stays
+        /// sharp), else made smaller as JPEG (`shrunk`).
+        public static func pasted(_ image: UIImage, now: Date = Date()) -> PreparedFile? {
+            if let png = image.pngData(), png.count <= maxImageBytes {
+                return PreparedFile(
+                    data: png, name: pastedName("png", now: now), mediaType: "image/png", thumbnail: thumbnail(image))
+            }
+            return shrunk(image, name: pastedName("jpg", now: now))
+        }
+
+        /// A picture over the 5 MB limit as JPEG, at the first of `shrinkSides` where it fits
+        /// (the smallest when none does: the size check then says why it cannot go).
+        public static func shrunk(_ image: UIImage, name: String) -> PreparedFile? {
+            let base = (name as NSString).deletingPathExtension
+            var best: (data: Data, image: UIImage)?
+            for (w, h) in shrinkSizes(width: image.size.width * image.scale, height: image.size.height * image.scale) {
+                let format = UIGraphicsImageRendererFormat.default()
+                format.scale = 1
+                format.opaque = true
+                let scaled = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { _ in
+                    image.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+                }
+                guard let data = scaled.jpegData(compressionQuality: 0.85) else { continue }
+                best = (data, scaled)
+                if data.count <= maxImageBytes { break }
+            }
+            guard let best else { return nil }
+            return PreparedFile(
+                data: best.data, name: base + ".jpg", mediaType: "image/jpeg", thumbnail: thumbnail(best.image))
+        }
+
         public static func thumbnail(_ image: UIImage, side: CGFloat = 160) -> UIImage {
             let (w, h) = scaledSize(width: image.size.width, height: image.size.height, limit: side)
             let format = UIGraphicsImageRendererFormat.default()

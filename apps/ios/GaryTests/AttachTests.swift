@@ -44,4 +44,42 @@ struct AttachTests {
         #expect(decoded.size.width * decoded.scale == 300)
         #expect(file.name == "shot.jpg")
     }
+
+    @Test func pastesASmallPictureAsPNG() throws {
+        let now = Date(timeIntervalSince1970: 1_796_220_153)  // 2026-12-02 14:02:33 UTC
+        let file = try #require(ImagePrep.pasted(image(300, 200), now: now))
+        #expect(file.name == "pasted-20261202-140233.png")
+        #expect(file.mediaType == "image/png")
+        #expect(file.thumbnail != nil)
+    }
+
+    @Test func shrinksABigPictureToTheFirstSideThatFits() throws {
+        let file = try #require(ImagePrep.shrunk(image(4032, 3024), name: "screen.png"))
+        #expect(file.name == "screen.jpg")
+        #expect(file.mediaType == "image/jpeg")
+        let decoded = try #require(UIImage(data: file.data))
+        #expect(decoded.size.width * decoded.scale == 2560)
+        #expect(file.data.count <= maxImageBytes)
+    }
+}
+
+@Suite("Pictures over 5 MB")
+struct ShrinkTests {
+    @Test func triesTheSidesTheWebTries() {
+        let sizes = shrinkSizes(width: 4032, height: 3024)
+        #expect(sizes.map { $0.0 } == [2560, 2048, 1600])
+        #expect(sizes.map { $0.1 } == [1920, 1536, 1200])
+    }
+
+    @Test func neverMakesASmallPictureBigger() {
+        let sizes = shrinkSizes(width: 1000, height: 800)
+        #expect(sizes.map { $0.0 } == [1000, 1000, 1000])
+        #expect(sizes.map { $0.1 } == [800, 800, 800])
+    }
+
+    @Test func namesAPastedPicture() {
+        let now = Date(timeIntervalSince1970: 1_796_220_153)
+        #expect(pastedName("png", now: now) == "pasted-20261202-140233.png")
+        #expect(photoName("jpg", now: now) == "photo-20261202-140233.jpg")
+    }
 }

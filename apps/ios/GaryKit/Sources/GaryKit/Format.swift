@@ -102,13 +102,32 @@ public func scaledSize(width: Double, height: Double, limit: Double = maxImageSi
     return ((width * factor).rounded(), (height * factor).rounded())
 }
 
-/// A name for a photo, which has none of its own: photo-20261125-142233.jpg.
-public func photoName(_ ext: String = "jpg", now: Date = Date()) -> String {
+/// The longest sides a picture over the 5 MB limit is tried at as JPEG, in turn, until it fits
+/// (as the web does).
+public let shrinkSides: [Double] = [2560, 2048, 1600]
+
+/// The sizes to try for a picture of `width` x `height` pixels that is over the limit: each of
+/// `shrinkSides` in turn, never bigger than the picture itself.
+public func shrinkSizes(width: Double, height: Double) -> [(Double, Double)] {
+    shrinkSides.map { scaledSize(width: width, height: height, limit: $0) }
+}
+
+private func stamp(_ now: Date) -> String {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = TimeZone(identifier: "UTC")
     formatter.dateFormat = "yyyyMMdd-HHmmss"
-    return "photo-\(formatter.string(from: now)).\(ext)"
+    return formatter.string(from: now)
+}
+
+/// A name for a photo, which has none of its own: photo-20261125-142233.jpg.
+public func photoName(_ ext: String = "jpg", now: Date = Date()) -> String {
+    "photo-\(stamp(now)).\(ext)"
+}
+
+/// A name for a pasted picture, which has none either: pasted-20261202-142233.png.
+public func pastedName(_ ext: String = "png", now: Date = Date()) -> String {
+    "pasted-\(stamp(now)).\(ext)"
 }
 
 // --- pairing -------------------------------------------------------------------------------------
