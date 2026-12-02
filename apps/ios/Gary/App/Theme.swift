@@ -1,5 +1,6 @@
 import GaryKit
 import SwiftUI
+import UIKit
 
 // Gary's look on the phone (docs/design/STYLE.md): warm dark ground with soft orange light behind
 // the content, glass tinted warm, Plus Jakarta Sans for words and Geist Mono for numbers, times
@@ -87,6 +88,12 @@ enum Typeface {
     static let label = sans(12, .medium, relativeTo: .caption)
     static let chip = mono(11.5, .medium, relativeTo: .caption2)
     static let code = mono(13.5, .regular, relativeTo: .footnote)
+
+    /// `body` for UIKit (the composer's text view), scaled with Dynamic Type the same way.
+    static var bodyUI: UIFont {
+        let base = UIFont(name: "PlusJakartaSans-Regular", size: 16) ?? .systemFont(ofSize: 16)
+        return UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
+    }
 }
 
 /// The ground every screen stands on: dark, with large blurred warm light behind the content.

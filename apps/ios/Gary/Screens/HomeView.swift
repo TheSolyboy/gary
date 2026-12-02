@@ -269,7 +269,7 @@ final class HomeComposer: FileTray {
 struct HomeComposerBox: View {
     @Bindable var composer: HomeComposer
     @Environment(AppModel.self) private var app
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -293,12 +293,13 @@ struct HomeComposerBox: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: composer)
-                TextField("Ask Gary, or give him a job", text: $composer.text, axis: .vertical)
-                    .font(Typeface.body)
-                    .lineLimit(1...6)
-                    .focused($focused)
-                    .padding(.vertical, 8)
-                    .accessibilityIdentifier("home-composer")
+                ComposerField(
+                    placeholder: "Ask Gary, or give him a job", text: $composer.text, focused: $focused,
+                    identifier: "home-composer"
+                ) { images in
+                    composer.addPasted(images)
+                }
+                .padding(.vertical, 8)
                 Button {
                     focused = false
                     composer.send()

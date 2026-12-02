@@ -83,3 +83,20 @@ struct ShrinkTests {
         #expect(photoName("jpg", now: now) == "photo-20261202-140233.jpg")
     }
 }
+
+@Suite("Paste in the text field")
+struct PasteTests {
+    @Test func aPictureIsAttached() {
+        #expect(pasteAction(hasImages: true, hasStrings: false) == .attach)
+        // a picture copied with its link: the picture wins, as the paperclip's Paste does
+        #expect(pasteAction(hasImages: true, hasStrings: true) == .attach)
+    }
+
+    @Test func textGoesIntoTheField() {
+        #expect(pasteAction(hasImages: false, hasStrings: true) == .text)
+    }
+
+    @Test func nothingToPasteOffersNoPaste() {
+        #expect(pasteAction(hasImages: false, hasStrings: false) == .nothing)
+    }
+}

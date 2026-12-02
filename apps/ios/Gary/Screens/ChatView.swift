@@ -574,7 +574,7 @@ struct NewChatHeader: View {
 struct Composer: View {
     @Bindable var chat: ChatModel
     @Environment(AppModel.self) private var app
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     /// Something to say about the connection.
     private var linkNote: Bool { chat.link != .ok || !app.online }
@@ -630,12 +630,13 @@ struct Composer: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: chat)
-                TextField("Message \(chat.agent.name)", text: $chat.text, axis: .vertical)
-                    .font(Typeface.body)
-                    .lineLimit(1...6)
-                    .focused($focused)
-                    .padding(.vertical, 8)
-                    .accessibilityIdentifier("composer")
+                ComposerField(
+                    placeholder: "Message \(chat.agent.name)", text: $chat.text, focused: $focused,
+                    identifier: "composer"
+                ) { images in
+                    chat.addPasted(images)
+                }
+                .padding(.vertical, 8)
                 VoiceButton(chat: chat)
                 if chat.transcript.running {
                     Button {

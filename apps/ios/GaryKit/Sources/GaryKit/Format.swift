@@ -94,6 +94,18 @@ public func refuseFile(name: String, size: Int, type: String, count: Int) -> Str
     return nil
 }
 
+/// What Paste in the text field does: a picture on the clipboard is attached (as the
+/// paperclip's Paste does), text goes into the field, and with neither there is no Paste.
+public enum PasteAction: Sendable, Equatable {
+    case attach, text, nothing
+}
+
+public func pasteAction(hasImages: Bool, hasStrings: Bool) -> PasteAction {
+    if hasImages { return .attach }
+    if hasStrings { return .text }
+    return .nothing
+}
+
 /// The size a photo is scaled to before upload: the longest side at most `limit`, never bigger.
 public func scaledSize(width: Double, height: Double, limit: Double = maxImageSide) -> (Double, Double) {
     let longest = max(width, height)

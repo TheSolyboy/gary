@@ -102,13 +102,27 @@ struct AttachButton: View {
             tray.problem = "There is no picture to paste."
             return
         }
-        for (index, image) in images.prefix(maxFiles).enumerated() {
-            if let file = ImagePrep.pasted(image, now: Date().addingTimeInterval(Double(index))) { add(file) }
-        }
+        tray.addPasted(images)
     }
 
     private func add(_ file: PreparedFile) {
         tray.add(data: file.data, name: file.name, mediaType: file.mediaType, preview: file.thumbnail)
+    }
+}
+
+extension FileTray {
+    /// Pasted pictures as pending files: PNG within 5 MB, else made smaller as JPEG. The
+    /// paperclip's Paste and Paste in the text field both come here.
+    func addPasted(_ images: [UIImage]) {
+        guard !attachLocked else {
+            problem = "Pictures can be added when the answer is done."
+            return
+        }
+        for (index, image) in images.prefix(maxFiles).enumerated() {
+            if let file = ImagePrep.pasted(image, now: Date().addingTimeInterval(Double(index))) {
+                add(data: file.data, name: file.name, mediaType: file.mediaType, preview: file.thumbnail)
+            }
+        }
     }
 }
 
