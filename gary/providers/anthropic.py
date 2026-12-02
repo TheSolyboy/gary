@@ -218,14 +218,15 @@ class AnthropicProvider:
             except anthropic.APIStatusError as exc:
                 if exc.status_code == 400 and _is_thinking_mismatch(str(exc.message)):
                     raise ThinkingRejected(str(exc.message), status=400) from exc
+                status = _real_status(exc)
                 raise ProviderError(
                     t(
                         "provider.status",
                         provider=self.name,
-                        status=exc.status_code,
+                        status=status,
                         message=_api_message(exc),
                     ),
-                    status=exc.status_code,
+                    status=status,
                     retry_after=parse_retry_after(exc.response.headers.get("retry-after")),
                 ) from exc
             except anthropic.APIConnectionError as exc:
@@ -261,6 +262,30 @@ class AnthropicProvider:
             await self._client.close()
             self._client = None
             self._token = None
+
+
+# An error that arrives inside a stream comes with the stream's HTTP 200; its type says what it is.
+_STREAM_ERROR_STATUS = {
+    "overloaded_error": 529,
+    "rate_limit_error": 429,
+    "api_error": 500,
+    "timeout_error": 504,
+}
+
+
+def _real_status(exc: Any) -> int:
+    """The status to judge a failure by: a mid-stream ``overloaded_error`` is a 529, not a 200."""
+    status = int(getattr(exc, "status_code", 0) or 0)
+    if status >= 400:
+        return status
+    body = getattr(exc, "body", None)
+    error = body.get("error") if isinstance(body, dict) else None
+    kind = error.get("type") if isinstance(error, dict) else None
+    if kind in _STREAM_ERROR_STATUS:
+        return _STREAM_ERROR_STATUS[kind]
+    if "overloaded" in str(getattr(exc, "message", "")).lower():
+        return 529
+    return status
 
 
 def _api_message(exc: Any) -> str:
