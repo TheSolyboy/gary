@@ -69,6 +69,12 @@ final class AppModel {
     let pictures = PictureFiles()
     /// Home's composer: its text and files stay while other pages are open.
     let homeComposer = HomeComposer()
+    /// Goes up when a picture in a chat has loaded (and grown): the chat keeps the newest in view.
+    private(set) var picturesLoaded = 0
+
+    func pictureLoaded() {
+        picturesLoaded += 1
+    }
 
     let launch = LaunchOptions()
     let store: ConnectionStore

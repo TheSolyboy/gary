@@ -123,6 +123,9 @@ final class ChatModel: FileTray {
     var files: [PendingFile] = []
     var compacting = false
     var loading = false
+    /// Goes up each time the session's messages were read in full (opened, read again), so the
+    /// transcript shows the newest after each.
+    var loads = 0
     /// The microphone is on and words go into `text`.
     var listening = false
 
@@ -244,12 +247,14 @@ final class ChatModel: FileTray {
                 transcript = t
                 if turnStartedAt == nil { turnStartedAt = Date() }
                 follow(client.attach(id, after: 0), after: 0)
+                loads += 1
             } else {
                 // no turn runs: a stream still open from before the app was away is stale
                 following?.cancel()
                 link = .ok
                 transcript = Transcript.from(messages: detail.messages)
                 watchMemory(news: false)
+                loads += 1
             }
         } catch {
             problem = message(error)

@@ -56,6 +56,9 @@ struct ChatScreen: View {
     @Environment(\.garyMotion) private var motion
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var atBottom = true
+    /// The user has not scrolled up to read (set when a scroll comes to rest): a picture that
+    /// loads, and so grows, keeps the newest in view.
+    @State private var stick = true
     @State private var appeared = false
     /// The app went to the background: coming back reads the chat again.
     @State private var wasAway = false
@@ -111,9 +114,20 @@ struct ChatScreen: View {
         } action: { _, bottom in
             atBottom = bottom
         }
+        .onScrollPhaseChange { _, phase, context in
+            guard phase == .idle else { return }
+            let geometry = context.geometry
+            stick = geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
+        }
         .onChange(of: chat.transcript) { _, _ in
             // keep the newest text in view, unless the user scrolled up to read
             if atBottom { position.scrollTo(edge: .bottom) }
+        }
+        // the messages were read (opened, or again after the app was away): show the newest;
+        // a chat sometimes opened empty until it was scrolled
+        .onChange(of: chat.loads) { _, _ in toBottom() }
+        .onChange(of: app.picturesLoaded) { _, _ in
+            if stick { toBottom() }
         }
         .overlay(alignment: .bottomTrailing) {
             if !atBottom && !chat.transcript.items.isEmpty {
@@ -237,6 +251,16 @@ struct ChatScreen: View {
             default:
                 break
             }
+        }
+    }
+
+    /// Scroll to the newest: now, and once more when the lazy rows have their real heights.
+    private func toBottom() {
+        stick = true
+        position.scrollTo(edge: .bottom)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            if stick { position.scrollTo(edge: .bottom) }
         }
     }
 

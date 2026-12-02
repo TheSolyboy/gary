@@ -421,6 +421,7 @@ struct SentImage: View {
     private func load() async {
         guard let data = await app.pictureData(file, session: session), let full = UIImage(data: data) else { return }
         image = ImagePrep.thumbnail(full, side: 1600)
+        app.pictureLoaded()
     }
 }
 
