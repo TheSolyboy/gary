@@ -56,18 +56,22 @@ public func sizeText(_ bytes: Int) -> String {
 
 // --- attachments ------------------------------------------------------------------------------
 
-/// What kind of file this is, by its type and name (the same rules as gary serve).
+/// What kind of file this is, by its type and name (the same rules as gary serve). A kind this
+/// app does not know is shown as a file: `AttachKind(rawValue:) ?? .file`.
 public enum AttachKind: String, Sendable, Equatable {
-    case image, pdf, text, file
+    case image, pdf, text, video, file
 }
 
 public let maxFileBytes = 20 * 1024 * 1024
 public let maxImageBytes = 5 * 1024 * 1024
+/// A video goes as it is (no re-encoding), so it may be bigger than other files.
+public let maxVideoBytes = 95 * 1024 * 1024
 public let maxFiles = 10
 /// Photos are scaled so their longest side is at most this many pixels before upload.
 public let maxImageSide = 2048.0
 
 private let imageTypes: Set<String> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
+private let videoTypes: Set<String> = ["video/quicktime", "video/mp4", "video/x-m4v"]
 private let textExtensions: Set<String> = [
     "txt", "md", "markdown", "rst", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "ini",
     "cfg", "conf", "log", "xml", "html", "htm", "css", "scss", "js", "mjs", "cjs", "ts", "tsx",
@@ -79,6 +83,7 @@ public func attachKind(name: String, type: String) -> AttachKind {
     let ext = (name as NSString).pathExtension.lowercased()
     if imageTypes.contains(type) || ["png", "jpg", "jpeg", "gif", "webp"].contains(ext) { return .image }
     if type == "application/pdf" || ext == "pdf" { return .pdf }
+    if videoTypes.contains(type) || videoMediaType(forName: name) != nil { return .video }
     if type.hasPrefix("text/") || type == "application/json" || textExtensions.contains(ext) { return .text }
     return .file
 }
@@ -87,11 +92,24 @@ public func attachKind(name: String, type: String) -> AttachKind {
 public func refuseFile(name: String, size: Int, type: String, count: Int) -> String? {
     if count >= maxFiles { return "At most \(maxFiles) files per message." }
     if size == 0 { return "\(name) is empty." }
+    if attachKind(name: name, type: type) == .video {
+        return size > maxVideoBytes ? "\(name) is \(sizeText(size)); videos can be at most 95 MB." : nil
+    }
     if size > maxFileBytes { return "\(name) is \(sizeText(size)); files can be at most 20 MB." }
     if attachKind(name: name, type: type) == .image, size > maxImageBytes {
         return "\(name) is \(sizeText(size)); images can be at most 5 MB."
     }
     return nil
+}
+
+/// The media type a video goes up with, by its name: video/quicktime for .mov, video/mp4 for
+/// .mp4 and .m4v; nil for anything else.
+public func videoMediaType(forName name: String) -> String? {
+    switch (name as NSString).pathExtension.lowercased() {
+    case "mov": "video/quicktime"
+    case "mp4", "m4v": "video/mp4"
+    default: nil
+    }
 }
 
 /// What Paste in the text field does: a picture on the clipboard is attached (as the

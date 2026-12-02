@@ -100,3 +100,40 @@ struct PasteTests {
         #expect(pasteAction(hasImages: false, hasStrings: false) == .nothing)
     }
 }
+
+@Suite("Videos")
+struct VideoTests {
+    @Test func mediaTypeByExtension() {
+        #expect(videoMediaType(forName: "IMG_0042.MOV") == "video/quicktime")
+        #expect(videoMediaType(forName: "clip.mp4") == "video/mp4")
+        #expect(videoMediaType(forName: "clip.m4v") == "video/mp4")
+        #expect(videoMediaType(forName: "photo.jpg") == nil)
+        #expect(videoMediaType(forName: "noext") == nil)
+    }
+
+    @Test func aVideoIsItsOwnKind() {
+        #expect(attachKind(name: "IMG_0042.MOV", type: "video/quicktime") == .video)
+        #expect(attachKind(name: "clip", type: "video/mp4") == .video)
+        #expect(attachKind(name: "clip.m4v", type: "") == .video)
+        #expect(AttachKind(rawValue: "video") == .video)
+        // a kind this app does not know is shown as a file
+        #expect((AttachKind(rawValue: "hologram") ?? .file) == .file)
+    }
+
+    @Test func videosMayBeUpTo95MB() {
+        let limit = 95 * 1024 * 1024
+        #expect(maxVideoBytes == limit)
+        #expect(refuseFile(name: "a.mov", size: 40 * 1024 * 1024, type: "video/quicktime", count: 0) == nil)
+        #expect(refuseFile(name: "a.mov", size: limit, type: "video/quicktime", count: 0) == nil)
+        #expect(
+            refuseFile(name: "a.mov", size: limit + 1, type: "video/quicktime", count: 0)
+                == "a.mov is 95 MB; videos can be at most 95 MB.")
+        #expect(
+            refuseFile(name: "b.mp4", size: 120 * 1024 * 1024, type: "video/mp4", count: 0)
+                == "b.mp4 is 120 MB; videos can be at most 95 MB.")
+        // other files keep their 20 MB limit, and the count limit holds for videos too
+        #expect(refuseFile(name: "c.zip", size: 40 * 1024 * 1024, type: "application/zip", count: 0) != nil)
+        #expect(refuseFile(name: "a.mov", size: 1024, type: "video/quicktime", count: maxFiles) != nil)
+        #expect(refuseFile(name: "a.mov", size: 0, type: "video/quicktime", count: 0) == "a.mov is empty.")
+    }
+}

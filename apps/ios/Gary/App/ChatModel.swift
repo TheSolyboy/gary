@@ -41,9 +41,7 @@ extension FileTray {
         let count = files.filter { $0.state != .failed }.count
         let kind = attachKind(name: name, type: mediaType)
         if let why = refuseFile(name: name, size: data.count, type: mediaType, count: count) {
-            problem = why
-            files.append(
-                PendingFile(name: name, size: data.count, kind: kind, preview: preview, state: .failed, error: why))
+            refuse(name: name, size: data.count, kind: kind, preview: preview, why: why)
             return
         }
         let file = PendingFile(name: name, size: data.count, kind: kind, preview: preview, state: .uploading)
@@ -68,6 +66,12 @@ extension FileTray {
                 }
             }
         }
+    }
+
+    /// A file that cannot go: why, above the composer, and a chip that shows it failed.
+    func refuse(name: String, size: Int, kind: AttachKind, preview: UIImage? = nil, why: String) {
+        problem = why
+        files.append(PendingFile(name: name, size: size, kind: kind, preview: preview, state: .failed, error: why))
     }
 
     func remove(_ file: PendingFile) {

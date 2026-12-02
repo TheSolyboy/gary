@@ -6,9 +6,9 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The paperclip: camera, photo library, Files or a picture pasted from the clipboard, several at
-/// once. Each file is checked, scaled when it is a photo, and uploaded at once; the composer
-/// shows it as a chip.
+/// The paperclip: camera, photo library (pictures and videos), Files or a picture pasted from
+/// the clipboard, several at once. Each file is checked, scaled when it is a photo, and uploaded
+/// at once; the composer shows it as a chip. A video goes as it is.
 struct AttachButton: View {
     let tray: any FileTray
     @State private var camera = false
@@ -48,7 +48,9 @@ struct AttachButton: View {
         }
         .accessibilityLabel("Attach")
         .disabled(tray.attachLocked)
-        .photosPicker(isPresented: $photos, selection: $picked, maxSelectionCount: maxFiles, matching: .images)
+        .photosPicker(
+            isPresented: $photos, selection: $picked, maxSelectionCount: maxFiles,
+            matching: .any(of: [.images, .videos]))
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             picked = []
@@ -72,6 +74,12 @@ struct AttachButton: View {
 
     private func addPhotos(_ items: [PhotosPickerItem]) async {
         for (index, item) in items.enumerated() {
+            let types = item.supportedContentTypes
+            if !types.contains(where: { $0.conforms(to: .image) }), types.contains(where: { $0.conforms(to: .movie) })
+            {
+                await addVideo(item)
+                continue
+            }
             guard let data = try? await item.loadTransferable(type: Data.self) else {
                 tray.problem = "That photo could not be read."
                 continue
@@ -80,6 +88,31 @@ struct AttachButton: View {
             let name = photoName(type?.preferredFilenameExtension ?? "jpg", now: Date().addingTimeInterval(Double(index)))
             if let file = ImagePrep.file(data: data, name: name, type: type) { add(file) }
         }
+    }
+
+    /// A video from the library: copied out as a file, checked by its size before anything is
+    /// read (at most 95 MB), then uploaded as it is with its media type.
+    private func addVideo(_ item: PhotosPickerItem) async {
+        guard let video = try? await item.loadTransferable(type: PickedVideo.self) else {
+            tray.problem = "That video could not be read."
+            return
+        }
+        defer { try? FileManager.default.removeItem(at: video.url.deletingLastPathComponent()) }
+        let name = video.url.lastPathComponent
+        let mediaType =
+            videoMediaType(forName: name) ?? item.supportedContentTypes.first?.preferredMIMEType ?? "video/quicktime"
+        let size = (try? video.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        let count = tray.files.filter { $0.state != .failed }.count
+        if let why = refuseFile(name: name, size: size, type: mediaType, count: count) {
+            tray.refuse(name: name, size: size, kind: attachKind(name: name, type: mediaType), why: why)
+            return
+        }
+        // mapped, not read into memory; the upload keeps the mapping after the file is removed
+        guard let data = try? Data(contentsOf: video.url, options: .mappedIfSafe) else {
+            tray.problem = "\(name) could not be read."
+            return
+        }
+        tray.add(data: data, name: name, mediaType: mediaType)
     }
 
     private func addFiles(_ urls: [URL]) async {
@@ -122,6 +155,27 @@ extension FileTray {
             if let file = ImagePrep.pasted(image, now: Date().addingTimeInterval(Double(index))) {
                 add(data: file.data, name: file.name, mediaType: file.mediaType, preview: file.thumbnail)
             }
+        }
+    }
+}
+
+/// A video picked in the photo library, as a movie file in a folder of its own in the
+/// temporary folder (the picker's copy is gone once the import returns).
+struct PickedVideo: Transferable, Sendable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { video in
+            SentTransferredFile(video.url)
+        } importing: { received in
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("videos", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let name = received.file.lastPathComponent
+            let target = folder.appendingPathComponent(name.isEmpty ? "video.mov" : name)
+            try FileManager.default.copyItem(at: received.file, to: target)
+            return PickedVideo(url: target)
         }
     }
 }
@@ -313,6 +367,7 @@ struct FileIcon: View {
         case .image: "photo"
         case .pdf: "doc.richtext"
         case .text: "doc.text"
+        case .video: "film"
         case .file: "doc"
         }
     }
