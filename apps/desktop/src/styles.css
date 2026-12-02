@@ -6958,6 +6958,31 @@ a.rg-row:hover {
   max-height: 420px;
   max-width: min(100%, 640px);
 }
+.att-sent {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+}
+.att-sent figcaption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(100%, 640px);
+  font-size: 12px;
+  color: var(--dim);
+}
+.att-sent figcaption .att-n {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+a.ab {
+  text-decoration: none;
+}
 
 /* Home: this half of the year, GitHub style. A column per week (Monday on top), month names
    over the week of their 1st, Mon/Wed/Fri at the left. The squares fill the card's width (up to

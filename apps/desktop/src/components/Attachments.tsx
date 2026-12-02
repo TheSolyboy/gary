@@ -197,41 +197,68 @@ export function AttachButtons({ onFiles, onPaste }: { onFiles: (files: File[]) =
   );
 }
 
-/** Save a picture to the device: the share sheet on a phone (its "Save Image" puts it in Photos),
- * a download elsewhere. The file is fetched when the picture opens, so the tap shares at once:
- * Safari only allows sharing straight from a tap. */
-function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId: string | null }) {
+/** The daemon's address of a file in a session (the web UI's cookie signs it in). */
+function fileUrl(sessionId: string, fileId: string): string {
+  return `/v1/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(fileId)}`;
+}
+
+/** Save a picture to the device. On a phone: the share sheet, whose "Save Image" puts it in
+ * Photos; the file is fetched beforehand, because Safari only shares straight from a tap. In
+ * the browser elsewhere: a plain download link. In the app: fetched, then downloaded. */
+export function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId: string | null }) {
   const { client } = useGary();
+  const share = touchScreen() && typeof navigator.share === "function";
   const [ready, setReady] = useState<File | null>(null);
+  const get = useCallback(
+    (signal?: AbortSignal): Promise<File> | null => {
+      const kept = pictures.get(file.id);
+      const got = kept ? Promise.resolve(kept) : sessionId ? client.attachment(sessionId, file.id, signal) : null;
+      return got?.then((blob) => new File([blob], file.name, { type: blob.type || "image/png" })) ?? null;
+    },
+    [client, file.id, file.name, sessionId],
+  );
   useEffect(() => {
+    if (!share) return;
     const controller = new AbortController();
-    const kept = pictures.get(file.id);
-    const got: Promise<Blob> | null = kept
-      ? Promise.resolve(kept)
-      : sessionId
-        ? client.attachment(sessionId, file.id, controller.signal)
-        : null;
-    got
-      ?.then((blob) => setReady(new File([blob], file.name, { type: blob.type || "image/png" })))
-      .catch(() => {});
+    get(controller.signal)?.then(setReady, () => {});
     return () => controller.abort();
-  }, [client, file.id, file.name, sessionId]);
-  const phone = touchScreen();
+  }, [share, get]);
+
+  if (!share && WEB && sessionId) {
+    return (
+      <a className="ab" href={fileUrl(sessionId, file.id)} download={file.name} data-testid="save-image">
+        <Icon name="download" small />
+        Download
+      </a>
+    );
+  }
   const save = () => {
-    if (!ready) return;
-    if (phone && navigator.canShare?.({ files: [ready] })) {
-      // dismissed is fine; refused (an old Safari) falls back to a download
+    if (share && ready && navigator.canShare?.({ files: [ready] })) {
+      // dismissed is fine; refused falls back to a download
       navigator.share({ files: [ready] }).catch((error: Error) => {
         if (error?.name !== "AbortError") fetchDownload(ready, file.name);
       });
       return;
     }
-    fetchDownload(ready, file.name);
+    if (ready) {
+      fetchDownload(ready, file.name);
+      return;
+    }
+    get()?.then((made) => fetchDownload(made, file.name), () => {});
   };
   return (
-    <button type="button" className="ab" onClick={save} disabled={!ready} data-testid="save-image">
+    <button
+      type="button"
+      className="ab"
+      onClick={(e) => {
+        e.stopPropagation();
+        save();
+      }}
+      disabled={share && !ready}
+      data-testid="save-image"
+    >
       <Icon name="download" small />
-      {phone ? "Save" : "Download"}
+      {share ? "Save" : "Download"}
     </button>
   );
 }
@@ -270,7 +297,7 @@ export function Thumb({ file, sessionId }: { file: AttachmentRef; sessionId: str
     return (
       <img
         className="att-img"
-        src={`/v1/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(file.id)}`}
+        src={fileUrl(sessionId, file.id)}
         alt={file.name}
       />
     );
@@ -326,7 +353,23 @@ export function Attachments({
   return (
     <div className={large ? "atts from-gary" : "atts sent"} data-testid="message-attachments">
       {files.map((file) =>
-        file.kind === "image" ? (
+        file.kind === "image" && large ? (
+          <figure key={file.id} className="att-sent">
+            <button
+              className="att-photo"
+              title={`${file.name} · ${size(file.size)}`}
+              onClick={() => setBig(file)}
+              data-testid="attachment"
+              data-kind={file.kind}
+            >
+              <Thumb file={file} sessionId={sessionId} />
+            </button>
+            <figcaption>
+              <span className="att-n">{file.name}</span>
+              <SaveImage file={file} sessionId={sessionId} />
+            </figcaption>
+          </figure>
+        ) : file.kind === "image" ? (
           <button
             key={file.id}
             className="att-photo"
