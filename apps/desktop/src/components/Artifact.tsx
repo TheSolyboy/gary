@@ -225,7 +225,7 @@ export function ArtifactViewer({ id, version, onVersion, go, onClose, full = fal
             <ToolButton
               icon="download"
               label="Download"
-              onClick={() => download(detail.content, fileName(detail.title, detail.kind, detail.language), mimeType(detail.kind))}
+              onClick={() => void download(detail.content, fileName(detail.title, detail.kind, detail.language), mimeType(detail.kind)).catch(() => {})}
               testId="artifact-download"
             />
             <ToolButton

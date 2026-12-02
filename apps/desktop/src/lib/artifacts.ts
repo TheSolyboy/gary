@@ -8,6 +8,8 @@
  * inherit the app's CSP (no inline scripts), so an artifact's own script would never run.
  */
 
+import { saveFile } from "./saveFile";
+
 import type { ArtifactSummary } from "./api";
 import { WEB } from "./target";
 
@@ -140,13 +142,6 @@ export async function openOutside(url: string): Promise<void> {
 }
 
 /** Save text as a file through the browser engine (a link with `download`). */
-export function download(text: string, name: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+export function download(text: string, name: string, type: string): Promise<string | null> {
+  return saveFile(new Blob([text], { type: `${type};charset=utf-8` }), name);
 }

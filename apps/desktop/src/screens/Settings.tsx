@@ -5,6 +5,7 @@
  * here. Settings > Features lists every on/off from lib/features.ts.
  */
 
+import { saveFile } from "../lib/saveFile";
 import {
   Suspense,
   lazy,
@@ -2100,14 +2101,14 @@ function VaultSettings({
                     .vaultPost<Record<string, unknown>>("export", { passphrase: old })
                     .then((data) => {
                       const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
-                      const link = document.createElement("a");
-                      link.href = URL.createObjectURL(blob);
-                      link.download = "gary-vault-export.json";
-                      link.click();
-                      URL.revokeObjectURL(link.href);
-                      done();
-                      setNote("Exported. The file only opens with your passphrase.");
-                    }, fail);
+                      return saveFile(blob, "gary-vault-export.json").then((where) => {
+                        done();
+                        setNote(
+                          `Exported${where ? ` to ${where}` : ""}. The file only opens with your passphrase.`,
+                        );
+                      });
+                    })
+                    .catch(fail);
                 }
               }}
             >

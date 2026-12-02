@@ -5,6 +5,7 @@ import type { AttachmentRef, GaryClient } from "../lib/api";
 import { MAX_IMAGE_BYTES, attachKind, pastedName, refuse, size } from "../lib/attach";
 import { useGary } from "../lib/context";
 import { WEB } from "../lib/target";
+import { saveFile } from "../lib/saveFile";
 import { Icon, Spinner } from "./Icons";
 
 /** A phone or tablet: no Ctrl+V, no drag and drop, and a share sheet to save pictures with. */
@@ -209,6 +210,8 @@ export function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId:
   const { client } = useGary();
   const share = touchScreen() && typeof navigator.share === "function";
   const [ready, setReady] = useState<File | null>(null);
+  /** After a save: where it went ("" in a browser), or "!" and why it failed. */
+  const [saved, setSaved] = useState<string | null>(null);
   const get = useCallback(
     (signal?: AbortSignal): Promise<File> | null => {
       const kept = pictures.get(file.id);
@@ -232,20 +235,29 @@ export function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId:
       </a>
     );
   }
+  const store = (made: File) =>
+    saveFile(made, file.name).then(
+      (where) => {
+        setSaved(where ?? "");
+        window.setTimeout(() => setSaved(null), 4000);
+      },
+      (error: Error) => setSaved(`!${error?.message ?? error}`),
+    );
   const save = () => {
     if (share && ready && navigator.canShare?.({ files: [ready] })) {
       // dismissed is fine; refused falls back to a download
       navigator.share({ files: [ready] }).catch((error: Error) => {
-        if (error?.name !== "AbortError") fetchDownload(ready, file.name);
+        if (error?.name !== "AbortError") void store(ready);
       });
       return;
     }
     if (ready) {
-      fetchDownload(ready, file.name);
+      void store(ready);
       return;
     }
-    get()?.then((made) => fetchDownload(made, file.name), () => {});
+    get()?.then((made) => store(made), (error: Error) => setSaved(`!${error?.message ?? error}`));
   };
+  const failed = saved?.startsWith("!");
   return (
     <button
       type="button"
@@ -255,24 +267,15 @@ export function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId:
         save();
       }}
       disabled={share && !ready}
+      title={saved && !failed ? `Saved to ${saved}` : failed ? saved!.slice(1) : undefined}
       data-testid="save-image"
     >
-      <Icon name="download" small />
-      {share ? "Save" : "Download"}
+      <Icon name={saved !== null && !failed ? "check" : "download"} small />
+      {failed ? "Could not save" : saved !== null ? "Saved to Downloads" : share ? "Save" : "Download"}
     </button>
   );
 }
 
-function fetchDownload(file: File, name: string) {
-  const url = URL.createObjectURL(file);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
 
 // Thumbnails already in this window: uploads made here (their local preview) and files fetched
 // from the daemon once. Keyed by attachment id, which is unique across sessions.
