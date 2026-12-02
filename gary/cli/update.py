@@ -114,6 +114,7 @@ def install_args(receipt: dict[str, Any], source: str) -> list[str]:
     args = [
         "tool",
         "install",
+        "--quiet",
         "--force",
         "--reinstall-package",
         PACKAGE,

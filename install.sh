@@ -76,7 +76,7 @@ case ":$ORIGINAL_PATH:" in
 esac
 
 command -v gary >/dev/null 2>&1 || fail "gary was installed but can't be found in $BIN."
-orange "Gary $(gary --version 2>/dev/null | awk '{print $NF}') is installed."
+orange "$(gary --version 2>/dev/null | sed 's/^gary/Gary/') is installed."
 
 # setup ---------------------------------------------------------------------------------------
 if [ "${GARY_NO_SETUP:-}" = "1" ]; then

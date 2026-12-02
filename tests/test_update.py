@@ -27,7 +27,7 @@ def test_install_args_keep_extras_and_with_packages():
         receipt(extras=["push"], withs=[{"name": "h2", "specifier": ">=4.1,<5"}]),
         "https://x/archive/b.tar.gz",
     )
-    assert args[:4] == ["tool", "install", "--force", "--reinstall-package"]
+    assert args[:5] == ["tool", "install", "--quiet", "--force", "--reinstall-package"]
     assert "gary-agent[push] @ https://x/archive/b.tar.gz" in args
     assert args[-2:] == ["--with", "h2>=4.1,<5"]
 
