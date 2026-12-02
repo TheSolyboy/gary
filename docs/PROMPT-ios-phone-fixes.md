@@ -62,3 +62,100 @@ You cannot run Swift here. Add unit tests for the pure parts (5's grid, 2's size
 Append a "Handoff" section at the bottom of this file: per point done / not done, files changed,
 anything you were unsure would compile (with file:line), then commit it. Final message: commit
 hashes and that list.
+
+## Handoff
+
+Not compiled: there is no Swift compiler on this server. Every changed file was re-read once for
+syntax and imports. The build machine and `GaryTests` are the first real check.
+
+| Point | State | Commit |
+| --- | --- | --- |
+| 1. Save pictures | done | c7aeb86 |
+| 2. Paste pictures, 5 MB rule | done | 537f506 |
+| 3. Drafts per chat | done (Home's draft is in 4) | 404e787, ae73af3 |
+| 4. Home composer takes files | done | ae73af3 |
+| 5. No Running now; half-year grid | done | 6562576 |
+| 6. Coming back reloads the chat | done | 1e261f3 |
+| 7. Scroll to the newest | done | accda57 |
+
+What each one does:
+
+1. Every picture Gary sends (`SentFilesView`) has a **Save** and a **Share** button under it.
+   Thumbnails in a message have a small save badge. The picture sheet has the same row. All of
+   them also have a long-press menu with Save to Photos and Share. Save uses `PHPhotoLibrary`
+   add-only and stores the original bytes. Share uses `ShareLink` on the original file, which
+   is written once to the temp folder (`PictureFiles`). "Saved" (or the reason it failed) shows
+   for a moment. `NSPhotoLibraryAddUsageDescription` was already in `project.yml`, so that file
+   is unchanged.
+2. The attach menu has **Paste picture**, which reads `UIPasteboard.general.images`. A pasted
+   picture is sent as PNG when it fits in 5 MB. Otherwise it is sent as JPEG at 2560, then
+   2048, then 1600 px (`shrinkSides`, `shrinkSizes`, `ImagePrep.pasted` / `shrunk`). Picked
+   photos and files keep their old rule: always scaled to 2048 px as JPEG, which is under 5 MB.
+3. `Drafts` (GaryKit) stores drafts in UserDefaults under `gary.draft.<key>`. The key is the
+   session id, or `new.<agent>` for a new chat, or `home` for Home. The draft is saved on every
+   change, restored when the chat opens, and cleared when the message is sent. A quick start
+   from Home takes precedence over a stored draft.
+4. Home has a composer at the top: files, attach and paste (shared with the chat through the
+   `FileTray` protocol), text and Send. Send opens a new chat with Gary that sends the text and
+   the uploaded files as its first message (`AppModel.startChat` / `takeStart`). The composer
+   lives in `AppModel`, so its files survive leaving Home.
+5. The Running now card, the month card and the jobs fetch are gone. `halfGrid` and `cellDate`
+   in `Pages.swift` port `usageHalf.ts`. `HalfCard` / `HalfGridView` draw the grid:
+   - month names over the week of their 1st, Mon/Wed/Fri at the left
+   - square size fits the card width, at most 14 pt
+   - today has an orange outline; days to come are faint outlines
+   - tapping a day shows its tokens; Busiest, Days used and Streak "current / longest" sit
+     underneath
+   - Home now fetches `/v1/usage?days=184`.
+6. After the app has been in the background, `.active` refreshes the status and calls
+   `chat.reload()`, which is `open()`: it reads the messages again and attaches to the turn if
+   one is running. `open()` now also drops a stale stream and sets the link back to ok when no
+   turn is running. Going from `.inactive` to `.active` alone still only calls `resume()`.
+7. `ChatModel.loads` goes up after each full read (open or reload). `AppModel.picturesLoaded`
+   goes up when a `SentImage` finishes loading. On a load the chat scrolls to the bottom, then
+   again 0.3 s later. On a picture load it does the same, unless the user had scrolled up to
+   read (`stick`, set by `onScrollPhaseChange`).
+
+Tests added (Swift Testing, in `apps/ios/GaryTests`):
+- `UsageHalfTests.swift`: the four cases from `usageHalf.test.ts` with the same dates, plus
+  `cellDate`.
+- `DraftsTests.swift`: the cases from `drafts.test.ts`, plus Home's key.
+- `AttachTests.swift`: `shrinkSizes`, `pastedName`, `ImagePrep.pasted` and `shrunk`.
+
+Files changed:
+- `apps/ios/Gary/App/AppModel.swift`
+- `apps/ios/Gary/App/ChatModel.swift`
+- `apps/ios/Gary/Components/Attachments.swift`
+- `apps/ios/Gary/Screens/ChatView.swift`
+- `apps/ios/Gary/Screens/HomeView.swift`
+- `apps/ios/GaryKit/Sources/GaryKit/Drafts.swift` (new)
+- `apps/ios/GaryKit/Sources/GaryKit/Format.swift`
+- `apps/ios/GaryKit/Sources/GaryKit/ImagePrep.swift`
+- `apps/ios/GaryKit/Sources/GaryKit/Pages.swift`
+- `apps/ios/GaryTests/AttachTests.swift`
+- `apps/ios/GaryTests/DraftsTests.swift` (new)
+- `apps/ios/GaryTests/UsageHalfTests.swift` (new)
+
+Places I am not sure compile, or behave, as written:
+- `apps/ios/Gary/Components/Attachments.swift:469`: the `performChanges` closure in the
+  `async throws` variant. It is written in a nonisolated function so it does not inherit the
+  main actor (it runs on Photos' queue). If the SDK wants `@Sendable`, the only capture is
+  `data`.
+- `apps/ios/Gary/Components/Attachments.swift:532`: `sensoryFeedback(_:trigger:condition:)`
+  with a trailing closure.
+- `apps/ios/Gary/App/ChatModel.swift:26` and `:54`: `FileTray` is a `@MainActor` protocol
+  (`AnyObject, Sendable`). Its extension starts `Task { [weak self] in ... }` with a generic
+  `Self`.
+- `apps/ios/Gary/App/AppModel.swift:90`: `homeComposer.app = self` at the end of `init`.
+- `apps/ios/Gary/Screens/ChatView.swift:117-119`: `onScrollPhaseChange` and
+  `context.geometry`, both iOS 18 API. The `ChatScreen.body` modifier chain is now longer, so
+  watch for "unable to type-check in reasonable time".
+- `apps/ios/Gary/Screens/HomeView.swift:461`: `onGeometryChange(for:of:action:)` with two
+  trailing closures.
+- `apps/ios/GaryKit/Sources/GaryKit/Pages.swift:219`: the nested
+  `Array(repeating: nil, count: 7)` relies on type inference.
+- Behaviour: the system asks for permission when Paste picture reads the clipboard. Pasting an
+  image straight into the text field does nothing; only the menu entry handles pictures.
+
+Still open: nothing has been built or run on a phone. CI screenshots of Home will look
+different (no Running now, a new composer, the grid).
