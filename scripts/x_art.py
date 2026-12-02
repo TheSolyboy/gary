@@ -156,8 +156,9 @@ TERMINAL = [
 
 
 def body_without_arms() -> list[str]:
-    """Quiff's idle frame with the front arm and the tail taken off: the tentacles replace them."""
-    rows = [list(row) for row in SPEC["idle"][0]]
+    """Quiff's idle frame, head and mantle only: no front arm, tail or legs. Every tentacle
+    comes out from under the body instead."""
+    rows = [list(row) for row in SPEC["idle"][0][:10]]
     for y in range(len(rows)):
         for x in range(len(rows[y])):
             if x < 4 or x > 13:
@@ -167,22 +168,24 @@ def body_without_arms() -> list[str]:
 
 def header() -> Image.Image:
     g = Grid(94, 32)  # 16 px a Quiff pixel: 1504 x 512, cropped to 1500 x 500
-    bx, by = 39, 10  # the body's top left; its middle columns are bx+4 .. bx+13
-    arm = {"base": 2.0, "tip": 1.0}
-    phone, mug, term, laptop = (13, 4), (27, 3), (57, 2), (66, 15)
-    # arms first, so they pass behind what they hold; then the props; then the hands in front
-    g.arm((43, 21), (34, 27), (25, 26), (21, 19), **arm)  # phone, from below its right side
-    g.arm((44, 12), (41, 15), (37, 17), (34, 15), **arm)  # mug, from below
-    g.arm((51, 13), (54, 18), (60, 18), (64, 14), **arm)  # terminal, from below
-    g.arm((52, 20), (58, 30), (68, 30), (74, 28), **arm)  # laptop, from below
-    g.art(PHONE, *phone, scale=1)
-    g.art(MUG, *mug, scale=1)
-    g.art(TERMINAL, *term, scale=1)
-    g.art(LAPTOP, *laptop, scale=1)
-    g.cradle(15, 21, 17, finger=15)  # phone: bottom row is y 16
-    g.cradle(28, 34, 13, finger=28)  # mug: bottom row is y 12
-    g.cradle(58, 64, 12, finger=58)  # terminal: bottom row is y 11
-    g.cradle(67, 78, 26, finger=67)  # laptop: bottom row is y 25
+    bx, by = 39, 6  # the body's top left: its underside is row by+9, columns bx+4 .. bx+13
+    under = by + 9
+    arm = {"base": 1.9, "tip": 1.0}
+    # each arm leaves the underside, dips, and curls up to what it holds; arms first, so they
+    # pass behind the props, then the props, then the curled tips in front
+    g.arm((bx + 5, under), (bx + 3, 28), (25, 30), (21, 22), **arm)  # phone, far left
+    g.arm((bx + 7, under), (bx + 5, 22), (36, 22), (33, 15), **arm)  # mug, up left
+    g.arm((bx + 10, under), (bx + 13, 23), (66, 22), (66, 14), **arm)  # terminal, up right
+    g.arm((bx + 12, under), (bx + 14, 29), (66, 30), (70, 27), **arm)  # laptop, far right
+    g.arm((bx + 9, under), (bx + 8, 22), (bx + 12, 24), (bx + 10, 26), base=1.5, tip=0.8)  # a curl
+    g.art(PHONE, 13, 8, scale=1)
+    g.art(MUG, 26, 4, scale=1)
+    g.art(TERMINAL, 59, 3, scale=1)
+    g.art(LAPTOP, 68, 15, scale=1)
+    g.cradle(15, 21, 21, finger=15)  # phone: bottom row is y 20
+    g.cradle(27, 33, 14, finger=27)  # mug: bottom row is y 13
+    g.cradle(60, 66, 13, finger=60)  # terminal: bottom row is y 12
+    g.cradle(69, 80, 26, finger=69)  # laptop: bottom row is y 25
     g.art(body_without_arms(), bx, by, scale=1)
     return g.image(16).crop((2, 6, 1502, 506))
 
