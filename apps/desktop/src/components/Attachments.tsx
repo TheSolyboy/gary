@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AttachmentRef, GaryClient } from "../lib/api";
 import { MAX_IMAGE_BYTES, attachKind, pastedName, refuse, size } from "../lib/attach";
 import { useGary } from "../lib/context";
+import { WEB } from "../lib/target";
 import { Icon, Spinner } from "./Icons";
 
 /** A phone or tablet: no Ctrl+V, no drag and drop, and a share sheet to save pictures with. */
@@ -219,17 +220,13 @@ function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId: string
   const save = () => {
     if (!ready) return;
     if (phone && navigator.canShare?.({ files: [ready] })) {
-      navigator.share({ files: [ready] }).catch(() => {});
+      // dismissed is fine; refused (an old Safari) falls back to a download
+      navigator.share({ files: [ready] }).catch((error: Error) => {
+        if (error?.name !== "AbortError") fetchDownload(ready, file.name);
+      });
       return;
     }
-    const url = URL.createObjectURL(ready);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = file.name;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+    fetchDownload(ready, file.name);
   };
   return (
     <button type="button" className="ab" onClick={save} disabled={!ready} data-testid="save-image">
@@ -237,6 +234,17 @@ function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId: string
       {phone ? "Save" : "Download"}
     </button>
   );
+}
+
+function fetchDownload(file: File, name: string) {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 // Thumbnails already in this window: uploads made here (their local preview) and files fetched
@@ -256,6 +264,21 @@ function iconFor(kind: string): string {
 }
 
 export function Thumb({ file, sessionId }: { file: AttachmentRef; sessionId: string | null }) {
+  // In the browser the picture is the daemon's own address (the cookie signs it in), not a
+  // blob: a phone then offers its own "Save to Photos" on a long press, as for any picture.
+  if (WEB && sessionId && file.kind === "image") {
+    return (
+      <img
+        className="att-img"
+        src={`/v1/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(file.id)}`}
+        alt={file.name}
+      />
+    );
+  }
+  return <BlobThumb file={file} sessionId={sessionId} />;
+}
+
+function BlobThumb({ file, sessionId }: { file: AttachmentRef; sessionId: string | null }) {
   const { client } = useGary();
   const [url, setUrl] = useState<string | null>(() => previews.get(file.id) ?? null);
   useEffect(() => {

@@ -1,6 +1,6 @@
 /** Home: ask Gary, see what runs, recent sessions, usage and status. Every number is real. */
 
-import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HomeMemory } from "../components/HomeMemory";
 import { Icon, Spinner } from "../components/Icons";
 import { Quiff } from "../components/Quiff";
@@ -13,14 +13,8 @@ import { GARY, useAgents } from "../lib/agents";
 import type { Agent } from "../lib/api";
 import { autoGrow, useCached } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
-import {
-  LEVEL_COLOURS,
-  cellDate,
-  labelledDay,
-  monthGrid,
-  stripLayout,
-  type MonthCell,
-} from "../lib/usageMonth";
+import { LEVEL_COLOURS, cellDate } from "../lib/usageMonth";
+import { yearGrid, type YearCell } from "../lib/usageYear";
 import {
   ago,
   compactNumber,
@@ -62,8 +56,8 @@ export function Home({ go }: { go: (r: Route) => void }) {
   // every card opens with what it showed last time (lib/cache.ts) and refreshes behind it
   const keep = { persist: true };
   const sessions = useCached(cacheKey(client, "sessions:30"), () => client.sessions(30), [client, version], 10_000, keep);
-  // 31 days: enough for the whole month from a daemon that does not send `month_daily` (API < 12)
-  const usage = useCached(cacheKey(client, "usage:31"), () => client.usage(31), [client, version], 60_000, keep);
+  // a year of days for the year grid (the daemon sends at most 366)
+  const usage = useCached(cacheKey(client, "usage:366"), () => client.usage(366), [client, version], 60_000, keep);
   const memory = useCached(
     status?.memory ? cacheKey(client, "memory:stats:") : null,
     () => (status?.memory ? client.memoryStats() : Promise.resolve(null)),
@@ -233,18 +227,12 @@ export function Home({ go }: { go: (r: Route) => void }) {
               </button>
             </div>
             <SessionTable sessions={shown} loading={!sessions.data} go={go} compact />
+            <YearCard daily={usage.data?.daily ?? null} />
           </section>
           <section className="rcol">
             {usage.data?.plan && usage.data.plan.windows.length > 0 && (
               <PlanCard windows={usage.data.plan.windows} />
             )}
-            <UsageCard
-              daily={usage.data ? (usage.data.month_daily ?? usage.data.daily) : null}
-              month={usage.data?.month?.total_tokens ?? null}
-              topModel={
-                (usage.data?.month_by_model ?? usage.data?.by_model)?.[0]?.model ?? null
-              }
-            />
             <StatusCard
               memoryTotal={memory.data?.total ?? null}
               memoryError={memory.error}
@@ -397,124 +385,93 @@ function PlanCard({ windows }: { windows: PlanWindow[] }) {
   );
 }
 
-/** This month's tokens, and the month as one strip of small squares, a square per day. */
-function UsageCard({
-  daily,
-  month,
-  topModel,
-}: {
-  daily: { day: string; total_tokens: number }[] | null;
-  /** The month's total from the daemon; worked out from the days when it does not send it. */
-  month: number | null;
-  topModel: string | null;
-}) {
-  const grid = useMemo(() => monthGrid(daily), [daily]);
-  const [tip, setTip] = useState<{ cell: MonthCell; x: number; y: number } | null>(null);
-  const [width, setWidth] = useState(0);
-  const frame = useRef<HTMLDivElement>(null);
+/** The last year of tokens as a GitHub-style grid: a column per week, Monday on top, today
+ * in the last column. A phone scrolls it sideways, starting at today. Tapping or hovering a day
+ * says its tokens in the line under the grid. */
+function YearCard({ daily }: { daily: { day: string; total_tokens: number }[] | null }) {
+  const grid = useMemo(() => yearGrid(daily), [daily]);
+  const [picked, setPicked] = useState<YearCell | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const element = frame.current;
-    if (!element) return;
-    setWidth(element.clientWidth);
-    if (typeof ResizeObserver === "undefined") return;
-    const watch = new ResizeObserver(() => setWidth(element.clientWidth));
-    watch.observe(element);
-    return () => watch.disconnect();
-  }, []);
-  const layout = stripLayout(width || 340, grid.days.length);
-  const total = month ?? (daily ? grid.total : null);
-  const name = new Date(grid.year, grid.month, 1).toLocaleDateString("en-GB", {
-    month: "long",
-  });
-  const show = (cell: MonthCell, target: HTMLElement) => {
-    const box = target.getBoundingClientRect();
-    const strip = target.closest(".ustrip")?.getBoundingClientRect();
-    if (!strip) return;
-    setTip({ cell, x: box.left - strip.left + box.width / 2, y: box.top - strip.top });
-  };
-  const words = (cell: MonthCell) =>
-    `${cellDate(cell)} · ${cell.future ? "to come" : `${compactNumber(cell.tokens)} tokens`}`;
+    const el = scroller.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [daily]);
+  const words = (cell: YearCell) => `${cellDate(cell)} · ${compactNumber(cell.tokens)} tokens`;
   return (
-    <div className="card glass ucard" data-testid="usage-card">
+    <div className="card glass ycard" data-testid="usage-year">
       <div className="ch">
-        <b>Usage this month</b>
-        <em>{topModel ? modelLabel(topModel) : ""}</em>
+        <b>Usage this year</b>
+        <em className="mono">{daily ? `${compactNumber(grid.total)} tokens` : ""}</em>
       </div>
-      <div className="ubig">
-        <span className="big mono">
-          {total === null ? "–" : compactNumber(total)}
-          <small>tokens</small>
-        </span>
-        <span className="umonth mono" data-testid="usage-month-name">
-          {name}
-        </span>
-      </div>
-      <div className="uframe" ref={frame}>
-        {daily ? (
+      <div className="ybody">
+        <div className="yscroll" ref={scroller}>
           <div
-            className="ustrip"
-            style={
-              {
-                "--cols": layout.columns,
-                "--cell": `${layout.cell}px`,
-              } as React.CSSProperties
-            }
+            className="ygrid"
             role="group"
-            aria-label={`Tokens per day in ${name}`}
-            data-testid="usage-month"
-            data-rows={layout.rows}
-            onMouseLeave={() => setTip(null)}
+            aria-label="Tokens per day, the last year"
+            onMouseLeave={() => setPicked(null)}
           >
-            {grid.days.map((cell, i) => {
-              const row = Math.floor(i / layout.columns);
-              const column = (i % layout.columns) + 1;
-              return (
-                <Fragment key={cell.day}>
+            {grid.months.map((m) => (
+              <span key={`m${m.column}`} className="ymon" style={{ gridColumn: m.column + 2, gridRow: 1 }}>
+                {m.label}
+              </span>
+            ))}
+            {["Mon", "Wed", "Fri"].map((d, i) => (
+              <span key={d} className="ywd" style={{ gridColumn: 1, gridRow: i * 2 + 2 }}>
+                {d}
+              </span>
+            ))}
+            {grid.weeks.map((week, w) =>
+              week.map((cell, d) =>
+                cell.future ? null : (
                   <i
-                    className={`ucell l${cell.level}${cell.today ? " today" : ""}${cell.future ? " future" : ""}`}
-                    style={{
-                      gridColumn: column,
-                      gridRow: row * 2 + 1,
-                      ...(cell.future ? {} : { background: LEVEL_COLOURS[cell.level] }),
-                    }}
+                    key={cell.day}
+                    className={`ucell ycell l${cell.level}${cell.today ? " today" : ""}`}
+                    style={{ gridColumn: w + 2, gridRow: d + 2, background: LEVEL_COLOURS[cell.level] }}
                     tabIndex={0}
                     role="img"
                     aria-label={words(cell)}
                     data-day={cell.day}
                     data-level={cell.level}
-                    onMouseEnter={(e) => show(cell, e.currentTarget)}
-                    onFocus={(e) => show(cell, e.currentTarget)}
-                    onBlur={() => setTip(null)}
+                    onMouseEnter={() => setPicked(cell)}
+                    onFocus={() => setPicked(cell)}
+                    onClick={() => setPicked(cell)}
+                    onBlur={() => setPicked(null)}
                   />
-                  {labelledDay(cell.date) && (
-                    <span
-                      className="unum mono"
-                      style={{ gridColumn: column, gridRow: row * 2 + 2 }}
-                      aria-hidden="true"
-                    >
-                      {cell.date}
-                    </span>
-                  )}
-                </Fragment>
-              );
-            })}
-            {tip && (
-              <span
-                className="utip mono"
-                role="tooltip"
-                style={{ left: tip.x, top: tip.y }}
-                data-testid="usage-tip"
-              >
-                {words(tip.cell)}
-              </span>
+                ),
+              ),
             )}
           </div>
-        ) : (
-          <div className="ustrip-wait" />
-        )}
+        </div>
+        <dl className="ufacts yfacts" data-testid="usage-facts">
+          <div>
+            <dt>Busiest</dt>
+            <dd className="mono">
+              {grid.busiest ? `${cellDate(grid.busiest)} · ${compactNumber(grid.busiest.tokens)}` : "–"}
+            </dd>
+          </div>
+          <div>
+            <dt>Days used</dt>
+            <dd className="mono">{grid.used}</dd>
+          </div>
+          <div>
+            <dt>Streak</dt>
+            <dd className="mono">
+              {grid.streak} {grid.streak === 1 ? "day" : "days"}
+            </dd>
+          </div>
+          <div>
+            <dt>Longest</dt>
+            <dd className="mono">
+              {grid.longest} {grid.longest === 1 ? "day" : "days"}
+            </dd>
+          </div>
+        </dl>
       </div>
       <div className="ufoot">
-        <MonthFacts grid={grid} />
+        <span className="yday mono" data-testid="usage-day">
+          {picked ? words(picked) : ""}
+        </span>
         <span className="ulegend" aria-label="Fewer tokens to more">
           Less
           {LEVEL_COLOURS.map((colour, level) => (
@@ -524,38 +481,6 @@ function UsageCard({
         </span>
       </div>
     </div>
-  );
-}
-
-/** Under the strip: the busiest day, how many days had any use, and the average of those. */
-function MonthFacts({ grid }: { grid: ReturnType<typeof monthGrid> }) {
-  const cells = grid.days.filter((c) => !c.future);
-  const used = cells.filter((c) => c.tokens > 0);
-  const busiest = used.reduce<MonthCell | null>(
-    (best, c) => (!best || c.tokens > best.tokens ? c : best),
-    null,
-  );
-  return (
-    <dl className="ufacts" data-testid="usage-facts">
-      <div>
-        <dt>Busiest</dt>
-        <dd className="mono">
-          {busiest ? `${cellDate(busiest).replace(/ \w+$/, "")} · ${compactNumber(busiest.tokens)}` : "–"}
-        </dd>
-      </div>
-      <div>
-        <dt>Days used</dt>
-        <dd className="mono">
-          {used.length} of {cells.length}
-        </dd>
-      </div>
-      <div>
-        <dt>Average</dt>
-        <dd className="mono">
-          {used.length ? compactNumber(Math.round(grid.total / used.length)) : "–"}
-        </dd>
-      </div>
-    </dl>
   );
 }
 
