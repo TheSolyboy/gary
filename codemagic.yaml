@@ -1,0 +1,82 @@
+# Codemagic: build the iPhone app and upload it to TestFlight (internal testers only).
+#
+# Nothing private is in this file. The repo has a placeholder bundle id (com.example.gary) and
+# no team; the build swaps in your own from an app-level variable group named `gary_ios`:
+#
+#   BUNDLE_ID                          your app's bundle id (the share extension is BUNDLE_ID.share)
+#   TEAM_ID                            your Apple team id
+#   APP_STORE_APP_ID                   the app's Apple id in App Store Connect
+#   APP_STORE_CONNECT_PRIVATE_KEY      an App Store Connect API key (.p8 contents), its id and
+#   APP_STORE_CONNECT_KEY_IDENTIFIER   issuer: they read the build number and upload the build
+#   APP_STORE_CONNECT_ISSUER_ID
+#
+# Signing uses two App Store provisioning profiles uploaded to the Codemagic team under the
+# reference names below (one for the app, one for the share extension), made for a distribution
+# certificate that is also in Codemagic. Mac minutes are shared, so it runs by hand.
+workflows:
+  ios-testflight:
+    name: Gary for iPhone, TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      groups:
+        - gary_ios
+      ios_signing:
+        provisioning_profiles:
+          - gary_app_store
+          - gary_share_app_store
+      vars:
+        XCODE_PROJECT: apps/ios/Gary.xcodeproj
+        XCODE_SCHEME: Gary
+    scripts:
+      - name: Your bundle id and team in place of the placeholders
+        script: |
+          set -euo pipefail
+          grep -rl "com\.example\.gary" apps/ios | xargs sed -i '' "s/com\.example\.gary/$BUNDLE_ID/g"
+          sed -i '' "s/^  bundleIdPrefix: com\.example$/  bundleIdPrefix: ${BUNDLE_ID%.*}/" apps/ios/project.yml
+          sed -i '' "s/^    DEVELOPMENT_TEAM: \"\".*$/    DEVELOPMENT_TEAM: $TEAM_ID/" apps/ios/project.yml
+          grep -q "DEVELOPMENT_TEAM: $TEAM_ID" apps/ios/project.yml || { echo "team not set in project.yml" >&2; exit 1; }
+      - name: Next build number after the newest one in App Store Connect
+        script: |
+          set -euo pipefail
+          # builds are uploaded from other Macs too: Codemagic's own counter could go backwards
+          LAST=$(app-store-connect get-latest-build-number "$APP_STORE_APP_ID" 2>/dev/null || echo 0)
+          echo "BUILD_NUMBER=$((${LAST:-0} + 1))" >> "$CM_ENV"
+      - name: Generate the Xcode project
+        script: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd apps/ios
+          xcodegen generate
+      - name: Unit tests on a simulator
+        script: |
+          set -euo pipefail
+          xcodebuild test -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME" \
+            -destination "platform=iOS Simulator,name=$(xcrun simctl list devices available | grep -m1 -o 'iPhone [^(]*' | sed 's/ *$//')" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | tee /tmp/unit-tests.log | grep -E "error:|failed|passed|TEST (SUCCEEDED|FAILED)" | tail -60
+          grep -q "TEST SUCCEEDED" /tmp/unit-tests.log
+      - name: Use the App Store profiles for the app and the share extension
+        script: |
+          set -euo pipefail
+          xcode-project use-profiles --project "$XCODE_PROJECT" \
+            --custom-export-options='{"testFlightInternalTestingOnly": true}'
+      - name: Archive and export the signed IPA
+        script: |
+          set -euo pipefail
+          xcode-project build-ipa --project "$XCODE_PROJECT" --scheme "$XCODE_SCHEME" \
+            --archive-xcargs "COMPILER_INDEX_STORE_ENABLE=NO CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/unit-tests.log
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
+        # upload only: internal TestFlight testers get it without Apple's beta review
+        submit_to_testflight: false
+        submit_to_app_store: false
