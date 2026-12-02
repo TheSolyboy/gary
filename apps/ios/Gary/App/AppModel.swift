@@ -65,6 +65,8 @@ final class AppModel {
     var connectProblem: String? = nil
     /// Pictures of files sent from this phone, so a sent message shows them without a download.
     let thumbnails = ThumbnailCache()
+    /// Pictures of chats downloaded once, as files for Save and Share.
+    let pictures = PictureFiles()
 
     let launch = LaunchOptions()
     let store: ConnectionStore

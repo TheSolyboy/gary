@@ -1,4 +1,6 @@
 import GaryKit
+import Observation
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -160,6 +162,7 @@ struct AttachmentStrip: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Image \(file.name)")
+                        .modifier(PictureActions(file: file, session: session, style: .badge))
                     } else {
                         HStack(spacing: 6) {
                             FileIcon(kind: AttachKind(rawValue: file.kind) ?? .file, image: nil)
@@ -209,10 +212,7 @@ struct Thumbnail: View {
             image = cached
             return
         }
-        guard let session, let client = app.client,
-            let data = try? await client.attachment(session: session, id: file.id),
-            let full = UIImage(data: data)
-        else { return }
+        guard let data = await app.pictureData(file, session: session), let full = UIImage(data: data) else { return }
         let small = ImagePrep.thumbnail(full, side: 240)
         app.thumbnails.keep(small, for: file.id)
         image = small
@@ -236,6 +236,10 @@ struct ImageSheet: View {
                     ProgressView().tint(Palette.orange)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(PictureActions(file: file, session: session, style: .row))
+            .padding(.bottom, 8)
+            .background(Color.black.ignoresSafeArea())
             .navigationTitle(file.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -246,10 +250,7 @@ struct ImageSheet: View {
         }
         .task {
             image = app.thumbnails.image(for: file.id)
-            guard let session, let client = app.client,
-                let data = try? await client.attachment(session: session, id: file.id),
-                let full = UIImage(data: data)
-            else { return }
+            guard let data = await app.pictureData(file, session: session), let full = UIImage(data: data) else { return }
             image = full
         }
     }
@@ -364,6 +365,7 @@ struct SentFilesView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Image \(file.name) from Gary")
+                    .modifier(PictureActions(file: file, session: session, style: .row))
                 } else {
                     AttachmentStrip(files: [file], session: session)
                 }
@@ -399,10 +401,199 @@ struct SentImage: View {
     }
 
     private func load() async {
-        guard let session, let client = app.client,
-            let data = try? await client.attachment(session: session, id: file.id),
-            let full = UIImage(data: data)
-        else { return }
+        guard let data = await app.pictureData(file, session: session), let full = UIImage(data: data) else { return }
         image = ImagePrep.thumbnail(full, side: 1600)
+    }
+}
+
+// --- saving and sharing pictures ---------------------------------------------------------------
+
+/// Pictures of a chat as files in the temporary folder, under their own names: what Share hands
+/// on and Save puts in Photos, so both get the picture as Gary has it, not a smaller copy.
+/// Downloaded once per picture; the system clears the folder.
+@MainActor
+@Observable
+final class PictureFiles {
+    private var urls: [String: URL] = [:]
+
+    func url(for file: AttachmentRef) -> URL? { urls[file.id] }
+
+    /// Keep a downloaded picture as a file; nil when it could not be written.
+    @discardableResult
+    func keep(_ data: Data, for file: AttachmentRef) -> URL? {
+        if let known = urls[file.id] { return known }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pictures", isDirectory: true)
+            .appendingPathComponent(file.id.replacingOccurrences(of: "/", with: "_"), isDirectory: true)
+        let name = (file.name as NSString).lastPathComponent
+        let url = folder.appendingPathComponent(name.isEmpty ? "picture" : name)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            return nil
+        }
+        urls[file.id] = url
+        return url
+    }
+}
+
+/// Photos, add-only: Gary may put pictures in, never read them.
+enum PhotoLibrary {
+    /// Add a picture as it is (PNG, JPEG, GIF); nil when it went in, else why not.
+    static func add(_ data: Data) async -> String? {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            return "Gary may not add to Photos. Allow it in Settings, Privacy, Photos."
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+            }
+            return nil
+        } catch {
+            return "Could not save to Photos: \(error.localizedDescription)"
+        }
+    }
+}
+
+extension AppModel {
+    /// A chat's picture as Gary has it: from the file kept for it, else downloaded (and kept).
+    func pictureData(_ file: AttachmentRef, session: String?) async -> Data? {
+        if let url = pictures.url(for: file), let data = try? Data(contentsOf: url) { return data }
+        guard let session, let client,
+            let data = try? await client.attachment(session: session, id: file.id)
+        else { return nil }
+        pictures.keep(data, for: file)
+        return data
+    }
+
+    /// Put a chat's picture in Photos; the words to show after: "Saved", or why not.
+    func savePicture(_ file: AttachmentRef, session: String?) async -> String {
+        guard let data = await pictureData(file, session: session) else { return "Could not load the picture." }
+        return await PhotoLibrary.add(data) ?? "Saved"
+    }
+}
+
+/// Save to Photos and Share for a picture of a chat: in its context menu (a long press), and
+/// as visible buttons, a row under the picture or a small badge on a thumbnail. "Saved" shows
+/// for a moment after a save.
+struct PictureActions: ViewModifier {
+    enum Style {
+        case row, badge
+    }
+
+    let file: AttachmentRef
+    let session: String?
+    var style: Style = .row
+    @Environment(AppModel.self) private var app
+    @State private var note: String?
+    @State private var saving = false
+
+    func body(content: Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            content
+                .contextMenu {
+                    Button {
+                        save()
+                    } label: {
+                        Label("Save to Photos", systemImage: "square.and.arrow.down")
+                    }
+                    if let url = app.pictures.url(for: file) {
+                        ShareLink(item: url) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if style == .badge { badge }
+                }
+            if style == .row { row }
+        }
+        .sensoryFeedback(.success, trigger: note) { _, new in new == "Saved" }
+    }
+
+    private var row: some View {
+        HStack(spacing: 8) {
+            Button {
+                save()
+            } label: {
+                Label("Save", systemImage: "square.and.arrow.down")
+                    .labelStyle(.titleAndIcon)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .garyCard(10)
+            }
+            .buttonStyle(.plain)
+            .disabled(saving)
+            .accessibilityLabel("Save \(file.name) to Photos")
+            if let url = app.pictures.url(for: file) {
+                ShareLink(item: url) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                        .labelStyle(.titleAndIcon)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .garyCard(10)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Share \(file.name)")
+            }
+            if saving {
+                ProgressView().controlSize(.small).tint(Palette.orange)
+            }
+            if let note {
+                Text(note)
+                    .foregroundStyle(note == "Saved" ? Palette.ok : Palette.error)
+                    .lineLimit(2)
+                    .transition(.opacity)
+            }
+        }
+        .font(Typeface.small)
+        .foregroundStyle(Palette.muted)
+    }
+
+    private var badge: some View {
+        Button {
+            save()
+        } label: {
+            Group {
+                if note == "Saved" {
+                    Image(systemName: "checkmark")
+                } else if saving {
+                    ProgressView().controlSize(.mini).tint(Palette.orange)
+                } else {
+                    Image(systemName: "square.and.arrow.down")
+                }
+            }
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 22, height: 22)
+            .background(Circle().fill(Color.black.opacity(0.6)))
+            .padding(4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(saving)
+        .accessibilityLabel(note == "Saved" ? "Saved" : "Save \(file.name) to Photos")
+        .overlay(alignment: .topTrailing) {
+            if let note, note != "Saved" {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(Palette.error)
+                    .accessibilityLabel(note)
+            }
+        }
+    }
+
+    private func save() {
+        guard !saving else { return }
+        saving = true
+        Task {
+            let words = await app.savePicture(file, session: session)
+            saving = false
+            note = words
+            try? await Task.sleep(for: .seconds(words == "Saved" ? 1.6 : 4))
+            if note == words { note = nil }
+        }
     }
 }
