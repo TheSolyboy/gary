@@ -105,6 +105,8 @@ struct ChatScreen: View {
             .padding(.bottom, 8)
         }
         .scrollDismissesKeyboard(.interactively)
+        // a picture's Save says why it failed in the problem line above the composer
+        .environment(\.pictureProblem, { [chat] words in chat.problem = words })
         // a tap on the transcript (not on a button in it) puts the keyboard away
         .onTapGesture { app.dismissKeyboard() }
         .scrollPosition($position)

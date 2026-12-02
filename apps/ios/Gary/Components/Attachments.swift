@@ -248,7 +248,7 @@ struct AttachmentStrip: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Image \(file.name)")
-                        .modifier(PictureActions(file: file, session: session, style: .badge))
+                        .modifier(PictureActions(file: file, session: session))
                     } else {
                         HStack(spacing: 6) {
                             FileIcon(kind: AttachKind(rawValue: file.kind) ?? .file, image: nil)
@@ -311,6 +311,7 @@ struct ImageSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var image: UIImage?
+    @State private var problem: String?
 
     var body: some View {
         NavigationStack {
@@ -318,13 +319,32 @@ struct ImageSheet: View {
                 Color.black.ignoresSafeArea()
                 if let image {
                     Image(uiImage: image).resizable().scaledToFit()
+                        .modifier(PictureActions(file: file, session: session))
                 } else {
                     ProgressView().tint(Palette.orange)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .modifier(PictureActions(file: file, session: session, style: .row))
-            .padding(.bottom, 8)
+            .overlay(alignment: .bottom) {
+                if let problem {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle").font(.system(size: 12))
+                        Text(problem)
+                            .font(Typeface.small)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                    }
+                    .foregroundStyle(Palette.error)
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(Palette.error.opacity(0.1)))
+                    .background(RoundedRectangle(cornerRadius: 9).fill(Color.black.opacity(0.6)))
+                    .contentShape(Rectangle())
+                    .onTapGesture { self.problem = nil }
+                    .padding(12)
+                }
+            }
+            .environment(\.pictureProblem, { words in problem = words })
             .background(Color.black.ignoresSafeArea())
             .navigationTitle(file.name)
             .navigationBarTitleDisplayMode(.inline)
@@ -452,7 +472,7 @@ struct SentFilesView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Image \(file.name) from Gary")
-                    .modifier(PictureActions(file: file, session: session, style: .row))
+                    .modifier(PictureActions(file: file, session: session))
                 } else {
                     AttachmentStrip(files: [file], session: session)
                 }
@@ -494,7 +514,7 @@ struct SentImage: View {
     }
 }
 
-// --- saving pictures ---------------------------------------------------------------
+// --- saving pictures ---------------------------------------------------------------------------
 
 /// Pictures of a chat as files in the temporary folder, under their own names: what Save puts
 /// in Photos, so it gets the picture as Gary has it, not a smaller copy. Downloaded once per
@@ -563,109 +583,93 @@ extension AppModel {
     }
 }
 
-/// Save to Photos for a picture of a chat: in its context menu (a long press), and as visible
-/// buttons, a row under the picture or a small badge on a thumbnail. "Saved" shows for a
-/// moment after a save.
-struct PictureActions: ViewModifier {
-    enum Style {
-        case row, badge
-    }
+/// Where a picture's Save says why it did not work: the chat's problem line above the
+/// composer, or the picture viewer's own.
+private struct PictureProblemKey: EnvironmentKey {
+    static var defaultValue: ((String) -> Void)? { nil }
+}
 
+extension EnvironmentValues {
+    var pictureProblem: ((String) -> Void)? {
+        get { self[PictureProblemKey.self] }
+        set { self[PictureProblemKey.self] = newValue }
+    }
+}
+
+/// Save to Photos for a picture of a chat: a small round button in its top-right corner, and
+/// the same in its context menu (a long press). After a save the arrow is a check for a moment;
+/// why a save failed goes where the screen shows its problems.
+struct PictureActions: ViewModifier {
     let file: AttachmentRef
     let session: String?
-    var style: Style = .row
     @Environment(AppModel.self) private var app
-    @State private var note: String?
+    @Environment(\.pictureProblem) private var showProblem
     @State private var saving = false
+    @State private var saved = false
+    /// Why the last save failed, on the button itself where the screen has no problem line.
+    @State private var failed: String?
 
     func body(content: Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            content
-                .contextMenu {
-                    Button {
-                        save()
-                    } label: {
-                        Label("Save to Photos", systemImage: "square.and.arrow.down")
-                    }
+        content
+            .contextMenu {
+                Button {
+                    save()
+                } label: {
+                    Label("Save to Photos", systemImage: "square.and.arrow.down")
                 }
-                .overlay(alignment: .bottomTrailing) {
-                    if style == .badge { badge }
-                }
-            if style == .row { row }
-        }
-        .sensoryFeedback(.success, trigger: note) { _, new in new == "Saved" }
+            }
+            .overlay(alignment: .topTrailing) { button }
+            .sensoryFeedback(.impact(weight: .light), trigger: saved) { _, new in new }
     }
 
-    private var row: some View {
-        HStack(spacing: 8) {
-            Button {
-                save()
-            } label: {
-                Label("Save", systemImage: "square.and.arrow.down")
-                    .labelStyle(.titleAndIcon)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .garyCard(10)
-            }
-            .buttonStyle(.plain)
-            .disabled(saving)
-            .accessibilityLabel("Save \(file.name) to Photos")
-            if saving {
-                ProgressView().controlSize(.small).tint(Palette.orange)
-            }
-            if let note {
-                Text(note)
-                    .foregroundStyle(note == "Saved" ? Palette.ok : Palette.error)
-                    .lineLimit(2)
-                    .transition(.opacity)
-            }
-        }
-        .font(Typeface.small)
-        .foregroundStyle(Palette.muted)
-    }
-
-    private var badge: some View {
+    private var button: some View {
         Button {
             save()
         } label: {
             Group {
-                if note == "Saved" {
+                if saving {
+                    ProgressView().controlSize(.mini).tint(.white)
+                } else if saved {
                     Image(systemName: "checkmark")
-                } else if saving {
-                    ProgressView().controlSize(.mini).tint(Palette.orange)
+                } else if failed != nil {
+                    Image(systemName: "exclamationmark")
                 } else {
-                    Image(systemName: "square.and.arrow.down")
+                    Image(systemName: "arrow.down.to.line")
                 }
             }
-            .font(.system(size: 10, weight: .bold))
+            .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.white)
-            .frame(width: 22, height: 22)
-            .background(Circle().fill(Color.black.opacity(0.6)))
-            .padding(4)
-            .contentShape(Rectangle())
+            .frame(width: 30, height: 30)
+            .background(Circle().fill(Color.black.opacity(0.45)))
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(saving)
-        .accessibilityLabel(note == "Saved" ? "Saved" : "Save \(file.name) to Photos")
-        .overlay(alignment: .topTrailing) {
-            if let note, note != "Saved" {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 9))
-                    .foregroundStyle(Palette.error)
-                    .accessibilityLabel(note)
-            }
-        }
+        .padding(8)
+        .accessibilityLabel(saved ? "Saved" : failed ?? "Save \(file.name) to Photos")
+        .accessibilityIdentifier("save-picture")
     }
 
     private func save() {
         guard !saving else { return }
         saving = true
+        failed = nil
         Task {
             let words = await app.savePicture(file, session: session)
             saving = false
-            note = words
-            try? await Task.sleep(for: .seconds(words == "Saved" ? 1.6 : 4))
-            if note == words { note = nil }
+            guard words == "Saved" else {
+                if let showProblem {
+                    showProblem(words)
+                } else {
+                    failed = words
+                    try? await Task.sleep(for: .seconds(4))
+                    if failed == words { failed = nil }
+                }
+                return
+            }
+            saved = true
+            try? await Task.sleep(for: .seconds(1.5))
+            saved = false
         }
     }
 }
