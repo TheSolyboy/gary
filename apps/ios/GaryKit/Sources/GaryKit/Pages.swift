@@ -1,8 +1,8 @@
 import Foundation
 
 // Small pure helpers for the pages the side bar opens: cron in words (Jobs, the port of
-// apps/desktop/src/lib/cron.ts), Home's month strip (apps/desktop/src/lib/usageMonth.ts) and
-// the speech languages for voice input.
+// apps/desktop/src/lib/cron.ts), Home's month strip (apps/desktop/src/lib/usageMonth.ts), its
+// half-year grid (usageHalf.ts) and the speech languages for voice input.
 
 // --- cron --------------------------------------------------------------------------------------
 
@@ -135,6 +135,125 @@ public func monthGrid(_ daily: [Usage.Day], today: Date = Date(), calendar: Cale
     }
     let peak = days.filter { $0.tokens > 0 }.max { $0.tokens < $1.tokens }
     return MonthGrid(days: days, total: tokens.reduce(0, +), used: used.count, peak: peak)
+}
+
+// --- this half of the year ----------------------------------------------------------------------
+
+// Home's usage card (the port of apps/desktop/src/lib/usageHalf.ts): this half of the year
+// (January to June, or July to December) as a GitHub-style grid, a column per week (Monday on
+// top) and a square per day. Days outside the half are left out; days after today are faint
+// outlines. Colours come in five steps from the quartiles of the half's days that had any use.
+
+private let monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+public struct YearCell: Sendable, Equatable, Identifiable {
+    /// YYYY-MM-DD, local.
+    public var day: String
+    public var tokens: Int
+    /// 0 (none) to 4 (the busiest quarter).
+    public var level: Int
+    public var today: Bool
+    /// After today: drawn as a faint outline.
+    public var future: Bool
+
+    public var id: String { day }
+}
+
+public struct HalfGrid: Sendable, Equatable {
+    public struct MonthLabel: Sendable, Equatable {
+        /// The week (column) that holds the month's 1st.
+        public var column: Int
+        public var label: String
+    }
+
+    /// "Jul – Dec 2026".
+    public var label: String
+    /// A column per week, 7 slots Monday first; nil where a day is outside the half.
+    public var weeks: [[YearCell?]]
+    /// A month's short name over the column that holds its 1st.
+    public var months: [MonthLabel]
+    public var total: Int
+    /// Days with any use.
+    public var used: Int
+    public var busiest: YearCell?
+    /// Days in a row with use, ending today (or yesterday, when today has none yet).
+    public var streak: Int
+    public var longest: Int
+}
+
+/// The half of the year that holds `today`, from `daily` (YYYY-MM-DD and tokens).
+public func halfGrid(_ daily: [Usage.Day], today: Date = Date(), calendar: Calendar = .current) -> HalfGrid {
+    var byDay: [String: Int] = [:]
+    for day in daily { byDay[day.day] = day.totalTokens }
+    let now = calendar.startOfDay(for: today)
+    let parts = calendar.dateComponents([.year, .month], from: now)
+    let year = parts.year ?? 2026
+    let firstMonth = (parts.month ?? 1) <= 6 ? 1 : 7
+    let start = calendar.date(from: DateComponents(year: year, month: firstMonth, day: 1)) ?? now
+    let after = calendar.date(byAdding: .month, value: 6, to: start) ?? now
+    let count = calendar.dateComponents([.day], from: start, to: after).day ?? 0
+    let todayIndex = calendar.dateComponents([.day], from: start, to: now).day ?? 0
+    // Monday on top: how many slots of the first week come before the 1st
+    let lead = (calendar.component(.weekday, from: start) + 5) % 7
+
+    var cells: [YearCell] = []
+    var months: [HalfGrid.MonthLabel] = []
+    for index in 0..<count {
+        let date = calendar.date(byAdding: .day, value: index, to: start) ?? start
+        let d = calendar.dateComponents([.year, .month, .day], from: date)
+        let month = d.month ?? 1
+        let dayOfMonth = d.day ?? 1
+        if dayOfMonth == 1 { months.append(HalfGrid.MonthLabel(column: (lead + index) / 7, label: monthNames[month - 1])) }
+        let iso = "\(d.year ?? year)-\(two(month))-\(two(dayOfMonth))"
+        let future = index > todayIndex
+        cells.append(
+            YearCell(day: iso, tokens: future ? 0 : byDay[iso] ?? 0, level: 0, today: index == todayIndex, future: future))
+    }
+
+    let used = cells.map(\.tokens).filter { $0 > 0 }.sorted()
+    let steps = [quantile(used, 0.25), quantile(used, 0.5), quantile(used, 0.75)]
+    let max = used.last ?? 0
+    for index in cells.indices { cells[index].level = monthLevel(cells[index].tokens, steps: steps, max: max) }
+
+    let columns = (lead + count + 6) / 7
+    var weeks: [[YearCell?]] = Array(repeating: Array(repeating: nil, count: 7), count: columns)
+    for (index, cell) in cells.enumerated() {
+        let slot = lead + index
+        weeks[slot / 7][slot % 7] = cell
+    }
+
+    let past = cells.filter { !$0.future }
+    var longest = 0
+    var run = 0
+    for cell in past {
+        run = cell.tokens > 0 ? run + 1 : 0
+        longest = Swift.max(longest, run)
+    }
+    var streak = 0
+    // today without use yet does not break the streak
+    var i = past.count - 1
+    if i >= 0 && past[i].tokens == 0 { i -= 1 }
+    while i >= 0 && past[i].tokens > 0 {
+        streak += 1
+        i -= 1
+    }
+    var busiest: YearCell? = nil
+    for cell in past where cell.tokens > (busiest?.tokens ?? 0) { busiest = cell }
+    return HalfGrid(
+        label: "\(monthNames[firstMonth - 1]) – \(monthNames[firstMonth + 4]) \(year)",
+        weeks: weeks, months: months, total: past.reduce(0) { $0 + $1.tokens }, used: used.count,
+        busiest: busiest, streak: streak, longest: longest)
+}
+
+/// "Tue 24 Nov" for a day (YYYY-MM-DD), as the web says it.
+public func cellDate(_ day: String) -> String {
+    let parts = day.split(separator: "-").compactMap { Int($0) }
+    guard parts.count == 3, (1...12).contains(parts[1]) else { return day }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC") ?? calendar.timeZone
+    guard let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return day }
+    let weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][calendar.component(.weekday, from: date) - 1]
+    return "\(weekday) \(parts[2]) \(monthNames[parts[1] - 1])"
 }
 
 // --- speech languages --------------------------------------------------------------------------
