@@ -464,7 +464,9 @@ struct LiveQuiffRow: View {
         .padding(.top, -10)
         .opacity(flying ? 0 : 1)
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("turn-quiff")
+        // While the flight is up it is the one Quiff. accessibilityHidden alone did not take
+        // this waiting one out of the tree on iOS 26, so it also drops the id meanwhile.
+        .accessibilityIdentifier(flying ? "turn-quiff-waiting" : "turn-quiff")
         .accessibilityValue("transcript")
         .accessibilityHidden(flying)
     }
