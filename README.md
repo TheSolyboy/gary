@@ -27,7 +27,7 @@ It is built for one person who wants an agent they own: the sessions, the memori
 the config all live in `~/.gary/` on your machine, not in somebody's cloud.
 
 <p align="center">
-  <img src="docs/readme/home.webp" alt="Gary's Home: ask, what runs now, recent sessions, usage this month and the agents" width="100%">
+  <img src="docs/readme/home.webp" alt="Gary's Home: ask, recent sessions, the Claude plan, usage and the agents" width="100%">
 </p>
 
 ## What Gary does
