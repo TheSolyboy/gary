@@ -72,3 +72,71 @@ decision "has image → attach"). You cannot run them here.
 
 Append a "Handoff" section at the bottom of this file: per point done / not done, files changed,
 lines you are unsure compile (file:line). Commit it. Final message: commit hashes and that list.
+
+## Handoff
+
+Nothing here was compiled or run: there is no Swift compiler on this server. Each changed file
+was re-read once for syntax, imports and Swift 6 isolation. `python3 scripts/check_private.py`
+printed "no private words" before every commit.
+
+**1. Paste in the text field: done (needs a device check).** New `Gary/Components/ComposerField.swift`:
+a `UIViewRepresentable` around `PasteTextView` (a `UITextView`). `canPerformAction` allows
+`paste(_:)` when the clipboard has a picture or text. `paste(_:)` passes pictures to
+`FileTray.addPasted` (the paperclip's path: PNG within 5 MB, else smaller as JPEG) and uses
+`super.paste` for text. It has a placeholder label, a text binding, Plus Jakarta Sans 16 with Dynamic
+Type (`Typeface.bodyUI`), `Palette.text`, an orange caret and a dim placeholder. It grows from 1
+to 6 lines, then scrolls (`sizeThatFits`). Return makes a new line, as before. `@FocusState` is
+now an `@State` Bool binding: the delegate sets it, and `updateUIView` resigns or becomes first
+responder. While a turn runs, a pasted picture is refused with a problem line, as the disabled
+paperclip is. The decision is `pasteAction(hasImages:hasStrings:)` in GaryKit `Format.swift`. Used
+in `ChatView.swift` (Composer) and `HomeView.swift` (HomeComposerBox). The accessibility ids
+`composer` and `home-composer` are now on the UITextView.
+
+**2. Videos: done.** The picker matches `.any(of: [.images, .videos])`. An item with a movie
+type and no image type loads as `PickedVideo` (`Transferable`, `FileRepresentation(.movie)`,
+copied to its own temp folder). It is checked by file size before it is read. It is read
+memory-mapped and uploaded as it is, with `videoMediaType(forName:)` (.mov is video/quicktime,
+.mp4 and .m4v are video/mp4). `AttachKind.video` is new and shows the `film` icon in the tray
+and in sent messages. Unknown kinds still fall back to `.file`. `refuseFile` gives videos the
+95 MB limit with "<name> is <size>; videos can be at most 95 MB." Note: the server's
+`MAX_TURN_BYTES` (40 MB per message, `gary/attachments.py`) also has to allow a big video. That is
+server-side and not touched here.
+
+**3. No Share on pictures: done.** Removed both `ShareLink`s (the context menu and the row) in
+`Attachments.swift`. Artifacts were not touched.
+
+**4. Save icon: done.** `PictureActions` is now one modifier with no row and no badge. It puts a
+30 pt circle, 8 pt inset, in the top-right corner: black at 45 %, a white `arrow.down.to.line`
+glyph, a `checkmark` for 1.5 s and a light impact haptic after a save. The context menu has only
+"Save to Photos". A failure goes to `\.pictureProblem` (new environment value). The chat sets it
+to `chat.problem`. The viewer (`ImageSheet`) sets it to its own red problem line at the bottom.
+The icon is on every transcript picture (72 pt thumbnails in the user's bubble too) and on the
+fitted image in the viewer.
+
+**Tests** (`GaryTests/AttachTests.swift`): `PasteTests` and `VideoTests` (media type by extension,
+the video kind and unknown-kind fallback, the 95 MB rule and its message). Not run.
+
+**Files changed:** `Gary/Components/ComposerField.swift` (new), `Gary/Components/Attachments.swift`,
+`Gary/App/ChatModel.swift` (`FileTray.refuse`), `Gary/App/Theme.swift` (`Typeface.bodyUI`),
+`Gary/Screens/ChatView.swift`, `Gary/Screens/HomeView.swift`, `GaryKit/Sources/GaryKit/Format.swift`,
+`GaryTests/AttachTests.swift`.
+
+**Lines I am least sure compile** (all under `apps/ios/`):
+- `Gary/Components/Attachments.swift:164-182`: `PickedVideo: Transferable, Sendable` and the
+  `FileRepresentation` importing closure (Sendable closure using `FileManager.default`).
+- `Gary/Components/Attachments.swift:589`: `EnvironmentKey` with a non-Sendable closure `Value`
+  as a computed `defaultValue`. If the SDK wants Sendable, make it `(@MainActor (String) -> Void)?`.
+- `Gary/Components/Attachments.swift:657`: `Task { }` in `PictureActions.save()` capturing
+  `self`, which now holds that closure through `@Environment`. The old code had the same shape.
+- `Gary/Components/Attachments.swift:347` and `Gary/Screens/ChatView.swift:109`:
+  `.environment(\.pictureProblem, { ... })` with a closure literal for an optional function type.
+- `Gary/Components/ComposerField.swift:54`: the `sizeThatFits(_:uiView:context:)` signature, and
+  flipping `isScrollEnabled` in it.
+- `Gary/Components/ComposerField.swift:134,141`: `#selector(UIResponderStandardEditActions.paste(_:))`
+  and `override func paste(_:)` on a `UITextView` subclass.
+- `GaryKit/Sources/GaryKit/Format.swift:107-111`: a `switch` expression that returns `String?` with
+  a `nil` branch.
+
+**Still to check on the phone:** the composer's height and line spacing next to the old
+TextField, interactive keyboard dismissal in the chat, KeyboardTests (the id is now on a text
+view), and how the 30 pt icon looks on the 72 pt thumbnails.
