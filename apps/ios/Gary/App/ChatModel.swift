@@ -136,6 +136,14 @@ final class ChatModel {
         guard let session else { return isNew ? "New chat" : "" }
         return sessionTitle(session.summary.title, id: session.id)
     }
+    /// Where this chat's unsent text is kept (see Drafts): the session, or the new chat's agent.
+    var draftKey: String { Drafts.key(session: id, agent: draftAgent) }
+
+    /// Keep the unsent text, so it is there when the chat is opened again.
+    func keepDraft() {
+        Drafts().save(draftKey, text)
+    }
+
     var uploading: Bool { files.contains { $0.state == .uploading } }
     var readyFiles: [AttachmentRef] { files.compactMap { $0.state == .ready ? $0.ref : nil } }
     var canSend: Bool {
@@ -212,6 +220,8 @@ final class ChatModel {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = readyFiles
         guard canSend, let client else { return }
+        // the draft goes with the message (a new chat's is under its agent, not the new id)
+        let drafted = draftKey
         if id == nil {
             do {
                 let created = try await client.startSession(
@@ -226,6 +236,7 @@ final class ChatModel {
             }
         }
         guard let id else { return }
+        Drafts().save(drafted, "")
         text = ""
         files = []
         problem = nil

@@ -21,7 +21,8 @@ struct ChatView: View {
         .task {
             guard chat == nil else { return }
             let model = ChatModel(app: app, route: route)
-            if let draft = app.takeDraft() { model.text = draft }
+            // Home's quick start, else what was typed here last time and not sent
+            model.text = app.takeDraft() ?? Drafts().load(model.draftKey)
             chat = model
             await model.open()
             demo(model)
@@ -628,6 +629,8 @@ struct Composer: View {
         .garyGlass(20)
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
+        // what is typed stays when the chat is left (or the app is closed) and opened again
+        .onChange(of: chat.text) { _, _ in chat.keepDraft() }
         // the side bar, a sheet or a pushed page asked for the keyboard to go down
         .onChange(of: app.keyboardDismissals) { _, _ in focused = false }
         // never keep focus while the chat is off screen: SwiftUI would bring the keyboard back
