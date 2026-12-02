@@ -32,7 +32,6 @@ const FILLED = {
     const text = document.body.innerText;
     return document.querySelectorAll('[data-testid="usage-card"] .ucell[data-day]').length > 0
       && !!q('[data-testid="sessions-table"] button.tr')
-      && !!q('[data-testid="running-card"]')
       && /\\d/.test(q('[data-testid="status-card"] .facts')?.innerText ?? '')
       && /\\d/.test(q('[data-testid="home-memory"] .hm-num b')?.innerText ?? '')
       && !/Reading|Loading/.test(text);

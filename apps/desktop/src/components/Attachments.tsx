@@ -1,18 +1,254 @@
 /** Files with a message: chips with a thumbnail or an icon, name and size. */
 
-import { useEffect, useState } from "react";
-import type { AttachmentRef } from "../lib/api";
-import { size } from "../lib/attach";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AttachmentRef, GaryClient } from "../lib/api";
+import { MAX_IMAGE_BYTES, attachKind, pastedName, refuse, size } from "../lib/attach";
 import { useGary } from "../lib/context";
 import { Icon, Spinner } from "./Icons";
+
+/** A phone or tablet: no Ctrl+V, no drag and drop, and a share sheet to save pictures with. */
+export function touchScreen(): boolean {
+  return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
+}
+
+/** The files a paste carries. Safari on the iPhone can leave `files` empty and put a pasted
+ * picture only in `items`; a pasted picture has no name of its own, so it gets one. */
+export function pastedFiles(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  let list = [...(data.files ?? [])];
+  if (!list.length) {
+    list = [...(data.items ?? [])]
+      .filter((item) => item.kind === "file")
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+  }
+  return list.map((f) =>
+    f.name && f.name !== "image.png" ? f : new File([f], pastedName(f.type), { type: f.type }),
+  );
+}
+
+/** Whether pictures can be read off the clipboard with a tap (the Paste button on a phone). */
+export function canReadClipboard(): boolean {
+  return typeof navigator !== "undefined" && typeof navigator.clipboard?.read === "function";
+}
+
+/** The pictures on the clipboard. On an iPhone, Safari first shows its own small "Paste" bubble. */
+export async function clipboardImages(): Promise<File[]> {
+  const items = await navigator.clipboard.read();
+  const files: File[] = [];
+  for (const item of items) {
+    const type = item.types.find((t) => t.startsWith("image/"));
+    if (!type) continue;
+    const blob = await item.getType(type);
+    files.push(new File([blob], pastedName(type), { type }));
+  }
+  return files;
+}
+
+/** A picture over the 5 MB limit (a phone photo, a pasted screenshot as PNG) made smaller as a
+ * JPEG, so it can still go. Anything else, or a picture that cannot be drawn, stays as it is. */
+async function fitImage(file: File): Promise<File> {
+  if (attachKind(file.name, file.type) !== "image" || file.size <= MAX_IMAGE_BYTES) return file;
+  if (/gif$/i.test(file.type) || typeof createImageBitmap !== "function") return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    for (const side of [2560, 2048, 1600]) {
+      const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+      if (blob && blob.size <= MAX_IMAGE_BYTES) {
+        bitmap.close?.();
+        return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+      }
+    }
+    bitmap.close?.();
+  } catch {
+    /* not a picture the browser can draw; the size check says why it cannot go */
+  }
+  return file;
+}
+
+/** Files for the next message: picked, dropped or pasted, checked, and uploaded at once so
+ * sending is quick. Shared by the chat composer and Home's prompt. */
+export function usePendingFiles(client: GaryClient, onProblem: (message: string) => void) {
+  const [files, setFiles] = useState<PendingFile[]>([]);
+  const now = useRef(files);
+  now.current = files;
+  const counter = useRef(0);
+
+  const add = useCallback(
+    (list: File[]) => {
+      if (!list.length) return;
+      void (async () => {
+        const prepared = await Promise.all(list.map(fitImage));
+        let count = now.current.filter((f) => f.state !== "failed").length;
+        const added: PendingFile[] = [];
+        for (const file of prepared) {
+          counter.current += 1;
+          const key = `f${counter.current}`;
+          const kind = attachKind(file.name, file.type);
+          const why = refuse(file, count);
+          const preview = kind === "image" && !why ? URL.createObjectURL(file) : null;
+          added.push({
+            key,
+            name: file.name,
+            size: file.size,
+            kind,
+            preview,
+            state: why ? "failed" : "uploading",
+            error: why ?? undefined,
+          });
+          if (why) {
+            onProblem(why);
+            continue;
+          }
+          count += 1;
+          client.upload(file).then(
+            (ref) => {
+              if (preview) rememberPreview(ref.id, preview, file);
+              setFiles((all) => all.map((f) => (f.key === key ? { ...f, state: "ready", ref } : f)));
+            },
+            (error: Error) => {
+              onProblem(error.message);
+              setFiles((all) =>
+                all.map((f) => (f.key === key ? { ...f, state: "failed", error: error.message } : f)),
+              );
+            },
+          );
+        }
+        setFiles((all) => [...all, ...added]);
+      })();
+    },
+    [client, onProblem],
+  );
+
+  const remove = useCallback((key: string) => {
+    setFiles((all) => {
+      const gone = all.find((f) => f.key === key);
+      if (gone?.preview && !gone.ref) URL.revokeObjectURL(gone.preview);
+      return all.filter((f) => f.key !== key);
+    });
+  }, []);
+
+  /** The Paste button: pictures off the clipboard, or why there are none. */
+  const paste = useCallback(async () => {
+    try {
+      const found = await clipboardImages();
+      if (found.length) add(found);
+      else onProblem("There is no picture on the clipboard. Copy one first.");
+    } catch (error) {
+      // refused, or Safari's Paste bubble was dismissed: say so only when it is not the latter
+      if ((error as Error)?.name !== "NotAllowedError") onProblem((error as Error).message);
+    }
+  }, [add, onProblem]);
+
+  const clear = useCallback(() => setFiles([]), []);
+  const uploading = files.some((f) => f.state === "uploading");
+  const ready = files.filter((f) => f.state === "ready" && f.ref).map((f) => f.ref as AttachmentRef);
+  return { files, add, remove, paste, clear, uploading, ready };
+}
+
+/** The attach and paste buttons by a composer, and the hidden file picker they share. */
+export function AttachButtons({ onFiles, onPaste }: { onFiles: (files: File[]) => void; onPaste: () => void }) {
+  const picker = useRef<HTMLInputElement>(null);
+  // a phone has no Ctrl+V for pictures: a button reads the clipboard instead
+  const pasteButton = touchScreen() && canReadClipboard();
+  return (
+    <>
+      <button
+        type="button"
+        className="cbtn"
+        title="Attach files or images"
+        aria-label="Attach files"
+        onClick={() => picker.current?.click()}
+        data-testid="attach"
+      >
+        <Icon name="clip" small />
+      </button>
+      {pasteButton && (
+        <button
+          type="button"
+          className="cbtn"
+          title="Paste a picture"
+          aria-label="Paste a picture"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onPaste}
+          data-testid="paste-image"
+        >
+          <Icon name="paste" small />
+        </button>
+      )}
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        hidden
+        data-testid="file-input"
+        onChange={(e) => {
+          onFiles([...(e.target.files ?? [])]);
+          e.target.value = "";
+        }}
+      />
+    </>
+  );
+}
+
+/** Save a picture to the device: the share sheet on a phone (its "Save Image" puts it in Photos),
+ * a download elsewhere. The file is fetched when the picture opens, so the tap shares at once:
+ * Safari only allows sharing straight from a tap. */
+function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId: string | null }) {
+  const { client } = useGary();
+  const [ready, setReady] = useState<File | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const kept = pictures.get(file.id);
+    const got: Promise<Blob> | null = kept
+      ? Promise.resolve(kept)
+      : sessionId
+        ? client.attachment(sessionId, file.id, controller.signal)
+        : null;
+    got
+      ?.then((blob) => setReady(new File([blob], file.name, { type: blob.type || "image/png" })))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [client, file.id, file.name, sessionId]);
+  const phone = touchScreen();
+  const save = () => {
+    if (!ready) return;
+    if (phone && navigator.canShare?.({ files: [ready] })) {
+      navigator.share({ files: [ready] }).catch(() => {});
+      return;
+    }
+    const url = URL.createObjectURL(ready);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+  return (
+    <button type="button" className="ab" onClick={save} disabled={!ready} data-testid="save-image">
+      <Icon name="download" small />
+      {phone ? "Save" : "Download"}
+    </button>
+  );
+}
 
 // Thumbnails already in this window: uploads made here (their local preview) and files fetched
 // from the daemon once. Keyed by attachment id, which is unique across sessions.
 const previews = new Map<string, string>();
+/** The pictures themselves, for saving: the page's CSP lets no fetch read a blob: URL back. */
+const pictures = new Map<string, Blob>();
 
 /** A picture of an upload made in this window, so the sent message shows it at once. */
-export function rememberPreview(id: string, url: string) {
+export function rememberPreview(id: string, url: string, picture?: Blob) {
   previews.set(id, url);
+  if (picture) pictures.set(id, picture);
 }
 
 function iconFor(kind: string): string {
@@ -30,6 +266,7 @@ export function Thumb({ file, sessionId }: { file: AttachmentRef; sessionId: str
       .then((blob) => {
         const made = URL.createObjectURL(blob);
         previews.set(file.id, made);
+        pictures.set(file.id, blob);
         setUrl(made);
       })
       .catch(() => {});
@@ -90,7 +327,10 @@ export function Attachments({
           <figure onClick={(e) => e.stopPropagation()}>
             <Thumb file={big} sessionId={sessionId} />
             <figcaption>
-              {big.name} <em className="mono">{size(big.size)}</em>
+              <span>
+                {big.name} <em className="mono">{size(big.size)}</em>
+              </span>
+              <SaveImage file={big} sessionId={sessionId} />
             </figcaption>
           </figure>
         </div>

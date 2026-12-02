@@ -20,7 +20,7 @@ import {
   type TurnQuiffState,
 } from "../components/Transcript";
 import { QuiffFlight, type Flight } from "../components/QuiffFlight";
-import { PendingFiles, rememberPreview, type PendingFile } from "../components/Attachments";
+import { AttachButtons, PendingFiles, pastedFiles, usePendingFiles } from "../components/Attachments";
 import { MemoryFlowCard, MemoryFlowLayer, useMemoryFlow } from "../components/MemoryFlow";
 import {
   AGENTIC_API,
@@ -34,7 +34,7 @@ import {
 } from "../lib/api";
 import { agentOf, useAgents } from "../lib/agents";
 import { setMemoryBank } from "../lib/memoryBank";
-import { attachKind, pastedName, refuse } from "../lib/attach";
+import { draftKey, loadDraft, saveDraft } from "../lib/drafts";
 import { handOff, openSettings, rememberChat, takeHandoff, useGary, type Route } from "../lib/context";
 import { followTurn } from "../lib/follow";
 import { ArtifactViewer } from "../components/Artifact";
@@ -88,13 +88,10 @@ export function Chat({
   const [text, setText] = useState("");
   const [draftModel, setDraftModel] = useState<string | null>(null);
   const [draftEffort, setDraftEffort] = useState<string | null>(null);
-  const [files, setFiles] = useState<PendingFile[]>([]);
   const [dragging, setDragging] = useState(false);
   /** A phone: the session list over the chat, opened from the top bar. */
   const [listOpen, setListOpen] = useState(false);
   useEffect(() => setListOpen(false), [id, startAgent]);
-  const picker = useRef<HTMLInputElement>(null);
-  const fileKey = useRef(0);
   const [memory, setMemory] = useState<MemoryState | null>(null);
   /** The save in `memory` is news here (a turn ended in this window), not one already going when
    * the chat was opened: only news makes Quiff play his memory animation. */
@@ -221,60 +218,27 @@ export function Chat({
   );
 
   /** Files picked, dropped or pasted: checked, then uploaded at once so sending is quick. */
-  const filesNow = useRef<PendingFile[]>([]);
-  filesNow.current = files;
-  const addFiles = useCallback(
-    (list: File[]) => {
-      let count = filesNow.current.filter((f) => f.state !== "failed").length;
-      const added: PendingFile[] = [];
-      for (const file of list) {
-        fileKey.current += 1;
-        const key = `f${fileKey.current}`;
-        const kind = attachKind(file.name, file.type);
-        const why = refuse(file, count);
-        const preview = kind === "image" && !why ? URL.createObjectURL(file) : null;
-        added.push({
-          key,
-          name: file.name,
-          size: file.size,
-          kind,
-          preview,
-          state: why ? "failed" : "uploading",
-          error: why ?? undefined,
-        });
-        if (why) {
-          setProblem(why);
-          continue;
-        }
-        count += 1;
-        client.upload(file).then(
-          (ref) => {
-            if (preview) rememberPreview(ref.id, preview);
-            setFiles((all) => all.map((f) => (f.key === key ? { ...f, state: "ready", ref } : f)));
-          },
-          (error: Error) => {
-            setProblem(error.message);
-            setFiles((all) =>
-              all.map((f) => (f.key === key ? { ...f, state: "failed", error: error.message } : f)),
-            );
-          },
-        );
-      }
-      setFiles((all) => [...all, ...added]);
-    },
-    [client],
-  );
+  const pending = usePendingFiles(client, setProblem);
+  const { files, uploading, ready } = pending;
+  const addFiles = pending.add;
+  const removeFile = pending.remove;
+  const clearFiles = pending.clear;
 
-  const removeFile = (key: string) => {
-    setFiles((all) => {
-      const gone = all.find((f) => f.key === key);
-      if (gone?.preview && !gone.ref) URL.revokeObjectURL(gone.preview);
-      return all.filter((f) => f.key !== key);
+  /** What is typed and not sent yet, kept per chat so leaving and coming back finds it. */
+  const draft = draftKey(id, draftAgent);
+  const draftNow = useRef(draft);
+  draftNow.current = draft;
+  const type = useCallback((value: string) => {
+    setText(value);
+    saveDraft(draftNow.current, value);
+  }, []);
+  useLayoutEffect(() => {
+    setText(loadDraft(draft));
+    // after the text is in, the box takes its height
+    window.requestAnimationFrame(() => {
+      if (box.current) autoGrow(box.current);
     });
-  };
-
-  const uploading = files.some((f) => f.state === "uploading");
-  const ready = files.filter((f) => f.state === "ready" && f.ref).map((f) => f.ref as AttachmentRef);
+  }, [draft]);
 
   const send = useCallback(
     async (raw: string, given?: AttachmentRef[]) => {
@@ -291,8 +255,8 @@ export function Chat({
           });
           handOff(created.id, { text: prompt, attachments });
           newChat.current = created.id;
-          setText("");
-          setFiles([]);
+          type("");
+          clearFiles();
           touch();
           go({ name: "chat", id: created.id });
         } catch (error) {
@@ -300,8 +264,10 @@ export function Chat({
         }
         return;
       }
-      setText("");
-      if (!given) setFiles([]);
+      if (!given) {
+        type("");
+        clearFiles();
+      }
       if (box.current) box.current.style.height = "auto";
       stick.current = true;
       takeOff.current = standing(chatBox.current, moving);
@@ -312,23 +278,61 @@ export function Chat({
       // The first message names the session; show the title while the turn runs.
       window.setTimeout(() => void refreshSession(), 800);
     },
-    [id, client, draftModel, draftEffort, draftAgent, go, run, touch, refreshSession, ready, uploading, moving],
+    [id, client, draftModel, draftEffort, draftAgent, go, run, touch, refreshSession, ready, uploading, moving, type, clearFiles],
   );
 
-  // Open a session: draw what is stored, and attach to its turn if one is running.
+  /** Bumped when the page comes back after a while away (a phone's browser in the background,
+   * another app in front): the open session is read again, as if it had just been opened. A
+   * phone's browser freezes the page while it is away and the turn's stream dies with it, so
+   * without this the chat showed a dead "Gary did not answer" until another chat was opened. */
+  const [resumed, setResumed] = useState(0);
+  const opened = useRef<string | null>(null);
   useEffect(() => {
+    let away = 0;
+    const seen = () => {
+      if (document.visibilityState === "hidden") {
+        away = Date.now();
+        return;
+      }
+      if (away && Date.now() - away > 2000) setResumed((n) => n + 1);
+      away = 0;
+    };
+    const back = (event: PageTransitionEvent) => {
+      if (event.persisted) setResumed((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", seen);
+    window.addEventListener("pageshow", back);
+    return () => {
+      document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener("pageshow", back);
+    };
+  }, []);
+  // the daemon was away and answers again: the open chat catches up the same way
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    if (online && !wasOnline.current) setResumed((n) => n + 1);
+    wasOnline.current = online;
+  }, [online]);
+
+  // Open a session: draw what is stored, and attach to its turn if one is running. Read again
+  // on a resume, keeping what is on screen until the fresh copy is there.
+  useEffect(() => {
+    const again = id !== null && opened.current === id;
+    opened.current = id;
     follow.current?.abort();
     window.clearTimeout(memoryTimer.current);
-    setT(emptyTranscript());
-    setSession(null);
     setProblem(null);
     setLink("ok");
-    setMemory(null);
-    setProcesses([]);
-    stick.current = true;
-    setFlight(null);
-    takeOff.current = null;
-    setPanel(null);
+    if (!again) {
+      setT(emptyTranscript());
+      setSession(null);
+      setMemory(null);
+      setProcesses([]);
+      stick.current = true;
+      setFlight(null);
+      takeOff.current = null;
+      setPanel(null);
+    }
     if (!id) return;
     let cancelled = false;
     (async () => {
@@ -350,7 +354,7 @@ export function Chat({
         );
       }
       const messages = detail.messages ?? [];
-      const handed = takeHandoff(id);
+      const handed = again ? null : takeHandoff(id);
       if (detail.running) {
         setT({ ...fromMessages(beforeRunningTurn(messages), detail.children), running: true });
         void run(id, (signal) => client.attach(id, 0, signal), 0, true);
@@ -367,7 +371,7 @@ export function Chat({
     };
     // `send` and `run` change with the session; this effect is about opening it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, client]);
+  }, [id, client, resumed]);
 
   /** A turn started without this window (a background process ended, or another app sent a
    * message): draw what is stored and follow the rest live. */
@@ -421,6 +425,24 @@ export function Chat({
     const el = feed.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [t]);
+  // ...also when the feed itself changes size or a picture in it loads late: on a phone the chat
+  // is hidden under the session list while the next one is drawn, and comes back at its full
+  // size afterwards; the keyboard takes and gives back height; a picture grows its message.
+  // Without this the feed could stay scrolled to where the text no longer was: an empty chat.
+  useEffect(() => {
+    const el = feed.current;
+    if (!el) return;
+    const bottom = () => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    };
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(bottom);
+    watch?.observe(el);
+    el.addEventListener("load", bottom, true);
+    return () => {
+      watch?.disconnect();
+      el.removeEventListener("load", bottom, true);
+    };
+  }, []);
 
   const interrupt = useCallback(async () => {
     if (!id) return;
@@ -745,7 +767,7 @@ export function Chat({
               }
               aria-label="Message"
               onChange={(e) => {
-                setText(e.target.value);
+                type(e.target.value);
                 autoGrow(e.target);
               }}
               onKeyDown={(e) => {
@@ -756,14 +778,10 @@ export function Chat({
               }}
               onPaste={(e) => {
                 if (!canAttach) return;
-                const pasted = [...e.clipboardData.files];
+                const pasted = pastedFiles(e.clipboardData);
                 if (!pasted.length) return;
                 e.preventDefault();
-                addFiles(
-                  pasted.map((f) =>
-                    f.name && f.name !== "image.png" ? f : new File([f], pastedName(f.type), { type: f.type }),
-                  ),
-                );
+                addFiles(pasted);
               }}
             />
             <div className="prow">
@@ -797,30 +815,7 @@ export function Chat({
                     setDraftEffort(null);
                   }}
                 />
-                {canAttach && (
-                  <>
-                    <button
-                      className="cbtn"
-                      title="Attach files or images"
-                      aria-label="Attach files"
-                      onClick={() => picker.current?.click()}
-                      data-testid="attach"
-                    >
-                      <Icon name="clip" small />
-                    </button>
-                    <input
-                      ref={picker}
-                      type="file"
-                      multiple
-                      hidden
-                      data-testid="file-input"
-                      onChange={(e) => {
-                        addFiles([...(e.target.files ?? [])]);
-                        e.target.value = "";
-                      }}
-                    />
-                  </>
-                )}
+                {canAttach && <AttachButtons onFiles={addFiles} onPaste={() => void pending.paste()} />}
                 {model && <ModelPicker model={model} onPick={pickModel} className="pill sm" up />}
                 <EffortPicker
                   effort={id ? (session?.effort ?? null) : draftEffort}

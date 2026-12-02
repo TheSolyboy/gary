@@ -412,7 +412,9 @@ function useKeyboard() {
       const up = typing && (covered > 80 || tallest - window.innerHeight > 120);
       root.style.setProperty("--kb", up && covered > 80 ? `${Math.round(covered)}px` : "0px");
       root.toggleAttribute("data-keyboard", up);
-      if (up && covered > 80 && window.scrollY) window.scrollTo(0, 0);
+      // the page never scrolls as a whole (each screen scrolls inside itself), but Safari can
+      // leave it pushed up after the keyboard: then a chat looked empty until a tap moved it back
+      if ((!up || covered > 80) && window.scrollY) window.scrollTo(0, 0);
     };
     view.addEventListener("resize", fit);
     window.addEventListener("resize", fit);

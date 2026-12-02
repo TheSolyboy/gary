@@ -7,7 +7,7 @@ import { Quiff } from "../components/Quiff";
 import type { QuiffState } from "../lib/quiff";
 import { AgentPicker, ModelPicker } from "../components/Pickers";
 import { TopBar, uptime } from "../components/Shell";
-import type { Job, PlanWindow, SessionSummary } from "../lib/api";
+import { ATTACH_API, type PlanWindow, type SessionSummary } from "../lib/api";
 import { handOff, openSettings, useGary, type Route } from "../lib/context";
 import { GARY, useAgents } from "../lib/agents";
 import type { Agent } from "../lib/api";
@@ -31,8 +31,9 @@ import {
   modelLabel,
   resetsIn,
   sessionTitle,
-  until,
 } from "../lib/strings";
+import { AttachButtons, PendingFiles, pastedFiles, usePendingFiles } from "../components/Attachments";
+import { loadDraft, saveDraft } from "../lib/drafts";
 
 type Filter = "all" | "chats" | "jobs";
 
@@ -44,19 +45,25 @@ export function Home({ go }: { go: (r: Route) => void }) {
   const agents = useAgents(client, health.api ?? 1);
   const [agentId, setAgentId] = useState("gary");
   const agent = agents.find((a) => a.id === agentId) ?? agents[0] ?? GARY;
-  const [text, setText] = useState("");
+  // what is typed stays when Home is left and opened again
+  const [text, setText] = useState(() => loadDraft("home"));
+  const type = (value: string) => {
+    setText(value);
+    saveDraft("home", value);
+  };
   const [model, setModel] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const box = useRef<HTMLTextAreaElement>(null);
+  const canAttach = (health.api ?? 1) >= ATTACH_API;
+  const pending = usePendingFiles(client, setError);
 
   // every card opens with what it showed last time (lib/cache.ts) and refreshes behind it
   const keep = { persist: true };
   const sessions = useCached(cacheKey(client, "sessions:30"), () => client.sessions(30), [client, version], 10_000, keep);
   // 31 days: enough for the whole month from a daemon that does not send `month_daily` (API < 12)
   const usage = useCached(cacheKey(client, "usage:31"), () => client.usage(31), [client, version], 60_000, keep);
-  const jobs = useCached(cacheKey(client, "jobs"), () => client.jobs(), [client, version], 30_000, keep);
   const memory = useCached(
     status?.memory ? cacheKey(client, "memory:stats:") : null,
     () => (status?.memory ? client.memoryStats() : Promise.resolve(null)),
@@ -68,9 +75,10 @@ export function Home({ go }: { go: (r: Route) => void }) {
   const chosenModel = model ?? (agent.model || status?.model) ?? "";
   const hello = greeting();
 
-  const send = async (prompt: string) => {
+  const send = async (prompt: string, withFiles = true) => {
     const clean = prompt.trim();
-    if (!clean || sending) return;
+    const attachments = withFiles ? pending.ready : [];
+    if ((!clean && !attachments.length) || sending || (withFiles && pending.uploading)) return;
     setSending(true);
     setError(null);
     try {
@@ -78,7 +86,11 @@ export function Home({ go }: { go: (r: Route) => void }) {
         ...(model ? { model } : {}),
         ...(agent.id !== "gary" ? { agent: agent.id } : {}),
       });
-      handOff(session.id, { text: clean });
+      handOff(session.id, { text: clean, attachments });
+      if (withFiles) {
+        type("");
+        pending.clear();
+      }
       touch();
       go({ name: "chat", id: session.id });
     } catch (e) {
@@ -111,6 +123,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
               {hello.headline[1]}
             </h1>
             <div className="prompt glass">
+              <PendingFiles files={pending.files} onRemove={pending.remove} />
               <textarea
                 ref={box}
                 rows={2}
@@ -118,8 +131,15 @@ export function Home({ go }: { go: (r: Route) => void }) {
                 placeholder={`Ask ${agent.name}, or give ${agent.id === "gary" ? "him" : "it"} a job …`}
                 aria-label={`Ask ${agent.name}`}
                 onChange={(e) => {
-                  setText(e.target.value);
+                  type(e.target.value);
                   autoGrow(e.target);
+                }}
+                onPaste={(e) => {
+                  if (!canAttach) return;
+                  const pasted = pastedFiles(e.clipboardData);
+                  if (!pasted.length) return;
+                  e.preventDefault();
+                  pending.add(pasted);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -130,6 +150,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
               />
               <div className="prow">
                 <div className="pchips">
+                  {canAttach && <AttachButtons onFiles={pending.add} onPaste={() => void pending.paste()} />}
                   <AgentPicker
                     agents={agents.length ? agents : [agent]}
                     agent={agent}
@@ -146,14 +167,18 @@ export function Home({ go }: { go: (r: Route) => void }) {
                   )}
                   {error && <span className="row-note err">{error}</span>}
                 </div>
-                <button className="gen" onClick={() => void send(text)} disabled={!text.trim() || sending}>
+                <button
+                  className="gen"
+                  onClick={() => void send(text)}
+                  disabled={(!text.trim() && !pending.ready.length) || pending.uploading || sending}
+                >
                   <Icon name="sparkle" small />
                   Send
                 </button>
               </div>
             </div>
             <div className="qa">
-              <button className="qc glass" onClick={() => void send(CHECK_SERVER)}>
+              <button className="qc glass" onClick={() => void send(CHECK_SERVER, false)}>
                 <div className="qi">
                   <Icon name="server" />
                 </div>
@@ -210,7 +235,6 @@ export function Home({ go }: { go: (r: Route) => void }) {
             <SessionTable sessions={shown} loading={!sessions.data} go={go} compact />
           </section>
           <section className="rcol">
-            <RunningCard sessions={all} jobs={jobs.data?.jobs ?? []} go={go} />
             {usage.data?.plan && usage.data.plan.windows.length > 0 && (
               <PlanCard windows={usage.data.plan.windows} />
             )}
@@ -322,70 +346,6 @@ function StatusChip({ running, job }: { running?: boolean; job: boolean }) {
       </i>
     );
   return job ? <i className="chip wait">job</i> : <i className="chip ok">done</i>;
-}
-
-function RunningCard({
-  sessions,
-  jobs,
-  go,
-}: {
-  sessions: SessionSummary[];
-  jobs: Job[];
-  go: (r: Route) => void;
-}) {
-  const { status } = useGary();
-  const running = new Set(status?.running_turns ?? []);
-  const live = sessions.filter((s) => running.has(s.id) || s.running);
-  const upcoming = jobs
-    .filter((j) => j.enabled && j.next_run_at)
-    .sort((a, b) => (a.next_run_at ?? 0) - (b.next_run_at ?? 0))
-    .slice(0, 3);
-  const recentRuns = jobs
-    .filter((j) => j.last_run)
-    .sort((a, b) => (b.last_run?.started_at ?? 0) - (a.last_run?.started_at ?? 0))
-    .slice(0, 2);
-  return (
-    <div className="card glass" data-testid="running-card">
-      <div className="ch">
-        <b>Running now</b>
-        <em className={live.length ? "o" : ""}>{live.length ? `${live.length} active` : "idle"}</em>
-      </div>
-      {live.map((s) => (
-        <button className="job" key={s.id} onClick={() => go({ name: "chat", id: s.id })}>
-          <div className="jt">
-            <b>{sessionTitle(s.title, s.id)}</b>
-            <span className="mono">{ago(s.created_at)}</span>
-          </div>
-          <div className="js">
-            <Spinner />
-            {modelLabel(s.model)} is answering
-          </div>
-        </button>
-      ))}
-      {live.length === 0 && <div className="none">Nothing is running. Gary is waiting.</div>}
-      <div className="steps">
-        {recentRuns.map((job) => {
-          const run = job.last_run!;
-          const ok = run.status === "ok";
-          return (
-            <div className={`stp ${run.status === "running" ? "now" : ok ? "done" : "done bad"}`} key={`r-${job.id}`}>
-              {run.status === "running" ? <Spinner /> : <Icon name={ok ? "check" : "x"} small />}
-              <span>{job.name}</span>
-              <em className="mono">{ago(run.started_at)}</em>
-            </div>
-          );
-        })}
-        {upcoming.map((job) => (
-          <div className="stp" key={`n-${job.id}`}>
-            <i className="ring" />
-            <span>{job.name}</span>
-            <em className="mono">{until(job.next_run_at!)}</em>
-          </div>
-        ))}
-        {jobs.length === 0 && <div className="stp"><i className="ring" /><span>No jobs scheduled</span></div>}
-      </div>
-    </div>
-  );
 }
 
 const PLAN_LABEL: Record<string, string> = {
