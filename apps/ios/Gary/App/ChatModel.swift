@@ -245,6 +245,9 @@ final class ChatModel: FileTray {
                 if turnStartedAt == nil { turnStartedAt = Date() }
                 follow(client.attach(id, after: 0), after: 0)
             } else {
+                // no turn runs: a stream still open from before the app was away is stale
+                following?.cancel()
+                link = .ok
                 transcript = Transcript.from(messages: detail.messages)
                 watchMemory(news: false)
             }
@@ -263,6 +266,12 @@ final class ChatModel: FileTray {
         } else if session?.running == true || link == .lost {
             Task { await open() }
         }
+    }
+
+    /// The app was in the background (the PC may have been used meanwhile): read the session
+    /// again and attach to its turn if one runs, the same way as opening it.
+    func reload() async {
+        await open()
     }
 
     func leave() {

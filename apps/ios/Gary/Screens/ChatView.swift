@@ -2,8 +2,8 @@ import GaryKit
 import SwiftUI
 
 /// The chat: the app's one main screen. Opens the session with everything so far and attaches to
-/// a turn that runs there, also one started on the PC; attaches again when the app comes back to
-/// the foreground. A new chat stores nothing until its first message.
+/// a turn that runs there, also one started on the PC; reads it all again when the app comes
+/// back from the background. A new chat stores nothing until its first message.
 struct ChatView: View {
     let route: ChatRoute
     @Environment(AppModel.self) private var app
@@ -57,6 +57,8 @@ struct ChatScreen: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var atBottom = true
     @State private var appeared = false
+    /// The app went to the background: coming back reads the chat again.
+    @State private var wasAway = false
     @State private var choosing = false
     /// The artifact a card opened, in a sheet over the chat.
     @State private var artifact: ArtifactRef?
@@ -216,8 +218,19 @@ struct ChatScreen: View {
             switch phase {
             case .active:
                 app.push?.setWatch(nil)
-                chat.resume()
+                if wasAway {
+                    // the phone kept a stale chat (and "Gary does not answer") until another
+                    // chat was opened: ask again, then read the session as when opening it
+                    wasAway = false
+                    Task {
+                        await app.refreshStatus()
+                        await chat.reload()
+                    }
+                } else {
+                    chat.resume()
+                }
             case .background:
+                wasAway = true
                 app.dismissKeyboard()
                 // a turn that ends while the app is away sends a notification (gary serve, API 10)
                 app.push?.setWatch(chat.transcript.running ? chat.session?.id : nil)
