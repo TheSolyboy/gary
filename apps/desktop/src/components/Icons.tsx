@@ -243,6 +243,12 @@ const PATHS: Record<string, ReactNode> = {
   ),
   code: <path d="M9 7l-5 5 5 5M15 7l5 5-5 5" />,
   download: <path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" />,
+  film: (
+    <>
+      <rect x="3.5" y="5" width="17" height="14" rx="2" />
+      <path d="M7.5 5v14M16.5 5v14M3.5 9.5h4M3.5 14.5h4M16.5 9.5h4M16.5 14.5h4" />
+    </>
+  ),
   paste: (
     <>
       <rect x="5.5" y="5" width="13" height="16" rx="2" />

@@ -656,6 +656,29 @@ h1 {
 .composer textarea::placeholder {
   color: #a3978d;
 }
+/* a phone's browser: the box is a contenteditable (see MessageInput), styled as the textarea */
+.rich-input {
+  width: 100%;
+  min-height: 21px;
+  max-height: 240px;
+  overflow-y: auto;
+  outline: 0;
+  color: var(--txt);
+  font-size: 16px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.rich-input.tall {
+  min-height: 42px;
+}
+.rich-input[data-empty="1"]::before {
+  content: attr(data-placeholder);
+  color: #a3978d;
+  pointer-events: none;
+}
 .prow {
   display: flex;
   align-items: center;
@@ -6958,27 +6981,48 @@ a.rg-row:hover {
   max-height: 420px;
   max-width: min(100%, 640px);
 }
-.att-sent {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
+/* a picture with its save icon in the top right corner */
+.att-pic {
+  position: relative;
+  display: inline-block;
   max-width: 100%;
+  line-height: 0;
 }
-.att-sent figcaption {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: min(100%, 640px);
-  font-size: 12px;
-  color: var(--dim);
+.att-save {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(13, 10, 8, 0.55);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  opacity: 0.85;
+  transition: opacity 0.15s, background 0.15s;
 }
-.att-sent figcaption .att-n {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.att-save:hover,
+.att-save:focus-visible {
+  opacity: 1;
+  background: rgba(13, 10, 8, 0.8);
+}
+.att-save.done {
+  color: var(--o2);
+  opacity: 1;
+}
+.att-save.bad {
+  color: #ff8a7a;
+  opacity: 1;
+}
+.att-save:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 a.ab {
   text-decoration: none;

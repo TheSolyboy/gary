@@ -11,7 +11,7 @@ import { ATTACH_API, type PlanWindow, type SessionSummary } from "../lib/api";
 import { handOff, openSettings, useGary, type Route } from "../lib/context";
 import { GARY, useAgents } from "../lib/agents";
 import type { Agent } from "../lib/api";
-import { autoGrow, useCached } from "../lib/hooks";
+import { useCached } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
 import { LEVEL_COLOURS, cellDate } from "../lib/usageMonth";
 import { halfGrid, type YearCell } from "../lib/usageHalf";
@@ -26,7 +26,8 @@ import {
   resetsIn,
   sessionTitle,
 } from "../lib/strings";
-import { AttachButtons, PendingFiles, pastedFiles, usePendingFiles } from "../components/Attachments";
+import { AttachButtons, PendingFiles, usePendingFiles } from "../components/Attachments";
+import { MessageInput } from "../components/MessageInput";
 import { loadDraft, saveDraft } from "../lib/drafts";
 
 type Filter = "all" | "chats" | "jobs";
@@ -118,23 +119,14 @@ export function Home({ go }: { go: (r: Route) => void }) {
             </h1>
             <div className="prompt glass">
               <PendingFiles files={pending.files} onRemove={pending.remove} />
-              <textarea
-                ref={box}
+              <MessageInput
+                boxRef={box}
                 rows={2}
                 value={text}
                 placeholder={`Ask ${agent.name}, or give ${agent.id === "gary" ? "him" : "it"} a job …`}
-                aria-label={`Ask ${agent.name}`}
-                onChange={(e) => {
-                  type(e.target.value);
-                  autoGrow(e.target);
-                }}
-                onPaste={(e) => {
-                  if (!canAttach) return;
-                  const pasted = pastedFiles(e.clipboardData);
-                  if (!pasted.length) return;
-                  e.preventDefault();
-                  pending.add(pasted);
-                }}
+                ariaLabel={`Ask ${agent.name}`}
+                onChange={type}
+                onFiles={canAttach ? pending.add : undefined}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();

@@ -20,7 +20,7 @@ import h11
 MAX_BODY_BYTES = 8 * 1024 * 1024
 # File uploads (POST /v1/uploads) may be larger; gary.attachments checks each kind's own limit.
 UPLOAD_PATH = "/v1/uploads"
-MAX_UPLOAD_BYTES = 21 * 1024 * 1024
+MAX_UPLOAD_BYTES = 96 * 1024 * 1024  # a video (attachments.MAX_VIDEO_BYTES) and its headers
 KEEPALIVE_SECONDS = 15.0
 
 

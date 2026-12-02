@@ -19,7 +19,7 @@ describe("files for a message", () => {
     expect(attachKind("paper.pdf", "application/pdf")).toBe("pdf");
     expect(attachKind("main.py", "")).toBe("text");
     expect(attachKind("data.json", "application/json")).toBe("text");
-    expect(attachKind("movie.mp4", "video/mp4")).toBe("file");
+    expect(attachKind("movie.mp4", "video/mp4")).toBe("video");
   });
 
   it("refuses what the server would refuse, with a reason", () => {
@@ -56,5 +56,14 @@ describe("files for a message", () => {
       { role: "assistant" as const, content: [{ type: "text", text: "..." }] },
     ];
     expect(beforeRunningTurn(messages)).toHaveLength(2);
+  });
+});
+
+describe("videos", () => {
+  it("lets a phone video through up to 95 MB, and other files up to 20 MB", () => {
+    const mb = 1024 * 1024;
+    expect(refuse({ name: "IMG_1.MOV", size: 60 * mb, type: "video/quicktime" }, 0)).toBeNull();
+    expect(refuse({ name: "long.mp4", size: 96 * mb, type: "video/mp4" }, 0)).toMatch(/videos can be at most 95 MB/);
+    expect(refuse({ name: "big.zip", size: 21 * mb, type: "application/zip" }, 0)).toMatch(/at most 20 MB/);
   });
 });

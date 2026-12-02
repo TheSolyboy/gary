@@ -229,9 +229,16 @@ export function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId:
 
   if (!share && WEB && sessionId) {
     return (
-      <a className="ab" href={fileUrl(sessionId, file.id)} download={file.name} data-testid="save-image">
+      <a
+        className="att-save"
+        href={fileUrl(sessionId, file.id)}
+        download={file.name}
+        title="Download"
+        aria-label={`Download ${file.name}`}
+        onClick={(e) => e.stopPropagation()}
+        data-testid="save-image"
+      >
         <Icon name="download" small />
-        Download
       </a>
     );
   }
@@ -261,17 +268,19 @@ export function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId:
   return (
     <button
       type="button"
-      className="ab"
+      className={`att-save${failed ? " bad" : saved !== null ? " done" : ""}`}
       onClick={(e) => {
         e.stopPropagation();
         save();
       }}
       disabled={share && !ready}
-      title={saved && !failed ? `Saved to ${saved}` : failed ? saved!.slice(1) : undefined}
+      title={
+        failed ? `Could not save: ${saved!.slice(1)}` : saved ? `Saved to ${saved}` : saved === "" ? "Saved" : "Save"
+      }
+      aria-label={`Save ${file.name}`}
       data-testid="save-image"
     >
-      <Icon name={saved !== null && !failed ? "check" : "download"} small />
-      {failed ? "Could not save" : saved !== null ? "Saved to Downloads" : share ? "Save" : "Download"}
+      <Icon name={failed ? "x" : saved !== null ? "check" : "download"} small />
     </button>
   );
 }
@@ -290,7 +299,7 @@ export function rememberPreview(id: string, url: string, picture?: Blob) {
 }
 
 function iconFor(kind: string): string {
-  return kind === "image" ? "image" : kind === "file" ? "folder" : "file";
+  return kind === "image" ? "image" : kind === "video" ? "film" : kind === "file" ? "folder" : "file";
 }
 
 export function Thumb({ file, sessionId }: { file: AttachmentRef; sessionId: string | null }) {
@@ -357,7 +366,7 @@ export function Attachments({
     <div className={large ? "atts from-gary" : "atts sent"} data-testid="message-attachments">
       {files.map((file) =>
         file.kind === "image" && large ? (
-          <figure key={file.id} className="att-sent">
+          <div key={file.id} className="att-pic">
             <button
               className="att-photo"
               title={`${file.name} · ${size(file.size)}`}
@@ -367,11 +376,8 @@ export function Attachments({
             >
               <Thumb file={file} sessionId={sessionId} />
             </button>
-            <figcaption>
-              <span className="att-n">{file.name}</span>
-              <SaveImage file={file} sessionId={sessionId} />
-            </figcaption>
-          </figure>
+            <SaveImage file={file} sessionId={sessionId} />
+          </div>
         ) : file.kind === "image" ? (
           <button
             key={file.id}
@@ -394,12 +400,12 @@ export function Attachments({
       {big && (
         <div className="lightbox" onClick={() => setBig(null)} role="dialog" aria-label={big.name}>
           <figure onClick={(e) => e.stopPropagation()}>
-            <Thumb file={big} sessionId={sessionId} />
-            <figcaption>
-              <span>
-                {big.name} <em className="mono">{size(big.size)}</em>
-              </span>
+            <div className="att-pic">
+              <Thumb file={big} sessionId={sessionId} />
               <SaveImage file={big} sessionId={sessionId} />
+            </div>
+            <figcaption>
+              {big.name} <em className="mono">{size(big.size)}</em>
             </figcaption>
           </figure>
         </div>

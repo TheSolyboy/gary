@@ -37,8 +37,11 @@ KEEP_TOOL_IMAGES = 3
 # Limits, checked on the server. Images: Anthropic takes 5 MB per image, OpenAI 20 MB.
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+# A phone video: kept as a file the model's tools can open (ffmpeg and the like). Under the
+# 100 MB a request may carry through a Cloudflare tunnel.
+MAX_VIDEO_BYTES = 95 * 1024 * 1024
 MAX_PER_TURN = 10
-MAX_TURN_BYTES = 40 * 1024 * 1024
+MAX_TURN_BYTES = 120 * 1024 * 1024
 TEXT_INLINE_CHARS = 60_000
 # A rough token cost for compaction's size estimate (the stored block is only a reference).
 IMAGE_TOKENS = 1600
@@ -187,12 +190,17 @@ def media_type_for(name: str, given: str | None) -> str:
     return given or "application/octet-stream"
 
 
+VIDEO_EXTENSIONS = frozenset({"mp4", "m4v", "mov", "webm", "mkv", "avi", "3gp"})
+
+
 def kind_for(name: str, media_type: str) -> str:
     if media_type in IMAGE_TYPES:
         return "image"
     if media_type == PDF_TYPE:
         return "pdf"
     ext = Path(name).suffix.lower().lstrip(".")
+    if media_type.startswith("video/") or ext in VIDEO_EXTENSIONS:
+        return "video"
     if media_type.startswith("text/") or media_type in TEXT_TYPES or ext in TEXT_EXTENSIONS:
         return "text"
     return "file"
@@ -230,7 +238,11 @@ class Uploads:
         name = safe_name(name)
         kind_type = media_type_for(name, media_type)
         kind = kind_for(name, kind_type)
-        if len(data) > MAX_FILE_BYTES:
+        if kind == "video" and len(data) > MAX_VIDEO_BYTES:
+            raise AttachmentError(
+                f"{name} is {_mb(len(data))}; videos can be at most {_mb(MAX_VIDEO_BYTES)}"
+            )
+        if kind != "video" and len(data) > MAX_FILE_BYTES:
             raise AttachmentError(
                 f"{name} is {_mb(len(data))}; files can be at most {_mb(MAX_FILE_BYTES)}"
             )

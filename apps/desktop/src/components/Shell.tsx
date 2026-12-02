@@ -408,7 +408,7 @@ function useKeyboard() {
       tallest = Math.max(tallest, window.innerHeight);
       // zooming in also makes the visible part smaller; that is not a keyboard
       const covered = view.scale > 1.01 ? 0 : window.innerHeight - view.height;
-      const typing = document.activeElement?.matches("textarea, input:not([type=file])") ?? false;
+      const typing = document.activeElement?.matches("textarea, input:not([type=file]), [contenteditable]") ?? false;
       const up = typing && (covered > 80 || tallest - window.innerHeight > 120);
       root.style.setProperty("--kb", up && covered > 80 ? `${Math.round(covered)}px` : "0px");
       root.toggleAttribute("data-keyboard", up);

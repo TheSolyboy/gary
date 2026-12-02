@@ -51,7 +51,7 @@ def test_names_and_kinds():
     assert kind_for("x.pdf", "application/pdf") == "pdf"
     assert kind_for("main.py", "text/x-python") == "text"
     assert kind_for("data.json", "application/json") == "text"
-    assert kind_for("movie.mp4", "video/mp4") == "file"
+    assert kind_for("movie.mp4", "video/mp4") == "video"
 
 
 def test_an_upload_is_a_file_under_the_home_and_moves_into_the_session(home):
@@ -315,3 +315,16 @@ def test_a_new_session_can_start_with_an_effort(provider, api):
     made = api.post("/v1/sessions", json={"effort": "low"}).json()
     assert made["effort"] == "low"
     assert api.post("/v1/sessions", json={"effort": "loud"}).status_code == 400
+
+
+def test_a_phone_video_is_a_video_up_to_95_mb(home):
+    from gary.attachments import MAX_FILE_BYTES, MAX_VIDEO_BYTES
+
+    uploads = Uploads(home)
+    clip = uploads.save("IMG_0042.MOV", b"\0" * (MAX_FILE_BYTES + 1), "video/quicktime")
+    assert clip.kind == "video"
+    assert uploads.save("clip.mp4", b"\0\0", None).kind == "video"
+    with pytest.raises(AttachmentError, match="videos can be at most 95"):
+        uploads.save("long.mp4", b"\0" * (MAX_VIDEO_BYTES + 1), "video/mp4")
+    with pytest.raises(AttachmentError, match="files can be at most"):
+        uploads.save("big.zip", b"\0" * (MAX_FILE_BYTES + 1), "application/zip")

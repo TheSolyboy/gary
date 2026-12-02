@@ -20,7 +20,8 @@ import {
   type TurnQuiffState,
 } from "../components/Transcript";
 import { QuiffFlight, type Flight } from "../components/QuiffFlight";
-import { AttachButtons, PendingFiles, pastedFiles, usePendingFiles } from "../components/Attachments";
+import { AttachButtons, PendingFiles, usePendingFiles } from "../components/Attachments";
+import { MessageInput } from "../components/MessageInput";
 import { MemoryFlowCard, MemoryFlowLayer, useMemoryFlow } from "../components/MemoryFlow";
 import {
   AGENTIC_API,
@@ -754,9 +755,8 @@ export function Chat({
           ) : (
           <div className="composer glass">
             <PendingFiles files={files} onRemove={removeFile} />
-            <textarea
-              ref={box}
-              rows={1}
+            <MessageInput
+              boxRef={box}
               value={text}
               placeholder={
                 t.running
@@ -765,24 +765,15 @@ export function Chat({
                     ? `Reply to ${agent.name} …`
                     : `Ask ${agent.name} …`
               }
-              aria-label="Message"
-              onChange={(e) => {
-                type(e.target.value);
-                autoGrow(e.target);
-              }}
+              ariaLabel="Message"
+              onChange={type}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   if (!t.running) void send(text);
                 }
               }}
-              onPaste={(e) => {
-                if (!canAttach) return;
-                const pasted = pastedFiles(e.clipboardData);
-                if (!pasted.length) return;
-                e.preventDefault();
-                addFiles(pasted);
-              }}
+              onFiles={canAttach ? addFiles : undefined}
             />
             <div className="prow">
               <div className="ctools">
