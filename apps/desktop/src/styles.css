@@ -6959,37 +6959,20 @@ a.rg-row:hover {
   max-width: min(100%, 640px);
 }
 
-/* Home: usage this year, GitHub style. A column per week (Monday on top), today in the last
-   column, month names over the weeks they start, Mon/Wed/Fri at the left. Fixed 11 px squares;
-   a phone scrolls the grid sideways (starting at today), the facts sit beside it when there is
-   room and under it when not. */
-.ycard {
-  margin-top: 16px;
-}
-.ybody {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 12px 28px;
-}
-.yscroll {
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.yscroll::-webkit-scrollbar {
-  display: none;
-}
+/* Home: this half of the year, GitHub style. A column per week (Monday on top), month names
+   over the week of their 1st, Mon/Wed/Fri at the left. The squares fill the card's width (up to
+   14 px); the day under the pointer, then the facts and the legend, below. */
 .ygrid {
   display: grid;
-  grid-template-columns: 24px repeat(53, 11px);
-  grid-template-rows: 13px repeat(7, 11px);
-  gap: 3px;
-  width: max-content;
+  grid-template-columns: 22px repeat(var(--weeks, 27), minmax(0, 1fr));
+  gap: 2px;
+  max-width: calc(22px + var(--weeks, 27) * 16px);
 }
 .ycell {
-  --cell: 11px;
-  border-radius: 2.5px;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 2px;
 }
 .ymon,
 .ywd {
@@ -6999,15 +6982,15 @@ a.rg-row:hover {
   white-space: nowrap;
   pointer-events: none;
 }
-.ymon {
-  overflow: visible;
-}
-.yfacts {
-  flex-wrap: wrap;
-  gap: 8px 18px;
+.ywd {
+  align-self: center;
 }
 .yday {
+  margin-top: 6px;
   font-size: 11px;
   color: var(--mut);
   min-height: 14px;
+}
+.ycard .ufoot {
+  margin-top: 4px;
 }

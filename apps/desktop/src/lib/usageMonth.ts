@@ -125,7 +125,8 @@ export function cellDate(cell: Pick<MonthCell, "day">): string {
   const [y, m, d] = cell.day.split("-").map(Number);
   const at = new Date(y, m - 1, d);
   const weekday = at.toLocaleDateString("en-GB", { weekday: "short" });
-  const month = at.toLocaleDateString("en-GB", { month: "short" });
+  // fixed names: en-GB says "Sept", which is one letter wider than the rest
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1];
   return `${weekday} ${d} ${month}`;
 }
 

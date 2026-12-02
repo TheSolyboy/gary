@@ -1,6 +1,6 @@
 /** Home: ask Gary, see what runs, recent sessions, usage and status. Every number is real. */
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { HomeMemory } from "../components/HomeMemory";
 import { Icon, Spinner } from "../components/Icons";
 import { Quiff } from "../components/Quiff";
@@ -14,7 +14,7 @@ import type { Agent } from "../lib/api";
 import { autoGrow, useCached } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
 import { LEVEL_COLOURS, cellDate } from "../lib/usageMonth";
-import { yearGrid, type YearCell } from "../lib/usageYear";
+import { halfGrid, type YearCell } from "../lib/usageHalf";
 import {
   ago,
   compactNumber,
@@ -56,8 +56,8 @@ export function Home({ go }: { go: (r: Route) => void }) {
   // every card opens with what it showed last time (lib/cache.ts) and refreshes behind it
   const keep = { persist: true };
   const sessions = useCached(cacheKey(client, "sessions:30"), () => client.sessions(30), [client, version], 10_000, keep);
-  // a year of days for the year grid (the daemon sends at most 366)
-  const usage = useCached(cacheKey(client, "usage:366"), () => client.usage(366), [client, version], 60_000, keep);
+  // every day of this half of the year (January to June, or July to December)
+  const usage = useCached(cacheKey(client, "usage:184"), () => client.usage(184), [client, version], 60_000, keep);
   const memory = useCached(
     status?.memory ? cacheKey(client, "memory:stats:") : null,
     () => (status?.memory ? client.memoryStats() : Promise.resolve(null)),
@@ -227,12 +227,12 @@ export function Home({ go }: { go: (r: Route) => void }) {
               </button>
             </div>
             <SessionTable sessions={shown} loading={!sessions.data} go={go} compact />
-            <YearCard daily={usage.data?.daily ?? null} />
           </section>
           <section className="rcol">
             {usage.data?.plan && usage.data.plan.windows.length > 0 && (
               <PlanCard windows={usage.data.plan.windows} />
             )}
+            <HalfCard daily={usage.data?.daily ?? null} />
             <StatusCard
               memoryTotal={memory.data?.total ?? null}
               memoryError={memory.error}
@@ -385,69 +385,73 @@ function PlanCard({ windows }: { windows: PlanWindow[] }) {
   );
 }
 
-/** The last year of tokens as a GitHub-style grid: a column per week, Monday on top, today
- * in the last column. A phone scrolls it sideways, starting at today. Tapping or hovering a day
+/** This half of the year (January to June, or July to December) as a GitHub-style grid: a
+ * column per week, Monday on top. The squares fill the card's width. Tapping or hovering a day
  * says its tokens in the line under the grid. */
-function YearCard({ daily }: { daily: { day: string; total_tokens: number }[] | null }) {
-  const grid = useMemo(() => yearGrid(daily), [daily]);
+function HalfCard({ daily }: { daily: { day: string; total_tokens: number }[] | null }) {
+  const grid = useMemo(() => halfGrid(daily), [daily]);
   const [picked, setPicked] = useState<YearCell | null>(null);
-  const scroller = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el) el.scrollLeft = el.scrollWidth;
-  }, [daily]);
-  const words = (cell: YearCell) => `${cellDate(cell)} · ${compactNumber(cell.tokens)} tokens`;
+  const words = (cell: YearCell) =>
+    `${cellDate(cell)} · ${cell.future ? "to come" : `${compactNumber(cell.tokens)} tokens`}`;
   return (
-    <div className="card glass ycard" data-testid="usage-year">
+    <div className="card glass ycard" data-testid="usage-half">
       <div className="ch">
-        <b>Usage this year</b>
+        <b>Usage {grid.label}</b>
         <em className="mono">{daily ? `${compactNumber(grid.total)} tokens` : ""}</em>
       </div>
-      <div className="ybody">
-        <div className="yscroll" ref={scroller}>
-          <div
-            className="ygrid"
-            role="group"
-            aria-label="Tokens per day, the last year"
-            onMouseLeave={() => setPicked(null)}
-          >
-            {grid.months.map((m) => (
-              <span key={`m${m.column}`} className="ymon" style={{ gridColumn: m.column + 2, gridRow: 1 }}>
-                {m.label}
-              </span>
-            ))}
-            {["Mon", "Wed", "Fri"].map((d, i) => (
-              <span key={d} className="ywd" style={{ gridColumn: 1, gridRow: i * 2 + 2 }}>
-                {d}
-              </span>
-            ))}
-            {grid.weeks.map((week, w) =>
-              week.map((cell, d) =>
-                cell.future ? null : (
-                  <i
-                    key={cell.day}
-                    className={`ucell ycell l${cell.level}${cell.today ? " today" : ""}`}
-                    style={{ gridColumn: w + 2, gridRow: d + 2, background: LEVEL_COLOURS[cell.level] }}
-                    tabIndex={0}
-                    role="img"
-                    aria-label={words(cell)}
-                    data-day={cell.day}
-                    data-level={cell.level}
-                    onMouseEnter={() => setPicked(cell)}
-                    onFocus={() => setPicked(cell)}
-                    onClick={() => setPicked(cell)}
-                    onBlur={() => setPicked(null)}
-                  />
-                ),
-              ),
-            )}
-          </div>
-        </div>
-        <dl className="ufacts yfacts" data-testid="usage-facts">
+      <div
+        className="ygrid"
+        style={{ "--weeks": grid.weeks.length } as React.CSSProperties}
+        role="group"
+        aria-label={`Tokens per day, ${grid.label}`}
+        onMouseLeave={() => setPicked(null)}
+      >
+        {grid.months.map((m) => (
+          <span key={`m${m.column}`} className="ymon" style={{ gridColumn: m.column + 2, gridRow: 1 }}>
+            {m.label}
+          </span>
+        ))}
+        {["Mon", "Wed", "Fri"].map((d, i) => (
+          <span key={d} className="ywd" style={{ gridColumn: 1, gridRow: i * 2 + 2 }}>
+            {d}
+          </span>
+        ))}
+        {grid.weeks.map((week, w) =>
+          week.map((cell, d) =>
+            cell === null ? null : (
+              <i
+                key={cell.day}
+                className={`ucell ycell l${cell.level}${cell.today ? " today" : ""}${cell.future ? " future" : ""}`}
+                style={{
+                  gridColumn: w + 2,
+                  gridRow: d + 2,
+                  ...(cell.future ? {} : { background: LEVEL_COLOURS[cell.level] }),
+                }}
+                tabIndex={0}
+                role="img"
+                aria-label={words(cell)}
+                data-day={cell.day}
+                data-level={cell.level}
+                onMouseEnter={() => setPicked(cell)}
+                onFocus={() => setPicked(cell)}
+                onClick={() => setPicked(cell)}
+                onBlur={() => setPicked(null)}
+              />
+            ),
+          ),
+        )}
+      </div>
+      <div className="yday mono" data-testid="usage-day">
+        {picked ? words(picked) : "\u00a0"}
+      </div>
+      <div className="ufoot">
+        <dl className="ufacts" data-testid="usage-facts">
           <div>
             <dt>Busiest</dt>
             <dd className="mono">
-              {grid.busiest ? `${cellDate(grid.busiest)} · ${compactNumber(grid.busiest.tokens)}` : "–"}
+              {grid.busiest
+                ? `${cellDate(grid.busiest).replace(/^\w+ /, "")} · ${compactNumber(grid.busiest.tokens)}`
+                : "–"}
             </dd>
           </div>
           <div>
@@ -457,21 +461,10 @@ function YearCard({ daily }: { daily: { day: string; total_tokens: number }[] | 
           <div>
             <dt>Streak</dt>
             <dd className="mono">
-              {grid.streak} {grid.streak === 1 ? "day" : "days"}
-            </dd>
-          </div>
-          <div>
-            <dt>Longest</dt>
-            <dd className="mono">
-              {grid.longest} {grid.longest === 1 ? "day" : "days"}
+              {grid.streak} / {grid.longest}
             </dd>
           </div>
         </dl>
-      </div>
-      <div className="ufoot">
-        <span className="yday mono" data-testid="usage-day">
-          {picked ? words(picked) : ""}
-        </span>
         <span className="ulegend" aria-label="Fewer tokens to more">
           Less
           {LEVEL_COLOURS.map((colour, level) => (
