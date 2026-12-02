@@ -35,7 +35,16 @@ final class QuiffArtifactsTests: XCTestCase {
         // the jump takes 0.75 s; look the whole time
         var counts: [Int] = []
         let until = Date().addingTimeInterval(1.6)
-        while Date() < until { counts.append(quiffs.count) }
+        var seen = false
+        while Date() < until {
+            let n = quiffs.count
+            counts.append(n)
+            if n != 1 && !seen {
+                seen = true
+                let tree = app.debugDescription.split(separator: "\n").filter { $0.contains("turn-quiff") || $0.contains("Quiff") }
+                print("DIAG2 \(tree.joined(separator: "\nDIAG2 "))")
+            }
+        }
         XCTAssertFalse(counts.isEmpty)
         XCTAssertTrue(counts.allSatisfy { $0 == 1 }, "not one Quiff at every moment: \(counts)")
 
