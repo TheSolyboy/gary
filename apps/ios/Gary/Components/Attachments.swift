@@ -494,11 +494,11 @@ struct SentImage: View {
     }
 }
 
-// --- saving and sharing pictures ---------------------------------------------------------------
+// --- saving pictures ---------------------------------------------------------------
 
-/// Pictures of a chat as files in the temporary folder, under their own names: what Share hands
-/// on and Save puts in Photos, so both get the picture as Gary has it, not a smaller copy.
-/// Downloaded once per picture; the system clears the folder.
+/// Pictures of a chat as files in the temporary folder, under their own names: what Save puts
+/// in Photos, so it gets the picture as Gary has it, not a smaller copy. Downloaded once per
+/// picture; the system clears the folder.
 @MainActor
 @Observable
 final class PictureFiles {
@@ -563,9 +563,9 @@ extension AppModel {
     }
 }
 
-/// Save to Photos and Share for a picture of a chat: in its context menu (a long press), and
-/// as visible buttons, a row under the picture or a small badge on a thumbnail. "Saved" shows
-/// for a moment after a save.
+/// Save to Photos for a picture of a chat: in its context menu (a long press), and as visible
+/// buttons, a row under the picture or a small badge on a thumbnail. "Saved" shows for a
+/// moment after a save.
 struct PictureActions: ViewModifier {
     enum Style {
         case row, badge
@@ -586,11 +586,6 @@ struct PictureActions: ViewModifier {
                         save()
                     } label: {
                         Label("Save to Photos", systemImage: "square.and.arrow.down")
-                    }
-                    if let url = app.pictures.url(for: file) {
-                        ShareLink(item: url) {
-                            Label("Share", systemImage: "square.and.arrow.up")
-                        }
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -615,17 +610,6 @@ struct PictureActions: ViewModifier {
             .buttonStyle(.plain)
             .disabled(saving)
             .accessibilityLabel("Save \(file.name) to Photos")
-            if let url = app.pictures.url(for: file) {
-                ShareLink(item: url) {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                        .labelStyle(.titleAndIcon)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .garyCard(10)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Share \(file.name)")
-            }
             if saving {
                 ProgressView().controlSize(.small).tint(Palette.orange)
             }
