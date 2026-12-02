@@ -545,7 +545,7 @@ class App:
         runtime.store.stop_stale_children()  # subagents a stopped daemon left running
         self.hub.on_event = self._turn_event
         self.pusher = Pusher(runtime.config.push, runtime.config.home)
-        self.jobs = JobStore(runtime.store)
+        self.jobs = JobStore(runtime.store, runtime.config.timezone)
         self.learning = LearningStore(runtime.store.conn)
         self.dreams = DreamScheduler(runtime, busy=lambda sid: self.hub.running(sid) is not None)
         self.scheduler = Scheduler(
@@ -1485,6 +1485,7 @@ class App:
                     raise HttpError(400, str(exc)) from exc
                 self.runtime.reconfigure(config)
                 self.scheduler.default_model = config.model
+                self.jobs.default_zone = config.timezone
                 await self.channels.apply(config)
                 return Response(200, self._config_json())
             raise HttpError(405, "method not allowed")
@@ -1594,6 +1595,7 @@ class App:
         return {
             "model": config.model,
             "effort": config.effort,
+            "timezone": config.timezone,
             "fallback": list(config.fallback),
             "efforts": list(EFFORTS),
             "approval": {"mode": config.approval_mode},

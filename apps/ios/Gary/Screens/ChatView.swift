@@ -544,7 +544,9 @@ struct Composer: View {
         VStack(alignment: .leading, spacing: 8) {
             if chat.quiffInComposer || leaving || linkNote {
                 HStack(spacing: 8) {
-                    if chat.quiffInComposer {
+                    // while the jump out of the composer flies, the flight is the only Quiff:
+                    // the dock leaves its place empty even before the message shows up
+                    if chat.quiffInComposer && !leaving {
                         QuiffDock(chat: chat)
                     } else if leaving {
                         Color.clear

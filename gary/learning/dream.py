@@ -13,7 +13,7 @@ import contextlib
 import json
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -95,11 +95,13 @@ class Outcome:
     message: str
 
 
-def next_dream_at(dream_at: str, now: datetime) -> datetime:
-    """The next time of day ``HH:MM`` after ``now``, local time."""
+def next_dream_at(dream_at: str, now: datetime, zone: str = "") -> datetime:
+    """The next time of day ``HH:MM`` after ``now`` on the wall clock of ``zone`` (the owner's
+    time zone; "" is this machine's). Answers in the machine's local time, naive like ``now``."""
+    from gary.jobs import cron
+
     hour, minute = (int(part) for part in dream_at.split(":"))
-    moment = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    return moment if moment > now else moment + timedelta(days=1)
+    return cron.next_in_zone(cron.parse(f"{minute} {hour} * * *"), now, zone)
 
 
 def agent_ids(config: Config) -> list[str]:
@@ -787,7 +789,7 @@ class DreamScheduler:
         self.runtime = runtime
         self.busy = busy
         self.next_at: datetime | None = None
-        self._planned_for: str | None = None
+        self._planned_for: tuple[str, str] | None = None
         self.tasks: dict[str, asyncio.Task[Outcome]] = {}
 
     def plan(self, now: datetime | None = None) -> datetime | None:
@@ -795,9 +797,13 @@ class DreamScheduler:
         if not settings.dream:
             self.next_at, self._planned_for = None, None
             return None
-        if self.next_at is None or self._planned_for != settings.dream_at:
-            self.next_at = next_dream_at(settings.dream_at, now or datetime.now())
-            self._planned_for = settings.dream_at
+        if self.next_at is None or self._planned_for != (
+            settings.dream_at,
+            self.runtime.config.timezone,
+        ):
+            zone = self.runtime.config.timezone
+            self.next_at = next_dream_at(settings.dream_at, now or datetime.now(), zone)
+            self._planned_for = (settings.dream_at, zone)
         return self.next_at
 
     def running(self, agent: str) -> bool:
@@ -820,7 +826,8 @@ class DreamScheduler:
         planned = self.plan(moment)
         if planned is None or moment < planned:
             return []
-        self.next_at = next_dream_at(self.runtime.config.learning.dream_at, moment)
+        config = self.runtime.config
+        self.next_at = next_dream_at(config.learning.dream_at, moment, config.timezone)
         outcomes = []
         for agent in agent_ids(self.runtime.config):
             if self.running(agent):

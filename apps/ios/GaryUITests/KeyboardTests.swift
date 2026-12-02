@@ -42,7 +42,6 @@ final class KeyboardTests: XCTestCase {
 
             app.navigationBars.buttons.element(boundBy: 0).tap()
             XCTAssertTrue(composer.waitForExistence(timeout: 5))
-            if !composer.isHittable { print("DIAG composer after \(page) frame=\(composer.frame)\n\(app.debugDescription)") }
             XCTAssertTrue(composer.isHittable, "the composer is not on screen after \(page) and back")
             assertComposerAboveKeyboard(app, composer)
 

@@ -73,6 +73,24 @@ class NoMemory:
         self.installed = True
 
 
+class FixedZones:
+    """The machine is on UTC and nothing hints at the owner's zone."""
+
+    def __init__(self, machine: str = "", guess: str = "") -> None:
+        self._machine, self._guess = machine, guess
+
+    def machine(self) -> str:
+        return self._machine
+
+    def guess(self) -> str:
+        return self._guess
+
+    def valid(self, name: str) -> bool:
+        from gary.cli.setup import Zones
+
+        return Zones().valid(name)
+
+
 class NoService:
     def __init__(self, kind: str | None = "systemd") -> None:
         self._kind = kind
@@ -107,7 +125,7 @@ def wizard(home: Path, answers: list[Any], fetch=None, **more):
         open_url=lambda url: None,
         services=services,  # type: ignore[arg-type]
         memory=memory,  # type: ignore[arg-type]
-        **more,
+        **{"zones": FixedZones(), **more},
     )
     return w, ask, memory, services
 
@@ -119,6 +137,7 @@ def test_api_key_path_writes_a_config_that_loads(home):
             P.KEY, "deepseek", "sk-test-123",  # pay, provider, key
             False,  # another provider?
             "deepseek-reasoner",  # model
+            "",  # time zone: the machine's
             True,  # memory
             True,  # service
         ],
@@ -145,7 +164,7 @@ def test_a_key_that_fails_can_be_saved_anyway(home):
     w, ask, _, _ = wizard(
         home,
         # the list of models is empty, so the model name is typed
-        [P.KEY, "xai", "bad-key", "keep", False, "grok-test", False, False],
+        [P.KEY, "xai", "bad-key", "keep", False, "grok-test", "", False, False],
         fetch=refuse,
     )
     assert w.run() == 0
@@ -162,7 +181,7 @@ def test_chatgpt_signs_in_and_lists_the_plans_models(home):
 
     w, ask, _, _ = wizard(
         home,
-        [P.SUBSCRIPTION, "chatgpt", False, "gpt-6-sol", False, False],
+        [P.SUBSCRIPTION, "chatgpt", False, "gpt-6-sol", "", False, False],
         fetch=lambda provider: ["gpt-6-sol", "gpt-6-luna"],
         chatgpt_login=login,
     )
@@ -186,7 +205,7 @@ def test_claude_plan_needs_a_yes_after_the_warning(home):
 def test_local_model(home):
     w, _, _, _ = wizard(
         home,
-        [P.LOCAL, "ollama", None, False, "qwen3:14b", False, False],
+        [P.LOCAL, "ollama", None, False, "qwen3:14b", "", False, False],
         fetch=lambda provider: ["qwen3:14b", "nomic-embed-text"],
     )
     assert w.run() == 0
@@ -196,7 +215,7 @@ def test_local_model(home):
 
 
 def test_running_it_again_adds_a_provider(home):
-    w, _, _, _ = wizard(home, [P.KEY, "deepseek", "sk-1", False, "deepseek-chat", False, False])
+    w, _, _, _ = wizard(home, [P.KEY, "deepseek", "sk-1", False, "deepseek-chat", "", False, False])
     assert w.run() == 0
     w, ask, _, _ = wizard(
         home,
@@ -483,3 +502,62 @@ def test_systemd_unit_runs_gary_serve_with_this_home(tmp_path, monkeypatch):
     assert "ExecStart=/usr/bin/gary serve" in unit
     assert f"GARY_HOME={tmp_path / 'home'}" in unit
     assert ["systemctl", "--user", "enable", "--now", "gary.service"] in calls
+
+
+def test_the_time_zone_is_asked_and_written(home):
+    from gary.cli.setup import TYPE_IT
+
+    w, ask, _, _ = wizard(
+        home,
+        [
+            P.KEY,
+            "deepseek",
+            "sk-1",
+            False,
+            "deepseek-chat",
+            TYPE_IT,
+            "Mars/Base",
+            "America/New_York",
+            False,
+            False,
+        ],
+    )
+    assert w.run() == 0
+    assert any("isn't a time zone" in line for line in ask.said)
+    assert load_config(home).timezone == "America/New_York"
+
+
+def test_a_guessed_zone_is_offered_first(home):
+    w, ask, _, _ = wizard(
+        home,
+        [P.KEY, "deepseek", "sk-1", False, "deepseek-chat", "Europe/Oslo", False, False],
+        zones=FixedZones(machine="", guess="Europe/Oslo"),
+    )
+    assert w.run() == 0
+    assert load_config(home).timezone == "Europe/Oslo"
+
+
+def test_the_dream_keeps_the_owners_clock():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from gary.learning.dream import next_dream_at
+
+    # 20:00 on the machine in UTC is 15:00 in New York: the next 03:30 there is 08:30 UTC
+    now = datetime(2026, 12, 1, 20, 0)
+    machine = datetime.now().astimezone().tzinfo
+    found = next_dream_at(
+        "03:30",
+        now.replace(tzinfo=ZoneInfo("UTC")).astimezone(machine).replace(tzinfo=None),
+        "America/New_York",
+    )
+    in_ny = found.replace(tzinfo=machine).astimezone(ZoneInfo("America/New_York"))
+    assert (in_ny.hour, in_ny.minute) == (3, 30)
+    assert in_ny.date().isoformat() == "2026-12-02"
+
+
+def test_a_bad_time_zone_is_refused(tmp_path):
+    from gary.config import ConfigError, parse_config
+
+    with pytest.raises(ConfigError, match="unknown time zone"):
+        parse_config(tmp_path, 'timezone = "Mars/Base"\n')

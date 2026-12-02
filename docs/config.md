@@ -17,7 +17,8 @@ environment, `gary` starts a chat on the default model.
 
 `gary setup` writes `config.toml` and `.env` for you, and plain `gary` starts it when nothing is
 set up yet. It asks how the model is paid for, connects it, picks the default model, and offers
-the memory engine and a background service (systemd on Linux, launchd on macOS). Run it again to
+your time zone, the memory engine and a background service (systemd on Linux, launchd on
+macOS). Run it again to
 add a provider or change the model. The installer (`install.sh`) runs it at the end.
 
 | How | Providers | Signs in with |
@@ -43,6 +44,9 @@ login, in `claude/.credentials.json`), or take a token from `claude setup-token`
 ## Example
 
 ```toml
+# Your time zone (IANA). The nightly dream and jobs without their own zone keep this clock.
+# Unset: this machine's clock, which on a cloud server is usually UTC. gary setup asks.
+# timezone = "America/New_York"
 # Written provider/model, split at the first slash.
 model = "anthropic/claude-opus-5-5"
 # effort = "medium"        # low, medium, high, xhigh or max. Anthropic only. /effort overrides it per session.

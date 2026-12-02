@@ -130,6 +130,13 @@ class ConfigEditor:
                     doc["effort"] = value
                 else:
                     raise ChangeError(f"effort must be one of {', '.join(EFFORTS)}, or null")
+            elif key == "timezone":
+                if value in (None, ""):
+                    doc.pop("timezone", None)
+                elif isinstance(value, str):
+                    doc["timezone"] = value  # checked when the whole config is parsed below
+                else:
+                    raise ChangeError("timezone must be a time zone name, like Europe/Oslo")
             elif key == "fallback":
                 if not isinstance(value, list) or not all(
                     isinstance(m, str) and "/" in m and m.partition("/")[2] for m in value

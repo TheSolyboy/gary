@@ -53,6 +53,7 @@ struct MainShell: View {
     @Environment(\.scenePhase) private var scenePhase
     /// How far a drag has moved the side bar from where it rests (open or closed).
     @State private var drag: CGFloat = 0
+    @State private var barMounted = false
 
     var body: some View {
         @Bindable var app = app
@@ -82,21 +83,31 @@ struct MainShell: View {
                 }
                 .tint(Palette.orange)
                 .overlay {
-                    // the chat dims while the side bar is out; a tap on it closes the bar
-                    Color.black
-                        .opacity(0.5 * shown / width)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(app.sidebarOpen)
-                        .onTapGesture { close() }
-                        .accessibilityHidden(true)
+                    // the chat dims while the side bar is out; a tap on it closes the bar. Only
+                    // there while the bar shows: a clear layer left over the chat made the
+                    // composer and every button under it unreachable for VoiceOver and tests.
+                    if shown > 0 {
+                        Color.black
+                            .opacity(0.5 * shown / width)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(app.sidebarOpen)
+                            .onTapGesture { close() }
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                    }
                 }
                 .offset(x: shown)
                 .accessibilityHidden(app.sidebarOpen)
 
-                SideBar()
-                    .frame(width: width)
-                    .offset(x: shown - width)
-                    .accessibilityHidden(!app.sidebarOpen)
+                // Mounted while it shows or slides; taken out once it is closed, for the same
+                // reason as the dimming above.
+                if barMounted || shown > 0 {
+                    SideBar()
+                        .frame(width: width)
+                        .offset(x: shown - width)
+                        .accessibilityHidden(!app.sidebarOpen)
+                        .transition(.move(edge: .leading))
+                }
             }
             .overlay(alignment: .leading) {
                 // a drag from the left edge opens the bar; only on the chat itself, since on a
@@ -112,7 +123,18 @@ struct MainShell: View {
             }
             .simultaneousGesture(closeDrag(width), including: app.sidebarOpen ? .all : .subviews)
             // the keyboard never stays up over the side bar or a pushed page (see dismissKeyboard)
-            .onChange(of: app.sidebarOpen) { _, open in if open { app.dismissKeyboard() } }
+            .onChange(of: app.sidebarOpen) { _, open in
+                if open {
+                    app.dismissKeyboard()
+                    barMounted = true
+                } else {
+                    // after the slide out
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(450))
+                        if !app.sidebarOpen && drag == 0 { barMounted = false }
+                    }
+                }
+            }
             .onChange(of: app.path) { _, _ in app.dismissKeyboard() }
             .onChange(of: scenePhase) { _, phase in if phase == .background { app.dismissKeyboard() } }
             .animation(motion ? .spring(duration: 0.32, bounce: 0.08) : nil, value: app.sidebarOpen)

@@ -169,6 +169,7 @@ class Wizard:
         memory: MemorySetup | None = None,
         chatgpt_login: Callable[[Callable[[str, str], None]], Any] | None = None,
         claude: ClaudeLogin | None = None,
+        zones: Zones | None = None,
     ) -> None:
         self.ask = ask
         self.home = home
@@ -178,6 +179,7 @@ class Wizard:
         self.memory = memory or MemorySetup()
         self.chatgpt_login = chatgpt_login or _chatgpt_login
         self.claude = claude or ClaudeLogin()
+        self.zones = zones or Zones()
 
     # the whole thing -------------------------------------------------------------------------
 
@@ -195,6 +197,7 @@ class Wizard:
         model = self.pick_model(chosen)
         self.write(chosen, model)
         ask.say(t("setup.saved", path=self.home.config_path))
+        self.pick_timezone()
         self.offer_memory(chosen, model)
         self.offer_service()
         ask.say()
@@ -212,6 +215,7 @@ class Wizard:
                     ("model", t("setup.again_model")),
                     ("memory", t("setup.again_memory")),
                     ("service", t("setup.again_service")),
+                    ("timezone", t("setup.again_timezone")),
                     ("done", t("setup.again_done")),
                 ],
             )
@@ -234,6 +238,8 @@ class Wizard:
                 self.offer_memory(chosen, self.home.model())
             elif what == "service":
                 self.offer_service()
+            elif what == "timezone":
+                self.pick_timezone()
 
     def known_choices(self) -> list[Choice]:
         """The providers already in the config, as choices (for picking a model again)."""
@@ -470,6 +476,38 @@ class Wizard:
         doc["model"] = model
         self.home.save(doc)
 
+    # the owner's time zone ----------------------------------------------------------------
+
+    def pick_timezone(self) -> None:
+        """Ask once which wall clock Gary keeps: the nightly dream and jobs follow it. The
+        machine's own zone is the default, but a cloud server is usually on UTC."""
+        ask = self.ask
+        here = self.zones.machine()
+        guess = self.zones.guess()
+        ask.say()
+        ask.say(t("setup.tz_intro", zone=here or "UTC"))
+        options = []
+        if guess and guess != here:
+            options.append((guess, t("setup.tz_guess", zone=guess)))
+        options.append((here or "", t("setup.tz_machine", zone=here or "UTC")))
+        options.append((TYPE_IT, t("setup.tz_other")))
+        picked = ask.choose(t("setup.tz_question"), options)
+        while picked == TYPE_IT:
+            typed = ask.text(t("setup.tz_prompt"))
+            if not typed:
+                picked = here or ""
+            elif self.zones.valid(typed):
+                picked = typed
+            else:
+                ask.say(t("setup.tz_unknown", zone=typed))
+        doc = self.home.doc()
+        if picked and picked != here:
+            doc["timezone"] = picked
+        else:
+            doc.pop("timezone", None)
+        self.home.save(doc)
+        ask.say(t("setup.tz_saved", zone=picked or here or "UTC"))
+
     # memory and the service ------------------------------------------------------------------
 
     def offer_memory(self, chosen: list[Choice], model: str) -> None:
@@ -563,6 +601,45 @@ def memory_llm(preset: P.Preset | None, name: str, model: str, home: Home) -> di
         "env": {"GARY_MEMORY_LLM_BASE_URL": url},
         "api_key": key or "none",
     }
+
+
+class Zones:
+    """Time zones: the machine's, a guess at the owner's from the shell, and checking a name."""
+
+    def machine(self) -> str:
+        """The machine's IANA zone name, or "" when it can't be told (then it is UTC)."""
+        name = os.environ.get("TZ", "").lstrip(":")
+        if name and self.valid(name):
+            return name
+        try:
+            target = os.path.realpath("/etc/localtime")
+        except OSError:
+            target = ""
+        if "zoneinfo/" in target:
+            name = target.split("zoneinfo/", 1)[1]
+            if self.valid(name):
+                return "" if name in ("UTC", "Etc/UTC", "Universal", "Zulu") else name
+        timezone_file = Path("/etc/timezone")
+        if timezone_file.is_file():
+            name = timezone_file.read_text(encoding="utf-8").strip()
+            if self.valid(name) and name not in ("UTC", "Etc/UTC"):
+                return name
+        return ""
+
+    def guess(self) -> str:
+        """Where the owner probably is when they are on a server over SSH: the zone their own
+        terminal passed along, if any (some SSH setups forward TZ). "" when unknown."""
+        name = os.environ.get("GARY_TZ", "").strip()
+        return name if name and self.valid(name) else ""
+
+    def valid(self, name: str) -> bool:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(name)
+            return "/" in name or name == "UTC"
+        except (ZoneInfoNotFoundError, ValueError):
+            return False
 
 
 class MemorySetup:

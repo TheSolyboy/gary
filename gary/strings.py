@@ -132,6 +132,18 @@ EN: dict[str, str] = {
     "setup.again_model": "Change the default model",
     "setup.again_memory": "Set up memory",
     "setup.again_service": "Run Gary in the background",
+    "setup.again_timezone": "Set my time zone",
+    "setup.tz_intro": (
+        "Your time zone: Gary dreams over the day's sessions at night, and runs your jobs on\n"
+        "your clock. This machine says {zone}. On a server in the cloud that is often not yours."
+    ),
+    "setup.tz_question": "Which clock should Gary keep?",
+    "setup.tz_guess": "{zone}",
+    "setup.tz_machine": "This machine's: {zone}",
+    "setup.tz_other": "Another one",
+    "setup.tz_prompt": "Time zone, like America/New_York or Europe/Berlin:",
+    "setup.tz_unknown": "'{zone}' isn't a time zone I know. Write it like America/New_York.",
+    "setup.tz_saved": "Gary keeps {zone} time.",
     "setup.again_done": "Nothing, I'm done",
     "setup.cancelled": "Setup stopped. Nothing after the last 'Saved' was written.",
     "setup.first_run": "Gary isn't set up yet, so let's do that first.\n",

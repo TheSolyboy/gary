@@ -98,7 +98,7 @@ def jobs_command(argv: list[str]) -> int:
         return _run_now(args.id)
 
     store = Store(config.db_path)
-    jobs = JobStore(store)
+    jobs = JobStore(store, config.timezone)
     try:
         if args.action == "add":
             if args.agent and args.agent != "gary" and args.agent not in config.agents:
@@ -202,7 +202,7 @@ def _run_now(job_id: str) -> int:
 
     config = load_config()
     runtime = Runtime(config, can_ask=False)
-    jobs = JobStore(runtime.store)
+    jobs = JobStore(runtime.store, runtime.config.timezone)
     try:
         job = jobs.get(job_id)
         if job is None:

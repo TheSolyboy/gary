@@ -198,15 +198,18 @@ def _db(name: str, value: Any) -> Any:
 
 
 class JobStore:
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: Store, default_zone: str = "") -> None:
         self.conn: sqlite3.Connection = store.conn
+        # The owner's time zone (config timezone) for jobs that don't pin their own.
+        self.default_zone = default_zone
 
     def _upcoming(self, job: Job | dict[str, Any], now: datetime) -> float | None:
         data = job if isinstance(job, dict) else job.__dict__
         if data.get("once_at") is not None:
             return float(data["once_at"])
         parsed = cron.parse(str(data["schedule"]))
-        return cron.next_in_zone(parsed, now, str(data.get("timezone") or "")).timestamp()
+        zone = str(data.get("timezone") or "") or self.default_zone
+        return cron.next_in_zone(parsed, now, zone).timestamp()
 
     def add(
         self,

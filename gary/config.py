@@ -15,6 +15,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_MODEL = "anthropic/claude-opus-5-5"
 DEFAULT_PROFILE = "default"
@@ -236,7 +237,7 @@ class LearningConfig:
 
     live: bool = True  # the learn tool: a correction becomes a lesson at once
     dream: bool = True  # the nightly pass over the day's sessions
-    dream_at: str = "03:30"  # local time, HH:MM
+    dream_at: str = "03:30"  # HH:MM on the owner's clock (the top-level timezone)
     dream_model: str | None = None  # provider/model; unset means the agent's own model
     dream_requests: int = 30  # model requests per dream, at most
     dream_tokens: int = 300_000  # input plus output tokens per dream, at most
@@ -362,6 +363,10 @@ class Config:
     model: str = DEFAULT_MODEL
     max_tokens: int = 64000
     effort: str | None = None  # one of EFFORTS, or None for the model's own default
+    # The owner's time zone (IANA, like "America/New_York"): the nightly dream and jobs without
+    # their own zone keep this wall clock. "" is the machine's, which on a cloud server is
+    # usually UTC.
+    timezone: str = ""
     # Models that answer, in order, when the model keeps failing after its retries.
     fallback: tuple[str, ...] = ()
     max_steps: int = 200
@@ -590,6 +595,17 @@ def _artifacts(raw: Any) -> ArtifactsConfig:
     if not isinstance(enabled, bool):
         raise ConfigError("[artifacts] enabled must be true or false")
     return ArtifactsConfig(enabled=enabled)
+
+
+def _timezone(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ConfigError("timezone must be a time zone name, like Europe/Oslo")
+    if value:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ConfigError(f"unknown time zone '{value}' (write it like Europe/Oslo)") from exc
+    return value
 
 
 def _learning(raw: Any) -> LearningConfig:
@@ -1054,6 +1070,7 @@ def parse_config(home: Path, text: str, *, where: str = "config.toml") -> Config
         ui=_ui(data.get("ui", {})),
         delegate=_delegate(data.get("delegate", {})),
         learning=_learning(data.get("learning", {})),
+        timezone=_timezone(data.get("timezone", "")),
         trust=_trust(data.get("trust", {})),
         security=_security(data.get("security", {})),
         computer=_computer(data.get("computer", {})),
