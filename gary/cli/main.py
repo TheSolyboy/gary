@@ -218,7 +218,11 @@ def chat_parser() -> argparse.ArgumentParser:
         description=t("args.description"),
         epilog=t("args.epilog"),
     )
-    parser.add_argument("--version", action="version", version=f"gary {__version__}")
+    from gary.cli.update import version_note
+
+    parser.add_argument(
+        "--version", action="version", version=f"gary {__version__}{version_note()}"
+    )
     parser.add_argument("-m", "--model", help=t("args.model"))
     parser.add_argument("-r", "--resume", metavar="ID", help=t("args.resume"))
     parser.add_argument(
@@ -288,6 +292,10 @@ def main(argv: list[str] | None = None) -> int:
             from gary.cli.trust import trust_command
 
             return trust_command(argv[1:])
+        if argv and argv[0] == "update":
+            from gary.cli.update import update_command
+
+            return update_command(argv[1:])
         if argv and argv[0] == "setup":
             from gary.cli.setup import setup_command
 

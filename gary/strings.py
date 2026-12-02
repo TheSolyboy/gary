@@ -218,7 +218,7 @@ EN: dict[str, str] = {
     "args.description": "Gary: a personal AI agent. Without arguments it starts a chat.",
     "args.epilog": (
         "Other commands: gary sessions [list | search TEXT | show ID], gary usage, "
-        "gary serve, gary jobs, gary memory, gary lessons, gary dream. "
+        "gary serve, gary jobs, gary memory, gary lessons, gary dream, gary setup, gary update. "
         "Run gary COMMAND -h for more."
     ),
     "args.model": "provider/model for this session",
@@ -507,6 +507,38 @@ EN: dict[str, str] = {
     "usage.no_recall": "Memory recall: no measurements this week.",
     "memory.not_installed": "Memory is not installed. Run: gary memory install",
     "memory.installed": "The memory engine is installed in {path}.",
+    # gary update
+    "update.about": "Install the newest Gary from GitHub, then the memory engine and the service.",
+    "update.check_help": "only say whether a newer Gary is out",
+    "update.ref_help": "a branch, tag or commit to install (default: main)",
+    "update.current": "Gary is up to date ({commit}, {date}).",
+    "update.available": "A newer Gary is out: {commit} ({date}) {subject}\nRun gary update.",
+    "update.unknown_current": (
+        "The newest Gary is {commit} ({date}). Which one is installed is not known (installed "
+        "before gary update existed). Run gary update to be sure."
+    ),
+    "update.checkout": (
+        "This Gary runs from a checkout in {path}. Update it there (git pull), then reinstall it."
+    ),
+    "update.inside_gary": (
+        "Run gary update in a terminal, not through Gary: the update restarts gary serve, which "
+        "would stop the chat this runs in."
+    ),
+    "update.installing": "Installing Gary {commit} ({date}) ...",
+    "update.install_failed": "uv could not install it (exit code {code}). See above.",
+    "update.memory": "The memory engine changed: reinstalling it ...",
+    "update.memory_failed": (
+        "The memory engine could not be reinstalled. Run: gary memory install --upgrade"
+    ),
+    "update.restarted": "Restarted gary serve.",
+    "update.restart_yourself": "If gary serve is running, restart it to use the new version.",
+    "update.restart_failed": "Could not restart gary serve: {error}",
+    "update.done_from": "Updated Gary from {old} to {new} ({count} changes):",
+    "update.done": "Gary is now {new} ({date}).",
+    "update.no_uv": "uv is not installed. Run the installer again: see the README.",
+    "update.github_failed": "GitHub answered {status} for {url}.",
+    "update.github_down": "Could not reach GitHub: {error}",
+    "update.failed": "gary update: {error}",
     "memory.starting": "Starting the memory engine. The first start can take a couple of minutes.",
     "memory.status_running": "Memory is running at {url}. Bank {bank} has {count} memories.",
     "memory.status_stopped": "Memory is installed but not running. Gary starts it when needed "

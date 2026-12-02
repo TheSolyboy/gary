@@ -5,7 +5,7 @@
 #
 # What it does: installs uv (Astral's Python tool manager) if it isn't there, installs Gary as a
 # uv tool (its own Python 3.12 and environment, nothing system-wide), puts `gary` on your PATH,
-# and runs `gary setup`. Run it again to update Gary.
+# and runs `gary setup`. To update later: `gary update`.
 #
 # Options (environment variables):
 #   GARY_SOURCE=...   install from this instead of GitHub (a checkout, a .tar.gz or a git URL)
@@ -49,11 +49,24 @@ fi
 
 # Gary ----------------------------------------------------------------------------------------
 say "Installing Gary from $SOURCE ..."
-uv tool install --quiet --force --python 3.12 "$SOURCE" || fail "installing Gary failed (see above)."
+# the newest commit's own archive: a fresh address, so uv never reuses an older build, and
+# gary update knows what is installed (gary-install.json)
+SHA=""
+if [ -z "${GARY_SOURCE:-}" ]; then
+  if command -v curl >/dev/null 2>&1; then
+    API=$(curl -fsSL "https://api.github.com/repos/$REPO/commits/main" 2>/dev/null || true)
+  else
+    API=$(wget -qO- "https://api.github.com/repos/$REPO/commits/main" 2>/dev/null || true)
+  fi
+  SHA=$(printf '%s' "$API" | grep -m1 '"sha"' | sed 's/.*"sha": *"\([0-9a-f]*\)".*/\1/')
+  [ -n "$SHA" ] && SOURCE="https://github.com/$REPO/archive/$SHA.tar.gz"
+fi
+uv tool install --quiet --force --reinstall-package gary-agent --python 3.12 "$SOURCE" || fail "installing Gary failed (see above)."
 
 BIN="$(uv tool dir --bin 2>/dev/null || printf '%s' "$HOME/.local/bin")"
 PATH="$BIN:$PATH"
 export PATH
+[ -n "$SHA" ] && gary update --stamp "$SHA" >/dev/null 2>&1 || true
 case ":$ORIGINAL_PATH:" in
   *":$BIN:"*) ;;
   *)
