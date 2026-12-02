@@ -161,7 +161,9 @@ def body_without_arms() -> list[str]:
     rows = [list(row) for row in SPEC["idle"][0][:10]]
     for y in range(len(rows)):
         for x in range(len(rows[y])):
-            if x < 4 or x > 13:
+            # the front arm (left, from row 5) and the tail (right) go; the swept-back mantle
+            # in the top rows starts at column 2 and stays
+            if (x < 4 and y >= 5) or x > 13:
                 rows[y][x] = "."
     return ["".join(row) for row in rows]
 
