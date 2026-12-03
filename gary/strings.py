@@ -214,6 +214,17 @@ EN: dict[str, str] = {
     "error.no_completion": "The model stopped without giving an answer.",
     "error.max_steps": 'Stopped after {steps} steps without finishing. Say "continue" to go on.',
     "delegate.was_doing": "Last thing it was doing: {doing}",
+    # review after build (gary/agent/review.py) and next steps as buttons
+    "review.bad_model": "The review model {model} cannot be used: {error}",
+    "review.timeout": "The review took longer than {seconds} s and was stopped.",
+    "cli.review_started": "review {round}: checking {files}",
+    "cli.review_title": "Review {round}: {verdict}",
+    "cli.review_pass": "pass",
+    "cli.review_fix": "fix",
+    "cli.review_error": "failed",
+    "cli.review_no_findings": "no findings",
+    "cli.review_fixing": "Gary fixes the blocker and should findings now.",
+    "cli.review_files_many": "{count} files",
     # cli: arguments
     "args.description": "Gary: a personal AI agent. Without arguments it starts a chat.",
     "args.epilog": (

@@ -155,15 +155,29 @@ class LocalBackend:
         speaker: str | None = "owner",
         attachments: list[str] | None = None,
         preface: list[str] | None = None,
+        step: dict[str, str] | None = None,
     ) -> AsyncIterator[Event]:
         """``attachments``: ids from ``upload``, sent with this message. ``preface``: texts put
-        before it (skills the caller loads; never the speaker's words)."""
+        before it (skills the caller loads; never the speaker's words). ``step``: a next step
+        the owner picked (``{label, prompt, action}``): its prompt is sent, its label shown."""
         session = self.store.get_session(session_id)
         agent = self.runtime.agent_for(session.profile if session else None)
         blocks = self._claim(session_id, attachments) if attachments else None
         before = [{"type": "text", "text": p} for p in preface or []] or None
+        label = None
+        if step is not None:
+            from gary.agent.gate import expand
+
+            text = expand(str(step.get("prompt") or ""), str(step.get("action") or ""))
+            label = str(step.get("label") or "") or None
         return agent.run_turn(
-            session_id, text, cwd=cwd, speaker=speaker, attachments=blocks, preface=before
+            session_id,
+            text,
+            cwd=cwd,
+            speaker=speaker,
+            attachments=blocks,
+            preface=before,
+            label=label,
         )
 
     async def upload(self, name: str, data: bytes, media_type: str | None = None) -> str:
@@ -544,13 +558,15 @@ class RemoteBackend:
         *,
         attachments: list[str] | None = None,
         preface: list[str] | None = None,
+        step: dict[str, str] | None = None,
     ) -> AsyncIterator[Event]:
         """Send a message and stream the turn. When the daemon is busy with a turn of its own
         in this session (a background process ended and Gary looks at it), that turn is shown
-        first and the message is sent when it is over."""
+        first and the message is sent when it is over. ``step``: a next step the owner picked;
+        the daemon expands its action."""
         for _ in range(3):
             busy = False
-            async for event in self._post_turn(session_id, text, cwd, attachments, preface):
+            async for event in self._post_turn(session_id, text, cwd, attachments, preface, step):
                 if isinstance(event, TurnError) and event.message.startswith(BUSY):
                     busy = True
                     break
@@ -573,8 +589,14 @@ class RemoteBackend:
         cwd: Path,
         attachments: list[str] | None = None,
         preface: list[str] | None = None,
+        step: dict[str, str] | None = None,
     ) -> AsyncIterator[Event]:
         body: dict[str, Any] = {"text": text, "cwd": str(cwd)}
+        if step is not None:
+            body["text"] = str(step.get("prompt") or "")
+            body["label"] = str(step.get("label") or "")
+            if step.get("action"):
+                body["action"] = str(step["action"])
         if attachments:
             body["attachments"] = list(attachments)
         if preface:

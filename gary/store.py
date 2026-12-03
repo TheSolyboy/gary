@@ -8,6 +8,7 @@ they can be sent back unchanged.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import secrets
@@ -505,18 +506,29 @@ class Store:
         *,
         speaker: str | None = None,
         said: str | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> int:
         """Store a message. ``speaker`` and ``said`` only for a message a human typed: who it
-        was and exactly what they typed (see docs/design/security.md, provenance)."""
+        was and exactly what they typed (see docs/design/security.md, provenance). ``meta``:
+        what a client shows besides the content, never sent to the model (see ``annotate``)."""
         now = time.time()
         if speaker is None:
             said = None
+        extra = json.dumps(meta, ensure_ascii=False) if meta else None
         with self.conn:
             self.conn.execute("BEGIN")
             cur = self.conn.execute(
-                "INSERT INTO messages (session_id, role, content, created_at, speaker, said)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (session_id, role, json.dumps(content, ensure_ascii=False), now, speaker, said),
+                "INSERT INTO messages (session_id, role, content, created_at, speaker, said, meta)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    session_id,
+                    role,
+                    json.dumps(content, ensure_ascii=False),
+                    now,
+                    speaker,
+                    said,
+                    extra,
+                ),
             )
             message_id = int(cur.lastrowid or 0)
             body = blocks_to_text(content)
@@ -529,10 +541,43 @@ class Store:
         return message_id
 
     def messages(self, session_id: str) -> list[dict[str, Any]]:
+        """Stored messages, oldest first, with ``meta`` on those that have it (for clients)."""
         rows = self.conn.execute(
-            "SELECT role, content FROM messages WHERE session_id = ? ORDER BY id", (session_id,)
+            "SELECT role, content, meta FROM messages WHERE session_id = ? ORDER BY id",
+            (session_id,),
         ).fetchall()
-        return [{"role": r["role"], "content": json.loads(r["content"])} for r in rows]
+        out = []
+        for r in rows:
+            message: dict[str, Any] = {"role": r["role"], "content": json.loads(r["content"])}
+            if r["meta"]:
+                with contextlib.suppress(ValueError):
+                    message["meta"] = json.loads(r["meta"])
+            out.append(message)
+        return out
+
+    def annotate(self, session_id: str, key: str, value: Any, *, append: bool = False) -> None:
+        """Note something a client draws after the session's last message (a review card,
+        next-step buttons): ``meta[key] = value``, or added to the list ``meta[key]`` with
+        ``append``. Nothing of it goes to the model."""
+        row = self.conn.execute(
+            "SELECT id, meta FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            return
+        meta: dict[str, Any] = {}
+        if row["meta"]:
+            with contextlib.suppress(ValueError):
+                meta = json.loads(row["meta"])
+        if append:
+            listed = meta.get(key)
+            meta[key] = [*(listed if isinstance(listed, list) else []), value]
+        else:
+            meta[key] = value
+        self.conn.execute(
+            "UPDATE messages SET meta = ? WHERE id = ?",
+            (json.dumps(meta, ensure_ascii=False), row["id"]),
+        )
 
     # context: what the model is sent ----------------------------------------------------------
 

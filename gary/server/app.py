@@ -253,13 +253,39 @@ USAGE_DAYS_MAX = 366
 #     save after its turns; read only, set in config.toml); POST /v1/sessions/{id}/turns takes
 #     `preface` (texts put before the message, never the speaker's words: `gary -p --skill`);
 #     commands get GARY_SESSION_ID; the terminal has `gary -p --format stream-json`.
-API_LEVEL = 19
+# 20: review after build and next steps as buttons: the review_started, review_finished and
+#     suggestions events; `meta` on stored messages (`label` of a tapped step, `auto: review`
+#     with `round` and `findings` on a review's automatic message, `reviews` and `suggestions`
+#     after an answer); POST /v1/sessions/{id}/turns takes `label` and `action` (quality_gate);
+#     `review` and `suggestions` in /v1/config (PATCH review: {enabled, max_rounds, model},
+#     suggestions: {enabled}).
+API_LEVEL = 20
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
 # POST /turns {preface}: texts that go before the message (skills a caller loads, like a job's)
 MAX_PREFACE = 9
 MAX_PREFACE_CHARS = 400_000
+
+
+def _step(body: dict[str, Any], text: str) -> tuple[str | None, str]:
+    """POST /turns from a next-step button: ``label`` (what the owner tapped, what the chat
+    shows) and ``action`` (quality_gate: the fixed gate prompt with ``text`` appended). Returns
+    the label, or None for a typed message, and the text the model gets."""
+    from gary.agent.gate import ACTIONS, expand
+    from gary.tools.suggest import MAX_LABEL
+
+    label = body.get("label")
+    action = body.get("action") or ""
+    if label is None:
+        if action:
+            raise HttpError(400, "action needs the label of the step it comes from")
+        return None, text
+    if not isinstance(label, str) or not label.strip() or len(label.strip()) > MAX_LABEL:
+        raise HttpError(400, f"label must be text of 1 to {MAX_LABEL} characters")
+    if action not in ACTIONS:
+        raise HttpError(400, "action must be quality_gate or empty")
+    return " ".join(label.split()), expand(text, action)
 
 
 def _agent_tools(agent: Any) -> dict[str, Any]:
@@ -402,15 +428,17 @@ class TurnHub:
         first: list[Event] | None = None,
         speaker: str | None = None,
         preface: list[str] | None = None,
+        label: str | None = None,
     ) -> ActiveTurn:
         """``speaker``: the human who typed ``text`` ("owner", "channel:<platform>:<user>"),
-        None for a turn no human started (see Agent.run_turn)."""
+        None for a turn no human started (see Agent.run_turn). ``label``: the next-step button
+        the owner tapped (``text`` is its prompt)."""
         if self.running(session_id) or session_id in self.runtime.processes.busy:
             raise HttpError(409, "a turn is already running in this session")
         turn = ActiveTurn(session_id, source)
         self._register(turn)
         turn.task = asyncio.create_task(
-            self._run(turn, text, cwd, attachments, first or [], speaker, preface)
+            self._run(turn, text, cwd, attachments, first or [], speaker, preface, label)
         )
         return turn
 
@@ -423,6 +451,7 @@ class TurnHub:
         first: list[Event] | None = None,
         speaker: str | None = None,
         preface: list[str] | None = None,
+        label: str | None = None,
     ) -> None:
         closing: dict[str, Any] = {"type": "stream_end"}
         session = self.runtime.store.get_session(turn.session_id)
@@ -438,6 +467,7 @@ class TurnHub:
                 attachments=attachments,
                 speaker=speaker,
                 preface=blocks,
+                **({"label": label} if label else {}),
             ):
                 turn.keep(event)
                 wire = to_wire(event)
@@ -1327,6 +1357,7 @@ class App:
                 raise HttpError(
                     400, f"preface must be a list of at most {MAX_PREFACE} texts (skills to load)"
                 )
+            label, text = _step(body, text)
             if self.hub.running(session.id):
                 raise HttpError(409, "a turn is already running in this session")
             blocks = self._attach(session, ids)
@@ -1335,7 +1366,13 @@ class App:
                 store.mark_seen(session.id)  # he answers it: he has read it
             return EventStream(
                 self.hub.start(
-                    session.id, text, cwd, blocks, speaker="owner", preface=preface
+                    session.id,
+                    text,
+                    cwd,
+                    blocks,
+                    speaker="owner",
+                    preface=preface,
+                    label=label,
                 ).stream()
             )
         if method == "GET" and len(action) == 2 and action[0] == "attachments":
@@ -1641,6 +1678,12 @@ class App:
                 "docker": self._docker_ok(),
             },
             "artifacts": {"enabled": config.artifacts.enabled},
+            "review": {
+                "enabled": config.review.enabled,
+                "max_rounds": config.review.max_rounds,
+                "model": config.review.model,
+            },
+            "suggestions": {"enabled": config.suggestions.enabled},
             "secrets": self.editor.secrets(),
             "providers": self._providers_json(),
             "restart": self._restart_needed(),

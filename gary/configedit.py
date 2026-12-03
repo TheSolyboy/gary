@@ -172,6 +172,10 @@ class ConfigEditor:
                 self._computer(doc, value)
             elif key == "artifacts":
                 self._switches(doc, "artifacts", value, ("enabled",))
+            elif key == "review":
+                self._review(doc, value)
+            elif key == "suggestions":
+                self._switches(doc, "suggestions", value, ("enabled",))
             elif key in self.sections:
                 self.sections[key](doc, value)
             else:
@@ -227,6 +231,29 @@ class ConfigEditor:
                 if isinstance(value[key], bool) or not isinstance(value[key], int):
                     raise ChangeError(f"computer {key} is a whole number")
                 table[key] = value[key]
+
+    @staticmethod
+    def _review(doc: Any, value: Any) -> None:
+        """Review after build: on or off, the most reviews per turn, the reviewer's model."""
+        allowed = {"enabled", "max_rounds", "model"}
+        if not isinstance(value, dict) or not value or set(value) - allowed:
+            raise ChangeError(f"review takes any of {', '.join(sorted(allowed))}")
+        table = _table(doc, "review")
+        if "enabled" in value:
+            table["enabled"] = _bool(value["enabled"], "review enabled")
+        if "max_rounds" in value:
+            rounds = value["max_rounds"]
+            if isinstance(rounds, bool) or not isinstance(rounds, int) or not 1 <= rounds <= 5:
+                raise ChangeError("review max_rounds must be a whole number from 1 to 5")
+            table["max_rounds"] = rounds
+        if "model" in value:
+            model = value["model"]
+            if model in (None, ""):
+                table.pop("model", None)
+            elif not isinstance(model, str) or "/" not in model:
+                raise ChangeError("the review model must be written provider/model")
+            else:
+                table["model"] = model
 
     @staticmethod
     def _trust(doc: Any, value: Any) -> None:

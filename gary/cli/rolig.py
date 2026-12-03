@@ -31,10 +31,13 @@ from gary.agent.events import (
     ContextCompacted,
     MemoryRecalled,
     ProcessNote,
+    ReviewFinished,
+    ReviewStarted,
     StepUsage,
     SubagentFinished,
     SubagentStarted,
     SubagentUpdate,
+    Suggestions,
     TextDelta,
     ToolFinished,
     ToolStarted,
@@ -372,6 +375,7 @@ class RoligConsole:
         self._running: dict[str, ToolBlock] = {}
         self._tools: dict[str, ToolStarted] = {}
         self._todos: list[dict[str, str]] = []  # the task list as last shown
+        self.last_steps: list[dict[str, str]] = []  # the next steps the last turn offered
         self._denied: set[str] = set()
 
         self._footer = False  # the status line of a running turn is shown
@@ -1012,6 +1016,28 @@ class RoligConsole:
                 command=event.command,
             )
         self._note(text, "o2", "•")
+
+    def review_started(self, event: ReviewStarted) -> None:
+        from gary.cli.chat import review_started_text
+
+        text = review_started_text(event)
+        self._enter(TOOL)
+        self.add(lambda width: [theme.recall_row(width, text, False)])
+
+    def review_finished(self, event: ReviewFinished) -> None:
+        """The review card: its title, one row per finding, and whether Gary fixes them."""
+        from gary.cli.chat import review_block
+
+        title, rows = review_block(event)
+        self._enter(TOOL)
+        self.add(lambda width: theme.review_rows(width, title, event.verdict, rows))
+
+    def suggestions(self, event: Suggestions) -> None:
+        """Next steps under the answer, dim: ``1 Label  2 Label``."""
+        from gary.cli.chat import steps_line
+
+        self.last_steps = list(event.steps)
+        self._note(steps_line(event.steps), "d")
 
     def todos(self, items: list[dict[str, str]]) -> None:
         """The task list the model wrote. The first time, and whenever its steps change, the

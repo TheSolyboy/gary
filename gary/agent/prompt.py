@@ -11,6 +11,7 @@ import platform
 from datetime import date
 from pathlib import Path
 
+from gary.tools.suggest import PROMPT_LINE as SUGGEST_LINE
 from gary.trust.untrusted import PROMPT_SECTION as OUTSIDE_CONTENT
 
 BASE = """\
@@ -84,9 +85,11 @@ def build_system_prompt(
     today: date | None = None,
     sections: list[str] | None = None,
     learn: bool = False,
+    suggest: bool = False,
     tools: set[str] | None = None,
 ) -> str:
-    """``tools``: the agent's tools when it is limited to some; None for every tool."""
+    """``tools``: the agent's tools when it is limited to some; None for every tool.
+    ``learn`` and ``suggest``: those tools are there, and their line goes in."""
     today = today or date.today()
     environment = (
         f"Working directory: {cwd}\n"
@@ -95,5 +98,6 @@ def build_system_prompt(
     )
     base = BASE if tools is None else limited_base(tools)
     base = f"{base}\n{LEARN_LINE}" if learn else base
+    base = f"{base}\n{SUGGEST_LINE}" if suggest else base
     parts = [base, OUTSIDE_CONTENT, environment, *(sections or [])]
     return "\n\n".join(part for part in parts if part)

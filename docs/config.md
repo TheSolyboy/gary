@@ -321,7 +321,8 @@ notification never stops a turn or a job. Restart `gary serve` after changing `[
 
 The Settings page in the desktop app and the web UI changes this file through `gary serve`
 (`GET` and `PATCH /v1/config`): the default model and effort, `[approval] mode`, `[memory]
-enabled`, `auto_retain` and `bank`, and `enabled` on each MCP server. The file is edited in place
+enabled`, `auto_retain` and `bank`, `enabled` on each MCP server, `[review]` (`enabled`,
+`max_rounds`, `model`) and `[suggestions] enabled`. The file is edited in place
 (tomlkit), so comments and order stay; every change is checked by the same code that loads the
 config before it is written, and written atomically. Model, effort and the approval mode apply at
 once; memory and MCP servers when `gary serve` restarts, which the page says. Provider keys
@@ -583,6 +584,51 @@ assumes 128K for everything else, so set `context_window` for local models.
 Compaction is the only thing that changes earlier context. It removes thinking blocks from the
 messages it keeps, because the Anthropic API only accepts a thinking block in the exact
 conversation that produced it.
+
+## Review after build
+
+Off by default. When a top-level turn changed code in a git repo, a separate reviewer with a
+fresh context checks the diff, and Gary fixes what it finds before the turn ends: build, review,
+fix.
+
+```toml
+[review]
+enabled = false   # Settings > Features: "Review after build"
+max_rounds = 2    # reviews per turn, 1 to 5; a fix turn follows every review but the last
+model = ""        # provider/model for the reviewer; empty is the session's own model
+```
+
+Gary notes each repo the turn touches (the repo of a file `write_file` or `patch_file` writes,
+and the working directory's repo when `terminal` runs) the first time: HEAD, `git status` and a
+hash of the diff. At the end of the turn a repo whose HEAD moved or whose tree differs has
+changed, and `git diff <start HEAD>` plus new untracked files is what the reviewer gets, with the
+request, Gary's answer and the file list (the diff is cut at about 60,000 characters, and the
+reviewer is told so). No repo changed: no review and no cost.
+
+The reviewer is a subagent with `read_file`, `search_files` and `terminal` (to run the tests;
+it must not edit) and answers in JSON: a verdict and findings, each `blocker`, `should` or `nit`
+with file, line, problem and fix. Blocker and should findings start an automatic fix turn in the
+same session, stored as Gary's own message (marked `review`, never the owner's words), then a new
+review, up to `max_rounds` reviews. Nits never start a fix. An answer that is not the JSON asked
+for counts as one should finding. A failed review shows its error on the review card and the
+turn ends as usual. Stop stops the review and the fix turn too. Subagents, scheduled jobs and
+background notes are never reviewed. Each review is extra model calls on every turn that changes
+code.
+
+## Next steps as buttons
+
+On by default. Gary can end a task with up to three next steps, shown as buttons under the last
+answer (in the terminal as `1 Label  2 Label`; typing just the number sends that step). A tap
+sends the step's prompt; the chat shows its label as your message. The main case is the quality
+gate: after building or fixing something headed for production, the step with `action =
+"quality_gate"` makes Gary run the tests and linters, get an independent review through
+`delegate`, build, smoke test the real thing, and report one line per gate. It never deploys
+unless every gate passed. The gate's wording is fixed in `gary/agent/gate.py`.
+
+```toml
+[suggestions]
+enabled = true    # off removes the suggest tool and its line in the system prompt
+```
 
 ## Approval
 

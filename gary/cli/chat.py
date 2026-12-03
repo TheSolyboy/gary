@@ -34,12 +34,15 @@ from gary.agent.events import (
     ProcessNote,
     ProjectContext,
     Retrying,
+    ReviewFinished,
+    ReviewStarted,
     SecretNeeded,
     SkillChanged,
     StepUsage,
     SubagentFinished,
     SubagentStarted,
     SubagentUpdate,
+    Suggestions,
     TextDelta,
     TodoUpdated,
     ToolFinished,
@@ -90,6 +93,7 @@ class Console:
         self._mid_line = False
         self._running: dict[str, ToolStarted] = {}  # calls that started and have not finished
         self._children: dict[str, str] = {}  # subagents' names, by session id
+        self.last_steps: list[dict[str, str]] = []  # the next steps the last turn offered
 
     def paint(self, code: str, text: str) -> str:
         return f"{code}{text}{RESET}" if self.color else text
@@ -207,6 +211,19 @@ class Console:
     def process_note(self, event: ProcessNote) -> None:
         self.line(process_note_text(event), ACCENT)
 
+    def review_started(self, event: ReviewStarted) -> None:
+        self.line(f"  {review_started_text(event)}")
+
+    def review_finished(self, event: ReviewFinished) -> None:
+        title, rows = review_block(event)
+        self.line(f"  {title}", RED if event.verdict == "error" else ACCENT)
+        for row in rows:
+            self.line(f"    {row}")
+
+    def suggestions(self, event: Suggestions) -> None:
+        self.last_steps = list(event.steps)
+        self.line(f"  {steps_line(event.steps)}")
+
     def step_usage(self, event: StepUsage) -> None:
         pass
 
@@ -227,6 +244,54 @@ class Console:
 
     def info(self, text: str) -> None:
         self.line(text, RESET)
+
+
+def _files(files: list[str]) -> str:
+    if len(files) == 1:
+        return files[0]
+    return t("cli.review_files_many", count=len(files))
+
+
+def review_started_text(event: ReviewStarted) -> str:
+    return t("cli.review_started", round=event.round, files=_files(list(event.files)))
+
+
+def review_block(event: ReviewFinished) -> tuple[str, list[str]]:
+    """The review card in the terminal: a title, then one row per finding (blockers first),
+    the error when the review failed, and whether Gary fixes them now."""
+    from gary.agent.review import SEVERITIES, where
+
+    verdict = {"pass": "cli.review_pass", "fix": "cli.review_fix"}.get(
+        event.verdict, "cli.review_error"
+    )
+    title = t("cli.review_title", round=event.round, verdict=t(verdict))
+    rows: list[str] = []
+    if event.error:
+        rows.append(_short(event.error))
+    order = {severity: index for index, severity in enumerate(SEVERITIES)}
+    findings = sorted(event.findings, key=lambda f: order.get(str(f.get("severity")), 9))
+    for finding in findings:
+        place = where(finding)
+        severity = str(finding.get("severity", ""))
+        rows.append(f"{severity:<8}{place + '  ' if place else ''}{_short(finding['problem'])}")
+    if not event.error and not findings:
+        rows.append(t("cli.review_no_findings"))
+    if event.fixing:
+        rows.append(t("cli.review_fixing"))
+    return title, rows
+
+
+def steps_line(steps: list[dict[str, str]]) -> str:
+    """The next steps under an answer: ``1 Label  2 Label``. Typing the number sends one."""
+    return "  ".join(f"{index} {step['label']}" for index, step in enumerate(steps, start=1))
+
+
+def pick_step(line: str, steps: list[dict[str, str]]) -> dict[str, str] | None:
+    """The step a typed line picks: exactly 1, 2 or 3 while that many are offered."""
+    text = line.strip()
+    if text in ("1", "2", "3") and int(text) <= len(steps):
+        return steps[int(text) - 1]
+    return None
 
 
 def process_note_text(event: ProcessNote) -> str:
@@ -520,6 +585,12 @@ async def render_turn(
                 console.stats(t(key, name=event.name, action=event.action, file=event.file))
             elif isinstance(event, ProcessNote):
                 console.process_note(event)
+            elif isinstance(event, ReviewStarted):
+                console.review_started(event)
+            elif isinstance(event, ReviewFinished):
+                console.review_finished(event)
+            elif isinstance(event, Suggestions):
+                console.suggestions(event)
             elif isinstance(event, ToolFinished):
                 console.tool_finished(event)
             elif isinstance(event, StepUsage):
@@ -823,6 +894,8 @@ class Chat:
         self._waiting_turn = False  # a turn waits to be shown (something was typed meanwhile)
         self._waiting_source = ""  # notify (a background process ended) or user (another app)
         self._running_processes = 0
+        # next steps the last answer offered: typing exactly 1, 2 or 3 sends one
+        self._steps: list[dict[str, str]] = []
 
     # what the status line and the menu show ------------------------------------------------------
 
@@ -994,6 +1067,7 @@ class Chat:
     def _run_turn(self, text: str, stream: Any = None) -> None:
         self._in_turn = True
         self._waiting_turn = False
+        self.console.last_steps = []
         try:
             self.runner.run(
                 render_turn(
@@ -1007,6 +1081,7 @@ class Chat:
             )
         finally:
             self._in_turn = False
+            self._steps = list(self.console.last_steps)
 
     def _show_waiting_turn(self) -> None:
         """A turn this chat did not start: a background process ended, or another app sent a
@@ -1070,8 +1145,16 @@ class Chat:
                     console.end_turn()
                     console.notice(t("cli.interrupted"))
                 continue
+            step = pick_step(line, self._steps)
+            self._steps = []  # anything typed after the buttons makes them go
             try:
-                self._run_turn(line)
+                if step is not None:
+                    self._run_turn(
+                        step["label"],
+                        self.backend.run_turn(self.session.id, "", Path.cwd(), step=step),
+                    )
+                else:
+                    self._run_turn(line)
             except KeyboardInterrupt:
                 # Ctrl+C stops the turn, not the program. The loop has already saved what it had.
                 console.end_turn()

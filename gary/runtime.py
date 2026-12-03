@@ -26,6 +26,7 @@ from gary.store import Store
 from gary.tools import builtin_registry
 from gary.tools.artifact import ARTIFACT
 from gary.tools.base import ToolRegistry
+from gary.tools.suggest import SUGGEST
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +80,9 @@ class Runtime:
         # [artifacts] enabled: the artifact tool, and with it the built-in artifacts skill
         if config.artifacts.enabled:
             self.tools.register(ARTIFACT)
+        # [suggestions] enabled: the suggest tool (next steps as buttons)
+        if config.suggestions.enabled:
+            self.tools.register(SUGGEST)
         # Background processes started from any of this Gary's sessions.
         self.processes = ProcessRegistry()
         self.can_ask = can_ask
@@ -305,6 +309,11 @@ class Runtime:
             self.tools.register(ARTIFACT)
         elif not config.artifacts.enabled and self.tools.get(ARTIFACT.name) is not None:
             self.tools.unregister(ARTIFACT.name)
+        # [suggestions] enabled likewise for the suggest tool
+        if config.suggestions.enabled and self.tools.get(SUGGEST.name) is None:
+            self.tools.register(SUGGEST)
+        elif not config.suggestions.enabled and self.tools.get(SUGGEST.name) is not None:
+            self.tools.unregister(SUGGEST.name)
         for provider in self.providers.reconfigure(config):  # rebuilt on first use
             with contextlib.suppress(RuntimeError):  # no loop running: nothing to close on
                 task = asyncio.get_running_loop().create_task(provider.aclose())

@@ -493,6 +493,21 @@ def todo_rows(width: int, title: str, items: list[dict[str, str]]) -> list[Row]:
     return rows
 
 
+def review_rows(width: int, title: str, verdict: str, lines: list[str]) -> list[Row]:
+    """A review after build: the title with its verdict (pass green, fix orange, a failed
+    review red), then the findings and notes, quiet."""
+    head = Row(width)
+    mark = {"pass": ("✓", "ok"), "fix": ("◆", "o2")}.get(verdict, ("×", "err"))
+    head.put(MARGIN + 1, mark[0], mark[1])
+    head.put(MARGIN + 3, clip(title, width - 2 * MARGIN - 3), "m")
+    rows = [head]
+    for line in lines:
+        row = Row(width)
+        row.put(MARGIN + 3, clip(line, width - 2 * MARGIN - 3), "d")
+        rows.append(row)
+    return rows
+
+
 def recall_row(width: int, text: str, found: bool) -> Row:
     """What automatic recall brought into the turn, on one quiet row in the place of a tool
     row. Bright only when memories came along."""

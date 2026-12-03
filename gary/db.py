@@ -355,6 +355,12 @@ MIGRATIONS: list[str] = [
     ALTER TABLE sessions ADD COLUMN seen_at REAL;
     CREATE INDEX sessions_job ON sessions (job_id);
     """,
+    # 18: what a client shows of a message besides its content (never sent to the model): the
+    # label of a next-step button the owner tapped, a review's automatic message, the review
+    # cards and next-step buttons that came after an answer.
+    """
+    ALTER TABLE messages ADD COLUMN meta TEXT;
+    """,
 ]
 
 

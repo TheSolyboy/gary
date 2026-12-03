@@ -22,7 +22,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from gary.agent import project
+from gary.agent import project, review
 from gary.agent.approval import ALLOW, DENY, ApprovalPolicy, is_payment
 from gary.agent.compression import CompactionResult, Compressor, estimate_tokens
 from gary.agent.events import (
@@ -33,7 +33,10 @@ from gary.agent.events import (
     ModelFallback,
     ProjectContext,
     Retrying,
+    ReviewFinished,
+    ReviewStarted,
     StepUsage,
+    Suggestions,
     TextDelta,
     TodoUpdated,
     ToolFinished,
@@ -53,6 +56,8 @@ from gary.store import Store, title_from_text
 from gary.strings import t
 from gary.tools.base import ToolContext, ToolRegistry, ToolResult, truncate, validate_input
 from gary.tools.send_file import SEND_FILE_TOOL
+from gary.tools.suggest import STATE_KEY as SUGGESTED
+from gary.tools.suggest import SUGGEST_TOOL
 from gary.tools.todo import TODO_TOOL
 from gary.trust import network, untrusted
 from gary.trust.checker import TrustChecker, action_hash
@@ -223,6 +228,7 @@ class Agent:
         tainted: bool = False,
         preface: list[dict[str, Any]] | None = None,
         auto_memory: bool = True,
+        label: str | None = None,
     ) -> AsyncIterator[Event]:
         """One turn. ``attachments`` are reference blocks of files already in this session's
         uploads folder (see ``gary.attachments``); they are stored with the message and turned
@@ -239,20 +245,34 @@ class Agent:
         and a caller that puts outside content there passes ``tainted`` too.
         ``auto_memory=False``: no automatic recall before the turn and no save after it (a
         scheduled job's run, as in Hermes); the memory tools stay. An agent with
-        ``auto_memory = false`` in its config never has them."""
+        ``auto_memory = false`` in its config never has them.
+
+        ``label``: the owner tapped a next-step button: ``user_text`` is the step's prompt (what
+        the model gets), ``label`` what the owner saw and chose; it is kept as their words.
+
+        With ``[review] enabled`` a top-level turn that changed code is reviewed, and fixed in
+        automatic turns, before it ends (gary/agent/review.py). The turn's ``turn_done`` comes
+        last, after the review and the next-step buttons (``suggestions``)."""
         auto_memory = auto_memory and self.auto_memory
         busy = self.processes.busy if self.processes is not None else None
         if busy is not None:
             busy.add(session_id)  # a note about a background process waits for this turn
-        turn = self._turn(
+        shared: dict[str, Any] = {}
+        reviewing = self._reviews(session_id, speaker)
+        if reviewing:
+            shared["changes"] = review.ChangeTracker()
+        turn = self._whole_turn(
             session_id,
             user_text,
+            shared=shared,
+            reviewing=reviewing,
             cwd=cwd,
             attachments=attachments,
             speaker=speaker,
             tainted=tainted,
             preface=preface,
             auto_memory=auto_memory,
+            label=label,
         )
         try:
             async for event in turn:
@@ -261,6 +281,178 @@ class Agent:
             await turn.aclose()
             if busy is not None:
                 busy.discard(session_id)
+
+    def _reviews(self, session_id: str, speaker: str | None) -> bool:
+        """Review after build applies: it is on, and this is a top-level turn a person started
+        where they can answer (never a subagent, a scheduled job or a background note)."""
+        if not self.config.review.enabled or not self.interactive:
+            return False
+        if speaker is None or speaker.startswith("job:"):
+            return False
+        session = self.store.get_session(session_id)
+        return session is not None and session.parent_id is None and session.kind != "job"
+
+    async def _whole_turn(
+        self,
+        session_id: str,
+        user_text: str,
+        *,
+        shared: dict[str, Any],
+        reviewing: bool,
+        **turn: Any,
+    ) -> AsyncIterator[Event]:
+        """The turn, then its reviews and fix turns, then the next steps; ``turn_done`` last."""
+        done: TurnDone | None = None
+        async for event in self._turn(session_id, user_text, shared=shared, **turn):
+            if isinstance(event, TurnDone):
+                done = event
+                continue
+            yield event
+        if done is None:
+            return  # it ended in an error: no review, no buttons
+        if reviewing:
+            request = turn.get("label") or user_text
+            async for event in self._review_rounds(session_id, request, shared, turn.get("cwd")):
+                if isinstance(event, TurnDone):
+                    done = event
+                    continue
+                yield event
+            if shared.get("failed"):
+                return
+        steps = shared.get(SUGGESTED)
+        if steps:
+            self.store.annotate(session_id, "suggestions", steps)
+            yield Suggestions(steps)
+        yield done
+
+    async def _review_rounds(
+        self, session_id: str, request: str, shared: dict[str, Any], cwd: Path | None
+    ) -> AsyncIterator[Event]:
+        """Review what the turn changed; fix blocker and should findings in an automatic turn
+        and review again, ``max_rounds`` reviews at most. Nothing changed: nothing happens."""
+        tracker: review.ChangeTracker = shared["changes"]
+        rounds = self.config.review.max_rounds
+        for round_no in range(1, rounds + 1):
+            changes = await asyncio.to_thread(tracker.changes)
+            session = self.store.get_session(session_id)
+            if not changes or session is None:
+                return
+            work_dir = cwd or (Path(session.cwd) if session.cwd else Path.cwd())
+            files = review.shown_files(changes, work_dir)
+            yield ReviewStarted(round_no, files)
+            answer = str(shared.get("answer") or "")
+            verdict, findings, error = await self._review(
+                session, round_no, request, answer, changes, work_dir
+            )
+            to_fix = review.fixable(findings)
+            fixing = bool(to_fix) and not error and round_no < rounds
+            self.store.annotate(
+                session_id,
+                "reviews",
+                {
+                    "round": round_no,
+                    "verdict": verdict,
+                    "findings": findings,
+                    "error": error,
+                    "files": files,
+                    "fixing": fixing,
+                },
+                append=True,
+            )
+            yield ReviewFinished(round_no, verdict, findings, error, fixing)
+            if not fixing:
+                return
+            meta = {"auto": review.AUTO_REVIEW, "round": round_no, "findings": len(to_fix)}
+            async for event in self._turn(
+                session_id,
+                review.fix_message(round_no, findings),
+                cwd=cwd,
+                attachments=None,
+                speaker=None,  # Gary's words, never the owner's
+                auto_memory=False,
+                shared=shared,
+                meta=meta,
+            ):
+                if isinstance(event, TurnError):
+                    shared["failed"] = True
+                yield event
+            if shared.get("failed"):
+                return
+
+    async def _review(
+        self,
+        session: Any,
+        round_no: int,
+        request: str,
+        answer: str,
+        changes: list[review.RepoChange],
+        cwd: Path,
+    ) -> tuple[str, list[dict[str, Any]], str]:
+        """One review by a fresh child agent with read-only tools: (verdict, findings, error).
+        A failure is returned as the error, never raised; a stop (cancel) is raised."""
+        from gary.agent.delegate import _last_answer
+
+        model = review.reviewer_model(self.config.review.model, session.model)
+        try:
+            self.providers.resolve(model)
+        except ConfigError as exc:
+            return review.ERROR, [], t("review.bad_model", model=model, error=exc)
+        child = self.for_child(replace(self.config, model=model))
+        child.tools = ToolRegistry(
+            [tool for tool in map(self.tools.get, review.REVIEWER_TOOLS) if tool is not None]
+        )
+        child.prompt_sections = [review.REVIEW_SECTION]
+        child.parent_interactive = False  # nobody answers a reviewer's questions: refused
+        child_session = self.store.create_child(
+            parent=session,
+            call_id=f"review-{round_no}",
+            model=model,
+            cwd=str(cwd),
+            title=f"Review: round {round_no}",
+        )
+        sink = self.on_child(child_session.id) if self.on_child else None
+        errors: list[str] = []
+
+        async def consume() -> None:
+            async for event in child.run_turn(
+                child_session.id, review.brief(request, answer, changes, cwd), cwd=cwd
+            ):
+                if sink is not None:
+                    sink(event)
+                if isinstance(event, ApprovalNeeded):
+                    event.resolve(False)
+                elif isinstance(event, TurnError):
+                    errors.append(event.message)
+
+        state = "done"
+        timeout = self.config.delegate.timeout
+        try:
+            await asyncio.wait_for(consume(), timeout)
+        except asyncio.CancelledError:
+            state = "stopped"
+            raise
+        except TimeoutError:
+            state = "timeout"
+            errors.append(t("review.timeout", seconds=timeout))
+        except Exception as exc:  # a broken review must not break the turn
+            state = "failed"
+            errors.append(f"{type(exc).__name__}: {exc}")
+        finally:
+            if self.processes is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.shield(self.processes.kill_session(child_session.id))
+            if errors and state == "done":
+                state = "failed"
+            self.store.set_run_state(child_session.id, state)
+            if sink is not None:
+                sink(None)
+        text = _last_answer(self.store.messages(child_session.id))
+        if errors and not text:
+            return review.ERROR, [], errors[-1]
+        if errors and state != "done":
+            return review.ERROR, [], errors[-1]
+        verdict, findings = review.parse(text)
+        return verdict, findings, ""
 
     async def _turn(
         self,
@@ -273,7 +465,13 @@ class Agent:
         tainted: bool = False,
         preface: list[dict[str, Any]] | None = None,
         auto_memory: bool = True,
+        label: str | None = None,
+        shared: dict[str, Any] | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> AsyncIterator[Event]:
+        """One model turn. ``shared`` lives across a turn and its fix turns (the change
+        tracker, the next steps, the last answer); ``meta`` marks the stored message (an
+        automatic review message)."""
         store = self.store
         session = store.get_session(session_id)
         if session is None:
@@ -290,8 +488,10 @@ class Agent:
             # before anything is stored: the person can pick another model and send again
             yield TurnError(t("error.no_images", model=session.model))
             return
-        # what memory, titles and search see of the files: their names
-        said = "\n".join([user_text.strip(), *(describe(b) for b in attached)]).strip()
+        # what memory, titles and search see of the files: their names (and of a tapped step,
+        # its label)
+        typed = label or user_text
+        said = "\n".join([typed.strip(), *(describe(b) for b in attached)]).strip()
 
         # Memory recall starts now and runs beside everything below. It has its own deadline,
         # so it can never hold the answer back for longer than that.
@@ -322,8 +522,9 @@ class Agent:
             content: list[dict[str, Any]],
             speaker: str | None = None,
             said: str | None = None,
+            meta: dict[str, Any] | None = None,
         ) -> None:
-            store.add_message(session_id, role, content, speaker=speaker, said=said)
+            store.add_message(session_id, role, content, speaker=speaker, said=said, meta=meta)
             messages.append({"role": role, "content": content})
 
         dangling = open_tool_calls(messages)
@@ -331,7 +532,7 @@ class Agent:
             append("user", [_result_block(c, ToolResult(INTERRUPTED, True)) for c in dangling])
         if not messages and not session.title:
             names = ", ".join(str(b.get("name")) for b in attached)
-            store.set_title(session_id, title_from_text(user_text if user_text.strip() else names))
+            store.set_title(session_id, title_from_text(typed if typed.strip() else names))
 
         work_dir = cwd or (Path(session.cwd) if session.cwd else Path.cwd())
         context = ToolContext(
@@ -344,6 +545,8 @@ class Agent:
             agent=self,
             state={"tainted": tainted or _has_outside_content(messages, attached)},
         )
+        if shared is not None and shared.get("changes") is not None:
+            context.state["changes"] = shared["changes"]
         # The system prompt is written once per session and reused word for word. Changing it
         # later (a new date, another directory, a new skill) would break the prompt cache, and
         # the Anthropic API rejects thinking blocks made under a different system prompt.
@@ -360,6 +563,7 @@ class Agent:
             system = build_system_prompt(
                 cwd=work_dir,
                 learn=self.tools.get("learn") is not None,
+                suggest=self.tools.get(SUGGEST_TOOL) is not None,
                 tools=set(self.tools.names()) if limited else None,
                 sections=[
                     *self.prompt_sections,
@@ -435,8 +639,11 @@ class Agent:
         # Background processes that ended since the last turn, and that nobody told the model
         # about yet, come first.
         user_content[:0] = self._notes(session_id)
-        # what the human typed, exactly, kept apart from everything added above
-        append("user", user_content, speaker=speaker, said=user_text if speaker else None)
+        # what the human typed, exactly, kept apart from everything added above (a tapped
+        # step: the label they chose, never the model's prompt behind it)
+        if label:
+            meta = {**(meta or {}), "label": label}
+        append("user", user_content, speaker=speaker, said=typed if speaker else None, meta=meta)
         specs = self.tools.specs()
         thinking_reset = False
         # The models to try, in order: the session's own, then the agent's fallback list. A
@@ -555,6 +762,12 @@ class Agent:
                         b.get("text", "") for b in final.content if b.get("type") == "text"
                     )
                     self.memory.retain_turn(session_id, said, answer)  # in the background
+                if shared is not None:
+                    shared["answer"] = "\n".join(
+                        b.get("text", "") for b in final.content if b.get("type") == "text"
+                    )
+                    if SUGGESTED in context.state:
+                        shared[SUGGESTED] = context.state[SUGGESTED]
                 yield TurnDone(final.stop_reason, final.detail)
                 return
 
@@ -735,6 +948,10 @@ class Agent:
                 if not await request.wait():
                     result = ToolResult(DENIED, True)
             if result is None:
+                tracker = context.state.get("changes")
+                if tracker is not None and name in (*review.FILE_TOOLS, review.TERMINAL):
+                    # review after build: the repo as it was before this call could change it
+                    await asyncio.to_thread(tracker.touch, name, args, context)
                 ran = True
                 started = time.monotonic()
                 # The tool runs as a task, so the events it sends while it runs (a question, a
@@ -969,7 +1186,8 @@ class Agent:
         from gary.tools.clarify import CLARIFY_TOOL
 
         config = model_config or self.config
-        left_out = (DELEGATE_TOOL, CLARIFY_TOOL, LEARN_TOOL)  # nobody corrects a subagent
+        # nobody corrects a subagent, and nobody taps its buttons
+        left_out = (DELEGATE_TOOL, CLARIFY_TOOL, LEARN_TOOL, SUGGEST_TOOL)
         tools = ToolRegistry([t for t in self.tools.tools() if t.name not in left_out])
         child = Agent(
             config=replace(config, max_steps=config.delegate.max_steps),

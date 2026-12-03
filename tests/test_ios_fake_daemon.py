@@ -328,7 +328,9 @@ def test_artifacts_are_in_the_real_daemons_shape(fake, api, provider, daemon):
     _, status = call(fake, "GET", "/v1/status")
     assert "artifacts" in status and "artifacts" in api.get("/v1/status").json()
     _, health = call(fake, "GET", "/v1/health")
-    assert health["api"] == api.get("/v1/health").json()["api"] >= 15
+    # the fake may lag the real daemon by the levels the iPhone app does not draw yet (API 20,
+    # review cards and next-step buttons, comes to the app and its fake in phase 2)
+    assert 15 <= health["api"] <= api.get("/v1/health").json()["api"]
 
 
 def test_the_artifact_chat_is_stored_like_the_daemon_stores_it(fake):

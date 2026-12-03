@@ -296,6 +296,38 @@ class TodoUpdated:
 
 
 @dataclass(frozen=True)
+class ReviewStarted:
+    """Review after build: the turn changed code in these ``files``, and a separate reviewer
+    checks the diff (round 1, 2, ...)."""
+
+    round: int
+    files: list[str]
+
+
+@dataclass(frozen=True)
+class ReviewFinished:
+    """The reviewer's verdict for ``round``: pass or fix, its ``findings`` (each ``{severity,
+    file, line, problem, fix}``, severity blocker, should or nit), and ``error`` when the review
+    itself failed (then verdict is ``error``). ``fixing``: Gary now runs an automatic turn to
+    fix the blocker and should findings."""
+
+    round: int
+    verdict: str
+    findings: list[dict[str, Any]] = field(default_factory=list)
+    error: str = ""
+    fixing: bool = False
+
+
+@dataclass(frozen=True)
+class Suggestions:
+    """Next steps the model offered with the ``suggest`` tool, sent when the turn ends (the last
+    set only). Each is ``{label, prompt, action}``; a client shows them as buttons under the
+    last answer."""
+
+    steps: list[dict[str, str]]
+
+
+@dataclass(frozen=True)
 class TurnDone:
     stop_reason: str
     detail: str | None = None
@@ -328,6 +360,9 @@ Event = (
     | SubagentFinished
     | SkillChanged
     | ProcessNote
+    | ReviewStarted
+    | ReviewFinished
+    | Suggestions
     | TurnDone
     | TurnError
 )
@@ -359,6 +394,9 @@ _WIRE_NAMES: dict[type, str] = {
     SubagentFinished: "subagent_finished",
     SkillChanged: "skill_changed",
     ProcessNote: "process_note",
+    ReviewStarted: "review_started",
+    ReviewFinished: "review_finished",
+    Suggestions: "suggestions",
     TurnDone: "turn_done",
     TurnError: "turn_error",
 }
@@ -426,6 +464,9 @@ _PLAIN: dict[str, type] = {
     "subagent_finished": SubagentFinished,
     "skill_changed": SkillChanged,
     "process_note": ProcessNote,
+    "review_started": ReviewStarted,
+    "review_finished": ReviewFinished,
+    "suggestions": Suggestions,
 }
 
 

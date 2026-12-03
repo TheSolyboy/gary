@@ -168,6 +168,10 @@ def print_transcript(store: Store, session: Session) -> None:
     print(f"{session.id}  {session.title or t('sessions.untitled')}  ({session.model})")
     for message in store.messages(session.id):
         role = t(f"sessions.role_{message['role']}")
+        label = message.get("meta", {}).get("label")
+        if label:  # a next step the owner tapped: what they chose, not the prompt behind it
+            print(f"\n{role}> {label}")
+            continue
         for block in message["content"]:
             kind = block.get("type")
             if kind == "text" and block.get("text", "").strip():

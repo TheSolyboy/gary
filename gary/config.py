@@ -231,6 +231,25 @@ class ArtifactsConfig:
 
 
 @dataclass(frozen=True)
+class ReviewConfig:
+    """Review after build (gary/agent/review.py): when a top-level turn changed code in a git
+    repo, a separate reviewer with a fresh context checks the diff, and Gary fixes what it
+    finds. Off by default: it costs extra model calls on every turn that changes code."""
+
+    enabled: bool = False
+    max_rounds: int = 2  # reviews per turn, at most (a fix round follows all but the last)
+    model: str = ""  # provider/model; empty: the session's own model
+
+
+@dataclass(frozen=True)
+class SuggestionsConfig:
+    """Next steps as buttons: the ``suggest`` tool and its line in the system prompt. Off
+    removes both."""
+
+    enabled: bool = True
+
+
+@dataclass(frozen=True)
 class LearningConfig:
     """Learning (docs/design/learning.md): the learn tool, the rules in the prompt, and the
     nightly dream. Nothing about it is ever announced; it all goes to the learning log."""
@@ -390,6 +409,8 @@ class Config:
     security: SecurityConfig = field(default_factory=SecurityConfig)
     computer: ComputerConfig = field(default_factory=ComputerConfig)
     artifacts: ArtifactsConfig = field(default_factory=ArtifactsConfig)
+    review: ReviewConfig = field(default_factory=ReviewConfig)
+    suggestions: SuggestionsConfig = field(default_factory=SuggestionsConfig)
     agents: dict[str, AgentConfig] = field(default_factory=dict)
     channels: dict[str, ChannelConfig] = field(default_factory=dict)
     push: PushConfig = field(default_factory=PushConfig)
@@ -595,6 +616,36 @@ def _artifacts(raw: Any) -> ArtifactsConfig:
     if not isinstance(enabled, bool):
         raise ConfigError("[artifacts] enabled must be true or false")
     return ArtifactsConfig(enabled=enabled)
+
+
+def _review(raw: Any) -> ReviewConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("[review] must be a table")
+    unknown = set(raw) - set(ReviewConfig.__dataclass_fields__)
+    if unknown:
+        raise ConfigError(f"[review] has unknown keys: {', '.join(sorted(unknown))}")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ConfigError("[review] enabled must be true or false")
+    rounds = raw.get("max_rounds", 2)
+    if isinstance(rounds, bool) or not isinstance(rounds, int) or not 1 <= rounds <= 5:
+        raise ConfigError("[review] max_rounds must be a whole number from 1 to 5")
+    model = raw.get("model", "")
+    if not isinstance(model, str) or (model.strip() and "/" not in model):
+        raise ConfigError("[review] model must be written provider/model, or empty")
+    return ReviewConfig(enabled=enabled, max_rounds=rounds, model=model.strip())
+
+
+def _suggestions(raw: Any) -> SuggestionsConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("[suggestions] must be a table")
+    unknown = set(raw) - set(SuggestionsConfig.__dataclass_fields__)
+    if unknown:
+        raise ConfigError(f"[suggestions] has unknown keys: {', '.join(sorted(unknown))}")
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ConfigError("[suggestions] enabled must be true or false")
+    return SuggestionsConfig(enabled=enabled)
 
 
 def _timezone(value: Any) -> str:
@@ -1075,6 +1126,8 @@ def parse_config(home: Path, text: str, *, where: str = "config.toml") -> Config
         security=_security(data.get("security", {})),
         computer=_computer(data.get("computer", {})),
         artifacts=_artifacts(data.get("artifacts", {})),
+        review=_review(data.get("review", {})),
+        suggestions=_suggestions(data.get("suggestions", {})),
         agents=agents,
         channels=_channels(data.get("channels", {}), agents),
         push=_push(data.get("push", {})),
