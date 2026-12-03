@@ -29,12 +29,12 @@ import {
   ATTACH_API,
   type AttachmentRef,
   type MemoryState,
+  type NextStep,
   type ProcessInfo,
   type SessionDetail,
   type WireEvent,
 } from "../lib/api";
 import { agentOf, useAgents } from "../lib/agents";
-import { stepTurn, type NextStep } from "../lib/steps";
 import { setMemoryBank } from "../lib/memoryBank";
 import { draftKey, loadDraft, saveDraft } from "../lib/drafts";
 import { handOff, openSettings, rememberChat, takeHandoff, useGary, type Route } from "../lib/context";
@@ -292,7 +292,7 @@ export function Chat({
       takeOff.current = standing(chatBox.current, moving);
       setT((prev) => startTurn(prev, step.label));
       touch();
-      void run(id, (signal) => stepTurn(client, id, step, signal));
+      void run(id, (signal) => client.turn(id, step.prompt, signal, [], step));
     },
     [id, t.running, client, run, touch, moving],
   );

@@ -342,6 +342,10 @@ export interface ConfigState {
   computer?: { enabled: boolean; idle_minutes: number; width: number; height: number; docker: boolean };
   /** Artifacts (API 15): the artifact tool and its skill. */
   artifacts?: { enabled: boolean };
+  /** Review after build (API 20): a separate reviewer checks a turn that changed code. */
+  review?: { enabled: boolean; max_rounds: number; model: string };
+  /** Next steps as buttons (API 20): the suggest tool. */
+  suggestions?: { enabled: boolean };
   secrets: Record<string, boolean>;
   /** What can run a model now and how it is paid for (older daemons leave it out). */
   providers?: {
@@ -544,6 +548,44 @@ export interface ContentBlock {
 export interface StoredMessage {
   role: "user" | "assistant";
   content: ContentBlock[] | string;
+  /** What a client draws besides the content (API 20); never sent to the model. */
+  meta?: MessageMeta;
+}
+
+/** One finding of a review round (review_finished, and stored). */
+export interface ReviewFinding {
+  severity: string;
+  file: string;
+  line: number;
+  problem: string;
+  fix: string;
+}
+
+/** A next step the model offered with the suggest tool, shown as a button (API 20). */
+export interface NextStep {
+  label: string;
+  prompt: string;
+  /** "quality_gate": the daemon sends its fixed gate prompt with `prompt` appended. */
+  action: string;
+}
+
+/** `label`: a next-step button the owner tapped (the content holds its prompt). `auto:
+ * "review"`: a review's automatic fix message, Gary's words and not the owner's. `reviews` and
+ * `suggestions`: drawn after the message. */
+export interface MessageMeta {
+  label?: string;
+  auto?: string;
+  round?: number;
+  findings?: number;
+  reviews?: {
+    round: number;
+    verdict: string;
+    findings: ReviewFinding[];
+    error?: string;
+    files?: string[];
+    fixing?: boolean;
+  }[];
+  suggestions?: NextStep[];
 }
 
 /** A background process the model started (API 8). */
@@ -1238,14 +1280,21 @@ export class GaryClient {
   }
 
   /** Start a turn and read its events. The turn lives in the daemon: stopping the read does
-   * not stop the turn, only interrupt() does. `attachments` are upload ids. */
+   * not stop the turn, only interrupt() does. `attachments` are upload ids. `step`: a next-step
+   * button the owner tapped (API 20): `text` is its prompt, its label is what the chat shows,
+   * and its action is expanded by the daemon. */
   async *turn(
     id: string,
     text: string,
     signal?: AbortSignal,
     attachments: string[] = [],
+    step?: NextStep,
   ): AsyncGenerator<WireEvent> {
-    const body = attachments.length ? { text, attachments } : { text };
+    const body = {
+      text,
+      ...(attachments.length ? { attachments } : {}),
+      ...(step ? { label: step.label, ...(step.action ? { action: step.action } : {}) } : {}),
+    };
     const response = await this.send(
       "POST",
       `/v1/sessions/${enc(id)}/turns`,

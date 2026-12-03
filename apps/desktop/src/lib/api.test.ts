@@ -157,3 +157,42 @@ describe("the phase B routes", () => {
     });
   });
 });
+
+describe("a turn from a next-step button (API 20)", () => {
+  it("posts the prompt with the label and action, and streams the turn like any other", async () => {
+    const { api, fetch } = client(
+      () =>
+        new Response('id: 1\ndata: {"type":"text_delta","text":"ok"}\n\nid: 2\ndata: {"type":"turn_done","stop_reason":"end_turn"}\n\n', {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+    );
+    const step = { label: "Run the quality gate", prompt: "the parser", action: "quality_gate" };
+    const seen = [];
+    for await (const event of api.turn("s 1", step.prompt, undefined, [], step)) seen.push(event);
+    expect(seen.map((e) => [e.type, e.seq])).toEqual([
+      ["text_delta", 1],
+      ["turn_done", 2],
+    ]);
+    const [url, init] = fetch.mock.calls[0];
+    expect(String(url)).toBe("http://127.0.0.1:7517/v1/sessions/s%201/turns");
+    expect(init?.method).toBe("POST");
+    expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer secret");
+    expect(JSON.parse(String(init?.body))).toEqual({ text: "the parser", label: "Run the quality gate", action: "quality_gate" });
+  });
+
+  it("leaves out an empty action; a typed message has no label", async () => {
+    const { api, fetch } = client(() => new Response(JSON.stringify({ error: "label must be text" }), { status: 400 }));
+    const run = async () => {
+      for await (const _ of api.turn("s", "deploy it", undefined, [], { label: "Deploy", prompt: "deploy it", action: "" })) void _;
+    };
+    await expect(run()).rejects.toThrow(ApiError);
+    await expect(run()).rejects.toThrow("label must be text");
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({ text: "deploy it", label: "Deploy" });
+    const typed = async () => {
+      for await (const _ of api.turn("s", "hello", undefined, ["up1"])) void _;
+    };
+    await expect(typed()).rejects.toThrow(ApiError);
+    expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body))).toEqual({ text: "hello", attachments: ["up1"] });
+  });
+});

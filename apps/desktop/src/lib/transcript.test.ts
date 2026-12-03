@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { StoredMessage, WireEvent } from "./api";
-import type { MetaMessage } from "./steps";
 import { ApiError } from "./api";
 import { followTurn } from "./follow";
 import {
@@ -554,7 +553,7 @@ describe("review after build", () => {
   });
 
   it("draws the same cards from history, and the fix message is not the owner's words", () => {
-    const stored: MetaMessage[] = [
+    const stored: StoredMessage[] = [
       { role: "user", content: [{ type: "text", text: "add an add function" }] },
       {
         role: "assistant",
@@ -608,17 +607,17 @@ describe("next steps as buttons", () => {
   });
 
   it("from history: only under the last answer, and a tapped step shows its label", () => {
-    const older: MetaMessage = {
+    const older: StoredMessage = {
       role: "assistant",
       content: [{ type: "text", text: "Fixed." }],
       meta: { suggestions: [gate] },
     };
-    const tapped: MetaMessage = {
+    const tapped: StoredMessage = {
       role: "user",
       content: [{ type: "text", text: "Run the quality gate on what was just changed..." }],
       meta: { label: "Run the quality gate" },
     };
-    const answer: MetaMessage = {
+    const answer: StoredMessage = {
       role: "assistant",
       content: [{ type: "text", text: "All gates pass." }],
       meta: { suggestions: [deploy] },

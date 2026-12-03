@@ -4,8 +4,16 @@
  * without a screen.
  */
 
-import type { AttachmentRef, ContentBlock, StoredMessage, TodoItem, WireEvent } from "./api";
-import type { MessageMeta, MetaMessage, NextStep, ReviewFinding } from "./steps";
+import type {
+  AttachmentRef,
+  ContentBlock,
+  MessageMeta,
+  NextStep,
+  ReviewFinding,
+  StoredMessage,
+  TodoItem,
+  WireEvent,
+} from "./api";
 import { JOB_PREFIX, NOTE_PREFIX, RECALL_PREFIX, SUMMARY_PREFIX } from "./strings";
 import type { ChildSession } from "./api";
 
@@ -343,7 +351,7 @@ function preview(text: string): string {
 
 /** The transcript of a stored session. `children` are its subagents' sessions (from the
  * session detail), drawn under the delegate call that made them. */
-export function fromMessages(messages: MetaMessage[], children: ChildSession[] = []): Transcript {
+export function fromMessages(messages: StoredMessage[], children: ChildSession[] = []): Transcript {
   const t = emptyTranscript();
   const rows = new Map<string, ToolRow>();
   const cards = new Map<string, ArtifactItem>();
@@ -354,7 +362,7 @@ export function fromMessages(messages: MetaMessage[], children: ChildSession[] =
   });
   return t;
 
-  function fromMessage(message: MetaMessage): void {
+  function fromMessage(message: StoredMessage): void {
     const parts = blocks(message.content);
     if (message.role === "user" && parts[0]?.type === "text" && parts[0].text?.startsWith(JOB_PREFIX)) {
       // a job's run: one row, not words he wrote
@@ -1186,7 +1194,7 @@ export function toolCounts(t: Transcript): [string, number][] {
  * (replayed from the start with /events?after=0) are not drawn twice: keep everything up to and
  * including the last message the user typed, and let the replay draw the rest.
  */
-export function beforeRunningTurn<M extends MetaMessage>(messages: M[]): M[] {
+export function beforeRunningTurn<M extends StoredMessage>(messages: M[]): M[] {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
     if (message.role !== "user") continue;

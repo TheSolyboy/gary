@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigState } from "./api";
-import type { StepsConfigState } from "./steps";
 import { FEATURES, blockedBy, whenItApplies } from "./features";
 
 /** GET /v1/config as a Gary at API 12 answers it (trimmed to what Settings reads). */
-function config(): StepsConfigState {
+function config(): ConfigState {
   return {
     model: "claude/claude-haiku-5-5",
     effort: null,

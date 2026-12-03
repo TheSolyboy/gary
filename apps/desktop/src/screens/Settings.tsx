@@ -32,7 +32,6 @@ import type {
   VaultState,
 } from "../lib/api";
 import { ATTACH_API, MEMORY_EDIT_API, MIN_API } from "../lib/api";
-import type { StepsConfigState } from "../lib/steps";
 import { useGary } from "../lib/context";
 import { cacheKey, invalidate, peek, put } from "../lib/cache";
 import { MOTION_SETTINGS, useMotionSetting } from "../lib/motion";
@@ -2407,7 +2406,7 @@ function ToolsSection({
           ))}
         </div>
       </Row>
-      {(config as StepsConfigState).review && <ReviewSettings config={config} change={change} />}
+      {config.review && <ReviewSettings config={config} change={change} />}
       <h3 className="ssub">
         MCP servers
         <Info text="Switching a server on or off takes effect when gary serve restarts." />
@@ -2469,7 +2468,7 @@ function ReviewSettings({
   config,
   change,
 }: {
-  config: StepsConfigState;
+  config: ConfigState;
   change: (changes: Record<string, unknown>) => Promise<void>;
 }) {
   const review = config.review!;

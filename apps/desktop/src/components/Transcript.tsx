@@ -2,8 +2,7 @@
  * read-only session view. */
 
 import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import type { AttachmentRef, GaryClient, MemoryState, ProcessInfo, SessionDetail } from "../lib/api";
-import type { NextStep } from "../lib/steps";
+import type { AttachmentRef, GaryClient, MemoryState, NextStep, ProcessInfo, SessionDetail } from "../lib/api";
 import { ArtifactCard } from "./Artifact";
 import { Attachments } from "./Attachments";
 import { useGary } from "../lib/context";
