@@ -63,6 +63,15 @@ def host_addresses() -> list[str]:
     return sorted(out)
 
 
+def image_context() -> Path | None:
+    """The image's build folder: inside the installed package, or scripts/computer in a checkout."""
+    here = Path(__file__).resolve().parent
+    for folder in (here / "image", here.parent.parent / "scripts" / "computer"):
+        if (folder / "Dockerfile").is_file():
+            return folder
+    return None
+
+
 class DockerComputer:
     def __init__(
         self,
@@ -112,10 +121,7 @@ class DockerComputer:
         await self._docker("rm", "-f", self.name, timeout=30)  # a stopped one of ours
         code, out = await self._docker("image", "inspect", self.image, timeout=15)
         if code != 0:
-            raise ComputerError(
-                f"The image {self.image} isn't built. Build it with "
-                "`docker build -t gary-computer scripts/computer`."
-            )
+            await self._build()
         args = [
             "run", "-d", "--name", self.name,
             "--read-only",
@@ -152,6 +158,19 @@ class DockerComputer:
             except ComputerError:
                 await asyncio.sleep(0.5)
         raise ComputerError("Gary's computer started but doesn't answer.")
+
+    async def _build(self) -> None:
+        """Build the image when it is missing (a fresh install, or a `docker image prune` that
+        removed it while no container used it). Its files ship inside the package."""
+        context = image_context()
+        if context is None:
+            raise ComputerError(
+                f"The image {self.image} isn't built and its files aren't here. Build it with "
+                f"`docker build -t {self.image} scripts/computer`."
+            )
+        code, out = await self._docker("build", "-t", self.image, str(context), timeout=1200)
+        if code != 0:
+            raise ComputerError(f"Building the image {self.image} failed: {out.strip()[-300:]}")
 
     async def stop(self) -> None:
         await self._close_rpc()

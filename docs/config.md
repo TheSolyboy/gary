@@ -89,8 +89,9 @@ reason = "stopper eller restarter en tjeneste"
 # protect = ["~/.ssh"]     # more paths commands may not read
 # vault = true             # the Vault (logins, cards, secrets the model never sees)
 
-# Gary's computer: a browser in a Docker container (build the image once:
-# docker build -t gary-computer scripts/computer). Off until you turn it on.
+# Gary's computer: a browser in a Docker container. Its image is built on first use, and again
+# if a prune removed it (by hand: docker build -t gary-computer scripts/computer). Off until you
+# turn it on.
 [computer]
 # enabled = false
 # idle_minutes = 10        # stopped after this long without a step

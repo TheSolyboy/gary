@@ -26,6 +26,8 @@ export const ARTIFACTS_API = 15;
 export const GATE_API = 16;
 /** Jobs at Hermes parity (kinds, scripts, agents, delivery) and the Inbox of job chats. */
 export const INBOX_API = 17;
+/** Sessions can be renamed (POST /v1/sessions/{id}/title). */
+export const RENAME_API = 21;
 
 /** The recall gate's settings (`memory.gate` in GET /v1/config, API 16). */
 export interface GateSettings {
@@ -1094,6 +1096,10 @@ export class GaryClient {
   }
   pinSession(id: string, pinned: boolean) {
     return this.request<SessionDetail>("POST", `/v1/sessions/${enc(id)}/pin`, { pinned });
+  }
+  /** Rename a session (API 21). */
+  renameSession(id: string, title: string) {
+    return this.request<SessionDetail>("POST", `/v1/sessions/${enc(id)}/title`, { title });
   }
   setModel(id: string, model: string) {
     return this.request<SessionDetail>(

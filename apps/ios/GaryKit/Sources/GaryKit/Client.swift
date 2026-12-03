@@ -408,6 +408,11 @@ public final class GaryClient: Sendable {
         try await call("POST", "/v1/sessions/\(percentEncode(id))/pin", ["pinned": .bool(pinned)])
     }
 
+    /// Rename a session (API 21).
+    public func renameSession(_ id: String, title: String) async throws -> SessionDetail {
+        try await call("POST", "/v1/sessions/\(percentEncode(id))/title", ["title": .string(title)])
+    }
+
     /// Delete a session; refused (409) while a turn runs in it.
     public func deleteSession(_ id: String) async throws {
         let _: JSONValue = try await call("DELETE", "/v1/sessions/\(percentEncode(id))")

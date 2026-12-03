@@ -901,7 +901,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path.split("/") if p]
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if parts == ["v1", "health"]:
-            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": 20})
+            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": 21})
         if (method == "GET" and len(parts) == 4 and parts[:2] == ["v1", "artifacts"] and parts[3] == "raw"
                 and query.get("sig")):
             # an iframe or a web view can't carry the token: the signed path stands in
@@ -1049,6 +1049,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error": "send {pinned} as true or false"}, 400)
                 found["pinned"] = pinned
                 found["pinned_at"] = time.time() if pinned else None
+                return self.send_json(detail(found))
+            if action == ["title"] and method == "POST":
+                title = json.loads(body or b"{}").get("title")
+                if not isinstance(title, str) or not " ".join(title.split()):
+                    return self.send_json({"error": "send {title} as text"}, 400)
+                found["title"] = " ".join(title.split())
                 return self.send_json(detail(found))
             if action[0] == "attachments":
                 self.send_response(200)

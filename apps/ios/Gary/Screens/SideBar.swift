@@ -15,6 +15,8 @@ struct SideBar: View {
     @State private var loaded = false
     @State private var jobs: [Job]?
     @State private var deleting: SessionSummary?
+    @State private var renaming: SessionSummary?
+    @State private var newTitle = ""
     @FocusState private var searching: Bool
 
     var body: some View {
@@ -93,6 +95,14 @@ struct SideBar: View {
             await loadJobs()
             await app.refreshPlan()
             await app.refreshStatus()
+        }
+        .alert(
+            "Rename chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+            presenting: renaming
+        ) { session in
+            TextField("Title", text: $newTitle)
+            Button("Cancel", role: .cancel) { renaming = nil }
+            Button("Save") { Task { await rename(session, newTitle) } }
         }
         .confirmationDialog(
             "Delete this chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -255,6 +265,14 @@ struct SideBar: View {
             .tint(Palette.orange)
         }
         .contextMenu {
+            if (app.health?.api ?? 1) >= 21 {
+                Button {
+                    newTitle = session.title
+                    renaming = session
+                } label: {
+                    Label("Rename", systemImage: "pencil")
+                }
+            }
             Button {
                 Task { await pin(session, !(session.pinned ?? false)) }
             } label: {
@@ -339,6 +357,21 @@ struct SideBar: View {
         do {
             _ = try await client.pinSession(session.id, pinned: pinned)
             app.forget("/v1/sessions")
+            await load()
+        } catch {
+            problem = (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+
+    private func rename(_ session: SessionSummary, _ title: String) async {
+        renaming = nil
+        let cleaned = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !cleaned.isEmpty, cleaned != session.title, let client = app.client else { return }
+        do {
+            _ = try await client.renameSession(session.id, title: cleaned)
+            app.forget("/v1/sessions")
+            app.forget("/v1/sessions/\(session.id)")
+            app.sessionRenames += 1
             await load()
         } catch {
             problem = (error as? ApiError)?.message ?? error.localizedDescription

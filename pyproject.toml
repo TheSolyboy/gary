@@ -35,6 +35,7 @@ exclude = ["**/__pycache__"]
 # its own environment (see gary/memory/service.py). It is not imported by Gary itself.
 [tool.hatch.build.targets.wheel.force-include]
 "memory" = "gary/memory_engine"
+"scripts/computer" = "gary/computer/image"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

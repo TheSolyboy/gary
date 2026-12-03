@@ -103,6 +103,35 @@ test("sessions: pinned on top, deleted from the row menu after asking in the row
   }
 });
 
+test("sessions: renamed from the row menu, in the row, and the open chat shows it", async ({ page }) => {
+  const id = seed("round3 e2e rename me");
+  try {
+    await connect(page);
+    await page.goto(`/#/chat/${id}`);
+    const pane = page.getByTestId("session-pane");
+    const row = (title: string) => pane.getByTestId("session-row").filter({ hasText: title });
+    await row("round3 e2e rename me").click({ button: "right" });
+    await page.getByTestId("session-rename-start").click();
+    const input = pane.getByTestId("session-rename-input");
+    await expect(input).toHaveValue("round3 e2e rename me");
+    // Escape keeps the old name
+    await input.fill("not this");
+    await input.press("Escape");
+    await expect(row("round3 e2e rename me")).toBeVisible();
+    // Enter saves it
+    await row("round3 e2e rename me").click({ button: "right" });
+    await page.getByTestId("session-rename-start").click();
+    await pane.getByTestId("session-rename-input").fill("round3 e2e  renamed");
+    await pane.getByTestId("session-rename-input").press("Enter");
+    await expect(row("round3 e2e renamed")).toBeVisible();
+    await expect(page.locator("body")).toContainText("round3 e2e renamed");
+    expect((await api<{ title: string }>("GET", `/v1/sessions/${id}`)).data.title).toBe("round3 e2e renamed");
+    await pane.screenshot({ path: join(SHOTS, "round3-renamed.png") });
+  } finally {
+    await api("DELETE", `/v1/sessions/${id}`);
+  }
+});
+
 test("the rail widens with labels, keeps it, and has tooltips when narrow", async ({ page }) => {
   await connect(page);
   const rail = page.getByTestId("rail");

@@ -447,3 +447,34 @@ def test_a_filled_card_is_masked_and_never_in_the_page_text(tmp_path):
         assert image.getpixel((int(left + width / 2), int(top + height / 2))) == (13, 10, 8)
     assert CARD not in text and "737" not in text and "[filled from Vault]" in text
     assert after == []  # a new page: the masks are gone with the values
+
+
+def test_the_image_files_are_found_in_a_checkout():
+    from gary.computer.docker import image_context
+
+    context = image_context()
+    assert context is not None and (context / "Dockerfile").is_file()
+
+
+async def test_a_missing_image_is_built_before_the_container_starts(tmp_path, monkeypatch):
+    from gary.computer.docker import DockerComputer
+
+    computer = DockerComputer(tmp_path, image="gary-computer-test-missing")
+    calls: list[tuple[str, ...]] = []
+
+    async def fake_docker(*args, timeout=120):  # noqa: ASYNC109
+        calls.append(args)
+        if args[0] == "inspect":
+            return 1, ""
+        if args[:2] == ("image", "inspect"):
+            return 1, "no such image"
+        if args[0] == "build":
+            return 1, "boom"
+        return 0, ""
+
+    monkeypatch.setattr(computer, "_docker", fake_docker)
+    with pytest.raises(Exception, match="Building the image gary-computer-test-missing failed"):
+        await computer.start()
+    built = [c for c in calls if c[0] == "build"]
+    assert built and built[0][1:3] == ("-t", "gary-computer-test-missing")
+    assert not any(c[0] == "run" for c in calls)

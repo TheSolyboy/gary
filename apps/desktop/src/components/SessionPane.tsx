@@ -1,13 +1,14 @@
 /**
  * The sessions beside a chat: search, New chat, and the sessions in groups (Pinned, then by
  * time: Today, Yesterday, ...), the open one marked. Each row has a menu (the ⋯ button, or a
- * right-click) to pin or delete it; delete asks in the row itself. It belongs to Chat; the
+ * right-click) to rename, pin or delete it; rename edits the title in the row itself, and delete
+ * asks there too. It belongs to Chat; the
  * window itself has no session sidebar.
  */
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { SESSIONS_API, type SessionSummary } from "../lib/api";
+import { RENAME_API, SESSIONS_API, type SessionSummary } from "../lib/api";
 import { forgetChat, useGary, type Route } from "../lib/context";
 import { agentOf, useAgents } from "../lib/agents";
 import { useCached } from "../lib/hooks";
@@ -22,6 +23,9 @@ interface MenuAt {
 }
 
 const MENU_W = 170;
+
+/** Sent on window when a session is renamed ({id, title}), so an open chat shows the new title. */
+export const RENAMED_EVENT = "gary:session-renamed";
 
 export function SessionPane({
   current,
@@ -38,6 +42,7 @@ export function SessionPane({
   const agents = useAgents(client, api);
   // an older daemon cannot pin or delete: no menu at all
   const manage = api >= SESSIONS_API;
+  const canRename = api >= RENAME_API;
   const [query, setQuery] = useState("");
   const [shown, setShown] = useState("");
   const [menu, setMenu] = useState<MenuAt | null>(null);
@@ -47,6 +52,9 @@ export function SessionPane({
   // what was just changed, shown before the list comes back
   const [gone, setGone] = useState<Set<string>>(() => new Set());
   const [pins, setPins] = useState<Record<string, boolean>>({});
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
   const [allJobs, setAllJobs] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -64,7 +72,10 @@ export function SessionPane({
     shown ? undefined : 15_000,
     { persist: !shown, group: shown ? "session-search" : undefined, max: 8 },
   );
-  useEffect(() => setPins({}), [list.data]);
+  useEffect(() => {
+    setPins({});
+    setNames({});
+  }, [list.data]);
 
   // the menu closes on a click outside it, on Escape, and when the list scrolls
   useEffect(() => {
@@ -91,7 +102,8 @@ export function SessionPane({
 
   const sessions: SessionSummary[] = (list.data?.sessions ?? [])
     .filter((s) => !gone.has(s.id))
-    .map((s) => (s.id in pins ? { ...s, pinned: pins[s.id] } : s));
+    .map((s) => (s.id in pins ? { ...s, pinned: pins[s.id] } : s))
+    .map((s) => (s.id in names ? { ...s, title: names[s.id] } : s));
   // the Inbox: job chats a run delivered into, apart from the chats (Pinned ones stay pinned)
   const { chats, inbox: delivered } = splitInbox(sessions);
   const inbox = delivered.filter((session) => !session.pinned);
@@ -107,7 +119,7 @@ export function SessionPane({
     setMenu({
       id,
       x: Math.max(8, Math.min(x, window.innerWidth - MENU_W - 8)),
-      y: Math.max(8, Math.min(y, window.innerHeight - 100)),
+      y: Math.max(8, Math.min(y, window.innerHeight - 136)),
     });
   };
 
@@ -121,6 +133,31 @@ export function SessionPane({
       touch();
     } catch (error) {
       setPins((p) => ({ ...p, [session.id]: !next }));
+      setProblem({ id: session.id, text: (error as Error).message });
+    }
+  };
+
+  const startRename = (session: SessionSummary) => {
+    setMenu(null);
+    setProblem(null);
+    setAsking(null);
+    setDraft(session.title || "");
+    setRenaming(session.id);
+  };
+
+  const rename = async (session: SessionSummary) => {
+    const title = draft.split(/\s+/).filter(Boolean).join(" ");
+    setRenaming(null);
+    if (!title || title === session.title) return;
+    const before = session.title;
+    setNames((n) => ({ ...n, [session.id]: title }));
+    try {
+      await client.renameSession(session.id, title);
+      window.dispatchEvent(new CustomEvent(RENAMED_EVENT, { detail: { id: session.id, title } }));
+      invalidate(cacheKey(client, "sessions"));
+      touch();
+    } catch (error) {
+      setNames((n) => ({ ...n, [session.id]: before }));
       setProblem({ id: session.id, text: (error as Error).message });
     }
   };
@@ -185,6 +222,31 @@ export function SessionPane({
         </div>
       );
     }
+    if (renaming === session.id) {
+      return (
+        <div key={session.id} className="srow sren" data-testid="session-rename">
+          <input
+            value={draft}
+            maxLength={200}
+            aria-label={`Rename ${title}`}
+            data-testid="session-rename-input"
+            autoFocus
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void rename(session);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setRenaming(null);
+              }
+            }}
+            onBlur={() => void rename(session)}
+          />
+        </div>
+      );
+    }
     const unread = Boolean(session.job && session.unread);
     return (
       <div
@@ -234,7 +296,7 @@ export function SessionPane({
             aria-label={`More for ${title}`}
             aria-haspopup="menu"
             aria-expanded={menu?.id === session.id}
-            title="Pin or delete"
+            title={canRename ? "Rename, pin or delete" : "Pin or delete"}
             data-testid="session-more"
             onMouseDown={(event) => menu?.id === session.id && event.stopPropagation()}
             onClick={(event) => {
@@ -327,6 +389,12 @@ export function SessionPane({
             style={{ left: menu.x, top: menu.y, width: MENU_W }}
             data-testid="session-menu"
           >
+            {canRename && (
+              <button role="menuitem" onClick={() => startRename(target)} data-testid="session-rename-start">
+                <Icon name="pen" small />
+                Rename
+              </button>
+            )}
             <button role="menuitem" onClick={() => void pin(target)} data-testid="session-pin">
               <Icon name="pin" small />
               {target.pinned ? "Unpin" : "Pin"}

@@ -52,6 +52,8 @@ final class AppModel {
     var route: ChatRoute = .new(agent: nil)
     /// Changes with every chat opened, so the chat screen starts fresh.
     var chatKey = UUID()
+    /// Goes up when a session is renamed in the side bar: the open chat reads its title again.
+    var sessionRenames = 0
     /// Pages pushed over the chat (AppPage values, and a job's id inside Jobs).
     var path = NavigationPath()
     var sidebarOpen = false

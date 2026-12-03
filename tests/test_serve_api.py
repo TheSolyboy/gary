@@ -225,6 +225,20 @@ def test_a_session_is_pinned_listed_first_and_unpinned(api, provider):
     assert api.get("/v1/sessions").json()["sessions"][0]["id"] == second
 
 
+def test_a_session_is_renamed_and_keeps_its_name(api, provider):
+    provider.turns = [text_turn("En."), text_turn("To.")]
+    session_id = new_session(api)
+    run_turn(api, session_id, "første melding")
+    renamed = api.post(f"/v1/sessions/{session_id}/title", json={"title": "  Mitt   navn "})
+    assert renamed.status_code == 200 and renamed.json()["title"] == "Mitt navn"
+    assert api.get("/v1/sessions").json()["sessions"][0]["title"] == "Mitt navn"
+    run_turn(api, session_id, "andre melding")
+    assert api.get(f"/v1/sessions/{session_id}").json()["title"] == "Mitt navn"
+    path = f"/v1/sessions/{session_id}/title"
+    for bad in ("  ", 5, "x" * 201):
+        assert api.post(path, json={"title": bad}).status_code == 400
+
+
 def test_a_session_is_deleted_with_its_files_and_its_usage_stays(api, provider, home):
     provider.turns = [text_turn("Fint notat.")]
     session_id = new_session(api)

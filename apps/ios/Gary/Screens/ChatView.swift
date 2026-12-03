@@ -31,6 +31,9 @@ struct ChatView: View {
             if start != nil { await model.send() }
             demo(model)
         }
+        .onChange(of: app.sessionRenames) {
+            Task { await chat?.refreshSession() }
+        }
     }
 
     /// The states the screenshots show (see apps/ios/ci/screenshots.sh).

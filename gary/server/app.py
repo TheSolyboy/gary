@@ -17,6 +17,7 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   while a turn runs). Usage stays, unlinked;
                                                   memories made from it stay in the bank
     POST /v1/sessions/{id}/pin                    {pinned}: keep it at the top of the lists
+    POST /v1/sessions/{id}/title                  {title}: rename it (1-200 characters)
     POST /v1/sessions/{id}/model                  {model}
     POST /v1/sessions/{id}/effort                 {effort}: low ... max, or null for the config's
     POST /v1/sessions/{id}/turns                  {text, cwd?, attachments?: [upload id],
@@ -259,7 +260,8 @@ USAGE_DAYS_MAX = 366
 #     after an answer); POST /v1/sessions/{id}/turns takes `label` and `action` (quality_gate);
 #     `review` and `suggestions` in /v1/config (PATCH review: {enabled, max_rounds, model},
 #     suggestions: {enabled}).
-API_LEVEL = 20
+# 21: sessions can be renamed (POST /v1/sessions/{id}/title).
+API_LEVEL = 21
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -1328,6 +1330,15 @@ class App:
             if not isinstance(pinned, bool):
                 raise HttpError(400, "send {pinned} as true or false")
             store.set_pinned(session.id, pinned)
+            return Response(200, self._describe(self._session(session.id)))
+        if method == "POST" and action == ["title"]:
+            title = request.json().get("title")
+            if not isinstance(title, str) or not " ".join(title.split()):
+                raise HttpError(400, "send {title} as text")
+            title = " ".join(title.split())
+            if len(title) > 200:
+                raise HttpError(400, "the title is longer than 200 characters")
+            store.set_title(session.id, title)
             return Response(200, self._describe(self._session(session.id)))
         if method == "POST" and action == ["model"]:
             model = str(request.json().get("model") or "")

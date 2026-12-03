@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon, Spinner } from "../components/Icons";
 import { AgentPicker, EffortPicker, ModelPicker } from "../components/Pickers";
-import { SessionPane } from "../components/SessionPane";
+import { RENAMED_EVENT, SessionPane } from "../components/SessionPane";
 import { TopBar } from "../components/Shell";
 import {
   ContextCard,
@@ -148,6 +148,16 @@ export function Chat({
       /* the next turn or reload will try again */
     }
   }, [client, id]);
+
+  // a rename in the session list shows in the open chat's title at once
+  useEffect(() => {
+    const renamed = (event: Event) => {
+      const { id: renamedId, title } = (event as CustomEvent<{ id: string; title: string }>).detail;
+      setSession((s) => (s && s.id === renamedId ? { ...s, title } : s));
+    };
+    window.addEventListener(RENAMED_EVENT, renamed);
+    return () => window.removeEventListener(RENAMED_EVENT, renamed);
+  }, []);
 
   const watchMemory = useCallback(
     (sessionId: string, news = true) => {
