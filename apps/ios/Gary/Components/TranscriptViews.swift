@@ -174,9 +174,8 @@ struct ReviewCardView: View {
                     .accessibilityIdentifier("review-verdict")
             }
             if checking, !review.files.isEmpty {
-                (Text("Checking ")
-                    + Text(review.files.count == 1 ? review.files[0] : "\(review.files.count) files")
-                    .font(Typeface.mono(12.5, relativeTo: .footnote)))
+                let files = review.files.count == 1 ? review.files[0] : "\(review.files.count) files"
+                Text("Checking \(Text(files).font(Typeface.mono(12.5, relativeTo: .footnote)))")
                     .font(Typeface.small)
                     .foregroundStyle(Palette.muted)
                     .lineLimit(2)
