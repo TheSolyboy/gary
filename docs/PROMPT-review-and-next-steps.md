@@ -166,3 +166,54 @@ Next:
   daemon to API 20 (the iOS fake-daemon test now allows the fake to lag the real API level).
 - Optional: the live Quiff label says "writing" while a review runs; a "reviewing" state would
   be clearer.
+
+### Handoff, phase 2 (iPhone)
+
+Done:
+- GaryKit: `Steps.swift` holds `ReviewRound`, `ReviewFinding`, `NextStep` and their lenient
+  parsing (a port of the desktop's). `Transcript` has `.review` and `.steps` items: live from
+  `review_started`, `review_finished` (fills the round's checking card) and `suggestions` (a later
+  set replaces the earlier one, at most 3), and from stored `meta` (reviews after the message,
+  steps only on the last one). A tapped step's stored message shows its `label`; a review's
+  automatic fix message (`meta.auto`) is not drawn as the owner's and does not start the running
+  turn in `beforeRunningTurn`. Stop turns a checking card into "stopped"; a new message removes
+  the buttons. `StoredMessage.meta`, `ConfigState.review` and `.suggestions`,
+  `GaryClient.turn(step:)` (sends `label`, and `action` when set). `JSONValue` now encodes a whole
+  number as one (3, not 3.0): gary serve refuses `max_rounds: 3.0`.
+- App: `ReviewCardView` (round, verdict chip, findings by severity with file:line in mono, a tap
+  shows a finding's fix, the "fixes now" and "stay open" notes; no Quiff) and `NextStepsView`
+  (quiet buttons, a shield on the quality gate) under the last answer only and not while a turn
+  runs. A tap calls `ChatModel.sendStep`: the label is the message in the chat, the prompt goes
+  to the model with the label and action, exactly like the desktop's `client.turn(..., step)`.
+  Settings > Features has "Review after build" (links to Tools) and "Next steps as buttons";
+  Settings > Tools has a "Review after build" section (switch, reviews per turn 1 to 5, reviewer
+  model or "Same as the session").
+- Fake daemon at API 20: `s-review` (reviewed, fixed, reviewed again, buttons under the last
+  answer), a "coupon" message runs a review live, a tapped step is checked and stored with its
+  label like gary serve, `review` and `suggestions` in /v1/config with the daemon's refusals.
+  `ci/screenshots.sh` has `35-review-and-steps`.
+- Desktop: the API 20 types moved from `lib/steps.ts` into `api.ts` and `GaryClient.turn` takes a
+  `step` argument (steps.ts is gone). The memory stage was rebuilt: its bundle is byte for byte
+  the same, only the source hash changed. Web UI rebuilt.
+
+Verified:
+- `xcodebuild build-for-testing` (generic iOS, Xcode on the Mac) succeeded; no new warnings in
+  the touched files.
+- pytest 1108 passed, 2 skipped (`--ignore=tests/test_push.py`); new tests in
+  `tests/test_ios_fake_daemon.py` compare the fake with the real daemon: config keys and
+  refusals, review events through `from_wire`/`to_wire`, stored review meta from a real reviewed
+  turn, a tapped step's stored meta, text and refusals. ruff check and format clean on gary and
+  tests; Vitest 331 passed; `npm run build` and `build:web` clean; memory stage `--check` current;
+  `scripts/check_private.py` clean.
+
+Not verified:
+- The Swift tests (`GaryTests/StepsTests.swift`, the updated `PagesTests`) were compiled but not
+  run, and nothing was looked at on a screen: no simulator runs were allowed on the Mac. The
+  screenshot run (shot 35) and a real-model tap on the phone are for the orchestrator's
+  TestFlight round.
+
+Next:
+- Run the iOS unit tests and the screenshot script in CI, and look at shot 35 and Settings >
+  Tools.
+- Optional, as in phase 1: a "reviewing" state for Quiff while a review runs (it shows
+  "thinking" now on the phone).
