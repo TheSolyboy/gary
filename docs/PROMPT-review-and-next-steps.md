@@ -1,0 +1,109 @@
+# Brief: review after build, and next steps as buttons
+
+Two features that make Gary's coding work safer without the owner having to ask for it every time.
+Phase 1 is the core, the terminal and the desktop app / web UI. Phase 2 is the iPhone app.
+Read `AGENTS.md`, `docs/design/STYLE.md`, `gary/agent/loop.py`, `gary/agent/delegate.py`,
+`gary/agent/events.py`, `apps/desktop/src/lib/features.ts` and `apps/desktop/src/lib/transcript.ts`
+before you write code.
+
+## Part A: Review after build (switchable, OFF by default)
+
+When Gary has changed code in a turn, a separate reviewer with a fresh context checks the diff, and
+Gary fixes what it finds before the turn is considered done. Build, review, fix.
+
+Behaviour:
+
+1. Config: `[review]` with `enabled = false` (default), `max_rounds = 2`, `model = ""` (empty = the
+   session's model). Document it in `docs/config.md`. Validate at config load.
+2. Only for top-level interactive turns. Never for delegate children, never for scheduled jobs.
+3. Detecting a code change: at turn start, note nothing. During the turn, collect the git repos the
+   turn touched: the repo of every path written by `write_file` / `patch_file`, and the repo of the
+   session's working directory if a `terminal` call ran there. For each such repo, take a snapshot
+   the first time it is touched (HEAD + `git status --porcelain` + a hash of `git diff HEAD`). At
+   turn end, a repo counts as changed if HEAD moved or the working tree diff differs from the
+   snapshot. The review diff is `git diff <start HEAD>` (includes commits made in the turn and
+   uncommitted work) plus untracked new files. No repo changed: no review, no event, no cost.
+4. Reviewer: run it through the delegate machinery as one child (`Agent.for_child`), fresh context,
+   its own short system section: independent code reviewer, look for bugs, broken behaviour,
+   security problems, missing tests and things the request asked for that are not done; do not
+   rewrite style. Read-only tools only (`read_file`, `search_files`, and `terminal` so it can run the
+   tests; it must not edit files). Its input: the user's request for that turn, Gary's final
+   answer, the file list, and the diff capped at about 60k chars (say what was cut). It must answer
+   as structured JSON: `{"verdict": "pass" | "fix", "findings": [{"severity": "blocker" | "should" |
+   "nit", "file": "...", "line": 0, "problem": "...", "fix": "..."}]}`. Parse robustly; an
+   unparsable answer counts as one `should` finding with the raw text, never a crash.
+5. If there are `blocker` or `should` findings and rounds are left: Gary runs one automatic follow-up
+   turn in the same session. The message is stored as an automatic message (not typed by the user,
+   mark it so every client can show it as "Review" and not as the owner's words) listing the
+   findings and asking Gary to fix them and say what it changed. Then review again. Stop after
+   `max_rounds` reviews. Nits never trigger a fix round.
+6. Stop / cancel stops the review and the fix turn too. Errors in the review never break the turn:
+   show them on the review card.
+7. Events (wire them in `events.py`, `render_turn`, both terminal consoles, and `transcript.ts`
+   live AND from stored history): `ReviewStarted {round, files}` and `ReviewFinished {round,
+   verdict, findings, error}`. Persist enough that a reopened session shows the same review cards.
+8. UI: a compact "Review" card in the transcript (round, verdict as a tinted status chip, findings
+   grouped by severity, file:line in mono). No Quiff on the card. Terminal: one block in the
+   existing style.
+9. Feature row on Settings > Features: id `review`, name "Review after build", description "When
+   Gary changed code, a separate reviewer checks the diff and Gary fixes what it finds.", detail
+   about extra model calls per code turn. PATCH `/v1/config` support with the tomlkit round-trip.
+   `max_rounds` and `model` editable on the Settings page the row links to (pick the most fitting
+   existing page, or add a small "Review" section).
+
+## Part B: Next steps as buttons (switchable, ON by default)
+
+When Gary finishes something, it can offer the obvious next step as a button, so the owner taps
+instead of typing. The main case: Gary built or fixed something that will go to production, and
+the button runs the quality gate.
+
+1. New tool `suggest` (read-only, no approval, cheap spec): `{"steps": [{"label": "...", "prompt":
+   "...", "action": "quality_gate" | ""}]}`, at most 3, label at most 40 chars. Calling it again in
+   the same turn replaces the earlier set. Result to the model: "shown".
+2. Event `Suggestions {steps}` emitted when the turn ends (only the last set), stored with the turn.
+3. `action: "quality_gate"`: the server expands it to a fixed prompt kept in code
+   (`gary/agent/gate.py`), with the model's `prompt` appended as what to gate. The gate prompt
+   asks Gary to, for what was just changed: run the project's tests and linters; get an independent
+   review through `delegate` (fresh reviewer, read-only) and fix blockers; build it; smoke test the
+   real thing (start it, call the endpoint, or take a screenshot); then report one line per gate,
+   pass or fail. Never deploy unless every gate passed; if all passed, offer "Deploy" as a
+   `suggest` button. Keep it short and generic (no project names).
+4. Prompt guidance (one short paragraph in the system prompt, only when the tool is on): offer next
+   steps only when there is an obvious concrete one the user likely wants; after building or fixing
+   something headed for production that has not been through the gate, offer the quality gate
+   button; at most 3; never on small talk or plain answers. Measure the system prompt + tool spec
+   size before and after and report it.
+5. Clients: buttons under the LAST answer only; older turns show nothing. A tap sends the step as a
+   new user message: the label is what the transcript shows as the owner's message, the full prompt
+   (expanded for the gate) is what the model gets. Store both. Buttons vanish once a new message is
+   sent. Terminal: show `1 Label  2 Label` dimmed under the answer; typing exactly `1`, `2` or `3`
+   on the next prompt sends that step; anything else is a normal message.
+6. Feature row: id `suggestions`, name "Next steps as buttons", description "After a task, Gary
+   can offer the next step, like a quality check before production, as a button." Off removes the
+   tool and the prompt paragraph.
+
+## Shared
+
+- Bump `API_LEVEL` (next free number). New fields are optional so older clients keep working.
+- UI text in English, in `gary/strings.py` where the terminal is concerned. No em dashes, no emoji.
+- Style per `docs/design/STYLE.md`. One Quiff per screen, by the composer: add none.
+- Tests: core logic (change detection with a real temp git repo, review parse, fix-round limit,
+  cancel, jobs/children excluded, suggest replace/limit, gate expansion, config validation),
+  transcript.ts live + stored for both features, features.test.ts, strings/menu tests updated.
+- Full `pytest`, `ruff`, Vitest and `npm run build:web` green. `scripts/check_private.py` clean.
+- Verify with a real model in a throwaway home (see the context you were given): one coding turn
+  in a scratch git repo with review on (a planted bug so the reviewer has something to find), and
+  one turn where `suggest` offers the gate; click it in the web UI with Playwright. Look at the
+  screenshots yourself.
+
+## Phase 2: iPhone (`apps/ios`)
+
+Same two things in the SwiftUI app: the Review card (live and stored) and the next-step buttons
+under the last answer, a tap sends the step like the desktop does, plus the two Features rows if
+the app has a Features list. Update the fake daemon used for screenshots to send the real JSON
+shapes from phase 1. Do not touch the core in phase 2 unless a shape is wrong.
+
+## Handoff
+
+Append a handoff note at the bottom of this file when you stop: done, verified how, not verified,
+next.
