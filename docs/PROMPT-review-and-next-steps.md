@@ -107,3 +107,62 @@ shapes from phase 1. Do not touch the core in phase 2 unless a shape is wrong.
 
 Append a handoff note at the bottom of this file when you stop: done, verified how, not verified,
 next.
+
+### Handoff, phase 1 (core, terminal, desktop and web UI)
+
+Done:
+- Review after build (`[review]`, off by default; `max_rounds` 1 to 5, default 2; `model` empty
+  means the session's model). `gary/agent/review.py` tracks touched repos (HEAD, status and a diff
+  hash on first touch), builds the reviewer brief (request, answer, files, diff capped at 60k with
+  a note, and from round 2 the findings earlier rounds asked Gary to fix), runs a read-only child,
+  and parses its JSON (an unparsable answer is one should finding). Blocker and should findings
+  start an automatic fix turn stored with `meta.auto = "review"` and no speaker. Jobs, subagents,
+  background notes and non-interactive agents are never reviewed. Stop cancels the review. Test
+  caches (`__pycache__`, `*.pyc`, ...) are not counted as new files.
+- Next steps (`[suggestions]`, on by default): the `suggest` tool (max 3, label max 40 chars, a
+  later call replaces the set), the `suggestions` event before `turn_done`, stored on the last
+  message. `gary/agent/gate.py` holds the fixed quality gate prompt. POST /turns takes `label` and
+  `action`; the label is stored as the owner's words (`said`, `meta.label`, the title).
+- Events `review_started`, `review_finished` (with `fixing`), `suggestions`; `meta` column on
+  messages (migration 18); API 20; both terminal consoles (review block, `1 Label  2 Label`, a bare
+  1/2/3 sends the step); `gary sessions show` prints a tapped step's label.
+- Desktop and web UI: Review card (round, verdict chip, findings grouped by severity, file:line in
+  mono, "fixes now" and "stay open" notes) live and from stored meta; the automatic fix message is
+  not drawn as the owner's; step buttons only under the last answer and gone once a message is
+  sent; Features rows `review` and `suggestions`; Settings > Tools has "Review after build" with
+  rounds and reviewer model. Web UI rebuilt.
+- The API 20 shapes live in `apps/desktop/src/lib/steps.ts`, not `api.ts`: the iPhone app's
+  `memory-stage.html` records a hash of `api.ts`, and this phase leaves `apps/ios` alone.
+  `stepTurn` reuses GaryClient's private `send` and `events` through a cast. When phase 2 rebuilds
+  the memory stage, move the types into `api.ts` and give `GaryClient.turn` a `step` argument.
+- System prompt + tool specs with the tool on vs off: 10,054 to 11,052 characters (+292 prompt,
+  +706 spec, roughly 250 tokens), measured over the built-in tools.
+
+Verified:
+- pytest 1119 passed, 2 skipped; ruff check and format clean; Vitest 331 passed; `npm run build`
+  and `npm run build:web` clean; `scripts/check_private.py` clean.
+- Real model (Haiku 5.5, subscription) in a throwaway home on port 7517, web UI driven with
+  Playwright. A scratch repo with a planted bug (a coupon patch whose fallback discount is 1.0):
+  Gary applied and committed it, round 1 found the blocker at the right line (it ran the code to
+  prove it), Gary fixed it in the automatic turn, round 2 ran and the card showed its verdict.
+  After the round-context change, a second run's round 2 confirmed the fix instead of objecting
+  to it. "Is it ready for production?" got the buttons "Run quality gate" and "Fix
+  coupon.patch"; tapping the gate sent the expanded gate prompt (checked in the stored message),
+  the transcript showed the label, the buttons went away, Gary ran tests and ruff, a delegate
+  review, a build check and a smoke test, reported one line per gate, and offered "Deploy". A
+  reload drew the same two review cards, hid the fix message, and showed "Deploy" only under the
+  last answer.
+
+Not verified:
+- The terminal UI with a real model (both consoles are covered by tests with real event
+  streams, not with a live model in a pty).
+- Telegram and Discord turns: reviews run for them too (they are people typing), but the
+  channels do not draw review cards or buttons.
+- Haiku sometimes notices a planted bug itself and asks with clarify before writing anything;
+  then nothing changed and, correctly, no review runs.
+
+Next:
+- Phase 2 (iPhone): the Review card and step buttons from the shapes above; rebuild the fake
+  daemon to API 20 (the iOS fake-daemon test now allows the fake to lag the real API level).
+- Optional: the live Quiff label says "writing" while a review runs; a "reviewing" state would
+  be clearer.
