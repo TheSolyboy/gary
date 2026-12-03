@@ -34,6 +34,7 @@ import {
   type WireEvent,
 } from "../lib/api";
 import { agentOf, useAgents } from "../lib/agents";
+import { stepTurn, type NextStep } from "../lib/steps";
 import { setMemoryBank } from "../lib/memoryBank";
 import { draftKey, loadDraft, saveDraft } from "../lib/drafts";
 import { handOff, openSettings, rememberChat, takeHandoff, useGary, type Route } from "../lib/context";
@@ -280,6 +281,20 @@ export function Chat({
       window.setTimeout(() => void refreshSession(), 800);
     },
     [id, client, draftModel, draftEffort, draftAgent, go, run, touch, refreshSession, ready, uploading, moving, type, clearFiles],
+  );
+
+  /** A next-step button under the last answer: the label is the owner's message in the chat,
+   * the prompt (the daemon expands a quality gate) is what the model gets. */
+  const sendStep = useCallback(
+    (step: NextStep) => {
+      if (!id || t.running) return;
+      stick.current = true;
+      takeOff.current = standing(chatBox.current, moving);
+      setT((prev) => startTurn(prev, step.label));
+      touch();
+      void run(id, (signal) => stepTurn(client, id, step, signal));
+    },
+    [id, t.running, client, run, touch, moving],
   );
 
   /** Bumped when the page comes back after a while away (a phone's browser in the background,
@@ -715,6 +730,7 @@ export function Chat({
                   openSession={openSession}
                   openArtifact={(artifactId, version) => setPanel({ id: artifactId, version: version ?? null })}
                   shownArtifact={panel?.id ?? null}
+                  onStep={!t.running && block === blocks[blocks.length - 1] ? sendStep : undefined}
                   live={block.key === liveIn ? live : undefined}
                 />
               ),

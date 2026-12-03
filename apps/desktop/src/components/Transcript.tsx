@@ -3,6 +3,7 @@
 
 import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import type { AttachmentRef, GaryClient, MemoryState, ProcessInfo, SessionDetail } from "../lib/api";
+import type { NextStep } from "../lib/steps";
 import { ArtifactCard } from "./Artifact";
 import { Attachments } from "./Attachments";
 import { useGary } from "../lib/context";
@@ -11,6 +12,8 @@ import { ago, compactNumber, duration, homePath, modelLabel, recallText } from "
 import {
   answeredBy,
   failed,
+  findingGroups,
+  findingPlace,
   GROUP_FROM,
   groupDoing,
   groupSummary,
@@ -20,6 +23,7 @@ import {
   visibleRows,
   type ChildRow,
   type Item,
+  type ReviewItem,
   type ToolRow,
   type Transcript,
 } from "../lib/transcript";
@@ -89,6 +93,9 @@ export interface TranscriptActions {
   shownArtifact?: string | null;
   /** The session, for files the model sent (send_file). */
   sessionId?: string | null;
+  /** Send a next step the owner tapped. Given only for the last answer, when no turn runs:
+   * without it the step buttons are not drawn. */
+  onStep?: (step: NextStep) => void;
 }
 
 export function GaryBlock({
@@ -101,6 +108,7 @@ export function GaryBlock({
   openArtifact,
   shownArtifact,
   sessionId,
+  onStep,
   agent,
   live,
 }: {
@@ -119,6 +127,7 @@ export function GaryBlock({
     openArtifact,
     shownArtifact,
     sessionId,
+    onStep,
   };
   return (
     <div className="m gary">
@@ -425,6 +434,10 @@ function renderItem(item: Item, actions: TranscriptActions) {
       );
     case "todo":
       return <TodoList items={item.items} />;
+    case "review":
+      return <ReviewCard item={item} />;
+    case "steps":
+      return actions.onStep ? <NextSteps steps={item.steps} onStep={actions.onStep} /> : null;
     default:
       return null;
   }
@@ -443,6 +456,81 @@ function shortReason(reason: string): string {
 function fileName(path: string): string {
   const parts = path.split("/").filter(Boolean);
   return parts.slice(-2).join("/");
+}
+
+const VERDICT: Record<string, { chip: string; text: string }> = {
+  checking: { chip: "idle", text: "checking" },
+  pass: { chip: "ok", text: "pass" },
+  fix: { chip: "run", text: "fix" },
+  error: { chip: "err", text: "failed" },
+  stopped: { chip: "idle", text: "stopped" },
+};
+
+const SEVERITY_NAME: Record<string, string> = { blocker: "Blockers", should: "Should fix", nit: "Nits" };
+
+/** Review after build: one round of the separate reviewer, its verdict and its findings. */
+export function ReviewCard({ item }: { item: ReviewItem }) {
+  const verdict = VERDICT[item.verdict] ?? VERDICT.error;
+  const groups = findingGroups(item.findings);
+  const files = item.files.length === 1 ? item.files[0] : `${item.files.length} files`;
+  return (
+    <div className="review glass" data-testid="review-card" data-verdict={item.verdict}>
+      <div className="review-h">
+        <Icon name="shield" small />
+        <b>Review</b>
+        <span className="mut mono">round {item.round}</span>
+        <span className={`chip ${verdict.chip}`} data-testid="review-verdict">
+          {item.verdict === "checking" && <Spinner />}
+          {verdict.text}
+        </span>
+      </div>
+      {item.verdict === "checking" && item.files.length > 0 && (
+        <div className="review-note mut" title={item.files.join("\n")}>
+          Checking <span className="mono">{files}</span>
+        </div>
+      )}
+      {item.error && <div className="review-note err">{item.error}</div>}
+      {groups.map((group) => (
+        <div key={group.severity} className={`review-g ${group.severity}`} data-severity={group.severity}>
+          <div className="review-gh">
+            {SEVERITY_NAME[group.severity] ?? group.severity}
+            <em className="mono">{group.findings.length}</em>
+          </div>
+          <ul>
+            {group.findings.map((finding, index) => (
+              <li key={index} title={finding.fix ? `Fix: ${finding.fix}` : undefined}>
+                {findingPlace(finding) && <span className="mono review-at">{findingPlace(finding)}</span>}
+                <span>{finding.problem}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {item.verdict === "pass" && !groups.length && <div className="review-note mut">No findings.</div>}
+      {item.fixing && <div className="review-note mut">Gary fixes the blocker and should findings now.</div>}
+    </div>
+  );
+}
+
+/** Next steps under the last answer: a tap sends the step, its label as the message. */
+export function NextSteps({ steps, onStep }: { steps: NextStep[]; onStep: (step: NextStep) => void }) {
+  return (
+    <div className="next-steps" data-testid="next-steps">
+      {steps.map((step, index) => (
+        <button
+          key={index}
+          className="ab"
+          onClick={() => onStep(step)}
+          title={step.action === "quality_gate" ? "Runs the quality gate: tests, review, build, smoke test" : step.prompt}
+          data-testid="next-step"
+          data-action={step.action || undefined}
+        >
+          {step.action === "quality_gate" && <Icon name="shield" small />}
+          {step.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /** The model's task list as a compact checklist. */

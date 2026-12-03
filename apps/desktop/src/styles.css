@@ -2478,6 +2478,87 @@ button.ab:hover:not(:disabled) {
   background: var(--o2);
   box-shadow: 0 0 6px var(--o2);
 }
+.review {
+  border-radius: 13px;
+  padding: 10px 14px 11px;
+  margin: 4px 0;
+  max-width: 640px;
+  display: grid;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #d6cabf;
+}
+.review-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.review-h .ic {
+  color: var(--o2);
+}
+.review-h .chip {
+  margin-left: auto;
+}
+.review-note {
+  font-size: 12px;
+}
+.review-note.err {
+  color: #ffab9c;
+}
+.review-gh {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--mut);
+  margin-bottom: 3px;
+}
+.review-gh em {
+  font-style: normal;
+  color: var(--dim);
+}
+.review-g.blocker .review-gh {
+  color: #ffab9c;
+}
+.review-g.should .review-gh {
+  color: #ffbf7a;
+}
+.review-g ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.review-g li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+.review-at {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--o2);
+}
+.next-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.next-steps .ab {
+  font-size: 12.5px;
+  padding: 7px 13px;
+}
+.next-steps .ab .ic {
+  color: var(--o2);
+}
 .summary-card {
   border-radius: 13px;
   padding: 12px 14px;

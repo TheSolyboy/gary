@@ -5,6 +5,7 @@
  */
 
 import type { AttachmentRef, ContentBlock, StoredMessage, TodoItem, WireEvent } from "./api";
+import type { MessageMeta, MetaMessage, NextStep, ReviewFinding } from "./steps";
 import { JOB_PREFIX, NOTE_PREFIX, RECALL_PREFIX, SUMMARY_PREFIX } from "./strings";
 import type { ChildSession } from "./api";
 
@@ -116,6 +117,10 @@ export type Item =
     }
   /** Gary's computer is in use in this turn: the chat shows its live view. */
   | { kind: "computer"; key: string; url: string; ownerControl: boolean }
+  /** Review after build: a separate reviewer checked the code the turn changed. */
+  | ReviewItem
+  /** Next steps the model offered (suggest), as buttons under the last answer only. */
+  | { kind: "steps"; key: string; steps: NextStep[] }
   /** The artifact tool made or changed an artifact: a card that opens it (create and update;
    * list and read stay tool rows). `writing` while the model writes the content. */
   | ArtifactItem;
@@ -135,6 +140,84 @@ export interface ArtifactItem {
   version?: number;
   excerpt?: string;
   error?: string;
+}
+
+/** One review round: `checking` while the reviewer works, then its verdict (pass, fix, or
+ * error when the review itself failed; stopped when the turn was stopped). */
+export interface ReviewItem {
+  kind: "review";
+  key: string;
+  round: number;
+  verdict: "checking" | "pass" | "fix" | "error" | "stopped" | string;
+  files: string[];
+  findings: ReviewFinding[];
+  error: string;
+  /** Gary runs an automatic turn now to fix the blocker and should findings. */
+  fixing: boolean;
+}
+
+export const SEVERITIES = ["blocker", "should", "nit"] as const;
+
+/** Findings by severity, blockers first; empty groups left out. */
+export function findingGroups(findings: ReviewFinding[]): { severity: string; findings: ReviewFinding[] }[] {
+  const known = new Set<string>(SEVERITIES);
+  const order = [...SEVERITIES, ...new Set(findings.map((f) => f.severity).filter((s) => !known.has(s)))];
+  return order
+    .map((severity) => ({ severity, findings: findings.filter((f) => f.severity === severity) }))
+    .filter((group) => group.findings.length);
+}
+
+/** Where a finding is: file:line, or the file, or nothing. */
+export function findingPlace(finding: ReviewFinding): string {
+  if (finding.file && finding.line) return `${finding.file}:${finding.line}`;
+  return finding.file || "";
+}
+
+function findings(raw: unknown): ReviewFinding[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((f): f is Record<string, unknown> => !!f && typeof f === "object")
+    .map((f) => ({
+      severity: String(f.severity ?? "should"),
+      file: String(f.file ?? ""),
+      line: Number(f.line ?? 0) || 0,
+      problem: String(f.problem ?? ""),
+      fix: String(f.fix ?? ""),
+    }))
+    .filter((f) => f.problem);
+}
+
+function nextSteps(raw: unknown): NextStep[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((s): s is Record<string, unknown> => !!s && typeof s === "object")
+    .map((s) => ({ label: String(s.label ?? ""), prompt: String(s.prompt ?? ""), action: String(s.action ?? "") }))
+    .filter((s) => s.label && s.prompt)
+    .slice(0, 3);
+}
+
+function reviewItem(t: Transcript, raw: Record<string, unknown>, verdict?: string): ReviewItem {
+  return {
+    kind: "review",
+    key: key(t),
+    round: Number(raw.round ?? 1) || 1,
+    verdict: verdict ?? String(raw.verdict ?? "error"),
+    files: Array.isArray(raw.files) ? raw.files.map(String) : [],
+    findings: findings(raw.findings),
+    error: String(raw.error ?? ""),
+    fixing: Boolean(raw.fixing),
+  };
+}
+
+/** What is drawn after a stored message: its review rounds, and on the last message the next
+ * steps offered with it. */
+function afterMessage(t: Transcript, meta: MessageMeta | undefined, last: boolean): void {
+  if (!meta) return;
+  for (const raw of Array.isArray(meta.reviews) ? meta.reviews : []) {
+    if (raw && typeof raw === "object") t.items.push(reviewItem(t, raw as unknown as Record<string, unknown>));
+  }
+  const steps = last ? nextSteps(meta.suggestions) : [];
+  if (steps.length) t.items.push({ kind: "steps", key: key(t), steps });
 }
 
 export const ARTIFACT_TOOL = "artifact";
@@ -260,12 +343,18 @@ function preview(text: string): string {
 
 /** The transcript of a stored session. `children` are its subagents' sessions (from the
  * session detail), drawn under the delegate call that made them. */
-export function fromMessages(messages: StoredMessage[], children: ChildSession[] = []): Transcript {
+export function fromMessages(messages: MetaMessage[], children: ChildSession[] = []): Transcript {
   const t = emptyTranscript();
   const rows = new Map<string, ToolRow>();
   const cards = new Map<string, ArtifactItem>();
   const questions = new Map<string, Extract<Item, { kind: "question" }>>();
-  for (const message of messages) {
+  messages.forEach((message, index) => {
+    fromMessage(message);
+    afterMessage(t, message.meta, index === messages.length - 1);
+  });
+  return t;
+
+  function fromMessage(message: MetaMessage): void {
     const parts = blocks(message.content);
     if (message.role === "user" && parts[0]?.type === "text" && parts[0].text?.startsWith(JOB_PREFIX)) {
       // a job's run: one row, not words he wrote
@@ -276,7 +365,7 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
         line: texts[0].slice(JOB_PREFIX.length).split("\n")[0],
         detail: texts.slice(1).join("\n\n"),
       });
-      continue;
+      return;
     }
     if (message.role === "user") {
       const texts: string[] = [];
@@ -313,15 +402,18 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
           files.push(part as unknown as AttachmentRef);
         }
       }
-      const text = texts.join("\n\n");
-      if (text.startsWith(SUMMARY_PREFIX)) {
+      // a tapped next step shows the label the owner chose, not the prompt behind it
+      const text = message.meta?.label ?? texts.join("\n\n");
+      if (message.meta?.auto) {
+        // a review's fix message is Gary's, not the owner's: the review card above says it
+      } else if (text.startsWith(SUMMARY_PREFIX)) {
         t.items.push({ kind: "summary", key: key(t), text: text.slice(SUMMARY_PREFIX.length) });
       } else if (text || files.length) {
         t.items.push({ kind: "user", key: key(t), text, ...(files.length ? { attachments: files } : {}) });
       }
       if (recalled !== null) t.items.push({ kind: "recall", key: key(t), ms: -1, results: recalled, outcome: "ok" });
       t.items.push(...after);
-      continue;
+      return;
     }
     for (const part of parts) {
       if (part.type === "text" && part.text?.trim()) {
@@ -362,7 +454,6 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
       }
     }
   }
-  return t;
 }
 
 /** An artifact call that makes a card: create and update (list and read are tool rows). */
@@ -541,6 +632,8 @@ function clone(t: Transcript): Transcript {
 /** The user sent a message: show it at once, before the server has answered. */
 export function startTurn(previous: Transcript, text: string, attachments: AttachmentRef[] = []): Transcript {
   const t = clone(previous);
+  // the next-step buttons go once a new message is sent
+  t.items = t.items.filter((item) => item.kind !== "steps");
   t.items.push({ kind: "user", key: key(t), text, ...(attachments.length ? { attachments } : {}) });
   t.running = true;
   t.seq = 0;
@@ -861,6 +954,25 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
       if (items) setTodos(t, items);
       break;
     }
+    case "review_started":
+      t.items.push(reviewItem(t, event as unknown as Record<string, unknown>, "checking"));
+      break;
+    case "review_finished": {
+      const round = Number(event.round ?? 1) || 1;
+      const done = reviewItem(t, event as unknown as Record<string, unknown>);
+      const card = [...t.items]
+        .reverse()
+        .find((i): i is ReviewItem => i.kind === "review" && i.round === round && i.verdict === "checking");
+      if (card) Object.assign(card, { ...done, key: card.key, files: card.files });
+      else t.items.push(done);
+      break;
+    }
+    case "suggestions": {
+      const steps = nextSteps(event.steps);
+      t.items = t.items.filter((item) => item.kind !== "steps");
+      if (steps.length) t.items.push({ kind: "steps", key: key(t), steps });
+      break;
+    }
     case "turn_done": {
       const reason = String(event.stop_reason ?? "end_turn");
       if (reason !== "end_turn" && reason !== "tool_use") {
@@ -887,6 +999,7 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
 
 function stopRunning(t: Transcript): void {
   for (const item of t.items) {
+    if (item.kind === "review" && item.verdict === "checking") item.verdict = "stopped";
     if (item.kind === "question" && (item.state === "pending" || item.state === "sending")) {
       item.state = "stopped";
     }
@@ -1073,13 +1186,15 @@ export function toolCounts(t: Transcript): [string, number][] {
  * (replayed from the start with /events?after=0) are not drawn twice: keep everything up to and
  * including the last message the user typed, and let the replay draw the rest.
  */
-export function beforeRunningTurn(messages: StoredMessage[]): StoredMessage[] {
+export function beforeRunningTurn<M extends MetaMessage>(messages: M[]): M[] {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
     if (message.role !== "user") continue;
     const parts = blocks(message.content);
     // tool results with a note about a process appended are part of the turn, not its start
     if (parts.some((b) => b.type === "tool_result")) continue;
+    // and so is a review's automatic fix message: the turn began with the owner's message
+    if (message.meta?.auto) continue;
     const typed = parts.some((b) => (b.type === "text" && b.text) || b.type === "attachment");
     if (typed) return messages.slice(0, i + 1);
   }

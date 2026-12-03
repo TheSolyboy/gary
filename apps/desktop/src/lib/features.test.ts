@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigState } from "./api";
+import type { StepsConfigState } from "./steps";
 import { FEATURES, blockedBy, whenItApplies } from "./features";
 
 /** GET /v1/config as a Gary at API 12 answers it (trimmed to what Settings reads). */
-function config(): ConfigState {
+function config(): StepsConfigState {
   return {
     model: "claude/claude-haiku-5-5",
     effort: null,
@@ -77,6 +78,8 @@ function config(): ConfigState {
     },
     computer: { enabled: false, idle_minutes: 10, width: 1280, height: 800, docker: true },
     artifacts: { enabled: true },
+    review: { enabled: false, max_rounds: 2, model: "" },
+    suggestions: { enabled: true },
     secrets: {},
     restart: [],
     path: "/home/x/.gary/config.toml",
@@ -101,6 +104,8 @@ const PATCHABLE = new Set([
   "security",
   "computer",
   "artifacts",
+  "review",
+  "suggestions",
 ]);
 
 /** What the daemon would answer after a PATCH: the change merged in (channels by name). */
@@ -156,7 +161,8 @@ describe("FEATURES", () => {
     for (const feature of FEATURES) {
       if (feature.section) expect(pages, feature.id).toContain(feature.section);
       if (feature.needs) expect(ids, feature.id).toContain(feature.needs);
-      expect(feature.description.length, feature.id).toBeLessThan(90);
+      // one line under the name (the longest, next steps, is the wording the brief asked for)
+      expect(feature.description.length, feature.id).toBeLessThanOrEqual(96);
       expect(feature.description, feature.id).not.toMatch(/[—–]/);
     }
   });
@@ -170,6 +176,8 @@ describe("FEATURES", () => {
     delete old.security;
     delete old.computer;
     delete old.artifacts;
+    delete old.review;
+    delete old.suggestions;
     delete old.memory.gate;
     const shown = FEATURES.filter((f) => f.read(old) !== undefined).map((f) => f.id);
     expect(shown).toEqual(["memory", "auto_retain", "telegram", "discord"]);
@@ -193,5 +201,26 @@ describe("FEATURES", () => {
     expect(gate.patch(true)).toEqual({ memory: { gate: { enabled: true } } });
     const off = apply(config(), { memory: { enabled: false } });
     expect(blockedBy(gate, off)?.id).toBe("memory");
+  });
+
+  it("review after build is off by default and links to Tools; next steps are on and apply at once", () => {
+    const review = FEATURES.find((f) => f.id === "review")!;
+    expect(review.name).toBe("Review after build");
+    expect(review.description).toBe(
+      "When Gary changed code, a separate reviewer checks the diff and Gary fixes what it finds.",
+    );
+    expect(review.detail).toMatch(/extra model calls/);
+    expect(review.read(config())).toBe(false);
+    expect(review.patch(true)).toEqual({ review: { enabled: true } });
+    expect(review.section).toBe("tools");
+    expect(review.restart).toBeUndefined();
+    const steps = FEATURES.find((f) => f.id === "suggestions")!;
+    expect(steps.name).toBe("Next steps as buttons");
+    expect(steps.description).toBe(
+      "After a task, Gary can offer the next step, like a quality check before production, as a button.",
+    );
+    expect(steps.read(config())).toBe(true);
+    expect(steps.patch(false)).toEqual({ suggestions: { enabled: false } });
+    expect(steps.restart).toBeUndefined();
   });
 });

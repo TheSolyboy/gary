@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StoredMessage, WireEvent } from "./api";
+import type { MetaMessage } from "./steps";
 import { ApiError } from "./api";
 import { followTurn } from "./follow";
 import {
@@ -9,6 +10,8 @@ import {
   approvalFailed,
   beforeRunningTurn,
   emptyTranscript,
+  findingGroups,
+  findingPlace,
   fromMessages,
   GROUP_FROM,
   groupDoing,
@@ -513,5 +516,122 @@ describe("files Gary sent (send_file)", () => {
       { role: "user", content: [{ type: "tool_result", tool_use_id: "c1", content: [{ type: "text", text: "Sent" }, png] }] },
     ] as never);
     expect(stored.items.some((item) => item.kind === "sent")).toBe(true);
+  });
+});
+
+describe("review after build", () => {
+  const blocker = { severity: "blocker", file: "calc.py", line: 3, problem: "add() subtracts", fix: "use +" };
+  const nit = { severity: "nit", file: "calc.py", line: 0, problem: "no docstring", fix: "" };
+
+  it("draws a checking card live, then its verdict and findings, then the fix turn's words", () => {
+    let t = startTurn(emptyTranscript(), "add an add function");
+    t = apply(t, [
+      ev("text_delta", { text: "Done." }),
+      ev("review_started", { round: 1, files: ["calc.py"] }),
+    ]);
+    expect(t.items.at(-1)).toMatchObject({ kind: "review", round: 1, verdict: "checking", files: ["calc.py"] });
+    t = apply(t, [ev("review_finished", { round: 1, verdict: "fix", findings: [blocker, nit], error: "", fixing: true })]);
+    const card = t.items.filter((i) => i.kind === "review");
+    expect(card).toHaveLength(1);
+    expect(card[0]).toMatchObject({ verdict: "fix", fixing: true, files: ["calc.py"] });
+    t = apply(t, [
+      ev("text_delta", { text: "Fixed add()." }),
+      ev("review_started", { round: 2, files: ["calc.py"] }),
+      ev("review_finished", { round: 2, verdict: "pass", findings: [], error: "", fixing: false }),
+      ev("turn_done", { stop_reason: "end_turn" }),
+      ev("stream_end"),
+    ]);
+    expect(t.items.map((i) => i.kind)).toEqual(["user", "text", "review", "text", "review"]);
+    expect(t.items.at(-1)).toMatchObject({ round: 2, verdict: "pass" });
+  });
+
+  it("a stopped turn leaves the card stopped, and a failed review shows its error", () => {
+    let t = startTurn(emptyTranscript(), "x");
+    t = apply(t, [ev("review_started", { round: 1, files: ["a.py", "b.py"] }), ev("interrupted")]);
+    expect(t.items.find((i) => i.kind === "review")).toMatchObject({ verdict: "stopped" });
+    t = apply(t, [ev("review_finished", { round: 1, verdict: "error", findings: [], error: "The review took too long." })]);
+    expect(t.items.at(-1)).toMatchObject({ kind: "review", verdict: "error", error: "The review took too long." });
+  });
+
+  it("draws the same cards from history, and the fix message is not the owner's words", () => {
+    const stored: MetaMessage[] = [
+      { role: "user", content: [{ type: "text", text: "add an add function" }] },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "Done." }],
+        meta: { reviews: [{ round: 1, verdict: "fix", findings: [blocker, nit], error: "", files: ["calc.py"], fixing: true }] },
+      },
+      {
+        role: "user",
+        content: [{ type: "text", text: "[Review] An independent reviewer checked your change (round 1) and found:" }],
+        meta: { auto: "review", round: 1, findings: 1 },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "Fixed add()." }],
+        meta: { reviews: [{ round: 2, verdict: "pass", findings: [], error: "", files: ["calc.py"], fixing: false }] },
+      },
+    ];
+    const t = fromMessages(stored);
+    expect(t.items.map((i) => i.kind)).toEqual(["user", "text", "review", "text", "review"]);
+    expect(t.items.filter((i) => i.kind === "user")).toHaveLength(1);
+    expect(t.items[2]).toMatchObject({ round: 1, verdict: "fix", fixing: true, files: ["calc.py"] });
+    expect(t.items[2].kind === "review" && t.items[2].findings).toHaveLength(2);
+    // joining the turn while it fixes: the replay starts at the owner's message, not Gary's
+    expect(beforeRunningTurn(stored)).toHaveLength(1);
+  });
+
+  it("groups findings by severity, blockers first, with file:line", () => {
+    expect(findingGroups([nit, blocker]).map((g) => g.severity)).toEqual(["blocker", "nit"]);
+    expect(findingPlace(blocker)).toBe("calc.py:3");
+    expect(findingPlace(nit)).toBe("calc.py");
+    expect(findingPlace({ ...nit, file: "" })).toBe("");
+  });
+});
+
+describe("next steps as buttons", () => {
+  const gate = { label: "Run the quality gate", prompt: "the calc module", action: "quality_gate" };
+  const deploy = { label: "Deploy", prompt: "deploy it", action: "" };
+
+  it("come live at the end of the turn, and go when a new message is sent", () => {
+    let t = startTurn(emptyTranscript(), "fix it");
+    t = apply(t, [
+      ev("text_delta", { text: "Fixed." }),
+      ev("suggestions", { steps: [gate, deploy, { label: "", prompt: "no label" }] }),
+      ev("turn_done", { stop_reason: "end_turn" }),
+      ev("stream_end"),
+    ]);
+    expect(t.items.at(-1)).toMatchObject({ kind: "steps", steps: [gate, deploy] });
+    t = startTurn(t, "Run the quality gate");
+    expect(t.items.some((i) => i.kind === "steps")).toBe(false);
+    expect(t.items.at(-1)).toMatchObject({ kind: "user", text: "Run the quality gate" });
+  });
+
+  it("from history: only under the last answer, and a tapped step shows its label", () => {
+    const older: MetaMessage = {
+      role: "assistant",
+      content: [{ type: "text", text: "Fixed." }],
+      meta: { suggestions: [gate] },
+    };
+    const tapped: MetaMessage = {
+      role: "user",
+      content: [{ type: "text", text: "Run the quality gate on what was just changed..." }],
+      meta: { label: "Run the quality gate" },
+    };
+    const answer: MetaMessage = {
+      role: "assistant",
+      content: [{ type: "text", text: "All gates pass." }],
+      meta: { suggestions: [deploy] },
+    };
+    const t = fromMessages([{ role: "user", content: "fix it" }, older, tapped, answer]);
+    const steps = t.items.filter((i) => i.kind === "steps");
+    expect(steps).toHaveLength(1);
+    expect(t.items.at(-1)).toMatchObject({ kind: "steps", steps: [deploy] });
+    expect(t.items.filter((i) => i.kind === "user").map((i) => i.kind === "user" && i.text)).toEqual([
+      "fix it",
+      "Run the quality gate",
+    ]);
+    // without the step buttons' meta (an older Gary) nothing extra is drawn
+    expect(fromMessages([{ role: "assistant", content: "hi" }]).items.map((i) => i.kind)).toEqual(["text"]);
   });
 });

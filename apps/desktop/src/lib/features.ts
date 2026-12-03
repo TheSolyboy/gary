@@ -9,6 +9,7 @@
  */
 
 import type { ConfigState } from "./api";
+import type { StepsConfigState } from "./steps";
 
 export interface Feature {
   id: string;
@@ -113,6 +114,23 @@ export const FEATURES: Feature[] = [
     detail: "Off: Gary stops making new ones. The ones already made stay on the Artifacts page.",
     read: (c) => (c.artifacts ? c.artifacts.enabled : undefined),
     patch: (on) => ({ artifacts: { enabled: on } }),
+  },
+  {
+    id: "review",
+    name: "Review after build",
+    description: "When Gary changed code, a separate reviewer checks the diff and Gary fixes what it finds.",
+    detail: "Every turn that changes code in a git repo costs extra model calls: one review, and a fix turn and a new review for each round with findings. Settings > Tools has the rounds and the model.",
+    read: (c: StepsConfigState) => (c.review ? c.review.enabled : undefined),
+    patch: (on) => ({ review: { enabled: on } }),
+    section: "tools",
+  },
+  {
+    id: "suggestions",
+    name: "Next steps as buttons",
+    description: "After a task, Gary can offer the next step, like a quality check before production, as a button.",
+    detail: "Off: Gary no longer has the suggest tool, and the system prompt leaves out its line.",
+    read: (c: StepsConfigState) => (c.suggestions ? c.suggestions.enabled : undefined),
+    patch: (on) => ({ suggestions: { enabled: on } }),
   },
   {
     id: "sandbox",

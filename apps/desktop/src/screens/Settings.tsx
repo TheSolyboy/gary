@@ -32,6 +32,7 @@ import type {
   VaultState,
 } from "../lib/api";
 import { ATTACH_API, MEMORY_EDIT_API, MIN_API } from "../lib/api";
+import type { StepsConfigState } from "../lib/steps";
 import { useGary } from "../lib/context";
 import { cacheKey, invalidate, peek, put } from "../lib/cache";
 import { MOTION_SETTINGS, useMotionSetting } from "../lib/motion";
@@ -2406,6 +2407,7 @@ function ToolsSection({
           ))}
         </div>
       </Row>
+      {(config as StepsConfigState).review && <ReviewSettings config={config} change={change} />}
       <h3 className="ssub">
         MCP servers
         <Info text="Switching a server on or off takes effect when gary serve restarts." />
@@ -2456,6 +2458,73 @@ function ToolsSection({
         </>
       )}
     </Section>
+  );
+}
+
+const ROUNDS = [1, 2, 3, 4, 5];
+
+/** Review after build: on or off, how many reviews a turn gets at most, and the reviewer's
+ * model. Settings > Features has the same switch. */
+function ReviewSettings({
+  config,
+  change,
+}: {
+  config: StepsConfigState;
+  change: (changes: Record<string, unknown>) => Promise<void>;
+}) {
+  const review = config.review!;
+  return (
+    <>
+      <h3 className="ssub" id="review">
+        Review after build
+        <Info text="When a turn changed code in a git repo, a separate reviewer with a fresh context reads the diff. Gary fixes blocker and should findings in an automatic turn, then the reviewer looks again. Each round is extra model calls." />
+      </h3>
+      <Row label="Review after build" hint="A separate reviewer checks the diff, and Gary fixes what it finds.">
+        <Switch
+          on={review.enabled}
+          label="Review after build on"
+          onChange={(on) => void change({ review: { enabled: on } })}
+          testId="review-enabled"
+        />
+      </Row>
+      {review.enabled && (
+        <>
+          <Row label="Reviews per turn" hint="At most. A fix turn follows every review but the last.">
+            <div className="seg" role="radiogroup" aria-label="Reviews per turn" data-testid="review-rounds">
+              {ROUNDS.map((n) => (
+                <button
+                  key={n}
+                  role="radio"
+                  aria-checked={review.max_rounds === n}
+                  data-value={n}
+                  onClick={() => review.max_rounds !== n && void change({ review: { max_rounds: n } })}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          </Row>
+          <Row label="Reviewer model" hint={review.model ? undefined : "The session's own model."}>
+            <span className="srow-gap">
+              <ModelPicker
+                model={review.model || config.model}
+                label={review.model ? undefined : "Same as the session"}
+                onPick={(model) => void change({ review: { model } })}
+              />
+              {review.model && (
+                <button
+                  className="ab sm"
+                  onClick={() => void change({ review: { model: "" } })}
+                  data-testid="review-model-reset"
+                >
+                  Use the session's
+                </button>
+              )}
+            </span>
+          </Row>
+        </>
+      )}
+    </>
   );
 }
 
