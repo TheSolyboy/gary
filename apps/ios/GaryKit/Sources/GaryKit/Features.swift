@@ -80,6 +80,16 @@ public let features: [Feature] = [
         detail: "Off: Gary stops making new ones. The ones already made stay on the Artifacts page.",
         read: { $0.artifacts?.enabled }, patch: { nested("artifacts", "enabled", $0) }),
     Feature(
+        id: "review", name: "Review after build",
+        description: "When Gary changed code, a separate reviewer checks the diff and Gary fixes what it finds.",
+        detail: "Every turn that changes code in a git repo costs extra model calls: one review, and a fix turn and a new review for each round with findings. Settings > Tools has the rounds and the model.",
+        read: { $0.review?.enabled }, patch: { nested("review", "enabled", $0) }, section: .tools),
+    Feature(
+        id: "suggestions", name: "Next steps as buttons",
+        description: "After a task, Gary can offer the next step, like a quality check before production, as a button.",
+        detail: "Off: Gary no longer has the suggest tool, and the system prompt leaves out its line.",
+        read: { $0.suggestions?.enabled }, patch: { nested("suggestions", "enabled", $0) }),
+    Feature(
         id: "telegram", name: "Telegram", description: "Talk to Gary from Telegram.",
         read: { $0.channel("telegram")?.enabled },
         patch: { ["channels": .object(["telegram": .object(["enabled": .bool($0)])])] },

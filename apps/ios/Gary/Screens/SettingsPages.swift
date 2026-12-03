@@ -21,7 +21,7 @@ struct SettingsPageView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             if page.needsConfig { await app.loadConfig() }
-            if page == .general || page == .agents { await app.loadModels() }
+            if page == .general || page == .agents || page == .tools { await app.loadModels() }
         }
         .refreshable { if page.needsConfig { await app.loadConfig() } }
     }
@@ -823,6 +823,10 @@ struct ToolsPage: View {
         }
         .listRowBackground(dim)
 
+        if let review = config.review {
+            ReviewSettings(review: review)
+        }
+
         Section {
             if config.mcpServers.isEmpty {
                 Text("None in config.toml. Add them under [mcp_servers.name] with a url or a command.")
@@ -857,6 +861,56 @@ struct ToolsPage: View {
         if server.state == "up" { line += " · \(server.tools) tools" }
         if server.state == "down", let error = server.error { line += " · \(error)" }
         return line
+    }
+}
+
+/// Review after build: on or off, how many reviews a turn gets at most, and the reviewer's
+/// model. Settings > Features has the same switch.
+struct ReviewSettings: View {
+    let review: ConfigState.Review
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Section {
+            SettingToggle(
+                title: "Review after build", hint: "A separate reviewer checks the diff, and Gary fixes what it finds.",
+                on: review.enabled, disabled: app.savingConfig
+            ) { on in
+                change(["enabled": .bool(on)])
+            }
+            .accessibilityIdentifier("review-enabled")
+            if review.enabled {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Reviews per turn").font(Typeface.callout)
+                    Picker("Reviews per turn", selection: Binding(get: { review.maxRounds }, set: { rounds in
+                        if rounds != review.maxRounds { change(["max_rounds": .number(Double(rounds))]) }
+                    })) {
+                        ForEach(1...5, id: \.self) { rounds in
+                            Text("\(rounds)").tag(rounds)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("review-rounds")
+                    Text("At most. A fix turn follows every review but the last.")
+                        .font(Typeface.small).foregroundStyle(Palette.muted)
+                }
+                ModelChoice(
+                    title: "Reviewer model", selection: review.model.isEmpty ? nil : review.model,
+                    allowDefault: "Same as the session"
+                ) { model in
+                    change(["model": .string(model ?? "")])
+                }
+            }
+        } header: {
+            Text("Review after build")
+        } footer: {
+            Text("When a turn changed code in a git repo, a separate reviewer with a fresh context reads the diff. Gary fixes blocker and should findings in an automatic turn, then the reviewer looks again. Each round is extra model calls.")
+        }
+        .listRowBackground(dim)
+    }
+
+    private func change(_ fields: [String: JSONValue]) {
+        Task { await app.changeConfig(["review": .object(fields)]) }
     }
 }
 

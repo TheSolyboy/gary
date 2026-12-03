@@ -68,6 +68,8 @@ struct ChatScreen: View {
 
     var body: some View {
         let blocks = chatBlocks(chat.transcript.items)
+        // next-step buttons under the last answer only, and not while a turn runs
+        let stepsIn = chat.transcript.running ? nil : blocks.last?.id
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 if chat.isNew && chat.transcript.items.isEmpty {
@@ -85,7 +87,8 @@ struct ChatScreen: View {
                             onAnswer: { row, approved in Task { await chat.answer(row, approved: approved) } },
                             onReply: { row, answer in Task { await chat.reply(row, answer: answer) } },
                             onOpenArtifact: { ref in openArtifact(ref) },
-                            session: chat.session?.id)
+                            session: chat.session?.id,
+                            onStep: block.id == stepsIn ? { step in chat.sendStep(step) } : nil)
                     }
                 }
                 if chat.loading {

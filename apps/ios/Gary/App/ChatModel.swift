@@ -315,6 +315,27 @@ final class ChatModel: FileTray {
         Drafts().save(drafted, "")
         text = ""
         files = []
+        show(prompt, attachments: attachments)
+        follow(client.turn(id, text: prompt, attachments: attachments.map(\.id)), after: 0)
+        // The first message names the session; show the title while the turn runs.
+        Task {
+            try? await Task.sleep(for: .milliseconds(900))
+            await refreshSession()
+        }
+        Task { await app?.push?.askIfNeeded() }
+    }
+
+    /// A next-step button under the last answer: the label is the owner's message in the chat,
+    /// the prompt (the daemon expands a quality gate) is what the model gets. The composer's
+    /// text stays as it is.
+    func sendStep(_ step: NextStep) {
+        guard let id, let client, !transcript.running else { return }
+        show(step.label, attachments: [])
+        follow(client.turn(id, text: step.prompt, step: step), after: 0)
+    }
+
+    /// The message just sent, at once, with Quiff on its way to it.
+    private func show(_ shown: String, attachments: [AttachmentRef]) {
         problem = nil
         ending = nil
         // Quiff jumps out of the composer (the first message) or hops down to the new message
@@ -324,14 +345,7 @@ final class ChatModel: FileTray {
         }
         turnStartedAt = Date()
         joinedTurn = false
-        transcript.startTurn(text: prompt, attachments: attachments)
-        follow(client.turn(id, text: prompt, attachments: attachments.map(\.id)), after: 0)
-        // The first message names the session; show the title while the turn runs.
-        Task {
-            try? await Task.sleep(for: .milliseconds(900))
-            await refreshSession()
-        }
-        Task { await app?.push?.askIfNeeded() }
+        transcript.startTurn(text: shown, attachments: attachments)
     }
 
     /// The flight has landed: the Quiff at the end shows.

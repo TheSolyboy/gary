@@ -278,18 +278,24 @@ public struct ContentBlock: Decodable, Sendable, Equatable {
 public struct StoredMessage: Decodable, Sendable, Equatable {
     public var role: String
     public var content: [ContentBlock]
+    /// What the app draws besides the content (API 20), never sent to the model: `label` of a
+    /// next step the owner tapped, `auto: "review"` on a review's fix message, `reviews` and
+    /// `suggestions` after an answer.
+    public var meta: JSONValue?
 
-    public init(role: String, content: [ContentBlock]) {
+    public init(role: String, content: [ContentBlock], meta: JSONValue? = nil) {
         self.role = role
         self.content = content
+        self.meta = meta
     }
 
-    public init(role: String, text: String) {
+    public init(role: String, text: String, meta: JSONValue? = nil) {
         self.role = role
         self.content = [ContentBlock(type: "text", text: text)]
+        self.meta = meta
     }
 
-    enum CodingKeys: String, CodingKey { case role, content }
+    enum CodingKeys: String, CodingKey { case role, content, meta }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -300,6 +306,8 @@ public struct StoredMessage: Decodable, Sendable, Equatable {
             let text = (try? c.decode(String.self, forKey: .content)) ?? ""
             content = [ContentBlock(type: "text", text: text)]
         }
+        // extras the app can draw without: a meta it cannot read is left out, not an error
+        meta = try? c.decodeIfPresent(JSONValue.self, forKey: .meta)
     }
 }
 

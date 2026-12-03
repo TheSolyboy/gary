@@ -151,6 +151,30 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         public var enabled: Bool
     }
 
+    /// `[review]` (API 20): review after build. `model` empty: the session's own model.
+    public struct Review: Decodable, Sendable, Equatable {
+        public var enabled: Bool
+        public var maxRounds: Int
+        public var model: String
+
+        enum CodingKeys: String, CodingKey {
+            case enabled, model
+            case maxRounds = "max_rounds"
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            enabled = try c.decode(Bool.self, forKey: .enabled)
+            maxRounds = try c.decodeIfPresent(Int.self, forKey: .maxRounds) ?? 2
+            model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        }
+    }
+
+    /// `[suggestions]` (API 20): next steps as buttons, the suggest tool.
+    public struct Suggestions: Decodable, Sendable, Equatable {
+        public var enabled: Bool
+    }
+
     public struct Providers: Decodable, Sendable, Equatable {
         public struct Provider: Decodable, Sendable, Equatable, Identifiable {
             public var name: String
@@ -193,6 +217,8 @@ public struct ConfigState: Decodable, Sendable, Equatable {
     public var serve: Serve?
     public var ui: UI?
     public var artifacts: Artifacts?
+    public var review: Review?
+    public var suggestions: Suggestions?
     public var secrets: [String: Bool]
     public var providers: Providers?
     /// Changes written to config.toml that wait for gary serve to restart.
@@ -201,7 +227,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case model, effort, fallback, efforts, approval, memory, learning, agents, channels, serve, ui
-        case artifacts
+        case artifacts, review, suggestions
         case secrets, providers, restart, path
         case mcpServers = "mcp_servers"
     }
@@ -221,6 +247,8 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         serve = try? c.decodeIfPresent(Serve.self, forKey: .serve)
         ui = try? c.decodeIfPresent(UI.self, forKey: .ui)
         artifacts = try? c.decodeIfPresent(Artifacts.self, forKey: .artifacts)
+        review = try? c.decodeIfPresent(Review.self, forKey: .review)
+        suggestions = try? c.decodeIfPresent(Suggestions.self, forKey: .suggestions)
         secrets = (try? c.decodeIfPresent([String: Bool].self, forKey: .secrets)) ?? [:]
         providers = try? c.decodeIfPresent(Providers.self, forKey: .providers)
         restart = (try? c.decodeIfPresent([String].self, forKey: .restart)) ?? []

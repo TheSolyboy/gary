@@ -85,13 +85,34 @@ struct PagesTests {
         #expect(shown == ["memory", "auto_retain", "learning", "dreaming", "artifacts", "telegram", "web", "mascot"])
         #expect(
             features.map(\.id) == [
-                "memory", "auto_retain", "learning", "dreaming", "artifacts", "telegram", "discord", "web", "mascot",
+                "memory", "auto_retain", "learning", "dreaming", "artifacts", "review", "suggestions", "telegram",
+                "discord", "web", "mascot",
             ])
         let memory = features[0]
         #expect(memory.patch(false) == ["memory": .object(["enabled": .bool(false)])])
         #expect(memory.whenItApplies == "takes effect after restart")
-        #expect(features[5].patch(true) == ["channels": .object(["telegram": .object(["enabled": .bool(true)])])])
+        let telegram = try #require(features.first { $0.id == "telegram" })
+        #expect(telegram.patch(true) == ["channels": .object(["telegram": .object(["enabled": .bool(true)])])])
         #expect(features[4].patch(false) == ["artifacts": .object(["enabled": .bool(false)])])
+    }
+
+    /// API 20 adds review after build and next steps as buttons (the real daemon's keys).
+    @Test func reviewAndNextStepsAreFeaturesWhenGaryHasThem() throws {
+        let json = realConfig.replacingOccurrences(
+            of: #""artifacts": {"enabled": true},"#,
+            with: #""artifacts": {"enabled": true}, "review": {"enabled": false, "max_rounds": 2, "model": ""}, "suggestions": {"enabled": true},"#
+        )
+        let config: ConfigState = try decode(json)
+        #expect(config.review?.enabled == false && config.review?.maxRounds == 2 && config.review?.model == "")
+        #expect(config.suggestions?.enabled == true)
+        let review = try #require(features.first { $0.id == "review" })
+        let steps = try #require(features.first { $0.id == "suggestions" })
+        #expect(review.read(config) == false && steps.read(config) == true)
+        #expect(review.name == "Review after build" && review.section == .tools)
+        #expect(steps.name == "Next steps as buttons" && steps.section == nil)
+        #expect(review.patch(true) == ["review": .object(["enabled": .bool(true)])])
+        #expect(steps.patch(false) == ["suggestions": .object(["enabled": .bool(false)])])
+        #expect(review.restart == nil && steps.restart == nil)
     }
 
     @Test func savingNeedsMemory() throws {

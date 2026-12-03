@@ -130,12 +130,17 @@ public enum Item: Sendable, Equatable, Identifiable {
     case artifact(key: String, card: ArtifactCard)
     /// Files the model sent to the chat with send_file: an image shows big.
     case sent(key: String, files: [AttachmentRef])
+    /// Review after build: a separate reviewer checked the code the turn changed (API 20).
+    case review(key: String, review: ReviewRound)
+    /// Next steps the model offered (suggest), as buttons under the last answer only (API 20).
+    case steps(key: String, steps: [NextStep])
 
     public var id: String {
         switch self {
         case .user(let key, _, _), .text(let key, _), .tools(let key, _),
             .recall(let key, _, _, _), .compacted(let key, _, _, _), .summary(let key, _),
-            .notice(let key, _, _), .artifact(let key, _), .sent(let key, _):
+            .notice(let key, _, _), .artifact(let key, _), .sent(let key, _), .review(let key, _),
+            .steps(let key, _):
             return key
         }
     }
@@ -152,6 +157,8 @@ public enum Item: Sendable, Equatable, Identifiable {
         case .notice: "notice"
         case .artifact: "artifact"
         case .sent: "sent"
+        case .review: "review"
+        case .steps: "steps"
         }
     }
 }
@@ -181,73 +188,93 @@ public struct Transcript: Sendable, Equatable {
     public static func from(messages: [StoredMessage]) -> Transcript {
         var t = Transcript()
         var cards: Set<String> = []
-        for message in messages {
-            if message.role == "user" {
-                var texts: [String] = []
-                var files: [AttachmentRef] = []
-                var recalled: Int? = nil
-                var sent: [AttachmentRef] = []  // what send_file put in the chat, after its row
-                for part in message.content {
-                    if part.type == "tool_result", let id = part.toolUseID {
-                        let text = resultText(part.content)
-                        let isError = part.isError ?? false
-                        if !isError, t.row(id: id)?.name == sendFileTool {
-                            sent += sentFiles(part.content)
-                        }
-                        if cards.contains(id) {
-                            t.updateCard(callID: id) { $0.finish(text: text, isError: isError) }
-                            continue
-                        }
-                        t.updateRow(id: id) { row in
-                            if isError {
-                                row.status = text.range(of: "denied|refused", options: [.regularExpression, .caseInsensitive]) != nil ? .denied : .error
-                            } else {
-                                row.status = .ok
-                            }
-                            row.preview = previewLine(text)
-                        }
-                    } else if part.type == "text", let text = part.text, text.hasPrefix(recallPrefix) {
-                        // what recall added to the message: a recall row, not words the user wrote
-                        recalled = text.split(separator: "\n").filter { $0.hasPrefix("- ") }.count
-                    } else if part.type == "text", let text = part.text, text.hasPrefix(notePrefix) {
-                        continue  // a note from Gary, not the user's words
-                    } else if part.type == "text", let text = part.text, !text.isEmpty {
-                        texts.append(text)
-                    } else if let file = part.attachment {
-                        files.append(file)
-                    }
-                }
-                let text = texts.joined(separator: "\n\n")
-                if text.hasPrefix(summaryPrefix) {
-                    t.items.append(.summary(key: t.newKey(), text: String(text.dropFirst(summaryPrefix.count))))
-                } else if !text.isEmpty || !files.isEmpty {
-                    t.items.append(.user(key: t.newKey(), text: text, attachments: files))
-                }
-                if let recalled {
-                    t.items.append(.recall(key: t.newKey(), ms: -1, results: recalled, outcome: "ok"))
-                }
-                if !sent.isEmpty { t.items.append(.sent(key: t.newKey(), files: sent)) }
-                continue
-            }
-            for part in message.content {
-                if part.type == "text", let text = part.text,
-                    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                {
-                    t.appendText(text, separate: true)
-                } else if part.type == "tool_use", let id = part.id, part.name == artifactTool,
-                    let card = ArtifactCard.from(callID: id, input: part.input)
-                {
-                    var made = card
-                    made.status = .ok
-                    cards.insert(id)
-                    t.items.append(.artifact(key: t.newKey(), card: made))
-                } else if part.type == "tool_use", let id = part.id {
-                    t.appendTool(
-                        ToolRow(id: id, name: part.name ?? "tool", summary: part.summary ?? "", status: .ok))
-                }
-            }
+        for (index, message) in messages.enumerated() {
+            t.add(message, cards: &cards)
+            t.after(message.meta, last: index == messages.count - 1)
         }
         return t
+    }
+
+    /// What is drawn after a stored message: its review rounds, and on the last message the
+    /// next steps offered with it.
+    mutating func after(_ meta: JSONValue?, last: Bool) {
+        guard let meta else { return }
+        for raw in meta["reviews"]?.arrayValue ?? [] {
+            if let fields = raw.objectValue { items.append(.review(key: newKey(), review: ReviewRound(fields))) }
+        }
+        let steps = last ? nextSteps(meta["suggestions"]) : []
+        if !steps.isEmpty { items.append(.steps(key: newKey(), steps: steps)) }
+    }
+
+    /// One stored message.
+    mutating func add(_ message: StoredMessage, cards: inout Set<String>) {
+        if message.role == "user" {
+            var texts: [String] = []
+            var files: [AttachmentRef] = []
+            var recalled: Int? = nil
+            var sent: [AttachmentRef] = []  // what send_file put in the chat, after its row
+            for part in message.content {
+                if part.type == "tool_result", let id = part.toolUseID {
+                    let text = resultText(part.content)
+                    let isError = part.isError ?? false
+                    if !isError, row(id: id)?.name == sendFileTool {
+                        sent += sentFiles(part.content)
+                    }
+                    if cards.contains(id) {
+                        updateCard(callID: id) { $0.finish(text: text, isError: isError) }
+                        continue
+                    }
+                    updateRow(id: id) { row in
+                        if isError {
+                            row.status = text.range(of: "denied|refused", options: [.regularExpression, .caseInsensitive]) != nil ? .denied : .error
+                        } else {
+                            row.status = .ok
+                        }
+                        row.preview = previewLine(text)
+                    }
+                } else if part.type == "text", let text = part.text, text.hasPrefix(recallPrefix) {
+                    // what recall added to the message: a recall row, not words the user wrote
+                    recalled = text.split(separator: "\n").filter { $0.hasPrefix("- ") }.count
+                } else if part.type == "text", let text = part.text, text.hasPrefix(notePrefix) {
+                    continue  // a note from Gary, not the user's words
+                } else if part.type == "text", let text = part.text, !text.isEmpty {
+                    texts.append(text)
+                } else if let file = part.attachment {
+                    files.append(file)
+                }
+            }
+            // a tapped next step shows the label the owner chose, not the prompt behind it
+            let text = message.meta?["label"]?.stringValue ?? texts.joined(separator: "\n\n")
+            if message.meta?["auto"]?.stringValue != nil {
+                // a review's fix message is Gary's, not the owner's: the review card says it
+            } else if text.hasPrefix(summaryPrefix) {
+                items.append(.summary(key: newKey(), text: String(text.dropFirst(summaryPrefix.count))))
+            } else if !text.isEmpty || !files.isEmpty {
+                items.append(.user(key: newKey(), text: text, attachments: files))
+            }
+            if let recalled {
+                items.append(.recall(key: newKey(), ms: -1, results: recalled, outcome: "ok"))
+            }
+            if !sent.isEmpty { items.append(.sent(key: newKey(), files: sent)) }
+            return
+        }
+        for part in message.content {
+            if part.type == "text", let text = part.text,
+                !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                appendText(text, separate: true)
+            } else if part.type == "tool_use", let id = part.id, part.name == artifactTool,
+                let card = ArtifactCard.from(callID: id, input: part.input)
+            {
+                var made = card
+                made.status = .ok
+                cards.insert(id)
+                items.append(.artifact(key: newKey(), card: made))
+            } else if part.type == "tool_use", let id = part.id {
+                appendTool(
+                    ToolRow(id: id, name: part.name ?? "tool", summary: part.summary ?? "", status: .ok))
+            }
+        }
     }
 
     mutating func appendText(_ text: String, separate: Bool = false) {
@@ -313,6 +340,8 @@ public struct Transcript: Sendable, Equatable {
 
     /// The user sent a message: show it at once, before the server has answered.
     public mutating func startTurn(text: String, attachments: [AttachmentRef] = []) {
+        // the next-step buttons go once a new message is sent
+        items.removeAll { $0.kind == "steps" }
         items.append(.user(key: newKey(), text: text, attachments: attachments))
         running = true
         seq = 0
@@ -437,6 +466,25 @@ public struct Transcript: Sendable, Equatable {
                 .compacted(
                     key: newKey(), before: event.int("tokens_before"), after: event.int("tokens_after"),
                     summarized: event.bool("summarized")))
+        case "review_started":
+            items.append(.review(key: newKey(), review: ReviewRound(event.fields, verdict: "checking")))
+        case "review_finished":
+            var done = ReviewRound(event.fields)
+            let round = done.round
+            let at = items.lastIndex { item in
+                if case .review(_, let review) = item { return review.round == round && review.verdict == "checking" }
+                return false
+            }
+            if let at, case .review(let key, let checking) = items[at] {
+                done.files = checking.files
+                items[at] = .review(key: key, review: done)
+            } else {
+                items.append(.review(key: newKey(), review: done))
+            }
+        case "suggestions":
+            let steps = nextSteps(event["steps"])
+            items.removeAll { $0.kind == "steps" }
+            if !steps.isEmpty { items.append(.steps(key: newKey(), steps: steps)) }
         case "turn_done":
             let reason = event.optionalString("stop_reason") ?? "end_turn"
             if reason != "end_turn", reason != "tool_use" {
@@ -464,6 +512,11 @@ public struct Transcript: Sendable, Equatable {
 
     mutating func stopRunning() {
         for index in items.indices {
+            if case .review(let key, var review) = items[index], review.verdict == "checking" {
+                review.verdict = "stopped"
+                items[index] = .review(key: key, review: review)
+                continue
+            }
             if case .artifact(let key, var card) = items[index], card.status == .writing || card.status == .running {
                 card.status = .error
                 card.error = "Stopped before it was made."
@@ -551,6 +604,8 @@ public struct Transcript: Sendable, Equatable {
         for index in messages.indices.reversed() {
             let message = messages[index]
             guard message.role == "user" else { continue }
+            // a review's automatic fix message is part of the turn: it began with the owner's
+            if message.meta?["auto"]?.stringValue != nil { continue }
             let typed = message.content.contains { block in
                 (block.type == "text" && !(block.text ?? "").isEmpty) || block.type == "attachment"
             }

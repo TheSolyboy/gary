@@ -45,6 +45,9 @@ struct AgentBlock: View {
     var onOpenArtifact: ((ArtifactRef) -> Void)?
     /// The session, for files the model sent (send_file).
     var session: String? = nil
+    /// Send a next step the owner tapped. Given only for the last answer while no turn runs:
+    /// without it the step buttons are not drawn.
+    var onStep: ((NextStep) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -85,6 +88,10 @@ struct AgentBlock: View {
             ArtifactCardView(card: card) { ref in onOpenArtifact?(ref) }
         case .sent(_, let files):
             SentFilesView(files: files, session: session)
+        case .review(_, let review):
+            ReviewCardView(review: review)
+        case .steps(_, let steps):
+            if let onStep { NextStepsView(steps: steps, onStep: onStep) }
         case .user:
             EmptyView()
         }
@@ -128,6 +135,171 @@ struct SummaryCard: View {
         }
         .padding(12)
         .garyCard(12)
+    }
+}
+
+/// Review after build: one round of the separate reviewer, its verdict as a chip, and its
+/// findings by severity with file:line in mono. A finding with a suggested fix shows it on a tap.
+/// No Quiff here: the one by the composer is the screen's.
+struct ReviewCardView: View {
+    let review: ReviewRound
+    /// Findings whose fix is shown ("severity-index").
+    @State private var open: Set<String> = []
+
+    private var checking: Bool { review.verdict == "checking" }
+
+    private var verdict: (text: String, tone: Chip.Tone) {
+        switch review.verdict {
+        case "checking": ("checking", .plain)
+        case "pass": ("pass", .ok)
+        case "fix": ("fix", .running)
+        case "stopped": ("stopped", .plain)
+        default: ("failed", .error)
+        }
+    }
+
+    var body: some View {
+        let groups = findingGroups(review.findings)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.shield")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.orangeLight)
+                    .accessibilityHidden(true)
+                Text("Review").font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
+                Text("round \(review.round)").font(Typeface.chip).foregroundStyle(Palette.dim)
+                Spacer(minLength: 6)
+                if checking { StatusIcon(status: .running) }
+                Chip(text: verdict.text, tone: verdict.tone)
+                    .accessibilityIdentifier("review-verdict")
+            }
+            if checking, !review.files.isEmpty {
+                (Text("Checking ")
+                    + Text(review.files.count == 1 ? review.files[0] : "\(review.files.count) files")
+                    .font(Typeface.mono(12.5, relativeTo: .footnote)))
+                    .font(Typeface.small)
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+            }
+            if !review.error.isEmpty {
+                Text(review.error).font(Typeface.small).foregroundStyle(Palette.error)
+            }
+            ForEach(groups) { group in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(severityName(group.severity)).font(Typeface.label)
+                        Text("\(group.findings.count)").font(Typeface.chip).foregroundStyle(Palette.dim)
+                    }
+                    .foregroundStyle(tint(group.severity))
+                    .accessibilityAddTraits(.isHeader)
+                    ForEach(Array(group.findings.enumerated()), id: \.offset) { index, finding in
+                        findingRow(finding, key: "\(group.severity)-\(index)")
+                    }
+                }
+                .accessibilityIdentifier("review-\(group.severity)")
+            }
+            if review.verdict == "pass", groups.isEmpty { note("No findings.") }
+            if review.fixing { note("Gary fixes the blocker and should findings now.") }
+            if review.leftOpen { note("No review rounds left. These findings stay open.") }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .garyCard(13)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("review-card")
+    }
+
+    @ViewBuilder
+    private func findingRow(_ finding: ReviewFinding, key: String) -> some View {
+        let shown = open.contains(key)
+        let lines = VStack(alignment: .leading, spacing: 3) {
+            if !finding.place.isEmpty {
+                Text(finding.place)
+                    .font(Typeface.mono(12, relativeTo: .footnote))
+                    .foregroundStyle(Palette.orangeLight)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Text(finding.problem)
+                .font(Typeface.small)
+                .foregroundStyle(Palette.text)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            if shown {
+                Text("Fix: \(finding.fix)")
+                    .font(Typeface.small)
+                    .foregroundStyle(Palette.muted)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 8)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(tint(finding.severity).opacity(0.5)).frame(width: 2)
+        }
+        if finding.fix.isEmpty {
+            lines
+        } else {
+            Button {
+                withAnimation(.snappy(duration: 0.2)) {
+                    if shown { open.remove(key) } else { open.insert(key) }
+                }
+            } label: {
+                lines.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(shown ? "Hides the suggested fix" : "Shows the suggested fix")
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(Typeface.small).foregroundStyle(Palette.muted)
+    }
+
+    private func tint(_ severity: String) -> Color {
+        switch severity {
+        case "blocker": Palette.error
+        case "should": Palette.orangeLight
+        default: Palette.muted
+        }
+    }
+}
+
+/// Next steps under the last answer: a tap sends the step, its label as the message. In a row
+/// when they fit, else one under the other.
+struct NextStepsView: View {
+    let steps: [NextStep]
+    let onStep: (NextStep) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons }
+            VStack(alignment: .leading, spacing: 8) { buttons }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("next-steps")
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+            Button {
+                onStep(step)
+            } label: {
+                HStack(spacing: 6) {
+                    if step.isQualityGate {
+                        Image(systemName: "checkmark.shield").font(.system(size: 13, weight: .semibold))
+                    }
+                    Text(step.label).lineLimit(2).multilineTextAlignment(.leading)
+                }
+            }
+            .buttonStyle(GaryButtonStyle(kind: .quiet))
+            .accessibilityIdentifier("next-step")
+            .accessibilityHint(
+                step.isQualityGate ? "Runs the quality gate: tests, review, build, smoke test" : "Sends this as your message")
+        }
     }
 }
 

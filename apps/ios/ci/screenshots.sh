@@ -65,6 +65,8 @@ shot 31-artifact-sheet 7 "${GARY[@]}" -garySession s-art -garyDemo artifact-shee
 shot 32-artifacts-page 4 "${GARY[@]}" -garyPage artifacts
 shot 33-artifact-viewer-doc 4 "${GARY[@]}" -garyPage artifact-art-7472f1f1
 shot 34-artifact-sheet-reduced 7 "${GARY[@]}" -garySession s-art -garyDemo artifact-sheet -garyMotion reduced
+# review after build and next steps as buttons (API 20)
+shot 35-review-and-steps 4 "${GARY[@]}" -garySession s-review
 
 # Dynamic Type at a large accessibility size
 xcrun simctl ui "$UDID" content_size accessibility-extra-large

@@ -12,6 +12,11 @@ two after the app opens it catches text streaming, and one taken later catches t
 Artifacts (API 15) answer in the real daemon's shape (copied from a throwaway gary serve at API
 15): `s-art` is a chat that made some, and a new chat's message with "page" in it makes one live
 (tool_writing, then tool_finished with `artifact`).
+
+Review after build and next steps (API 20, shapes from gary/agent/loop.py and gary/store.py):
+`s-review` is a chat whose code change was reviewed twice, with its automatic fix message and
+next-step buttons under the last answer; a message with "coupon" in it runs a review live, and a
+tapped step (POST /turns with `label`, and `action` for the quality gate) is stored with its label.
 """
 
 from __future__ import annotations
@@ -211,6 +216,7 @@ CONFIG = {
         {"name": "discord", "enabled": False, "allow": [], "agent": "gary", "token": False, "running": False,
          "connected": False, "bot": None, "last_error": None, "last_error_at": None}],
     "serve": {"web": True, "web_running": True}, "ui": {"mascot": True}, "artifacts": {"enabled": True},
+    "review": {"enabled": True, "max_rounds": 2, "model": ""}, "suggestions": {"enabled": True},
     "secrets": {"ANTHROPIC_API_KEY": False, "OPENAI_API_KEY": True, "OPENROUTER_API_KEY": False,
                 "GARY_TELEGRAM_TOKEN": True, "GARY_DISCORD_TOKEN": False},
     "providers": {"list": [{"name": "claude", "type": "anthropic", "access": "subscription"},
@@ -245,6 +251,11 @@ def merge(into, changes):
                 found.update(fields)
         elif key == "claude_subscription":
             into["providers"]["subscription"] = "claude" if value else None
+        elif key in ("review", "suggestions"):
+            problem = check_switches(key, value)
+            if problem:
+                return problem
+            into[key].update(value)
         elif isinstance(value, dict) and isinstance(into.get(key), dict):
             into[key].update(value)
         else:
@@ -342,6 +353,24 @@ def check_model(model):
         return f"model must be written provider/model, got '{model}'"
     if provider not in {group["name"] for group in MODELS["providers"]}:
         return f"there is no provider '{provider}'"
+    return None
+
+
+def check_switches(key, value):
+    """PATCH review / suggestions the way gary/configedit.py checks them."""
+    allowed = {"enabled", "max_rounds", "model"} if key == "review" else {"enabled"}
+    if not isinstance(value, dict) or not value or set(value) - allowed:
+        return f"{key} takes any of {', '.join(sorted(allowed))}"
+    if "enabled" in value and not isinstance(value["enabled"], bool):
+        return f"{key} enabled must be true or false"
+    rounds = value.get("max_rounds", 1)
+    if isinstance(rounds, bool) or not isinstance(rounds, int) or not 1 <= rounds <= 5:
+        return "review max_rounds must be a whole number from 1 to 5"
+    model = value.get("model")
+    if model not in (None, "") and (not isinstance(model, str) or "/" not in model):
+        return "the review model must be written provider/model"
+    if "model" in value and model is None:
+        value["model"] = ""
     return None
 
 
@@ -562,6 +591,133 @@ MESSAGES["s-art"] = [
 ]
 
 
+# Review after build and next steps (API 20): a coupon change, reviewed, fixed and reviewed again.
+REVIEW_FILES = ["shop/checkout.py", "tests/test_coupons.py"]
+FINDINGS = [
+    {"severity": "blocker", "file": "shop/checkout.py", "line": 42,
+     "problem": "An unknown code falls back to a discount of 1.0, so the whole order is free.",
+     "fix": "Return 0.0 for a code that is not in COUPONS."},
+    {"severity": "should", "file": "tests/test_coupons.py", "line": 0,
+     "problem": "No test for an unknown or an expired code.", "fix": "Add one for each."},
+    {"severity": "nit", "file": "shop/checkout.py", "line": 12,
+     "problem": "COUPONS could be a frozenset.", "fix": ""},
+]
+STEPS = [
+    {"label": "Run quality gate", "prompt": "the coupon change in shop/checkout.py", "action": "quality_gate"},
+    {"label": "Show the diff", "prompt": "Show me the whole diff of the coupon change.", "action": ""},
+]
+# what a quality gate step sends the model: the daemon's fixed gate prompt (gary/agent/gate.py)
+# with the step's prompt appended; a stand-in for the first part
+GATE_PROMPT = "Run the quality gate on what was just changed, before it goes to production."
+
+
+def review(round_no, verdict, findings, fixing):
+    """One entry of meta.reviews, as the daemon stores it after a review_finished."""
+    return {"round": round_no, "verdict": verdict, "findings": findings, "error": "", "files": REVIEW_FILES,
+            "fixing": fixing}
+
+
+def fix_message(round_no, findings):
+    """The automatic message of a fix round (gary/agent/review.py fix_message)."""
+    lines = [f"[Review] An independent reviewer checked your change (round {round_no}) and found:", ""]
+    fixable = [f for f in findings if f["severity"] in ("blocker", "should")]
+    for n, f in enumerate(fixable, start=1):
+        place = f"{f['file']}:{f['line']}" if f["line"] else f["file"]
+        lines.append(f"{n}. [{f['severity']}] {place}: {f['problem']}")
+        if f["fix"]:
+            lines.append(f"   Fix: {f['fix']}")
+    lines += ["", "Fix these, check the result, and say briefly what you changed. If a finding is wrong, "
+              "say why instead of changing the code."]
+    return "\n".join(lines)
+
+
+SESSIONS.insert(1, session("s-review", "Add coupon codes to checkout", ago=10))
+MESSAGES["s-review"] = [
+    {"role": "user", "content": [text("Add coupon codes to checkout, with a test.")]},
+    {"role": "assistant", "content": [
+        text("I will add the coupons and the discount, then a test."),
+        tool_use("w1", "patch_file", "shop/checkout.py"),
+        tool_use("w2", "write_file", "tests/test_coupons.py"),
+        tool_use("w3", "terminal", "pytest -q tests/test_coupons.py")]},
+    {"role": "user", "content": [tool_result("w1", "Patched shop/checkout.py"),
+                                 tool_result("w2", "Wrote tests/test_coupons.py"),
+                                 tool_result("w3", "2 passed in 0.04s")]},
+    {"role": "assistant", "content": [text("Coupons work: `SAVE10` takes 10% off, and the test passes.")],
+     "meta": {"reviews": [review(1, "fix", FINDINGS, True)]}},
+    {"role": "user", "content": [text(fix_message(1, FINDINGS))],
+     "meta": {"auto": "review", "round": 1, "findings": 2}},
+    {"role": "assistant", "content": [
+        tool_use("p1", "patch_file", "shop/checkout.py"),
+        tool_use("p2", "patch_file", "tests/test_coupons.py"),
+        tool_use("p3", "terminal", "pytest -q tests/test_coupons.py")]},
+    {"role": "user", "content": [tool_result("p1", "Patched shop/checkout.py"),
+                                 tool_result("p2", "Patched tests/test_coupons.py"),
+                                 tool_result("p3", "4 passed in 0.05s")]},
+    {"role": "assistant", "content": [text(
+        "Fixed both: an unknown code now gives no discount, and the test covers unknown and expired "
+        "codes. I left the frozenset nit as it is.")],
+     "meta": {"reviews": [review(2, "pass", [], False)], "suggestions": STEPS}},
+]
+
+
+def review_turn():
+    """A turn that changes code, is reviewed, fixed and reviewed again, then offers next steps."""
+    return [
+        (0.5, {"type": "text_delta", "text": "Adding the coupons now."}),
+        (0.3, {"type": "tool_started", "id": "r1", "name": "patch_file", "summary": "shop/checkout.py"}),
+        (0.4, {"type": "tool_finished", "id": "r1", "name": "patch_file", "is_error": False, "seconds": 0.1,
+               "preview": "Patched shop/checkout.py"}),
+        (0.4, {"type": "text_delta", "text": "\n\nCoupons work: `SAVE10` takes 10% off."}),
+        (0.3, {"type": "review_started", "round": 1, "files": REVIEW_FILES}),
+        (2.0, {"type": "review_finished", "round": 1, "verdict": "fix", "findings": FINDINGS, "error": "",
+               "fixing": True}),
+        (0.4, {"type": "tool_started", "id": "r2", "name": "patch_file", "summary": "shop/checkout.py"}),
+        (0.4, {"type": "tool_finished", "id": "r2", "name": "patch_file", "is_error": False, "seconds": 0.1,
+               "preview": "Patched shop/checkout.py"}),
+        (0.4, {"type": "text_delta", "text": "Fixed: an unknown code now gives no discount."}),
+        (0.3, {"type": "review_started", "round": 2, "files": REVIEW_FILES}),
+        (1.5, {"type": "review_finished", "round": 2, "verdict": "pass", "findings": [], "error": "",
+               "fixing": False}),
+        (0.1, {"type": "suggestions", "steps": STEPS}),
+        (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
+        (0.1, {"type": "stream_end"}),
+    ]
+
+
+def gate_turn():
+    """The quality gate a tapped step asked for: one line per gate, and Deploy as the next step."""
+    deploy = [{"label": "Deploy", "prompt": "Deploy the coupon change.", "action": ""}]
+    return [
+        (0.4, {"type": "tool_started", "id": "g1", "name": "terminal", "summary": "pytest -q"}),
+        (0.8, {"type": "tool_finished", "id": "g1", "name": "terminal", "is_error": False, "seconds": 0.8,
+               "preview": "212 passed in 3.10s"}),
+        (0.3, {"type": "tool_started", "id": "g2", "name": "delegate", "summary": "review the coupon diff"}),
+        (1.2, {"type": "tool_finished", "id": "g2", "name": "delegate", "is_error": False, "seconds": 1.2,
+               "preview": "No blockers."}),
+        (0.4, {"type": "text_delta", "text": "- Tests: pass\n- Review: pass\n- Build: pass\n- Smoke test: pass"}),
+        (0.1, {"type": "suggestions", "steps": deploy}),
+        (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
+        (0.1, {"type": "stream_end"}),
+    ], deploy
+
+
+def check_step(data):
+    """POST /turns from a next-step button, the way gary serve checks it: the label (what the
+    chat shows) and the text the model gets. A typed message has no label."""
+    label, action, words = data.get("label"), data.get("action") or "", str(data.get("text", ""))
+    if label is None:
+        if action:
+            return None, None, "action needs the label of the step it comes from"
+        return None, words, None
+    if not isinstance(label, str) or not label.strip() or len(label.strip()) > 40:
+        return None, None, "label must be text of 1 to 40 characters"
+    if action not in ("", "quality_gate"):
+        return None, None, "action must be quality_gate or empty"
+    if action == "quality_gate":
+        words = f"{GATE_PROMPT}\n\nWhat to gate: {words.strip()}" if words.strip() else GATE_PROMPT
+    return " ".join(label.split()), words, None
+
+
 def detail(s):
     messages = MESSAGES.get(s["id"], [])
     return {**s, "message_count": len(messages), "context_tokens": 18400, "context_window": 200000,
@@ -745,7 +901,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path.split("/") if p]
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if parts == ["v1", "health"]:
-            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": 19})
+            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": 20})
         if (method == "GET" and len(parts) == 4 and parts[:2] == ["v1", "artifacts"] and parts[3] == "raw"
                 and query.get("sig")):
             # an iframe or a web view can't carry the token: the signed path stands in
@@ -837,11 +993,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.sse(LIVE, int(query.get("after", 0)))
             if action == ["turns"]:
                 data = json.loads(body or b"{}")
-                MESSAGES.setdefault(found["id"], []).append(
-                    {"role": "user", "content": [text(data.get("text", ""))]})
+                label, words, problem = check_step(data)
+                if problem:
+                    return self.send_json({"error": problem}, 400)
+                stored = {"role": "user", "content": [text(words)]}
+                if label:
+                    stored["meta"] = {"label": label}  # the owner's words are the label
+                MESSAGES.setdefault(found["id"], []).append(stored)
                 if not found["title"]:
-                    found["title"] = data.get("text", "")[:60]
-                if "page" in data.get("text", "").lower():
+                    found["title"] = (label or words)[:60]
+                if label:
+                    script, deploy = gate_turn()
+                    MESSAGES[found["id"]].append(
+                        {"role": "assistant", "content": [text("Every gate passed.")], "meta": {"suggestions": deploy}})
+                    return self.sse(script)
+                if "coupon" in words.lower():
+                    return self.sse(review_turn())
+                if "page" in words.lower():
                     return self.sse(self.page_turn(found["id"]))
                 # slow enough for a screenshot (and the UI test) to catch Quiff at work
                 return self.sse([

@@ -18,7 +18,9 @@ from pathlib import Path
 
 import pytest
 
+from gary.agent.events import from_wire, to_wire
 from gary.providers.base import ToolUseStarted
+from tests import test_review as reviewing
 from tests import test_serve as base
 from tests.conftest import text_turn, tool_turn
 from tests.test_serve import new_session, run_turn
@@ -144,10 +146,13 @@ def test_serves_a_memory_graph_and_banks(fake):
     assert status == 404
 
 
-# The keys a real gary serve (API 13, `artifacts` from 15) sends, read once from GET /v1/config,
-# /v1/learning and /v1/skills/{name}: the iPhone's Settings, Learning and Skills pages decode these.
+# The keys a real gary serve (API 13, `artifacts` from 15, `review` and `suggestions` from 20)
+# sends, read once from GET /v1/config, /v1/learning and /v1/skills/{name}: the iPhone's Settings,
+# Learning and Skills pages decode these.
 REAL_CONFIG_KEYS = {
     "artifacts",
+    "review",
+    "suggestions",
     "model",
     "effort",
     "fallback",
@@ -244,10 +249,10 @@ def test_skills_learning_and_jobs(fake):
     assert usage["month_daily"] and usage["month"]["total_tokens"] > 0
 
 
-def fake_stream(base_url: str, session_id: str, text: str) -> list[dict]:
+def fake_stream(base_url: str, session_id: str, text: str, **body: str) -> list[dict]:
     request = urllib.request.Request(
         f"{base_url}/v1/sessions/{session_id}/turns",
-        data=json.dumps({"text": text}).encode(),
+        data=json.dumps({"text": text, **body}).encode(),
         method="POST",
     )
     request.add_header("Authorization", f"Bearer {TOKEN}")
@@ -328,9 +333,7 @@ def test_artifacts_are_in_the_real_daemons_shape(fake, api, provider, daemon):
     _, status = call(fake, "GET", "/v1/status")
     assert "artifacts" in status and "artifacts" in api.get("/v1/status").json()
     _, health = call(fake, "GET", "/v1/health")
-    # the fake may lag the real daemon by the levels the iPhone app does not draw yet (API 20,
-    # review cards and next-step buttons, comes to the app and its fake in phase 2)
-    assert 15 <= health["api"] <= api.get("/v1/health").json()["api"]
+    assert health["api"] == api.get("/v1/health").json()["api"]
 
 
 def test_the_artifact_chat_is_stored_like_the_daemon_stores_it(fake):
@@ -353,3 +356,122 @@ def test_the_artifact_chat_is_stored_like_the_daemon_stores_it(fake):
     ]
     assert results[0].startswith('Created artifact art-52a5a17a v1: "Focus timer" (html, ')
     assert results[-1].startswith('Updated artifact art-52a5a17a v2: "Focus timer" (html, ')
+
+
+# --- review after build and next steps (API 20) ----------------------------------------------
+
+
+def test_review_and_suggestions_settings_are_the_real_daemons(fake, api):
+    _, config = call(fake, "GET", "/v1/config")
+    real = api.get("/v1/config").json()
+    assert set(config["review"]) == set(real["review"]) == {"enabled", "max_rounds", "model"}
+    assert set(config["suggestions"]) == set(real["suggestions"]) == {"enabled"}
+    status, changed = call(fake, "PATCH", "/v1/config", {"review": {"max_rounds": 3, "model": ""}})
+    assert status == 200 and changed["review"]["max_rounds"] == 3
+    assert "review" not in changed["restart"]
+    # refused like the daemon refuses them
+    for bad in (
+        {"review": {"max_rounds": 0}},
+        {"review": {"max_rounds": 2.0}},
+        {"review": {"model": "opus"}},
+        {"review": {"turbo": True}},
+        {"suggestions": {"max_rounds": 2}},
+    ):
+        status, answer = call(fake, "PATCH", "/v1/config", bad)
+        assert status == 400 == api.patch("/v1/config", json=bad).status_code, bad
+        assert answer["error"]
+
+
+def test_the_review_events_are_the_real_ones(fake):
+    """Every event of the fake's review turn reads back into the daemon's own event and out
+    again unchanged: no key the real one lacks, none it has missing."""
+    _, created = call(fake, "POST", "/v1/sessions", {})
+    events = fake_stream(fake, created["id"], "add coupon codes")
+    kinds = [e["type"] for e in events]
+    assert kinds.count("review_started") == 2 and kinds.count("review_finished") == 2
+    assert kinds.index("suggestions") < kinds.index("turn_done")
+    for event in events:
+        if event["type"] in ("review_started", "review_finished", "suggestions"):
+            assert to_wire(from_wire(event)) == event, event["type"]
+
+
+async def test_the_stored_review_is_shaped_like_the_daemons(fake, config, store, tmp_path):
+    """s-review's messages carry the meta a real reviewed turn leaves (gary/agent/loop.py)."""
+    repo = reviewing._repo(tmp_path / "repo")
+    target = repo / "calc.py"
+    provider = reviewing._provider(
+        [
+            reviewing._write("w1", target, "def add(a, b):\n    return a - b\n"),
+            text_turn("Done."),
+            reviewing._write("w2", target, "def add(a, b):\n    return b + a\n"),
+            text_turn("Fixed add."),
+        ],
+        [reviewing._verdict(reviewing.BLOCKER, reviewing.NIT), reviewing._verdict()],
+    )
+    agent = reviewing._agent(config, store, provider)
+    session = store.create_session(model=reviewing.FAKE_MODEL, cwd=str(repo))
+    await reviewing._turn(agent, session.id, "PARENT make add", repo)
+    real = store.messages(session.id)
+    _, chat = call(fake, "GET", "/v1/sessions/s-review?messages=1")
+    fake_messages = chat["messages"]
+
+    def metas(messages: list[dict], key: str) -> list[dict]:
+        return [m["meta"] for m in messages if key in m.get("meta", {})]
+
+    real_rounds = [r for m in metas(real, "reviews") for r in m["reviews"]]
+    fake_rounds = [r for m in metas(fake_messages, "reviews") for r in m["reviews"]]
+    assert [(r["round"], r["verdict"], r["fixing"]) for r in fake_rounds] == [
+        (r["round"], r["verdict"], r["fixing"]) for r in real_rounds
+    ]
+    assert all(set(f) == set(r) for f, r in zip(fake_rounds, real_rounds, strict=True))
+    assert set(fake_rounds[0]["findings"][0]) == set(real_rounds[0]["findings"][0])
+    real_auto, fake_auto = metas(real, "auto"), metas(fake_messages, "auto")
+    assert len(fake_auto) == len(real_auto) == 1 and set(fake_auto[0]) == set(real_auto[0])
+    auto_text = next(m for m in fake_messages if "auto" in m.get("meta", {}))["content"][0]["text"]
+    assert auto_text.startswith("[Review] An independent reviewer checked your change (round 1)")
+    # the reviews sit on the answers, the next steps on the last one only
+    assert all(m["role"] == "assistant" for m in fake_messages if "reviews" in m.get("meta", {}))
+    assert "suggestions" in fake_messages[-1]["meta"]
+    assert [m for m in fake_messages[:-1] if "suggestions" in m.get("meta", {})] == []
+
+
+def test_a_tapped_step_is_taken_and_stored_like_the_daemon(fake, api, provider):
+    steps = [{"label": "Run quality gate", "prompt": "the parser", "action": "quality_gate"}]
+    provider.turns = [
+        tool_turn(("s1", "suggest", {"steps": steps})),
+        text_turn("Fixed the parser."),
+        text_turn("All four gates pass."),
+    ]
+    session_id = new_session(api)
+    run_turn(api, session_id, "fix the parser")
+    run_turn(api, session_id, "the parser", label="Run quality gate", action="quality_gate")
+    real = api.get(f"/v1/sessions/{session_id}?messages=1").json()["messages"]
+    real_steps = next(m for m in real if "suggestions" in m.get("meta", {}))["meta"]["suggestions"]
+
+    _, created = call(fake, "POST", "/v1/sessions", {})
+    events = fake_stream(
+        fake, created["id"], "the parser", label="Run quality gate", action="quality_gate"
+    )
+    assert events[-2:] == [{"type": "turn_done", "stop_reason": "end_turn"}, {"type": "stream_end"}]
+    _, chat = call(fake, "GET", f"/v1/sessions/{created['id']}?messages=1")
+    tapped = chat["messages"][0]
+    real_tapped = next(m for m in real if "label" in m.get("meta", {}))
+    assert tapped["meta"] == real_tapped["meta"] == {"label": "Run quality gate"}
+    assert tapped["content"][0]["text"].startswith("Run the quality gate on what was just changed")
+    assert tapped["content"][0]["text"].endswith("What to gate: the parser")
+    assert real_tapped["content"][-1]["text"].endswith("What to gate: the parser")
+    assert chat["title"] == "Run quality gate"
+    fake_steps = chat["messages"][-1]["meta"]["suggestions"]
+    assert set(fake_steps[0]) == set(real_steps[0]) == {"label", "prompt", "action"}
+
+    # refused like the daemon refuses them
+    for body in (
+        {"text": "x", "action": "quality_gate"},
+        {"text": "x", "label": ""},
+        {"text": "x", "label": "y" * 41},
+        {"text": "x", "label": "Deploy", "action": "deploy"},
+    ):
+        status, answer = call(fake, "POST", f"/v1/sessions/{created['id']}/turns", body)
+        real_status = api.post(f"/v1/sessions/{session_id}/turns", json=body).status_code
+        assert status == 400 == real_status, body
+        assert answer["error"]
