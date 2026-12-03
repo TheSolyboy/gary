@@ -508,6 +508,11 @@ export function ReviewCard({ item }: { item: ReviewItem }) {
       ))}
       {item.verdict === "pass" && !groups.length && <div className="review-note mut">No findings.</div>}
       {item.fixing && <div className="review-note mut">Gary fixes the blocker and should findings now.</div>}
+      {item.verdict === "fix" && !item.fixing && !item.error && (
+        <div className="review-note mut" data-testid="review-open">
+          No review rounds left. These findings stay open.
+        </div>
+      )}
     </div>
   );
 }

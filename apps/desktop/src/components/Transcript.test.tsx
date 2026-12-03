@@ -95,6 +95,12 @@ describe("the review card and the next-step buttons", () => {
     expect(card.querySelector(".review-at")?.textContent).toBe("calc.py:3");
     expect(card.textContent).toContain("Gary fixes the blocker and should findings now.");
     expect(card.querySelector("canvas")).toBeNull();
+    expect(card.querySelector('[data-testid="review-open"]')).toBeNull();
+  });
+
+  it("says when the last round still found something to fix", () => {
+    const { getByTestId } = render(<GaryBlock items={[{ ...review, round: 2, fixing: false } as Item]} label="haiku" />);
+    expect(getByTestId("review-open").textContent).toBe("No review rounds left. These findings stay open.");
   });
 
   it("draws buttons only where a step can be sent, and a tap sends the step", () => {

@@ -278,6 +278,8 @@ def review_block(event: ReviewFinished) -> tuple[str, list[str]]:
         rows.append(t("cli.review_no_findings"))
     if event.fixing:
         rows.append(t("cli.review_fixing"))
+    elif event.verdict == "fix" and not event.error:
+        rows.append(t("cli.review_left_open"))
     return title, rows
 
 

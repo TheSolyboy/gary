@@ -332,6 +332,7 @@ class Agent:
         and review again, ``max_rounds`` reviews at most. Nothing changed: nothing happens."""
         tracker: review.ChangeTracker = shared["changes"]
         rounds = self.config.review.max_rounds
+        asked: list[dict[str, Any]] = []  # what earlier rounds sent Gary to fix
         for round_no in range(1, rounds + 1):
             changes = await asyncio.to_thread(tracker.changes)
             session = self.store.get_session(session_id)
@@ -342,7 +343,7 @@ class Agent:
             yield ReviewStarted(round_no, files)
             answer = str(shared.get("answer") or "")
             verdict, findings, error = await self._review(
-                session, round_no, request, answer, changes, work_dir
+                session, round_no, request, answer, changes, work_dir, asked
             )
             to_fix = review.fixable(findings)
             fixing = bool(to_fix) and not error and round_no < rounds
@@ -362,6 +363,7 @@ class Agent:
             yield ReviewFinished(round_no, verdict, findings, error, fixing)
             if not fixing:
                 return
+            asked += to_fix
             meta = {"auto": review.AUTO_REVIEW, "round": round_no, "findings": len(to_fix)}
             async for event in self._turn(
                 session_id,
@@ -387,6 +389,7 @@ class Agent:
         answer: str,
         changes: list[review.RepoChange],
         cwd: Path,
+        earlier: list[dict[str, Any]] | None = None,
     ) -> tuple[str, list[dict[str, Any]], str]:
         """One review by a fresh child agent with read-only tools: (verdict, findings, error).
         A failure is returned as the error, never raised; a stop (cancel) is raised."""
@@ -415,7 +418,7 @@ class Agent:
 
         async def consume() -> None:
             async for event in child.run_turn(
-                child_session.id, review.brief(request, answer, changes, cwd), cwd=cwd
+                child_session.id, review.brief(request, answer, changes, cwd, earlier), cwd=cwd
             ):
                 if sink is not None:
                     sink(event)

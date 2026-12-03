@@ -32,6 +32,10 @@ DIFF_CHARS = 60_000
 NEW_FILE_CHARS = 20_000
 GIT_SECONDS = 20
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git's tree with nothing in it
+# Caches a test run leaves behind (the reviewer runs the tests too) in a repo that does not
+# ignore them: never a change to review.
+CACHE_DIRS = ("__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules")
+CACHE_SUFFIXES = (".pyc", ".pyo")
 
 SEVERITIES = ("blocker", "should", "nit")
 FIXABLE = ("blocker", "should")
@@ -81,6 +85,8 @@ def _untracked(root: Path) -> dict[str, str]:
     raw = _git(root, "ls-files", "--others", "--exclude-standard", "-z") or ""
     out: dict[str, str] = {}
     for name in filter(None, raw.split("\0")):
+        if name.endswith(CACHE_SUFFIXES) or set(name.split("/")[:-1]) & set(CACHE_DIRS):
+            continue
         try:
             stat = (root / name).stat()
         except OSError:
@@ -193,8 +199,16 @@ def shown_files(changes: list[RepoChange], cwd: Path) -> list[str]:
     return out
 
 
-def brief(request: str, answer: str, changes: list[RepoChange], cwd: Path) -> str:
-    """What the reviewer is given: the request, the answer, the files and the diff, capped."""
+def brief(
+    request: str,
+    answer: str,
+    changes: list[RepoChange],
+    cwd: Path,
+    earlier: list[dict[str, Any]] | None = None,
+) -> str:
+    """What the reviewer is given: the request, the answer, the files and the diff, capped.
+    ``earlier``: what earlier rounds asked the agent to fix, so a later round knows those
+    changes were asked for (and checks them) rather than taking them for the agent's own."""
     files = shown_files(changes, cwd)
     parts = []
     for change in changes:
@@ -209,10 +223,25 @@ def brief(request: str, answer: str, changes: list[RepoChange], cwd: Path) -> st
         )
         diff = diff[:DIFF_CHARS]
     repos = ", ".join(str(c.root) for c in changes)
+    asked = ""
+    if earlier:
+        rows = []
+        for finding in earlier:
+            place = where(finding)
+            rows.append(
+                f"- [{finding['severity']}] {place + ': ' if place else ''}{finding['problem']}"
+            )
+        asked = (
+            "## Earlier review rounds\nAn earlier reviewer found these and the agent was asked "
+            "to fix them. Check that they are fixed and that the fixes broke nothing:\n"
+            + "\n".join(rows)
+            + "\n\n"
+        )
     return (
         f"Review this change. The repo: {repos}.\n\n"
         f"## The user's request\n{request.strip() or '[no text]'}\n\n"
         f"## The agent's final answer\n{answer.strip() or '[no answer]'}\n\n"
+        f"{asked}"
         "## Changed files\n" + "\n".join(f"- {f}" for f in files) + "\n\n"
         f"## The diff (since the turn started, committed and not)\n```diff\n{diff}\n```{note}"
     )

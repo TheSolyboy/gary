@@ -57,6 +57,8 @@ def test_the_review_block_lists_blockers_first_and_says_it_fixes():
     title, rows = review_block(ReviewFinished(2, "error", [], "The model is down.", False))
     assert title == "Review 2: failed" and rows == ["The model is down."]
     assert review_block(ReviewFinished(1, "pass", [], "", False))[1] == ["no findings"]
+    last = review_block(ReviewFinished(2, "fix", [BLOCKER], "", False))[1]
+    assert last[-1] == "No review rounds left. These findings stay open."
 
 
 def test_steps_are_numbered_and_only_a_bare_number_picks_one():

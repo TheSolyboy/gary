@@ -224,6 +224,7 @@ EN: dict[str, str] = {
     "cli.review_error": "failed",
     "cli.review_no_findings": "no findings",
     "cli.review_fixing": "Gary fixes the blocker and should findings now.",
+    "cli.review_left_open": "No review rounds left. These findings stay open.",
     "cli.review_files_many": "{count} files",
     # cli: arguments
     "args.description": "Gary: a personal AI agent. Without arguments it starts a chat.",

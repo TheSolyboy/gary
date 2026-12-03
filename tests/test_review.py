@@ -113,6 +113,9 @@ def test_a_repo_counts_as_changed_only_when_its_tree_or_head_moved(tmp_path):
 
     (repo / "calc.py").write_text("def add(a, b):\n    return a - b\n")
     (repo / "new.py").write_text("print('new')\n")
+    (repo / "__pycache__").mkdir()
+    (repo / "__pycache__" / "calc.cpython-312.pyc").write_bytes(b"\0cache")
+    (repo / "stray.pyc").write_bytes(b"\0")
     [change] = tracker.changes()
     assert change.files == ["calc.py", "new.py"]
     assert "-    return a + b" in change.diff and "+    return a - b" in change.diff
@@ -220,6 +223,13 @@ async def test_a_code_turn_is_reviewed_fixed_and_reviewed_again(config, store, t
     assert "PARENT make add" in asked and "Done." in asked and "return a - b" in asked
     assert {t["name"] for t in first["tools"]} <= set(review.REVIEWER_TOOLS)
     assert "You are a code reviewer" in first["system"]
+    assert "Earlier review rounds" not in asked
+    # the second round knows what the first asked Gary to fix
+    second = [r for r in provider.requests if REVIEWER in json.dumps(r["messages"][0])][-1]
+    again = second["messages"][0]["content"][0]["text"]
+    assert "## Earlier review rounds" in again and "[blocker] calc.py:2: add subtracts" in again
+    assert "no docstring" not in again  # a nit was never sent to fix
+    assert "return b + a" in again
 
     # stored: the fix message is Gary's (no speaker), marked; the cards are on the answers
     messages = store.messages(session.id)
