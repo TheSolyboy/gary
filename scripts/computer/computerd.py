@@ -24,6 +24,19 @@ WIDTH = int(os.environ.get("GARY_COMPUTER_WIDTH", "1280"))
 HEIGHT = int(os.environ.get("GARY_COMPUTER_HEIGHT", "800"))
 
 
+def user_agent() -> str:
+    """Chrome's own user agent, without the "HeadlessChrome" that sites like x.com answer 403."""
+    try:
+        out = subprocess.run(["chromium", "--version"], capture_output=True, text=True, timeout=20)
+        major = out.stdout.split()[1].split(".")[0]
+    except (OSError, IndexError, subprocess.SubprocessError):
+        major = "140"
+    return (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+        f"Chrome/{major}.0.0.0 Safari/537.36"
+    )
+
+
 def chromium() -> subprocess.Popen:
     return subprocess.Popen(
         [
@@ -40,6 +53,8 @@ def chromium() -> subprocess.Popen:
             "--user-data-dir=/home/gary/profile",
             f"--window-size={WIDTH},{HEIGHT}",
             "--lang=en-GB",
+            f"--user-agent={user_agent()}",
+            "--disable-blink-features=AutomationControlled",
             "about:blank",
         ],
         stdout=subprocess.DEVNULL,
