@@ -79,6 +79,11 @@ UNCHECKED_TOOLS = frozenset({"todo", "clarify", "delegate", "vault_list", "compu
 # client can show it at once: an artifact's content can take a minute to stream.
 EARLY_TOOLS = frozenset({"artifact"})
 INTERRUPTED = "Interrupted by the user before this call finished."
+# Tools that do nothing the owner needs words about: a turn that called only these after its
+# last answer has still answered.
+QUIET_TOOLS = (SUGGEST_TOOL, TODO_TOOL)
+# `meta.auto` of the message that asks a turn for the answer it left out (hidden by clients)
+NO_ANSWER = "answer"
 CUT_OFF = (
     "The tool input was cut off because the response hit the output limit. It was not run. "
     "Try again with a smaller input, for example by writing a large file in several parts."
@@ -655,6 +660,11 @@ class Agent:
             m for m in self.config.agent(self.agent_id).fallback if m != session.model
         ]
         spec = chain.pop(0)
+        # Whether the owner has words from Gary after the last tool that did something: a turn
+        # that ends without them (its reply went into thinking, or it called only suggest) is
+        # asked once for its answer, so it never just stops.
+        answered = False
+        nudged = False
 
         for _ in range(self.config.max_steps):
             attempt = 0
@@ -757,6 +767,27 @@ class Agent:
                 continue
 
             calls = [b for b in final.content if b.get("type") == "tool_use"]
+            has_text = any(
+                b.get("type") == "text" and str(b.get("text") or "").strip() for b in final.content
+            )
+            if any(c.get("name") not in QUIET_TOOLS for c in calls):
+                answered = False  # words before real tool calls are narration, not the answer
+            elif has_text:
+                answered = True
+            if not calls and not answered and final.stop_reason == wire.END_TURN:
+                if nudged or not final.content:
+                    # still nothing to say: the chat says so, it does not just stop
+                    notice = t("error.no_completion")
+                    append("assistant", [{"type": "text", "text": notice}])
+                    yield TurnError(notice)
+                    return
+                nudged = True
+                append(
+                    "user",
+                    [{"type": "text", "text": t("nudge.no_answer")}],
+                    meta={"auto": NO_ANSWER},
+                )
+                continue
             if final.stop_reason == wire.REFUSAL or not calls:
                 if calls:  # a refusal can cut a tool call off; it must still get an answer
                     append("user", [_result_block(c, ToolResult(NOT_RUN, True)) for c in calls])

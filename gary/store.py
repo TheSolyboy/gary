@@ -489,6 +489,51 @@ class Store:
         ).fetchall()
         return [_session(r) for r in rows]
 
+    def close_interrupted_turns(self, notice: str, result: str, since: float) -> list[str]:
+        """Chats whose turn was cut off when Gary stopped (a restart, a crash): their history
+        ends in the middle of a turn. Each gets results for calls left open and ``notice`` as
+        Gary's last words, so the chat says why it stopped. Only chats changed since ``since``,
+        and never a subagent's. Returns the session ids."""
+        rows = self.conn.execute(
+            "SELECT s.id, m.role, m.content, m.meta FROM sessions s JOIN messages m"
+            " ON m.id = (SELECT MAX(id) FROM messages WHERE session_id = s.id)"
+            " WHERE s.updated_at >= ? AND s.parent_id IS NULL",
+            (since,),
+        ).fetchall()
+        closed: list[str] = []
+        for row in rows:
+            try:
+                content = json.loads(row["content"])
+            except ValueError:
+                continue
+            if not isinstance(content, list):
+                continue
+            calls = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
+            if row["role"] == "assistant" and not calls:
+                continue  # it ended with an answer
+            if row["role"] == "assistant":
+                self.add_message(
+                    row["id"],
+                    "user",
+                    [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": c.get("id"),
+                            "content": result,
+                            "is_error": True,
+                        }
+                        for c in calls
+                    ],
+                )
+            self.add_message(
+                row["id"],
+                "assistant",
+                [{"type": "text", "text": notice}],
+                meta={"notice": "restarted"},
+            )
+            closed.append(row["id"])
+        return closed
+
     def stop_stale_children(self) -> int:
         """Subagents that were running when Gary stopped: they are not any more."""
         cursor = self.conn.execute(

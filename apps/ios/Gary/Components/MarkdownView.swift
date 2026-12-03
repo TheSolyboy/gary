@@ -43,10 +43,7 @@ struct MarkdownView: View {
                 }
             }
         case .quote(let text):
-            HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: 1.5).fill(Palette.orange.opacity(0.6)).frame(width: 3)
-                Text(inline(text)).font(font).foregroundStyle(Palette.muted)
-            }
+            QuoteBlock(text: inline(text), font: font)
         case .rule:
             Rectangle().fill(Palette.line2).frame(height: 1).padding(.vertical, 4)
         case .table(let header, let rows):
@@ -87,6 +84,37 @@ struct MarkdownView: View {
             }
         }
         return out
+    }
+}
+
+/// A quote (often a message drafted for the owner to send) with a Copy button that copies its
+/// words as they read, without the markdown.
+struct QuoteBlock: View {
+    let text: AttributedString
+    let font: Font
+    @State private var copied = 0
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 1.5).fill(Palette.orange.opacity(0.6)).frame(width: 3)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(text).font(font).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                Button {
+                    UIPasteboard.general.string = String(text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
+                    copied += 1
+                } label: {
+                    Label(copied > 0 ? "Copied" : "Copy", systemImage: copied > 0 ? "checkmark" : "doc.on.doc")
+                        .font(Typeface.chip)
+                        .foregroundStyle(Palette.muted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line2, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Copy quote")
+            }
+        }
+        .sensoryFeedback(.success, trigger: copied)
     }
 }
 

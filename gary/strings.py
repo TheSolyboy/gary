@@ -213,6 +213,15 @@ EN: dict[str, str] = {
     ),
     "error.no_completion": "The model stopped without giving an answer.",
     "error.max_steps": 'Stopped after {steps} steps without finishing. Say "continue" to go on.',
+    "error.restarted": (
+        'Gary restarted while this was running, so it stopped here. Say "continue" to go on.'
+    ),
+    # sent to the model (never shown) when a turn ended without words for the owner
+    "nudge.no_answer": (
+        "[Gary: no answer] Your turn ended without a written answer to the user: they saw only "
+        "tool rows (a reply written in thinking is never shown). Write your answer now as plain "
+        "text: what was done, what is left and why you stopped. Do not call tools."
+    ),
     "delegate.was_doing": "Last thing it was doing: {doing}",
     # review after build (gary/agent/review.py) and next steps as buttons
     "review.bad_model": "The review model {model} cannot be used: {error}",

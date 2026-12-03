@@ -132,6 +132,31 @@ test("sessions: renamed from the row menu, in the row, and the open chat shows i
   }
 });
 
+test("a quote in an answer has a Copy button that copies its text", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const id = seed("round3 e2e quote");
+  const db = new DatabaseSync(join(HOME!, "gary.db"));
+  db.prepare("INSERT INTO messages (session_id, role, content, created_at) VALUES (?, 'assistant', ?, ?)").run(
+    id,
+    JSON.stringify([{ type: "text", text: "Send this:\n\n> Hi! First line.\n>\n> Second paragraph." }]),
+    Date.now() / 1000,
+  );
+  db.close();
+  try {
+    await connect(page);
+    await page.goto(`/#/chat/${id}`);
+    const button = page.getByTestId("quote-copy");
+    await expect(button).toBeVisible();
+    await button.click();
+    await expect(button).toContainText("Copied");
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toBe("Hi! First line.\n\nSecond paragraph.");
+    await page.locator(".quote").first().screenshot({ path: join(SHOTS, "round3-quote.png") });
+  } finally {
+    await api("DELETE", `/v1/sessions/${id}`);
+  }
+});
+
 test("the rail widens with labels, keeps it, and has tooltips when narrow", async ({ page }) => {
   await connect(page);
   const rail = page.getByTestId("rail");

@@ -185,6 +185,7 @@ from gary.agent.events import (
     SecretNeeded,
     to_wire,
 )
+from gary.agent.loop import INTERRUPTED
 from gary.artifacts import ArtifactStore
 from gary.artifacts import excerpt as artifact_excerpt
 from gary.config import DEFAULT_AGENT, EFFORTS, ConfigError
@@ -207,6 +208,7 @@ from gary.sandbox import settings as sandbox_settings
 from gary.server import web
 from gary.server.http import EventStream, HttpError, Request, Response
 from gary.store import Session, UsageTotals, month_start, week_start
+from gary.strings import t
 
 FINISHED_TURNS_KEPT = 32
 GRAPH_LIMIT = 50_000  # memories in one /v1/memory/graph answer, at most (`limit=all`)
@@ -575,6 +577,10 @@ class App:
         )
         runtime.processes.on_change = self._processes_changed
         runtime.store.stop_stale_children()  # subagents a stopped daemon left running
+        # chats whose turn a restart cut off say so, instead of just ending
+        runtime.store.close_interrupted_turns(
+            t("error.restarted"), INTERRUPTED, since=time.time() - 2 * 86400
+        )
         self.hub.on_event = self._turn_event
         self.pusher = Pusher(runtime.config.push, runtime.config.home)
         self.jobs = JobStore(runtime.store, runtime.config.timezone)

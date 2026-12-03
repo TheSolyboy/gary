@@ -1839,6 +1839,25 @@ button.tr:hover {
   border-left: 2px solid rgba(242, 144, 43, 0.4);
   color: var(--mut);
 }
+.md blockquote.quote > div > :last-child {
+  margin-bottom: 0;
+}
+.quote-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--line2);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--mut);
+  font-size: 11.5px;
+}
+.quote-copy:hover {
+  color: var(--o2);
+  border-color: rgba(242, 144, 43, 0.4);
+}
 .md hr {
   border: 0;
   border-top: 1px solid var(--line2);
