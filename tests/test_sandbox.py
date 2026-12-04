@@ -215,3 +215,17 @@ def test_search_never_shows_a_protected_file(setup):
     assert CANARY not in found.output
     names = search_files({"pattern": "", "target": "files", "path": str(home)}, ctx)
     assert ".env" not in names.output and "skills/note.md" in names.output
+
+
+def test_search_without_ripgrep_never_reads_a_protected_file_through_a_link(setup, monkeypatch):
+    from gary.tools import search
+
+    home, project, _, ctx = setup
+    monkeypatch.setattr(search, "_ripgrep", lambda *args, **kwargs: None)
+    os.symlink(home / ".env", project / "x1")
+    os.symlink(home / ".env", project / "x:1")  # the name once hid the file from the filter
+    found = search_files({"pattern": "FAKE|print", "path": str(project)}, ctx)
+    assert CANARY not in found.output and "main.py:1:print" in found.output
+    names = search_files({"pattern": "", "target": "files", "path": str(project)}, ctx)
+    assert "x:1" not in names.output and "main.py" in names.output
+

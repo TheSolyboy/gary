@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,12 @@ SKIP_DIRS = frozenset(
 
 
 def _ripgrep(
-    pattern: str, root: Path, glob: str | None, names_only: bool, limit: int
+    pattern: str,
+    root: Path,
+    glob: str | None,
+    names_only: bool,
+    limit: int,
+    allowed: Callable[[str], bool] = lambda relative: True,
 ) -> list[str] | None:
     rg = shutil.which("rg")
     if not rg:
@@ -43,6 +49,7 @@ def _ripgrep(
             "--no-messages",
             "--max-columns",
             "300",
+            "--null",  # the file name ends at a NUL, so a ':' in a name can't mislead
             "--regexp",
             pattern,
         ]
@@ -63,8 +70,16 @@ def _ripgrep(
         return None
     if proc.returncode not in (0, 1):  # 1 means no matches
         return None
-    lines = [line.replace("\\", "/") for line in proc.stdout.splitlines() if line]
-    return lines[: limit + 1]
+    lines: list[str] = []
+    for line in proc.stdout.splitlines():
+        name, nul, rest = line.partition("\0")
+        if not name or not allowed(name):
+            continue
+        name = name.replace("\\", "/")
+        lines.append(f"{name}:{rest}" if nul else name)
+        if len(lines) > limit:
+            break
+    return lines
 
 
 def _walk(root: Path):
@@ -75,7 +90,12 @@ def _walk(root: Path):
 
 
 def _python_search(
-    pattern: str, root: Path, glob: str | None, names_only: bool, limit: int
+    pattern: str,
+    root: Path,
+    glob: str | None,
+    names_only: bool,
+    limit: int,
+    allowed: Callable[[str], bool] = lambda relative: True,
 ) -> list[str]:
     results: list[str] = []
     regex = None if names_only else re.compile(pattern)
@@ -85,6 +105,8 @@ def _python_search(
         if name_glob and not (
             fnmatch.fnmatch(path.name, name_glob) or fnmatch.fnmatch(relative, name_glob)
         ):
+            continue
+        if not allowed(relative):  # asked before the file is opened, links resolved
             continue
         if names_only:
             results.append(relative)
@@ -125,11 +147,14 @@ def search_files(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
     if problem := refuse(root, ctx, write=False):
         return ToolResult(problem, is_error=True)
-    lines = _ripgrep(pattern, root, glob, names_only, limit)
-    if lines is None:
-        lines = _python_search(pattern, root, glob, names_only, limit)
     # never a protected file of Gary's, by name or by content
-    lines = [line for line in lines if visible(root / line.split(":", 1)[0], ctx)]
+
+    def allowed(relative: str) -> bool:
+        return visible(root / relative, ctx)
+
+    lines = _ripgrep(pattern, root, glob, names_only, limit, allowed)
+    if lines is None:
+        lines = _python_search(pattern, root, glob, names_only, limit, allowed)
     if not lines:
         return ToolResult("[no matches]")
     more = len(lines) > limit
