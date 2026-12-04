@@ -359,3 +359,52 @@ def test_a_sent_file_is_served_in_ranges_and_as_a_download(api, home, tmp_path):
     shown = api.get(f"/v1/sessions/{session_id}/attachments/{html.id}")
     assert shown.headers["content-type"].startswith("text/plain")
     assert shown.headers["content-security-policy"] == "sandbox"
+
+
+@pytest.mark.parametrize("vision", [True])
+@pytest.mark.parametrize(
+    ("name", "media", "body"),
+    [
+        ("report.html", "text/html", b"<script>document.title=1</script>"),
+        ("x.svg", "image/svg+xml", b'<svg xmlns="http://www.w3.org/2000/svg" onload="x()"/>'),
+        ("page.xhtml", "application/xhtml+xml", b"<html><script>1</script></html>"),
+    ],
+)
+def test_an_uploaded_page_never_runs_on_the_daemons_origin(seeing, api, vision, name, media, body):
+    """Audit lead v29: an HTML or SVG upload is not an active document on Gary's origin."""
+    from tests.conftest import text_turn as answer
+
+    seeing.turns = [answer("Read.")]
+    made = upload(api, name, body, media)
+    assert made.status_code == 201, made.text
+    session_id = serve.new_session(api)
+    serve.run_turn(api, session_id, "Read this.", attachments=[made.json()["id"]])
+    url = f"/v1/sessions/{session_id}/attachments/{made.json()['id']}"
+    for back in (api.get(url), api.get(url, headers={"Range": "bytes=0-3"})):
+        assert back.status_code in (200, 206)
+        assert back.headers["content-type"] == "text/plain; charset=utf-8"
+        assert back.headers["x-content-type-options"] == "nosniff"
+        assert back.headers["content-security-policy"].startswith("sandbox")
+
+
+def test_only_passive_types_are_shown_in_the_browser(tmp_path):
+    """v29: what is not on the allow-list is a download, whatever the uploader called it."""
+    from gary.server.app import file_response
+
+    path = tmp_path / "f"
+    path.write_bytes(b"data")
+    for media in ("image/png", "video/mp4", "audio/mpeg", "application/pdf", "text/plain"):
+        shown = file_response(path, media, "f").headers
+        assert shown["content-type"] == media
+        assert shown["content-disposition"].startswith("inline;")
+        assert shown["content-security-policy"].startswith("sandbox")
+    for media in ("text/html", "image/svg+xml", "application/javascript", "text/xml"):
+        shown = file_response(path, media, "f").headers
+        assert shown["content-type"] == "text/plain; charset=utf-8"
+    for media in ("application/x-shockwave-flash", "application/x-msdownload", "font/woff", ""):
+        saved = file_response(path, media, "f").headers
+        assert saved["content-type"] == "application/octet-stream"
+        assert saved["content-disposition"].startswith("attachment;")
+    # a type only shaped like a passive one is not one
+    for media in ("text/plain-but-not", "application/pdfx", "image/pngx"):
+        assert file_response(path, media, "f").headers["content-type"] != media

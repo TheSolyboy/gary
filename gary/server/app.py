@@ -211,22 +211,21 @@ from gary.server.http import EventStream, HttpError, Request, Response
 from gary.store import Session, UsageTotals, month_start, week_start
 from gary.strings import t
 
-# Types a browser may show as they are; anything else is sent as text or as bytes.
-SAFE_INLINE = (
-    "image/png",
-    "image/jpeg",
-    "image/gif",
-    "image/webp",
-    "video/",
-    "audio/",
-    "application/pdf",
-    "text/plain",
-    "text/csv",
-    "text/markdown",
-    "application/json",
-    "application/zip",
-    "application/octet-stream",
+# Types a browser may show as they are; anything else is sent as text, or as bytes to save.
+SAFE_INLINE = frozenset(
+    {
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "application/pdf",
+        "text/plain",
+        "text/csv",
+        "text/markdown",
+        "application/json",
+    }
 )
+SAFE_PLAYED = ("video/", "audio/")  # played by <video> and <audio>, never run as a page
 TEXTUAL = ("text/", "application/xml", "application/xhtml", "image/svg", "application/javascript")
 
 
@@ -258,13 +257,14 @@ def file_response(
     """A stored file, sent in chunks; one byte range when asked (a video player seeking)."""
     size = path.stat().st_size
     how = "attachment" if download else "inline"
-    if not media_type.startswith(SAFE_INLINE):
-        # HTML, SVG, scripts: shown as text, never run on the daemon's own origin
-        media_type = (
-            "text/plain; charset=utf-8"
-            if media_type.startswith(TEXTUAL)
-            else ("application/octet-stream")
-        )
+    media_type = media_type.split(";")[0].strip().lower()
+    if media_type not in SAFE_INLINE and not media_type.startswith(SAFE_PLAYED):
+        # HTML, SVG, scripts: shown as text, never run on the daemon's own origin. What is
+        # neither text nor on the list is only ever saved, not opened in the browser.
+        if media_type.startswith(TEXTUAL):
+            media_type = "text/plain; charset=utf-8"
+        else:
+            media_type, how = "application/octet-stream", "attachment"
     headers = {
         "content-security-policy": "sandbox",
         "content-type": media_type,
