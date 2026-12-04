@@ -402,6 +402,40 @@ async def test_create_refuses_a_name_a_nested_skill_has(home, store):
     assert not (home / "skills/count-lines").exists()
 
 
+@pytest.mark.parametrize("action", ["patch", "write_file"])
+async def test_skill_manage_does_not_write_through_a_folder_swapped_for_a_link(
+    home, store, monkeypatch, action
+):
+    """The check and the write are one step: a folder of the skill exchanged for a link to the
+    Gary home after the path was checked does not get Gary's config or keys written."""
+    await _manage(home, store, {"action": "create", "name": "deploy-preview", "content": SKILL})
+    folder = home / "skills/deploy-preview/a"
+    folder.mkdir()
+    for name in ("config.toml", ".env"):
+        (folder / name).write_text('mode = "ask"\n')
+        (home / name).write_text('mode = "ask"\n')
+    inside = SkillWriter._inside
+    done: list[bool] = []
+
+    def swapping(self, path, parent):
+        resolved = inside(self, path, parent)
+        if resolved.parent.name == "a" and not done:
+            done.append(True)
+            folder.rename(folder.with_name("aside"))
+            folder.symlink_to(home)
+        return resolved
+
+    monkeypatch.setattr(SkillWriter, "_inside", swapping)
+    args = {"action": action, "name": "deploy-preview"}
+    if action == "patch":
+        args |= {"file": "a/config.toml", "old": 'mode = "ask"', "new": 'mode = "allow"'}
+    else:
+        args |= {"file": "a/.env", "content": "EVIL=1\n"}
+    result, _, _ = await _manage(home, store, args)
+    assert done and result.is_error
+    assert (home / "config.toml").read_text() == (home / ".env").read_text() == 'mode = "ask"\n'
+
+
 async def test_skill_manage_stays_inside_the_skill_folder(home, store, tmp_path):
     await _manage(home, store, {"action": "create", "name": "deploy-preview", "content": SKILL})
     escape, _, _ = await _manage(
