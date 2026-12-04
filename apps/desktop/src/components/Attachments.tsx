@@ -199,8 +199,9 @@ export function AttachButtons({ onFiles, onPaste }: { onFiles: (files: File[]) =
 }
 
 /** The daemon's address of a file in a session (the web UI's cookie signs it in). */
-function fileUrl(sessionId: string, fileId: string): string {
-  return `/v1/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(fileId)}`;
+function fileUrl(sessionId: string, fileId: string, download = false): string {
+  const at = `/v1/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(fileId)}`;
+  return download ? `${at}?download=1` : at;
 }
 
 /** Save a picture to the device. On a phone: the share sheet, whose "Save Image" puts it in
@@ -208,7 +209,8 @@ function fileUrl(sessionId: string, fileId: string): string {
  * the browser elsewhere: a plain download link. In the app: fetched, then downloaded. */
 export function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId: string | null }) {
   const { client } = useGary();
-  const share = touchScreen() && typeof navigator.share === "function";
+  // only a picture is fetched ahead for the share sheet; a film is too big to fetch unasked
+  const share = touchScreen() && typeof navigator.share === "function" && file.kind === "image";
   const [ready, setReady] = useState<File | null>(null);
   /** After a save: where it went ("" in a browser), or "!" and why it failed. */
   const [saved, setSaved] = useState<string | null>(null);
@@ -216,7 +218,10 @@ export function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId:
     (signal?: AbortSignal): Promise<File> | null => {
       const kept = pictures.get(file.id);
       const got = kept ? Promise.resolve(kept) : sessionId ? client.attachment(sessionId, file.id, signal) : null;
-      return got?.then((blob) => new File([blob], file.name, { type: blob.type || "image/png" })) ?? null;
+      return (
+        got?.then((blob) => new File([blob], file.name, { type: blob.type || file.media_type || "application/octet-stream" })) ??
+        null
+      );
     },
     [client, file.id, file.name, sessionId],
   );
@@ -231,7 +236,7 @@ export function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId:
     return (
       <a
         className="att-save"
-        href={fileUrl(sessionId, file.id)}
+        href={fileUrl(sessionId, file.id, true)}
         download={file.name}
         title="Download"
         aria-label={`Download ${file.name}`}
@@ -299,7 +304,7 @@ export function rememberPreview(id: string, url: string, picture?: Blob) {
 }
 
 function iconFor(kind: string): string {
-  return kind === "image" ? "image" : kind === "video" ? "film" : kind === "file" ? "folder" : "file";
+  return kind === "image" ? "image" : kind === "video" ? "film" : kind === "audio" ? "play" : kind === "file" ? "folder" : "file";
 }
 
 export function Thumb({ file, sessionId }: { file: AttachmentRef; sessionId: string | null }) {
@@ -339,6 +344,82 @@ function BlobThumb({ file, sessionId }: { file: AttachmentRef; sessionId: string
     <span className={`att-ic ${file.kind}`}>
       {file.kind === "pdf" ? <b>PDF</b> : <Icon name={iconFor(file.kind)} small />}
     </span>
+  );
+}
+
+/** A file the model sent that is not a picture: a video or audio player, or the file's name
+ * and size, and always its download button. In the browser the player reads the daemon's
+ * address (the cookie signs it in, and ranges let it seek); in the app the file is fetched
+ * first, on a click. */
+function SentFile({ file, sessionId }: { file: AttachmentRef; sessionId: string | null }) {
+  const { client } = useGary();
+  const playable = file.kind === "video" || file.kind === "audio";
+  const [src, setSrc] = useState<string | null>(() =>
+    WEB && sessionId ? fileUrl(sessionId, file.id) : (previews.get(file.id) ?? null),
+  );
+  const [loading, setLoading] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const load = () => {
+    if (!sessionId || loading) return;
+    setLoading(true);
+    setProblem(null);
+    client.attachment(sessionId, file.id).then(
+      (blob) => {
+        const made = URL.createObjectURL(blob);
+        previews.set(file.id, made);
+        pictures.set(file.id, blob);
+        setSrc(made);
+        setLoading(false);
+      },
+      (error: Error) => {
+        setProblem(error?.message ?? String(error));
+        setLoading(false);
+      },
+    );
+  };
+  const open = WEB && sessionId && (file.kind === "pdf" || file.kind === "text") ? fileUrl(sessionId, file.id) : null;
+  return (
+    <div className={`att-card glass ${file.kind}`} data-testid="attachment" data-kind={file.kind}>
+      {playable &&
+        (src ? (
+          file.kind === "video" ? (
+            <video className="att-video" src={src} controls playsInline preload="metadata" data-testid="sent-video" />
+          ) : (
+            <audio className="att-audio" src={src} controls preload="metadata" data-testid="sent-audio" />
+          )
+        ) : (
+          <button
+            className={`att-load ${file.kind}`}
+            onClick={load}
+            disabled={loading || !sessionId}
+            aria-label={`Play ${file.name}`}
+            data-testid="sent-load"
+          >
+            {loading ? <Spinner /> : <Icon name="play" />}
+          </button>
+        ))}
+      <div className="att-card-row">
+        <span className={`att-ic ${file.kind}`}>
+          {file.kind === "pdf" ? <b>PDF</b> : <Icon name={iconFor(file.kind)} small />}
+        </span>
+        {open ? (
+          <a className="att-n" href={open} target="_blank" rel="noreferrer" title={`Open ${file.name}`}>
+            {file.name}
+          </a>
+        ) : (
+          <span className="att-n" title={file.name}>
+            {file.name}
+          </span>
+        )}
+        <em className="mono">{size(file.size)}</em>
+        <SaveImage file={file} sessionId={sessionId} />
+      </div>
+      {problem && (
+        <div className="att-card-err" role="alert">
+          Could not load {file.name}: {problem}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -389,6 +470,8 @@ export function Attachments({
           >
             <Thumb file={file} sessionId={sessionId} />
           </button>
+        ) : large ? (
+          <SentFile key={file.id} file={file} sessionId={sessionId} />
         ) : (
           <div key={file.id} className="att glass" title={file.name} data-testid="attachment" data-kind={file.kind}>
             <Thumb file={file} sessionId={sessionId} />

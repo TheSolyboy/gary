@@ -901,7 +901,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path.split("/") if p]
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if parts == ["v1", "health"]:
-            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": 21})
+            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": 22})
         if (method == "GET" and len(parts) == 4 and parts[:2] == ["v1", "artifacts"] and parts[3] == "raw"
                 and query.get("sig")):
             # an iframe or a web view can't carry the token: the signed path stands in

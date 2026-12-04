@@ -328,3 +328,34 @@ def test_a_phone_video_is_a_video_up_to_95_mb(home):
         uploads.save("long.mp4", b"\0" * (MAX_VIDEO_BYTES + 1), "video/mp4")
     with pytest.raises(AttachmentError, match="files can be at most"):
         uploads.save("big.zip", b"\0" * (MAX_FILE_BYTES + 1), "application/zip")
+
+
+def test_a_sent_file_is_served_in_ranges_and_as_a_download(api, home, tmp_path):
+    from gary.attachments import Uploads
+
+    session_id = serve.new_session(api)
+    film = tmp_path / "film.mp4"
+    film.write_bytes(bytes(range(256)) * 40)
+    uploads = Uploads(home)
+    sent = uploads.claim(session_id, [uploads.save_sent(film).id], sent=True)[0]
+    url = f"/v1/sessions/{session_id}/attachments/{sent.id}"
+
+    whole = api.get(url)
+    assert whole.status_code == 200 and whole.content == film.read_bytes()
+    assert whole.headers["content-type"] == "video/mp4"
+    assert whole.headers["accept-ranges"] == "bytes"
+    part = api.get(url, headers={"Range": "bytes=10-19"})
+    assert part.status_code == 206 and part.content == film.read_bytes()[10:20]
+    assert part.headers["content-range"] == f"bytes 10-19/{film.stat().st_size}"
+    tail = api.get(url, headers={"Range": "bytes=-5"})
+    assert tail.status_code == 206 and tail.content == film.read_bytes()[-5:]
+    assert api.get(url, headers={"Range": "bytes=99999-"}).status_code == 416
+    saved = api.get(url, params={"download": "1"})
+    assert saved.headers["content-disposition"].startswith("attachment;")
+
+    page = tmp_path / "page.html"
+    page.write_text("<script>alert(1)</script>")
+    html = uploads.claim(session_id, [uploads.save_sent(page).id], sent=True)[0]
+    shown = api.get(f"/v1/sessions/{session_id}/attachments/{html.id}")
+    assert shown.headers["content-type"].startswith("text/plain")
+    assert shown.headers["content-security-policy"] == "sandbox"

@@ -67,8 +67,8 @@ final class AppModel {
     var connectProblem: String? = nil
     /// Pictures of files sent from this phone, so a sent message shows them without a download.
     let thumbnails = ThumbnailCache()
-    /// Pictures of chats downloaded once, as files for Save and Share.
-    let pictures = PictureFiles()
+    /// Files of chats (pictures, videos, anything sent) downloaded once, for previews, Save and Share.
+    let chatFiles = ChatFiles()
     /// Home's composer: its text and files stay while other pages are open.
     let homeComposer = HomeComposer()
     /// Goes up when a picture in a chat has loaded (and grown): the chat keeps the newest in view.

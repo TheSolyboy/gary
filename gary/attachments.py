@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import json
+import mimetypes
 import re
 import secrets
 import shutil
@@ -40,6 +41,8 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 # A phone video: kept as a file the model's tools can open (ffmpeg and the like). Under the
 # 100 MB a request may carry through a Cloudflare tunnel.
 MAX_VIDEO_BYTES = 95 * 1024 * 1024
+# What Gary may send the owner with send_file: any file up to this (a film, a long GIF).
+MAX_SENT_BYTES = 200 * 1024 * 1024
 MAX_PER_TURN = 10
 MAX_TURN_BYTES = 120 * 1024 * 1024
 TEXT_INLINE_CHARS = 60_000
@@ -137,6 +140,19 @@ EXTENSION_TYPES = {
     ".gif": "image/gif",
     ".webp": "image/webp",
     ".pdf": PDF_TYPE,
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".flac": "audio/flac",
 }
 
 _ID = re.compile(r"^[0-9a-f]{16}$")
@@ -153,7 +169,7 @@ class Attachment:
     name: str
     media_type: str
     size: int
-    kind: str  # image, pdf, text, file
+    kind: str  # image, pdf, text, video, audio, file
     created_at: float
 
     def block(self) -> dict[str, Any]:
@@ -187,7 +203,10 @@ def media_type_for(name: str, given: str | None) -> str:
         return given
     if ext.lstrip(".") in TEXT_EXTENSIONS or name.lower() in TEXT_EXTENSIONS:
         return "text/plain"
-    return given or "application/octet-stream"
+    if given:
+        return given
+    guessed, _ = mimetypes.guess_type(name)
+    return guessed or "application/octet-stream"
 
 
 VIDEO_EXTENSIONS = frozenset({"mp4", "m4v", "mov", "webm", "mkv", "avi", "3gp"})
@@ -201,6 +220,8 @@ def kind_for(name: str, media_type: str) -> str:
     ext = Path(name).suffix.lower().lstrip(".")
     if media_type.startswith("video/") or ext in VIDEO_EXTENSIONS:
         return "video"
+    if media_type.startswith("audio/"):
+        return "audio"
     if media_type.startswith("text/") or media_type in TEXT_TYPES or ext in TEXT_EXTENSIONS:
         return "text"
     return "file"
@@ -269,7 +290,42 @@ class Uploads:
         (folder / "meta.json").write_text(json.dumps(asdict(attachment)), encoding="utf-8")
         return attachment
 
-    def claim(self, session_id: str, ids: list[str]) -> list[Attachment]:
+    def save_sent(self, source: Path) -> Attachment:
+        """A file Gary sends the owner (send_file): copied in without reading it whole, any
+        type up to MAX_SENT_BYTES. A big image is fine here; the model is not sent it again."""
+        size = source.stat().st_size
+        if not size:
+            raise AttachmentError("the file is empty")
+        name = safe_name(source.name)
+        if size > MAX_SENT_BYTES:
+            raise AttachmentError(
+                f"{name} is {_mb(size)}; files sent to the chat can be at most "
+                f"{_mb(MAX_SENT_BYTES)}"
+            )
+        kind_type = media_type_for(name, None)
+        kind = kind_for(name, kind_type)
+        with source.open("rb") as handle:
+            head = handle.read(16)
+        if kind == "image" and not _looks_like_image(head, kind_type):
+            kind_type, kind = "application/octet-stream", "file"
+        if kind == "pdf" and not head.startswith(b"%PDF"):
+            kind = "file"
+        self.prune_pending()
+        attachment = Attachment(
+            id=secrets.token_hex(8),
+            name=name,
+            media_type=kind_type,
+            size=size,
+            kind=kind,
+            created_at=time.time(),
+        )
+        folder = self.root / "pending" / attachment.id
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, folder / name)
+        (folder / "meta.json").write_text(json.dumps(asdict(attachment)), encoding="utf-8")
+        return attachment
+
+    def claim(self, session_id: str, ids: list[str], *, sent: bool = False) -> list[Attachment]:
         """Move pending uploads into a session's folder for a turn. Ids already in the session
         (sent again) are fine; unknown ones are an error, and nothing moves then."""
         if not _SESSION.match(session_id):
@@ -288,7 +344,7 @@ class Uploads:
                     break
             else:
                 raise AttachmentError(f"no upload with id '{attachment_id}'")
-        if sum(a.size for a, _ in found) > MAX_TURN_BYTES:
+        if not sent and sum(a.size for a, _ in found) > MAX_TURN_BYTES:
             raise AttachmentError(f"the files together can be at most {_mb(MAX_TURN_BYTES)}")
         out: list[Attachment] = []
         for attachment, folder in found:
@@ -420,6 +476,14 @@ class Uploads:
             return [{"type": "text", "text": f"[The attached file {name} is no longer stored.]"}]
         kind = block.get("kind")
         media_type = str(block.get("media_type") or "application/octet-stream")
+        if kind == "image" and int(block.get("size") or 0) > MAX_IMAGE_BYTES:
+            # a big picture Gary sent (a long GIF): too big for the model, the owner has it
+            return [
+                {
+                    "type": "text",
+                    "text": f"[Image {name}, {_mb(int(block.get('size') or 0))}, saved at {file}]",
+                }
+            ]
         if kind == "image" and images:
             data = base64.b64encode(file.read_bytes()).decode("ascii")
             return [

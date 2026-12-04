@@ -1,8 +1,9 @@
 """The ``send_file`` tool: put a file from disk into the chat, for the user to see.
 
-An image shows in the chat (every client draws it where the call is); any other file can be
-opened or saved from there. The file is copied into the session's uploads, so it stays when
-the original changes or goes. The model sees what it sent, too (an image as an image).
+An image, a video or audio plays in the chat (every client draws it where the call is); every
+file, of any type, can be downloaded from there. The file is copied into the session's uploads,
+so it stays when the original changes or goes. The model sees what it sent, too (a picture
+under 5 MB as an image).
 """
 
 from __future__ import annotations
@@ -35,14 +36,13 @@ def send_file(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     if uploads is None or not ctx.session_id:
         return ToolResult("Files can't be sent from here (no chat to send them to).", True)
     try:
-        data = path.read_bytes()
-        saved = uploads.save(path.name, data)
-        block = uploads.claim(ctx.session_id, [saved.id])[0].block()
+        saved = uploads.save_sent(path)
+        block = uploads.claim(ctx.session_id, [saved.id], sent=True)[0].block()
     except AttachmentError as exc:
         return ToolResult(f"Could not send {path.name}: {exc}", is_error=True)
     except OSError as exc:
         return ToolResult(f"Could not read {path}: {exc.strerror or exc}", is_error=True)
-    what = "image" if block["kind"] == "image" else "file"
+    what = block["kind"] if block["kind"] in ("image", "video") else "file"
     return ToolResult(
         f"Sent the {what} {block['name']} ({_size(block['size'])}) to the chat; the user sees it "
         "there. Don't paste a link to it as well.",
@@ -53,10 +53,11 @@ def send_file(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 SEND_FILE = Tool(
     name=SEND_FILE_TOOL,
     description=(
-        "Send a file from disk to the user in the chat: an image (PNG, JPEG, GIF, WebP) shows "
-        "in the chat, any other file can be opened from there. Use it whenever the user should "
-        "see a picture you made or found (a banner, a screenshot, a chart), instead of a link "
-        "or an artifact that wraps it."
+        "Send any file from disk to the user in the chat (up to 200 MB): images and GIFs, "
+        "videos, audio, PDFs, documents, archives, anything. The chat shows a preview where it "
+        "can (pictures, video, audio) and every file gets a download button. Use it whenever "
+        "the user should get a file you made or found, instead of a link, an upload elsewhere "
+        "or a tunnel."
     ),
     input_schema={
         "type": "object",

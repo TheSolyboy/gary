@@ -12,6 +12,7 @@ import contextlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -53,6 +54,8 @@ class Response:
     data: Any = None
     headers: dict[str, str] = field(default_factory=dict)
     body: bytes | None = None
+    # a part of a file sent in chunks, never read whole into memory: (path, start, length)
+    file: tuple[Path, int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,26 @@ class EventStream:
     """A server-sent event stream. ``events`` yields (id, type, data) until the stream is over."""
 
     events: AsyncIterator[tuple[int, str, dict[str, Any]]]
+
+
+FILE_CHUNK = 1024 * 1024
+
+
+async def _send_file(send: Any, path: Path, start: int, length: int) -> None:
+    """``length`` bytes of ``path`` from ``start``, a chunk at a time."""
+
+    def read(handle: Any) -> bytes:
+        return handle.read(min(FILE_CHUNK, left))
+
+    with path.open("rb") as handle:
+        handle.seek(start)
+        left = length
+        while left > 0:
+            chunk = await asyncio.to_thread(read, handle)
+            if not chunk:
+                break
+            left -= len(chunk)
+            await send(h11.Data(data=chunk))
 
 
 class HttpError(Exception):
@@ -171,6 +194,17 @@ class HttpServer:
             elif result.status in (204, 304):
                 headers = [*cors.items(), *result.headers.items()]
                 await send(h11.Response(status_code=result.status, headers=headers))
+                await send(h11.EndOfMessage())
+            elif result.file is not None:
+                path, start, length = result.file
+                headers = [
+                    ("content-length", str(length)),
+                    *cors.items(),
+                    *result.headers.items(),
+                ]
+                await send(h11.Response(status_code=result.status, headers=headers))
+                if request.method != "HEAD":
+                    await _send_file(send, path, start, length)
                 await send(h11.EndOfMessage())
             else:
                 if result.body is not None:

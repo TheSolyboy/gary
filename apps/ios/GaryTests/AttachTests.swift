@@ -116,6 +116,10 @@ struct VideoTests {
         #expect(attachKind(name: "clip", type: "video/mp4") == .video)
         #expect(attachKind(name: "clip.m4v", type: "") == .video)
         #expect(AttachKind(rawValue: "video") == .video)
+        // audio (API 22) is a kind of its own; a .m4a is not a video
+        #expect(AttachKind(rawValue: "audio") == .audio)
+        #expect(attachKind(name: "note.m4a", type: "audio/mp4") == .audio)
+        #expect(attachKind(name: "song.mp3", type: "audio/mpeg") == .audio)
         // a kind this app does not know is shown as a file
         #expect((AttachKind(rawValue: "hologram") ?? .file) == .file)
     }

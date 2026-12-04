@@ -23,7 +23,8 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     POST /v1/sessions/{id}/turns                  {text, cwd?, attachments?: [upload id],
                                                   preface?: [text]} -> event stream; preface
                                                   goes before text (skills a caller loads)
-    GET  /v1/sessions/{id}/attachments/{aid}      a file sent in the session (its bytes)
+    GET  /v1/sessions/{id}/attachments/{aid}      a file sent in the session (its bytes; Range
+                                                  for a part, ?download=1 to save it)
     POST /v1/uploads                              the file's bytes as the body, its name in
                                                   X-Gary-Filename (percent-encoded) -> {id, name,
                                                   media_type, size, kind}; send the id with a turn
@@ -210,6 +211,78 @@ from gary.server.http import EventStream, HttpError, Request, Response
 from gary.store import Session, UsageTotals, month_start, week_start
 from gary.strings import t
 
+# Types a browser may show as they are; anything else is sent as text or as bytes.
+SAFE_INLINE = (
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "video/",
+    "audio/",
+    "application/pdf",
+    "text/plain",
+    "text/csv",
+    "text/markdown",
+    "application/json",
+    "application/zip",
+    "application/octet-stream",
+)
+TEXTUAL = ("text/", "application/xml", "application/xhtml", "image/svg", "application/javascript")
+
+
+def byte_range(header: str, size: int) -> tuple[int, int] | None:
+    """The one range a ``Range: bytes=...`` header asks for, as (start, end inclusive); None
+    for no header, a header this does not serve (several ranges), or one past the end."""
+    header = header.strip()
+    if not header.startswith("bytes=") or "," in header:
+        return None
+    first, _, last = header[len("bytes=") :].partition("-")
+    try:
+        if not first:  # the last N bytes
+            count = int(last)
+            if count <= 0:
+                return None
+            return max(0, size - count), size - 1
+        start = int(first)
+        end = int(last) if last else size - 1
+    except ValueError:
+        return None
+    if start >= size or end < start:
+        return None
+    return start, min(end, size - 1)
+
+
+def file_response(
+    path: Path, media_type: str, name: str, range_header: str = "", *, download: bool = False
+) -> Response:
+    """A stored file, sent in chunks; one byte range when asked (a video player seeking)."""
+    size = path.stat().st_size
+    how = "attachment" if download else "inline"
+    if not media_type.startswith(SAFE_INLINE):
+        # HTML, SVG, scripts: shown as text, never run on the daemon's own origin
+        media_type = (
+            "text/plain; charset=utf-8"
+            if media_type.startswith(TEXTUAL)
+            else ("application/octet-stream")
+        )
+    headers = {
+        "content-security-policy": "sandbox",
+        "content-type": media_type,
+        "cache-control": "private, max-age=86400",
+        "content-disposition": f"{how}; filename*=UTF-8''{quote(name)}",
+        "x-content-type-options": "nosniff",
+        "accept-ranges": "bytes",
+    }
+    if range_header:
+        wanted = byte_range(range_header, size)
+        if wanted is None:
+            raise HttpError(416, "that range is not in the file")
+        start, end = wanted
+        headers["content-range"] = f"bytes {start}-{end}/{size}"
+        return Response(206, headers=headers, file=(path, start, end - start + 1))
+    return Response(200, headers=headers, file=(path, 0, size))
+
+
 FINISHED_TURNS_KEPT = 32
 GRAPH_LIMIT = 50_000  # memories in one /v1/memory/graph answer, at most (`limit=all`)
 USAGE_DAYS_MAX = 366
@@ -263,7 +336,9 @@ USAGE_DAYS_MAX = 366
 #     `review` and `suggestions` in /v1/config (PATCH review: {enabled, max_rounds, model},
 #     suggestions: {enabled}).
 # 21: sessions can be renamed (POST /v1/sessions/{id}/title).
-API_LEVEL = 21
+# 22: send_file sends any file (big images, video, audio, anything): the `audio` kind, and
+#     GET /v1/sessions/{id}/attachments/{aid} answers byte ranges (206) and takes ?download=1.
+API_LEVEL = 22
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -1397,15 +1472,12 @@ class App:
             if found is None:
                 raise HttpError(404, "no such file in this session")
             meta, path = found
-            return Response(
-                200,
-                body=path.read_bytes(),
-                headers={
-                    "content-type": meta.media_type,
-                    "cache-control": "private, max-age=86400",
-                    "content-disposition": f"inline; filename*=UTF-8''{quote(meta.name)}",
-                    "x-content-type-options": "nosniff",
-                },
+            return file_response(
+                path,
+                meta.media_type,
+                meta.name,
+                request.headers.get("range", ""),
+                download=request.query.get("download") == "1",
             )
         if method == "GET" and action == ["events"]:
             turn = self.hub.turns.get(session.id)

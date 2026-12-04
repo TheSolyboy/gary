@@ -7098,6 +7098,82 @@ a.rg-row:hover {
   max-height: 420px;
   max-width: min(100%, 640px);
 }
+/* any other file the model sent: a player for video and audio, then name, size and download */
+.att-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(100%, 640px);
+  padding: 8px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  color: var(--txt);
+}
+.att-card.file,
+.att-card.pdf,
+.att-card.text {
+  width: min(100%, 420px);
+}
+.att-video {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  border-radius: 9px;
+  background: #000;
+}
+.att-audio {
+  width: 100%;
+}
+.att-load {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 200px;
+  border: 0;
+  border-radius: 9px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.att-load.audio {
+  height: 44px;
+}
+.att-load .ic {
+  width: 26px;
+  height: 26px;
+}
+.att-load:hover {
+  color: var(--o2);
+}
+.att-card-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.att-card-row .att-n {
+  flex: 1;
+  color: var(--txt);
+  text-decoration: none;
+}
+.att-card-row a.att-n:hover {
+  color: var(--o2);
+  text-decoration: underline;
+}
+.att-card-row em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.att-card-row .att-save {
+  position: static;
+  flex: none;
+}
+.att-card-err {
+  font-size: 11.5px;
+  color: #ffab9c;
+}
 /* a picture with its save icon in the top right corner */
 .att-pic {
   position: relative;

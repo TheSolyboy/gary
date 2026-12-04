@@ -54,3 +54,47 @@ def test_without_a_chat_nothing_is_sent(tmp_path):
     (tmp_path / "banner.png").write_bytes(PNG)
     result = _run({"path": "banner.png"}, ToolContext(cwd=tmp_path))
     assert result.is_error
+
+
+def test_a_big_gif_a_video_and_any_file_are_sent(tmp_path):
+    ctx, uploads = _ctx(tmp_path)
+    big_gif = b"GIF89a" + b"\0" * (8 * 1024 * 1024)  # over the model's 5 MB for images
+    (tmp_path / "loop.gif").write_bytes(big_gif)
+    (tmp_path / "film.mp4").write_bytes(b"\0\0\0\x18ftypmp42" + b"\0" * 1000)
+    (tmp_path / "song.mp3").write_bytes(b"ID3" + b"\0" * 100)
+    (tmp_path / "bundle.zip").write_bytes(b"PK\x03\x04" + b"\0" * 100)
+    kinds = {}
+    for name in ("loop.gif", "film.mp4", "song.mp3", "bundle.zip"):
+        result = _run({"path": name}, ctx)
+        assert not result.is_error, result.output
+        [block] = result.attachments
+        kinds[name] = (block["kind"], block["media_type"])
+    assert kinds == {
+        "loop.gif": ("image", "image/gif"),
+        "film.mp4": ("video", "video/mp4"),
+        "song.mp3": ("audio", "audio/mpeg"),
+        "bundle.zip": ("file", "application/zip"),
+    }
+    # the big picture is not sent to the model again, only named
+    block = {"type": "attachment", **{k: v for k, v in result.attachments[0].items()}}
+    gif = next(iter(uploads.root.joinpath(SESSION).glob("*/loop.gif")))
+    gif_block = {
+        **block,
+        "id": gif.parent.name,
+        "name": "loop.gif",
+        "kind": "image",
+        "media_type": "image/gif",
+        "size": len(big_gif),
+    }
+    shown = uploads._for_model(SESSION, gif_block, images=True, pdfs=True)
+    assert [b["type"] for b in shown] == ["text"] and "loop.gif" in shown[0]["text"]
+
+
+def test_a_file_over_the_limit_is_refused(tmp_path, monkeypatch):
+    from gary import attachments
+
+    monkeypatch.setattr(attachments, "MAX_SENT_BYTES", 10)
+    (tmp_path / "big.bin").write_bytes(b"x" * 11)
+    ctx, _ = _ctx(tmp_path)
+    result = _run({"path": "big.bin"}, ctx)
+    assert result.is_error and "at most" in result.output

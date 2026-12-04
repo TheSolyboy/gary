@@ -140,6 +140,18 @@ public struct URLSessionTransport: Transport {
     }
 }
 
+/// Downloads of sent files (a video can be 200 MB): straight to disk, no cache, and up to half
+/// an hour for the whole file.
+private let attachmentDownloads: URLSession = {
+    let config = URLSessionConfiguration.default
+    config.requestCachePolicy = .reloadIgnoringLocalCacheData
+    config.urlCache = nil
+    config.timeoutIntervalForRequest = 90
+    config.timeoutIntervalForResource = 30 * 60
+    config.waitsForConnectivity = false
+    return URLSession(configuration: config)
+}()
+
 /// The client for `gary serve`. Everything the app shows comes from these routes.
 public final class GaryClient: Sendable {
     public let base: URL
@@ -552,6 +564,35 @@ public final class GaryClient: Sendable {
     /// A file sent in a session (its bytes), for a thumbnail.
     public func attachment(session: String, id: String) async throws -> Data {
         try await send("GET", "/v1/sessions/\(percentEncode(session))/attachments/\(percentEncode(id))")
+    }
+
+    /// A file sent in a session, downloaded straight into `target` (replaced when it is there),
+    /// so a big video never sits in memory whole. The folder is made when it is missing.
+    public func downloadAttachment(session: String, id: String, to target: URL) async throws {
+        let path = "/v1/sessions/\(percentEncode(session))/attachments/\(percentEncode(id))"
+        let request = try makeRequest("GET", path)
+        let downloaded: URL
+        let status: Int
+        do {
+            let (url, response) = try await attachmentDownloads.download(for: request)
+            downloaded = url
+            status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        } catch {
+            throw ApiError.wrap(error, base: baseText)
+        }
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: downloaded) }
+        guard (200..<300).contains(status) else {
+            let body = (try? Data(contentsOf: downloaded)) ?? Data()
+            throw GaryClient.failure(status: status, body: body, method: "GET", path: path)
+        }
+        do {
+            try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if manager.fileExists(atPath: target.path) { try manager.removeItem(at: target) }
+            try manager.moveItem(at: downloaded, to: target)
+        } catch {
+            throw ApiError(.badAnswer, "The file could not be kept on this device.")
+        }
     }
 
     /// Tell Gary where to send notifications for this phone (API 10). Answers whether this Gary

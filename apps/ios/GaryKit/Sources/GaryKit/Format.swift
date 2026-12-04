@@ -59,7 +59,7 @@ public func sizeText(_ bytes: Int) -> String {
 /// What kind of file this is, by its type and name (the same rules as gary serve). A kind this
 /// app does not know is shown as a file: `AttachKind(rawValue:) ?? .file`.
 public enum AttachKind: String, Sendable, Equatable {
-    case image, pdf, text, video, file
+    case image, pdf, text, video, audio, file
 }
 
 public let maxFileBytes = 20 * 1024 * 1024
@@ -84,6 +84,7 @@ public func attachKind(name: String, type: String) -> AttachKind {
     if imageTypes.contains(type) || ["png", "jpg", "jpeg", "gif", "webp"].contains(ext) { return .image }
     if type == "application/pdf" || ext == "pdf" { return .pdf }
     if videoTypes.contains(type) || videoMediaType(forName: name) != nil { return .video }
+    if type.hasPrefix("audio/") { return .audio }
     if type.hasPrefix("text/") || type == "application/json" || textExtensions.contains(ext) { return .text }
     return .file
 }

@@ -28,6 +28,8 @@ export const GATE_API = 16;
 export const INBOX_API = 17;
 /** Sessions can be renamed (POST /v1/sessions/{id}/title). */
 export const RENAME_API = 21;
+/** send_file sends any file: video and audio play in the chat, byte ranges, ?download=1. */
+export const SENT_FILES_API = 22;
 
 /** The recall gate's settings (`memory.gate` in GET /v1/config, API 16). */
 export interface GateSettings {
@@ -404,7 +406,7 @@ export interface AttachmentRef {
   name: string;
   media_type: string;
   size: number;
-  kind: "image" | "pdf" | "text" | "file";
+  kind: "image" | "pdf" | "text" | "video" | "audio" | "file";
 }
 
 export interface Connection {
