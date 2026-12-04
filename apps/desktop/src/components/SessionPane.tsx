@@ -15,7 +15,6 @@ import { useCached } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
 import { INBOX_SHOWN, ago, groupSessions, isJobSession, sessionTitle, splitInbox } from "../lib/strings";
 import { Icon } from "./Icons";
-import { SessionPlan } from "./PlanUsage";
 
 interface MenuAt {
   id: string;
@@ -379,7 +378,6 @@ export function SessionPane({
               </section>
             ))}
       </div>
-      <SessionPlan open={current !== null} />
       {menu &&
         target &&
         createPortal(

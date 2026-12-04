@@ -1511,18 +1511,17 @@ button.tr:hover {
   height: 1px;
   background: var(--line);
 }
-/* the Claude plan at the foot of the list, while a chat is open: 5h and week, a thin bar each */
+/* the Claude plan in the chat's top bar, while a chat is open: 5h and week, a thin bar each */
 .splan {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
+  align-items: center;
   gap: 12px;
   flex: none;
-  padding: 9px 4px 0;
-  border-top: 1px solid var(--line);
+  padding: 0 4px;
 }
 .spw {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto 34px auto;
   align-items: center;
   gap: 6px;
   min-width: 0;
@@ -1556,6 +1555,23 @@ button.tr:hover {
 }
 .spw.hot b {
   color: var(--o2);
+}
+@media (max-width: 760px) {
+  /* a phone: the two windows stacked, so the chat's title keeps its room */
+  .splan {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    padding: 0;
+  }
+  .spw {
+    grid-template-columns: 30px 26px 28px;
+    gap: 5px;
+    font-size: 9.5px;
+  }
+  .spw b {
+    text-align: right;
+  }
 }
 .spane-l .none {
   padding: 8px 10px;

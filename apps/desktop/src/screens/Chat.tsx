@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon, Spinner } from "../components/Icons";
 import { AgentPicker, EffortPicker, ModelPicker } from "../components/Pickers";
+import { SessionPlan } from "../components/PlanUsage";
 import { RENAMED_EVENT, SessionPane } from "../components/SessionPane";
 import { TopBar } from "../components/Shell";
 import {
@@ -664,6 +665,8 @@ export function Chat({
           </>
         }
       >
+        {/* the Claude plan's 5h and week windows, while a chat is open */}
+        <SessionPlan open={id !== null} />
         {/* only on a phone, where the session list is folded away */}
         <button
           className="tb cnarrow"
