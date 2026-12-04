@@ -168,6 +168,7 @@ import asyncio
 import contextlib
 import hmac
 import os
+import secrets
 import sys
 import time
 from collections.abc import Callable
@@ -414,6 +415,11 @@ class ActiveTurn:
     def keep(self, event: Event) -> None:
         """Remember what someone can answer."""
         if isinstance(event, ApprovalNeeded):
+            held = self.approvals.get(event.id)
+            if held is not None and held is not event and held.pending:
+                # two calls wait under one id (subagents on a backend that repeats tool-call
+                # ids): the later card gets its own, so each answer reaches the call it shows
+                event.id = f"{event.id}-{secrets.token_hex(4)}"
             self.approvals[event.id] = event
         elif isinstance(event, ClarifyNeeded):
             self.questions[event.id] = event

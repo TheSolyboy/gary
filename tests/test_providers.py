@@ -250,6 +250,24 @@ def openai_provider(handler, **options: Any) -> OpenAICompatProvider:
     return OpenAICompatProvider(config, transport=httpx2.MockTransport(handler))
 
 
+async def test_openai_tool_calls_without_an_id_get_a_unique_one():
+    call = {"index": 0, "type": "function", "function": {"name": "terminal", "arguments": "{}"}}
+    stream = sse([chunk({"tool_calls": [call]}), chunk({}, finish="tool_calls"), (None, "[DONE]")])
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=stream, headers={"content-type": "text/event-stream"})
+
+    ids = []
+    for _ in range(2):
+        provider = openai_provider(handler)
+        events = await drain(provider)
+        await provider.aclose()
+        started = next(e for e in events if isinstance(e, ToolUseStarted))
+        assert started.id and events[-1].content[0]["id"] == started.id
+        ids.append(started.id)
+    assert ids[0] != ids[1]
+
+
 async def test_openai_streams_text_tool_calls_and_usage():
     seen: dict[str, Any] = {}
     stream = sse(

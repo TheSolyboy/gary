@@ -6,6 +6,7 @@ Talks to ``/chat/completions`` with streaming over plain HTTP, so no extra SDK i
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -216,6 +217,9 @@ class OpenAICompatProvider:
                             slot["name"] += function.get("name") or ""
                             slot["arguments"] += function.get("arguments") or ""
                             if slot["name"] and not announced:
+                                # a backend that sends no id: one of our own, never one that
+                                # another response (a sibling subagent's) could repeat
+                                slot["id"] = slot["id"] or f"call_{uuid.uuid4().hex[:24]}"
                                 yield ToolUseStarted(slot["id"], slot["name"])
                         if choice.get("finish_reason"):
                             finish = choice["finish_reason"]
@@ -233,7 +237,7 @@ class OpenAICompatProvider:
             content.append(
                 {
                     "type": "tool_use",
-                    "id": slot["id"] or f"call_{index}",
+                    "id": slot["id"] or f"call_{uuid.uuid4().hex[:24]}",
                     "name": slot["name"],
                     "input": _parse_arguments(slot["arguments"]),
                 }

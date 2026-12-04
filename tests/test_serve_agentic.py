@@ -183,3 +183,43 @@ def test_a_subagent_is_followed_live_and_its_approval_goes_through_the_parent(
     assert api.get(f"/v1/sessions/{child}").json()["run_state"] == "done"
     listed = [s["id"] for s in api.get("/v1/sessions").json()["sessions"]]
     assert child not in listed
+
+
+def test_two_subagents_asking_under_the_same_call_id_are_answered_one_by_one(
+    api, provider, tmp_path
+):
+    """A backend that repeats tool-call ids: each waiting card still has its own answer."""
+    a, b = tmp_path / "build-a", tmp_path / "build-b"
+    a.mkdir()
+    b.mkdir()
+    tasks = [{"goal": "wipe a", "name": "one"}, {"goal": "wipe b", "name": "two"}]
+    provider.turns = [
+        tool_turn(("d1", "delegate", {"tasks": tasks})),
+        tool_turn(("call_0", "terminal", {"command": f"rm -rf {a}"})),
+        tool_turn(("call_0", "terminal", {"command": f"rm -rf {b}"})),
+        text_turn("Done."),
+        text_turn("Done."),
+        text_turn("Both reported."),
+    ]
+    session = new_session(api)
+    asked: list[dict[str, Any]] = []
+    with api.stream(
+        "POST", f"/v1/sessions/{session}/turns", json={"text": "go", "cwd": str(tmp_path)}
+    ) as r:
+        for event in events(r):
+            if event["type"] != "approval_needed":
+                continue
+            asked.append(event)
+            if len(asked) < 2:
+                continue
+            first, second = asked
+            assert first["id"] != second["id"]
+            assert first["child_id"] != second["child_id"]
+            url = f"/v1/sessions/{session}/approvals/"
+            assert api.post(url + first["id"], json={"approved": True}).status_code == 200
+            assert api.post(url + first["id"], json={"approved": True}).status_code == 404
+            assert api.post(url + second["id"], json={"approved": False}).status_code == 200
+    assert len(asked) == 2
+    # the card that was approved is the call that ran, and only that one
+    approved, denied = (a, b) if str(a) in asked[0]["summary"] else (b, a)
+    assert not approved.exists() and denied.exists()
