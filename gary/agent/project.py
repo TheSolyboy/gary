@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from gary.sandbox import readable
+
 NAMES = ("AGENTS.md", "CLAUDE.md")
 FILE_CHARS = 20_000  # of one file, imports included
 TOTAL_CHARS = 40_000  # of all of them together
@@ -62,6 +64,8 @@ def directories(cwd: Path) -> list[Path]:
 
 
 def _read(path: Path, room: int) -> tuple[str, bool]:
+    if not readable(path):  # never Gary's keys or token, through a link or an @import
+        return "", False
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
     except OSError:

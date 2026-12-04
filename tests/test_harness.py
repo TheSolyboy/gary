@@ -402,6 +402,27 @@ def write(path: Path, text: str) -> Path:
     return path
 
 
+def test_project_instructions_never_carry_one_of_gary_s_protected_files(
+    tmp_path, project_files, monkeypatch
+):
+    home = tmp_path / "home"
+    write(home / ".env", "FAKE=FAKE-SECRET-6f1b2c")
+    write(home / "notes.md", "A note in the Gary home.")
+    monkeypatch.setenv("GARY_HOME", str(home))
+    imported = tmp_path / "imported"
+    (imported / ".git").mkdir(parents=True)
+    write(imported / "CLAUDE.md", f"Rules.\n@{home / '.env'}\n@{home / 'notes.md'}")
+    linked = tmp_path / "linked"
+    (linked / ".git").mkdir(parents=True)
+    (linked / "AGENTS.md").symlink_to(home / ".env")
+    (linked / "CLAUDE.md").symlink_to(home / "notes.md")
+
+    for repo in (imported, linked):
+        text = project.section(project.load(repo))
+        assert "FAKE-SECRET-6f1b2c" not in text
+        assert "A note in the Gary home." in text  # other files and links still work
+
+
 def test_agents_md_is_read_from_the_git_root_down_and_claude_md_follows_it(tmp_path, project_files):
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)

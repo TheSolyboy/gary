@@ -145,6 +145,17 @@ def protected_path(path: Path, home: Path, protect: tuple[str, ...] = (), *, wri
     return any(real == item or real.startswith(item.rstrip("/") + "/") for item in blocked)
 
 
+def readable(path: Path, home: Path | None = None, protect: tuple[str, ...] = ()) -> bool:
+    """For what the daemon reads by itself (project instructions, skills, a job's env file):
+    whether ``path`` is a regular file, links followed, that is not one of Gary's protected
+    files. A command can plant a link to a file it may not open; the daemon must not read it."""
+    if home is None:
+        from gary.config import gary_home
+
+        home = gary_home()
+    return os.path.isfile(path) and not protected_path(path, home, protect, write=False)
+
+
 def _home_and_protect(ctx: Any) -> tuple[Path, tuple[str, ...]]:
     agent = getattr(ctx, "agent", None)
     config = getattr(agent, "config", None)
