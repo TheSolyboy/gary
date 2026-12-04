@@ -38,6 +38,8 @@ PROTECTED_NAMES = (
     "vault",
     "devices.json",
     "push",
+    "claude",  # Gary's own Claude login (subscription.py)
+    "codex",  # Gary's own ChatGPT login (providers/codex_auth.py)
 )
 # Files a command may read but not change.
 READ_ONLY_NAMES = ("config.toml",)

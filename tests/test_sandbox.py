@@ -47,6 +47,9 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (home / "gary.db").write_text(CANARY)
     (home / "vault").mkdir()
     (home / "vault" / "key").write_text(CANARY)
+    for folder, name in (("codex", "auth.json"), ("claude", ".credentials.json")):
+        (home / folder).mkdir()
+        (home / folder / name).write_text(CANARY)
     (home / "skills").mkdir()
     (home / "skills" / "note.md").write_text("a skill anyone may read")
     private = tmp_path / "private-keys"
@@ -68,7 +71,7 @@ def run(command: str, ctx: ToolContext) -> tuple[str, bool]:
 
 @pytest.mark.parametrize(
     "target",
-    [".env", "serve.token", "gary.db", "vault/key"],
+    [".env", "serve.token", "gary.db", "vault/key", "codex/auth.json", "claude/.credentials.json"],
 )
 def test_a_sandboxed_command_cannot_read_gary_s_secrets(setup, target):
     home, _, _, ctx = setup
@@ -188,7 +191,14 @@ def test_the_sandbox_off_is_the_old_behaviour(setup):
 
 def test_the_file_tools_refuse_gary_s_protected_files(setup):
     home, project, private, ctx = setup
-    for path in (home / ".env", home / "serve.token", home / "vault" / "key", private / "id_test"):
+    for path in (
+        home / ".env",
+        home / "serve.token",
+        home / "vault" / "key",
+        home / "codex" / "auth.json",
+        home / "claude" / ".credentials.json",
+        private / "id_test",
+    ):
         result = read_file({"path": str(path)}, ctx)
         assert result.is_error and CANARY not in result.output
     os.symlink(home / ".env", project / "link.txt")
