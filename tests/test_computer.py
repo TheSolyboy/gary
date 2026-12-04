@@ -374,6 +374,86 @@ def test_fill_login_refuses_another_origin(setup):
     assert judge.requests == []
 
 
+def test_fill_login_checks_the_origin_again_when_the_values_are_typed(setup, monkeypatch):
+    """The page moves to another origin while the trust check (or the owner) takes its time."""
+    agent, comp, box, ctx, events, answers, judge, session = setup
+
+    async def slow_check(*args: Any, **kw: Any) -> tuple[bool, Any, str]:
+        box.url = "https://other.test/login"
+        return True, None, ""
+
+    monkeypatch.setattr(agent, "check_step", slow_check)
+    result = run({"action": "fill_login", "item": "Shop"}, ctx)
+    assert not any(c["op"] == "fill" for c in box.calls)
+    assert result.is_error and "Nothing was filled" in result.output
+    assert "https://other.test" in result.output
+    assert not [u for u in agent.vault.uses() if u["state"] == "done"]
+
+
+def test_fill_card_checks_the_origin_again_when_the_values_are_typed(setup, monkeypatch):
+    agent, comp, box, ctx, events, answers, judge, session = setup
+    box.url = "https://shop.example.com/checkout"
+
+    async def slow_check(*args: Any, **kw: Any) -> tuple[bool, Any, str]:
+        box.url = "https://other.test/checkout"
+        return True, None, ""
+
+    monkeypatch.setattr(agent, "check_step", slow_check)
+    result = run({"action": "fill_card", "item": "Visa", "fields": {"number": "1"}}, ctx)
+    assert not any(c["op"] == "fill" for c in box.calls)
+    assert result.is_error and "Nothing was filled" in result.output
+
+
+def test_a_fill_the_box_stopped_because_the_page_moved_is_not_reported_as_filled(
+    setup, monkeypatch
+):
+    """The box compares the origin in the same script that types; the tool believes it."""
+    agent, comp, box, ctx, events, answers, judge, session = setup
+
+    async def allow(*args: Any, **kw: Any) -> tuple[bool, Any, str]:
+        return True, None, ""
+
+    monkeypatch.setattr(agent, "check_step", allow)
+    real = box.call
+
+    async def call(request: dict[str, Any], timeout: float = 45) -> dict[str, Any]:  # noqa: ASYNC109
+        if request["op"] == "fill":
+            box.calls.append(request)
+            return {"error": "the page changed", "origin": "https://other.test", "boxes": []}
+        return await real(request, timeout)
+
+    monkeypatch.setattr(box, "call", call)
+    result = run({"action": "fill_login", "item": "Shop"}, ctx)
+    fill = next(c for c in box.calls if c["op"] == "fill")
+    assert fill["origin"] == "https://shop.example.com"  # what the box must still be on
+    assert result.is_error and "Filled" not in result.output
+    assert agent.vault.uses()[0]["state"] == "failed"
+
+
+def test_the_box_types_nothing_into_a_page_of_another_origin(computerd):
+    browser = computerd.B
+    fields = [{"field": "password", "value": PW}, {"field": "totp", "value": "123456"}]
+    # the first field is typed on the right page; the page has moved before the second
+    browser.answers = [
+        {"box": [1, 2, 3, 4], "origin": "https://shop.example.com"},
+        {"moved": "https://other.test"},
+    ]
+    answer = computerd.handle(
+        {"op": "fill", "origin": "https://shop.example.com", "fields": fields}
+    )
+    assert answer["error"] and answer["origin"] == "https://other.test"
+    assert answer["boxes"] == [[1, 2, 3, 4]]
+    # the comparison is part of the script that sets the value, and comes before it
+    script = browser.scripts[0]
+    assert json.dumps("https://shop.example.com") in script
+    assert computerd.FILL.index("location.origin !== want") < computerd.FILL.index("el.focus()")
+    browser.answers = [{"box": [1, 2, 3, 4], "origin": "https://shop.example.com"}]
+    fine = computerd.handle(
+        {"op": "fill", "origin": "https://shop.example.com", "fields": fields[:1]}
+    )
+    assert fine == {"boxes": [[1, 2, 3, 4]], "origin": "https://shop.example.com"}
+
+
 def test_fill_card_takes_the_security_code_from_the_owner_once(setup):
     agent, comp, box, ctx, events, answers, judge, session = setup
     box.url = "https://shop.example.com/checkout"

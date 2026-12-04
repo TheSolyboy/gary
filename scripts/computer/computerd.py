@@ -229,7 +229,9 @@ DESCRIBE = r"""
 """
 
 FILL = r"""
-((ref, field, value) => {
+((ref, field, value, want) => {
+  // the origin the values are meant for, compared in the same script that types them
+  if (want && location.origin !== want) return { moved: location.origin };
   const esc = (s) => String(s).replace(/["\\]/g, "\\$&");
   // the field by its ref from the page snapshot, else by what the page says it is for
   const auto = {
@@ -384,18 +386,28 @@ def handle(req: dict) -> dict:
         return {"url": B.js("location.href")}
     if op == "fill":
         boxes = []
+        want = str(req.get("origin") or "")
+        origin = ""
         for field in req.get("fields", []):
             got = B.js(
                 f"{FILL}({json.dumps(str(field.get('ref') or ''))}, "
-                f"{json.dumps(str(field.get('field') or ''))}, {json.dumps(str(field['value']))})"
+                f"{json.dumps(str(field.get('field') or ''))}, {json.dumps(str(field['value']))}, "
+                f"{json.dumps(want)})"
             )
             if got is None:
                 if field.get("optional"):
                     continue
                 name = field.get("field") or field.get("ref")
                 return {"error": f"no {name} field on the page", "boxes": boxes}
+            if got.get("moved"):
+                return {
+                    "error": f"the page changed to {got['moved']} before the field was filled",
+                    "origin": got["moved"],
+                    "boxes": boxes,
+                }
             boxes.append(got["box"])
-        return {"boxes": boxes}
+            origin = got.get("origin") or origin
+        return {"boxes": boxes, "origin": origin}
     if op == "origin":
         return {"origin": B.js("location.origin"), "url": B.js("location.href")}
     if op == "fields_present":

@@ -235,6 +235,15 @@ async def _fill_login(args: dict[str, Any], ctx: ToolContext, comp: Any, note: s
     )
     if not ok:
         return _result(f"{note}{why_not}", url=page, error=True)
+    # the check above may have waited for the owner: the page the values go into is read again
+    where = await comp.call({"op": "origin"})
+    if not matches(item.origin, str(where.get("url") or "")):
+        return _result(
+            f"'{item.name}' is saved for {item.origin}, and the page changed to "
+            f"{where.get('origin')}. Nothing was filled.",
+            url=str(where.get("url") or ""),
+            error=True,
+        )
     use = vault.claim(item, "fill_login", ctx.session_id or None, detail=page)
     try:
         values = []
@@ -255,10 +264,21 @@ async def _fill_login(args: dict[str, Any], ctx: ToolContext, comp: Any, note: s
             values.append(
                 {"ref": str(ref or ""), "field": field, "value": value, "optional": optional}
             )
-        filled = await comp.call({"op": "fill", "fields": values})
+        filled = await comp.call(
+            {"op": "fill", "fields": values, "origin": str(where.get("origin") or "")}
+        )
         if filled.get("error"):
             vault.finish(use, "failed")
             return _result(f"{filled['error']}. Nothing more was filled.", url=page, error=True)
+        typed_on = str(filled.get("origin") or "")  # where the box says it typed them
+        if typed_on and not matches(item.origin, typed_on):
+            vault.finish(use, "failed")
+            return _result(
+                f"The page changed to {typed_on} while '{item.name}' was filled. Tell the "
+                "owner: the password may need changing.",
+                url=page,
+                error=True,
+            )
         comp.add_masks(ctx.session_id, page, filled.get("boxes", []))
         vault.finish(use, "done")
     except asyncio.CancelledError:
@@ -318,6 +338,15 @@ async def _fill_card(args: dict[str, Any], ctx: ToolContext, comp: Any, note: st
             return _result(
                 "No security code was entered; nothing was filled.", url=page, error=True
             )
+    # the check and the security code may have waited for the owner: the page is read again
+    now = await comp.call({"op": "origin"})
+    if now.get("origin") != where.get("origin"):
+        return _result(
+            f"The page changed from {where.get('origin')} to {now.get('origin')}. "
+            "Nothing was filled.",
+            url=str(now.get("url") or ""),
+            error=True,
+        )
     use = vault.claim(item, "fill_card", ctx.session_id or None, detail=page)
     try:
         values = []
@@ -340,7 +369,9 @@ async def _fill_card(args: dict[str, Any], ctx: ToolContext, comp: Any, note: st
                     "optional": optional and field != "number",
                 }
             )
-        filled = await comp.call({"op": "fill", "fields": values})
+        filled = await comp.call(
+            {"op": "fill", "fields": values, "origin": str(where.get("origin") or "")}
+        )
         cvc = None  # used once; never kept
         if filled.get("error"):
             vault.finish(use, "failed")
