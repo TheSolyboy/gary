@@ -88,13 +88,18 @@ def argv_for(path: Path) -> list[str]:
     return [str(path)]
 
 
-def read_env_file(path: str) -> dict[str, str]:
-    """``NAME=value`` lines (``export`` and quotes allowed); comments and blanks skipped."""
+def read_env_file(path: str, home: Path | None = None) -> dict[str, str]:
+    """``NAME=value`` lines (``export`` and quotes allowed); comments and blanks skipped.
+    Never one of Gary's protected files (its own ``.env``), also not through a link: the
+    daemon reads this outside the sandbox and hands the values to the script."""
     if not path:
         return {}
     values: dict[str, str] = {}
+    file = Path(path).expanduser()
+    if file.exists() and not sandbox.readable(file, home):
+        raise ScriptError(f"can't read env file {path}: it is not a file a job may read")
     try:
-        text = Path(path).expanduser().read_text(encoding="utf-8")
+        text = file.read_text(encoding="utf-8")
     except OSError as exc:
         raise ScriptError(f"can't read env file {path}: {exc.strerror or exc}") from exc
     for raw in text.splitlines():

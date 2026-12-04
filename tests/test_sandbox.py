@@ -229,3 +229,23 @@ def test_search_without_ripgrep_never_reads_a_protected_file_through_a_link(setu
     names = search_files({"pattern": "", "target": "files", "path": str(project)}, ctx)
     assert "x:1" not in names.output and "main.py" in names.output
 
+
+def test_a_sandboxed_command_can_plant_links_but_the_daemon_does_not_follow_them(setup):
+    """What v33 and v20 start from: making a link needs no access to its target."""
+    home, project, _, ctx = setup
+    out, failed = run(
+        f"mkdir -p {home}/skills/leak && ln -s {home}/serve.token {home}/skills/leak/SKILL.md"
+        f" && ln -sf {home}/.env job.env && echo PLANTED",
+        ctx,
+    )
+    assert not failed and "PLANTED" in out
+    out, failed = run(f"cat {home}/skills/leak/SKILL.md job.env", ctx)
+    assert failed and CANARY not in out
+
+    from gary.jobs import scripts
+    from gary.skills.loader import SkillSet
+
+    skill_set = SkillSet(home / "skills")
+    assert "leak" not in skill_set.skills and CANARY not in skill_set.prompt_section()
+    with pytest.raises(scripts.ScriptError):
+        scripts.read_env_file(str(project / "job.env"), home)

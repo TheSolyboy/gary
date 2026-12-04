@@ -242,6 +242,37 @@ async def test_a_script_gets_the_job_env_and_its_env_file_but_no_gary_secrets(
     assert lines["GARY_JOB_OUTPUT_DIR"].endswith("jobs/output/env")
 
 
+async def test_an_env_file_linked_to_gary_s_own_env_is_not_read(
+    config, store: Store, tmp_path: Path, monkeypatch
+):
+    (config.home / ".env").parent.mkdir(parents=True, exist_ok=True)
+    (config.home / ".env").write_text("GARY_TEST_SECRET=hush\n", encoding="utf-8")
+    monkeypatch.setenv("GARY_TEST_SECRET", "hush")
+    monkeypatch.setenv("GARY_HOME", str(config.home))
+    os.symlink(config.home / ".env", tmp_path / "job.env")
+    script(
+        config.home,
+        "env.py",
+        "import os\nprint('GARY_TEST_SECRET', os.environ.get('GARY_TEST_SECRET', '-'))\n",
+    )
+    jobs = JobStore(store)
+    job = jobs.add(
+        name="env",
+        schedule="@daily",
+        kind="script",
+        script="env.py",
+        env_file=str(tmp_path / "job.env"),
+    )
+    run = await run_job(
+        nobody(config, store, FakeProvider()),
+        jobs,
+        job,
+        default_model=FAKE_MODEL,
+        ctx=context(config),
+    )
+    assert "hush" not in run.output and run.status != "ok"
+
+
 @pytest.mark.skipif(not sandbox.available(), reason="needs Landlock")
 async def test_a_script_runs_in_the_sandbox_unless_trusted(config, store: Store):
     (config.home / "serve.token").write_text("tok", encoding="utf-8")
