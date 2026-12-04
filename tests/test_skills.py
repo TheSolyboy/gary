@@ -143,6 +143,22 @@ async def test_skill_view_cannot_read_outside_the_skill(skills: Path, ctx):
         assert result.is_error and "hemmelig" not in result.output
 
 
+async def test_a_linked_skill_md_cannot_read_a_file_outside_the_skill(skills: Path, ctx):
+    (skills.parent / ".env").write_text("DUMMY_KEY=hemmelig", encoding="utf-8")
+    (skills / "leak").mkdir()
+    (skills / "leak" / "SKILL.md").symlink_to(skills.parent / ".env")
+    skill_set = SkillSet(skills)
+    (view,) = skill_set.gary_tools()
+    result = await view.run({"name": "leak"}, ctx)
+    assert result.is_error and "hemmelig" not in result.output
+    assert "DUMMY_KEY" not in skill_set.prompt_section()
+    # swapped in after the skill was listed: still not read
+    (skills / "notes" / "SKILL.md").unlink()
+    (skills / "notes" / "SKILL.md").symlink_to(skills.parent / ".env")
+    result = await view.run({"name": "notes"}, ctx)
+    assert result.is_error and "hemmelig" not in result.output
+
+
 async def test_a_skill_added_while_running_can_be_loaded(skills: Path, ctx):
     skill_set = SkillSet(skills)
     make_skill(skills, "late", "---\nname: late\ndescription: Added later.\n---\nNew instructions")

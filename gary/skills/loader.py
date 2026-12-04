@@ -19,6 +19,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from gary.sandbox import readable, refuse
 from gary.tools.base import Tool, ToolContext, ToolResult, in_thread, truncate
 
 MAX_DEPTH = 3  # skills/<category>/<skill>/SKILL.md, with one level to spare
@@ -140,6 +141,16 @@ def _runs_here(platforms: Any) -> bool:
     return _PLATFORM.get(sys.platform, sys.platform) in wanted
 
 
+def own_file(path: Path, folder: Path) -> bool:
+    """Whether ``path`` is a regular file that really is in ``folder`` (links followed) and
+    not one of Gary's protected files: a SKILL.md may not be a link out of its skill."""
+    try:
+        inside = path.resolve().is_relative_to(folder.resolve())
+    except OSError:
+        return False
+    return inside and readable(path)
+
+
 def discover(root: Path) -> list[Skill]:
     """Every skill under ``root``, sorted by name. Of two with one name, the first path wins."""
     found: dict[str, Skill] = {}
@@ -151,6 +162,8 @@ def discover(root: Path) -> list[Skill]:
         if "SKILL.md" in files:
             subdirs[:] = []  # a skill's own folders are its files, not more skills
             path = Path(directory)
+            if not own_file(path / "SKILL.md", path):
+                continue
             try:
                 meta, body = parse_front_matter((path / "SKILL.md").read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError):
@@ -242,11 +255,15 @@ class SkillSet:
             target = (skill.directory / str(wanted)).resolve()
             if not target.is_relative_to(skill.directory.resolve()) or not target.is_file():
                 return ToolResult(f"Skill '{name}' has no file '{wanted}'.", is_error=True)
+            if problem := refuse(target, ctx, write=False):
+                return ToolResult(problem, is_error=True)
             try:
                 return ToolResult(truncate(target.read_text(encoding="utf-8", errors="replace")))
             except OSError as exc:
                 return ToolResult(f"Could not read {wanted}: {exc.strerror or exc}", is_error=True)
 
+        if not own_file(skill.file, skill.directory) or refuse(skill.file, ctx, write=False):
+            return ToolResult(f"Skill '{name}' has no SKILL.md of its own.", is_error=True)
         try:
             text = skill.file.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
