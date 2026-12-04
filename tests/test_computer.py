@@ -54,6 +54,9 @@ def target(**kw: Any) -> dict[str, Any]:
     }
 
 
+ENTERS = ("shift+enter", "e nter", "enter+", "x+enter", "ctrl + enter", "ENTER", "f13")
+
+
 @pytest.mark.parametrize(
     ("t", "action", "combo", "kind"),
     [
@@ -80,11 +83,81 @@ def target(**kw: Any) -> dict[str, Any]:
         ),
         (target(tag="input", field=True, in_form=True), "key", "Enter", "checked"),
         (target(tag="input", field=True, in_form=True), "key", "Tab", "free"),
+        (target(tag="input", field=True, in_form=True), "key", "ctrl+a", "free"),
+        (target(tag="input", field=True, in_form=True), "key", " Shift + Tab ", "free"),
+        # every spelling the box runs as Enter, and one it doesn't know, is checked like Enter
+        *[
+            (target(tag="input", field=True, in_form=True), "key", combo, "checked")
+            for combo in ENTERS
+        ],
+        *[
+            (target(tag="input", field=True, in_form=True, card_on_page=True), "key", c, "payment")
+            for c in ENTERS
+        ],
         (None, "click", "", "checked"),
     ],
 )
 def test_which_steps_are_checked(t, action, combo, kind):
     assert classify(t, action, combo)[0] == kind
+
+
+class FakeBrowser:
+    """Stands in for computerd's DevTools connection: remembers what was sent."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, dict[str, Any]]] = []
+        self.scripts: list[str] = []
+        self.answers: list[Any] = []
+
+    def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        self.sent.append((method, params or {}))
+        return {}
+
+    def js(self, script: str) -> Any:
+        self.scripts.append(script)
+        return self.answers.pop(0) if self.answers else None
+
+    def wait_loaded(self, timeout: float = 15) -> None:
+        pass
+
+
+@pytest.fixture
+def computerd(monkeypatch):
+    """scripts/computer/computerd.py as the container runs it, with a fake browser."""
+    import importlib.util
+    import sys
+    import types
+    from pathlib import Path
+
+    monkeypatch.setitem(sys.modules, "websocket", types.ModuleType("websocket"))
+    path = Path(__file__).resolve().parents[1] / "scripts" / "computer" / "computerd.py"
+    spec = importlib.util.spec_from_file_location("computerd_under_test", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.B = FakeBrowser()
+    monkeypatch.setattr(module.time, "sleep", lambda _: None)
+    return module
+
+
+def test_the_key_the_box_presses_is_the_key_that_was_classified(computerd):
+    from gary.computer import KEY_NAMES, resolve_key
+
+    assert set(computerd.KEYS) == KEY_NAMES
+    combos = [*ENTERS, "enter", "Tab", "ctrl+a", " shift + tab ", "a", "", "+", "return", "x+y+z"]
+    for combo in combos:
+        computerd.B.sent.clear()
+        try:
+            computerd.key(combo)
+            pressed = computerd.B.sent[0][1]["key"]
+        except RuntimeError:
+            pressed = None  # the box refuses it
+        resolved = resolve_key(combo)
+        assert (pressed == "Enter") == (resolved == "enter"), combo
+        assert (pressed is None) == (resolved == ""), combo
+        if pressed != "Enter" and pressed is not None:
+            kind = classify(target(tag="input", field=True, in_form=True), "key", combo)[0]
+            assert kind == "free", combo
 
 
 def test_mask_paints_over_the_filled_boxes():
@@ -221,6 +294,20 @@ def test_a_submit_goes_to_the_check_and_a_refusal_is_not_clicked(setup):
     assert asked and asked[0].trust_reason == "You didn't ask to sign in."
     log = comp.log_entries(session.id)
     assert log[0]["decision"] == "refused"
+
+
+def test_another_spelling_of_enter_goes_to_the_check_too(setup):
+    agent, comp, box, ctx, events, answers, judge, session = setup
+    box.target = target(tag="input", field=True, in_form=True, cx=10, cy=10)
+    answers["approve"] = False
+    result = run({"action": "key", "key": "x + e nter"}, ctx)
+    assert result.is_error and sum(isinstance(e, ApprovalNeeded) for e in events) == 1
+    assert not any(c["op"] == "key" for c in box.calls)
+    # a key the box doesn't know is refused before anyone is asked
+    result = run({"action": "key", "key": "f13"}, ctx)
+    assert result.is_error and "Unknown key" in result.output
+    assert sum(isinstance(e, ApprovalNeeded) for e in events) == 1
+    assert not any(c["op"] == "key" for c in box.calls)
 
 
 def test_a_payment_always_asks(setup):

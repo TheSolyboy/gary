@@ -12,7 +12,7 @@ import dataclasses
 from typing import Any
 
 from gary.agent.events import ComputerState
-from gary.computer import ACTIONS, ComputerError, classify, to_jpeg
+from gary.computer import ACTIONS, ComputerError, classify, resolve_key, to_jpeg
 from gary.tools.base import Tool, ToolContext, ToolResult
 
 SCREENSHOT_SIZE = (1280, 800)
@@ -124,6 +124,9 @@ async def _step(
     action: str, args: dict[str, Any], ctx: ToolContext, comp: Any, note: str
 ) -> ToolResult:
     combo = str(args.get("key") or "")
+    if action == "key" and not resolve_key(combo):
+        # the box would refuse it too; said here, before anyone is asked about it
+        return ToolResult(f"Unknown key {combo!r}. Use a key name such as Enter or ctrl+a.", True)
     target = (await comp.call({"op": "describe", **_point(args)})).get("target")
     if action == "key" and not args.get("ref") and "x" not in args:
         # a key goes to the element that has the focus

@@ -47,13 +47,42 @@ THUMB = (320, 200)
 OWNER = "\x00owner"  # the masks of what the owner typed (not one session's)
 
 
+# the keys the box knows by name (KEYS in scripts/computer/computerd.py; a test keeps them equal)
+KEY_NAMES = frozenset(
+    {
+        "enter",
+        "tab",
+        "escape",
+        "backspace",
+        "delete",
+        "arrowup",
+        "arrowdown",
+        "arrowleft",
+        "arrowright",
+        "pagedown",
+        "pageup",
+        "home",
+        "end",
+        "space",
+    }
+)
+
+
+def resolve_key(combo: str) -> str:
+    """The key the box presses for a combo, read the way computerd's key() reads it: spaces
+    and empty parts dropped, the last part is the key. "" for one the box doesn't know."""
+    parts = [p.strip().lower() for p in combo.replace(" ", "").split("+") if p.strip()]
+    last = parts[-1] if parts else ""
+    return last if last in KEY_NAMES or len(last) == 1 else ""
+
+
 def classify(target: dict[str, Any] | None, action: str, combo: str = "") -> tuple[str, str]:
     """What a step does, from the element it lands on: ("free" | "checked" | "payment", why).
 
     Free: links, form fields, labels, options, and buttons that don't submit and say nothing
     that commits. Checked: a submit, Enter in a form field, anything committing, anything that
     can't be told apart. Payment: a committing step on a page or control about paying."""
-    if action == "key" and combo.strip().lower() not in ("enter", "return", "ctrl+enter"):
+    if action == "key" and resolve_key(combo) not in ("", "enter"):
         return "free", "a key that doesn't send"
     if target is None:
         return "checked", "nothing identifiable under the pointer"
@@ -345,4 +374,13 @@ class Computer:
         return out
 
 
-__all__ = ["ACTIONS", "Computer", "ComputerError", "classify", "docker_available", "mask"]
+__all__ = [
+    "ACTIONS",
+    "KEY_NAMES",
+    "Computer",
+    "ComputerError",
+    "classify",
+    "docker_available",
+    "mask",
+    "resolve_key",
+]
