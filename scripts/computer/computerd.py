@@ -268,6 +268,14 @@ MARK_FOCUS = r"""
 })()
 """
 
+# where the fields the Vault filled and the owner typed into are right now (viewport boxes)
+MASKS = r"""
+(() => [...document.querySelectorAll("[data-gary-filled],[data-gary-owner]")].map((el) => {
+  const r = el.getBoundingClientRect();
+  return [r.left, r.top, r.width, r.height];
+}).filter((b) => b[2] > 0 && b[3] > 0))()
+"""
+
 FORM_VALUES = r"""
 (() => {
   const pw = [...document.querySelectorAll('input[type=password]')].map((e) => e.value).filter(Boolean);
@@ -326,8 +334,12 @@ def handle(req: dict) -> dict:
         params = {"format": fmt}
         if fmt == "jpeg":
             params["quality"] = int(req.get("quality", 60))
+        # the boxes to paint over come with the capture: read just before and just after it,
+        # so a page that scrolled or changed in between is covered in both places
+        masks = B.js(MASKS) or []
         data = B.call("Page.captureScreenshot", params)["data"]
-        return {"data": data, "width": WIDTH, "height": HEIGHT}
+        masks += [box for box in B.js(MASKS) or [] if box not in masks]
+        return {"data": data, "width": WIDTH, "height": HEIGHT, "masks": masks}
     if op == "open":
         B.call("Page.navigate", {"url": req["url"]})
         B.wait_loaded()

@@ -170,6 +170,50 @@ def test_mask_paints_over_the_filled_boxes():
     assert mask(png(), []) == png()
 
 
+def test_masks_are_read_from_the_page_at_every_capture(setup):
+    """Whoever asks and wherever the page has scrolled: the boxes come with the capture."""
+    from PIL import Image
+
+    agent, comp, box, ctx, events, answers, judge, session = setup
+    box.masks = [[100, 400, 200, 30]]  # where the filled field is now
+    for asker in (session.id, "another-session", ""):
+        shot, _ = asyncio.run(comp.screenshot(asker))
+        image = Image.open(io.BytesIO(shot))
+        assert image.getpixel((150, 410)) == (13, 10, 8), asker
+        assert image.getpixel((150, 110)) == (255, 255, 255), asker
+    box.masks = [[100, 100, 200, 30]]  # scrolled: the field moved, and the mask with it
+    image = Image.open(io.BytesIO(asyncio.run(comp.screenshot("another-session"))[0]))
+    assert image.getpixel((150, 110)) == (13, 10, 8)
+    assert image.getpixel((150, 410)) == (255, 255, 255)
+    box.masks = []  # a new page: nothing is filled on it
+    assert asyncio.run(comp.screenshot(session.id))[0] == png(1280, 800)
+
+
+def test_a_box_that_reports_no_masks_keeps_the_ones_from_the_fill(setup):
+    """An image built before the box reported them: the stored boxes, for every session, until
+    the page is another one (a fragment is the same page)."""
+    agent, comp, box, ctx, events, answers, judge, session = setup
+    comp.add_masks("s1", "https://x.test/p", [[10, 10, 100, 20]])
+    assert comp.masks_for("s2", "https://x.test/p") == [[10, 10, 100, 20]]
+    assert comp.masks_for("s1", "https://x.test/p#x") == [[10, 10, 100, 20]]
+    assert comp.masks_for("s1", "https://x.test/other") == []
+    assert comp.masks_for("s1", "https://x.test/p") == []  # gone with the page
+
+
+def test_the_box_reports_the_filled_boxes_with_each_capture(computerd):
+    browser = computerd.B
+    # the page scrolls between the two readings: both places are painted
+    browser.answers = [[[10, 300, 200, 30]], [[10, 100, 200, 30]]]
+    browser.call = lambda method, params=None: (
+        browser.sent.append((method, params or {})) or {"data": "AAAA"}
+    )
+    answer = computerd.handle({"op": "screenshot", "format": "png"})
+    assert answer["masks"] == [[10, 300, 200, 30], [10, 100, 200, 30]]
+    assert [m for m, _ in browser.sent] == ["Page.captureScreenshot"]
+    assert all("data-gary-filled" in s and "data-gary-owner" in s for s in browser.scripts)
+    assert len(browser.scripts) == 2
+
+
 # the tool, against a fake box ------------------------------------------------------------------
 
 
@@ -179,6 +223,7 @@ class FakeBox:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
         self.url = "https://shop.example.com/login"
+        self.masks: list[list[float]] | None = None  # None: an image that doesn't report them
         self.target: dict[str, Any] = target(
             name="Sign in", submits=True, in_form=True, cx=10, cy=10
         )
@@ -193,7 +238,8 @@ class FakeBox:
         self.calls.append(request)
         op = request["op"]
         if op == "screenshot":
-            return {"data": base64.b64encode(png(1280, 800)).decode(), "width": 1280}
+            shot = {"data": base64.b64encode(png(1280, 800)).decode(), "width": 1280}
+            return shot if self.masks is None else {**shot, "masks": self.masks}
         if op == "origin":
             return {"origin": self.url.rsplit("/", 1)[0], "url": self.url}
         if op == "describe":

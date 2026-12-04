@@ -24,6 +24,7 @@ import re
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urldefrag
 
 from gary.computer.docker import BLOCKED_RANGES, ComputerError, DockerComputer, docker_available
 
@@ -115,6 +116,8 @@ def mask(png: bytes, boxes: list[list[float]]) -> bytes:
     image = Image.open(io.BytesIO(png)).convert("RGB")
     draw = ImageDraw.Draw(image)
     for left, top, width, height in boxes:
+        if width <= 0 or height <= 0:
+            continue
         draw.rectangle([left - 2, top - 2, left + width + 2, top + height + 2], fill=(13, 10, 8))
     out = io.BytesIO()
     image.save(out, "PNG")
@@ -304,13 +307,15 @@ class Computer:
         self._masks[session_id] = (url, kept + boxes)
 
     def masks_for(self, session_id: str, url: str) -> list[list[float]]:
+        """The boxes kept from the fills, for a box that doesn't report them with the capture
+        (an image built before it did). The page is one for every session, so the boxes are
+        too; they go when the page is another one, not when only its fragment changes."""
         boxes: list[list[float]] = []
-        for key in (session_id, OWNER):
-            found = self._masks.get(key)
-            if not found or found[0] != url:
-                self._masks.pop(key, None)  # the page changed: the filled boxes are gone
+        for key, (at, kept) in list(self._masks.items()):
+            if urldefrag(at)[0] != urldefrag(url)[0]:
+                del self._masks[key]  # the page changed: the filled boxes are gone
                 continue
-            boxes += found[1]
+            boxes += kept
         return boxes
 
     def scrub(self, text: str) -> str:
@@ -324,9 +329,13 @@ class Computer:
         shot = await self.call({"op": "screenshot", "format": "png"})
         where = await self.call({"op": "origin"})
         png = base64.b64decode(shot["data"])
-        return mask(png, self.masks_for(session_id, str(where.get("url") or ""))), str(
-            where.get("url") or ""
-        )
+        url = str(where.get("url") or "")
+        # where the filled fields are in this capture, whoever asks and wherever the page has
+        # scrolled to; the box reads them from the page together with the picture
+        boxes = shot.get("masks")
+        if not isinstance(boxes, list):
+            boxes = self.masks_for(session_id, url)
+        return mask(png, boxes), url
 
     # the action log --------------------------------------------------------------------------
 
