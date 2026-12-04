@@ -23,6 +23,16 @@ MAX_BODY_BYTES = 8 * 1024 * 1024
 UPLOAD_PATH = "/v1/uploads"
 MAX_UPLOAD_BYTES = 96 * 1024 * 1024  # a video (attachments.MAX_VIDEO_BYTES) and its headers
 KEEPALIVE_SECONDS = 15.0
+# A client that has not shown the token (or the web UI's cookie) gets a small body, and not long
+# to send it: the sign-in is the only such request that has one.
+MAX_UNPROVEN_BODY_BYTES = 64 * 1024
+UNPROVEN_BODY_SECONDS = 30.0
+HEAD_SECONDS = 30.0  # from a request's first byte to the end of its headers
+BODY_IDLE_SECONDS = 60.0  # the longest silence in the middle of a body
+LINGER_SECONDS = 2.0
+# Open connections at once. When it is full, a connection that is only waiting makes room for a
+# new one; a request being answered or an event stream never does.
+MAX_CONNECTIONS = 512
 
 
 @dataclass(frozen=True)
@@ -92,6 +102,19 @@ class HttpError(Exception):
 
 
 Handler = Callable[[Request], Awaitable[Response | EventStream]]
+# Asked with a request's headers, before its body is read: None when the sender has shown who
+# it is, or the answer it gets if it sends more than a stranger may.
+Refuse = Callable[[Request], Response | None]
+
+
+@dataclass(eq=False)
+class _Peer:
+    """One open connection, for the cap on how many there may be."""
+
+    waiting: bool = True  # for a request's headers: nothing is lost when it is closed
+    started: bool = False  # some of those headers have come
+    proven: bool = False  # has sent a request with the token or the cookie
+
 
 CORS_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
 CORS_HEADERS = "authorization, content-type, x-gary-filename, if-none-match"
@@ -123,11 +146,20 @@ def cors_headers(origins: frozenset[str], request: Request) -> dict[str, str]:
 
 
 class HttpServer:
-    def __init__(self, handler: Handler, *, cors_origins: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        handler: Handler,
+        *,
+        cors_origins: Iterable[str] = (),
+        refuse: Refuse | None = None,
+        max_connections: int = MAX_CONNECTIONS,
+    ) -> None:
         self._handler = handler
         self._cors_origins = frozenset(cors_origins)
+        self._refuse = refuse
+        self._max_connections = max_connections
         self._server: asyncio.Server | None = None
-        self._connections: set[asyncio.Task[None]] = set()
+        self._connections: dict[asyncio.Task[None], _Peer] = {}  # oldest first
 
     async def start(self, host: str, port: int) -> int:
         self._server = await asyncio.start_server(self._accept, host, port)
@@ -149,18 +181,36 @@ class HttpServer:
     async def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         task = asyncio.current_task()
         assert task is not None
-        self._connections.add(task)
+        if len(self._connections) >= self._max_connections and not self._make_room():
+            writer.close()
+            return
+        peer = self._connections[task] = _Peer()
         try:
-            await self._serve(reader, writer)
+            await self._serve(reader, writer, peer)
         except (ConnectionError, asyncio.IncompleteReadError, h11.ProtocolError):
             pass
         finally:
-            self._connections.discard(task)
+            self._connections.pop(task, None)
             writer.close()
             with contextlib.suppress(Exception):
                 await writer.wait_closed()
 
-    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    def _make_room(self) -> bool:
+        """Close one connection that is only waiting: the oldest that never showed a token,
+        else the oldest idle one (its client opens a new one when it has something to say)."""
+        waiting = [(task, peer) for task, peer in self._connections.items() if peer.waiting]
+        strangers = [task for task, peer in waiting if not peer.proven]
+        idle = [task for task, peer in waiting if not peer.started]
+        if not strangers and not idle:
+            return False
+        task = (strangers or idle)[0]
+        del self._connections[task]
+        task.cancel()
+        return True
+
+    async def _serve(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, peer: _Peer
+    ) -> None:
         connection = h11.Connection(h11.SERVER)
 
         async def send(event: Any) -> None:
@@ -169,10 +219,10 @@ class HttpServer:
                 writer.write(data)
                 await writer.drain()
 
-        peer = writer.get_extra_info("peername")
-        client = str(peer[0]) if isinstance(peer, tuple) and peer else ""
+        name = writer.get_extra_info("peername")
+        client = str(name[0]) if isinstance(name, tuple) and name else ""
         while True:
-            request = await self._read_request(connection, reader, send, client)
+            request = await self._read_request(connection, reader, send, client, peer)
             if request is None:
                 return
             cors = cors_headers(self._cors_origins, request)
@@ -231,12 +281,40 @@ class HttpServer:
             except h11.ProtocolError:
                 return
 
-    @staticmethod
     async def _read_request(
-        connection: h11.Connection, reader: asyncio.StreamReader, send: Any, client: str = ""
+        self,
+        connection: h11.Connection,
+        reader: asyncio.StreamReader,
+        send: Any,
+        client: str,
+        peer: _Peer,
     ) -> Request | None:
+        clock = asyncio.get_running_loop().time
         head: h11.Request | None = None
         body = bytearray()
+        limit = MAX_BODY_BYTES
+        refusal: Response | None = None
+        deadline: float | None = None  # for the headers, then for a stranger's whole body
+        peer.waiting, peer.started = True, False
+
+        async def turn_away(answer: Response) -> None:
+            """Answer without reading (the rest of) the body, and end the connection."""
+            data = b"" if answer.data is None else json.dumps(answer.data).encode()
+            headers = [
+                ("content-type", "application/json"),
+                ("content-length", str(len(data))),
+                ("connection", "close"),
+                *(cors_headers(self._cors_origins, early).items() if early else ()),
+                *answer.headers.items(),
+            ]
+            with contextlib.suppress(Exception):
+                await send(h11.Response(status_code=answer.status, headers=headers))
+                await send(h11.Data(data=data))
+                await send(h11.EndOfMessage())
+                # a peer still sending must get to read the answer before the close
+                await asyncio.wait_for(_discard(reader), LINGER_SECONDS)
+
+        early: Request | None = None
         while True:
             try:
                 event = connection.next_event()
@@ -246,15 +324,43 @@ class HttpServer:
                     await send(h11.EndOfMessage())
                 return None
             if event is h11.NEED_DATA:
-                connection.receive_data(await reader.read(65536))
+                # No limit while a kept-alive connection is quiet between requests; once a
+                # request has begun, its headers and then its body must keep coming.
+                wait: float | None = None
+                if head is not None:
+                    wait = BODY_IDLE_SECONDS
+                if deadline is not None:
+                    wait = max(0.0, min(deadline - clock(), wait or deadline))
+                try:
+                    data = await asyncio.wait_for(reader.read(65536), wait)
+                except TimeoutError:
+                    if head is not None:
+                        await turn_away(Response(408, {"error": "the request took too long"}))
+                    return None
+                if data and not peer.started:
+                    peer.started = True
+                    deadline = clock() + HEAD_SECONDS
+                connection.receive_data(data)
             elif isinstance(event, h11.Request):
                 head = event
+                peer.waiting = False
+                early = _request(head, b"", client)
+                refusal = self._refuse(early) if self._refuse is not None else None
+                if refusal is None:
+                    peer.proven = True
+                    upload = head.target.startswith(UPLOAD_PATH.encode())
+                    limit = MAX_UPLOAD_BYTES if upload else MAX_BODY_BYTES
+                    deadline = None
+                else:
+                    limit = MAX_UNPROVEN_BODY_BYTES
+                    deadline = clock() + UNPROVEN_BODY_SECONDS
+                if _declared_length(early) > limit:
+                    await turn_away(refusal or Response(413, {"error": "the body is too large"}))
+                    return None
             elif isinstance(event, h11.Data):
                 body += event.data
-                upload = head is not None and head.target.startswith(UPLOAD_PATH.encode())
-                if len(body) > (MAX_UPLOAD_BYTES if upload else MAX_BODY_BYTES):
-                    await send(h11.Response(status_code=413, headers=[("content-length", "0")]))
-                    await send(h11.EndOfMessage())
+                if len(body) > limit:
+                    await turn_away(refusal or Response(413, {"error": "the body is too large"}))
                     return None
             elif isinstance(event, h11.EndOfMessage):
                 break
@@ -262,18 +368,7 @@ class HttpServer:
                 return None
         if head is None:
             return None
-        target = urlsplit(head.target.decode("ascii", "replace"))
-        return Request(
-            method=head.method.decode("ascii").upper(),
-            path=unquote(target.path),
-            query={key: values[-1] for key, values in parse_qs(target.query).items()},
-            headers={
-                name.decode("latin-1").lower(): value.decode("latin-1")
-                for name, value in head.headers
-            },
-            body=bytes(body),
-            client=client,
-        )
+        return _request(head, bytes(body), client)
 
     @staticmethod
     async def _send_stream(
@@ -322,3 +417,29 @@ class HttpServer:
                     await pending
             with contextlib.suppress(Exception):
                 await stream.events.aclose()  # type: ignore[attr-defined]
+
+
+def _request(head: h11.Request, body: bytes, client: str) -> Request:
+    target = urlsplit(head.target.decode("ascii", "replace"))
+    return Request(
+        method=head.method.decode("ascii").upper(),
+        path=unquote(target.path),
+        query={key: values[-1] for key, values in parse_qs(target.query).items()},
+        headers={
+            name.decode("latin-1").lower(): value.decode("latin-1") for name, value in head.headers
+        },
+        body=body,
+        client=client,
+    )
+
+
+def _declared_length(request: Request) -> int:
+    try:
+        return int(request.headers.get("content-length", "0"))
+    except ValueError:
+        return 0
+
+
+async def _discard(reader: asyncio.StreamReader) -> None:
+    while await reader.read(65536):
+        pass

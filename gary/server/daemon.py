@@ -43,7 +43,9 @@ async def serve(
     try:
         await runtime.start()
         app = App(runtime, token)
-        server = HttpServer(app.handle, cors_origins=config.serve_cors_origins)
+        server = HttpServer(
+            app.handle, cors_origins=config.serve_cors_origins, refuse=app.refuse_unread
+        )
         bound = await server.start(host, config.serve_port if port is None else port)
         write_info(config.home, host, bound)
         scheduler = asyncio.create_task(app.scheduler.run_forever())

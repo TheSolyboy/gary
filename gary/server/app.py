@@ -715,6 +715,16 @@ class App:
             raise HttpError(403, "this request did not come from Gary's own page")
         return True
 
+    def refuse_unread(self, request: Request) -> Response | None:
+        """For the HTTP server, with a request's headers only: None for a sender that is let
+        in, else what it is told when it sends more than a stranger's small body."""
+        try:
+            if self._authorized(request):
+                return None
+        except HttpError as exc:
+            return Response(exc.status, {"error": str(exc)})
+        return Response(401, {"error": "missing or wrong token"}, {"www-authenticate": "Bearer"})
+
     def _session(self, ref: str) -> Session:
         session = (
             self.store.latest_session() if ref == "latest" else self.store.resolve_session(ref)
