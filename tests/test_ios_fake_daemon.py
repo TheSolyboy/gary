@@ -323,7 +323,8 @@ def test_artifacts_are_in_the_real_daemons_shape(fake, api, provider, daemon):
     for kind in ("tool_writing", "tool_started", "tool_finished"):
         real = next(e for e in real_events if e["type"] == kind)
         made = next(e for e in fake_events if e["type"] == kind)
-        assert set(made) == set(real), kind
+        # `replay` marks events the stream had before the client attached: timing, not shape
+        assert set(made) - {"replay"} == set(real) - {"replay"}, kind
     real_made = next(e for e in real_events if e["type"] == "tool_finished")["artifact"]
     fake_made = next(e for e in fake_events if e["type"] == "tool_finished")["artifact"]
     assert set(fake_made) == set(real_made)
