@@ -443,8 +443,8 @@ Signing in: the page asks for the token from `serve.token` once and trades it at
 proxy in front says the page came over https with `X-Forwarded-Proto: https`). The token is
 never stored in the browser. The page keeps a CSRF value in memory and sends it in
 `X-Gary-CSRF` with every request that changes something, and such a request with an `Origin`
-that is not the page's own is refused. Wrong tokens are limited to 5 per address and 30 in all
-per minute (`429` with `Retry-After`). Sessions last 30 days and are kept as hashes in
+that is not the page's own is refused. Wrong tokens are limited to 5 per address per
+minute (`429` with `Retry-After`); the right token always signs in. Sessions last 30 days and are kept as hashes in
 `web-sessions.json` in Gary's home, so they survive a restart of the daemon; **Sign out**
 (`POST /v1/web/logout`) ends one, and a new `serve.token` ends them all.
 `GET /v1/web/session` says whether the browser is signed in. Bearer tokens work as before, so

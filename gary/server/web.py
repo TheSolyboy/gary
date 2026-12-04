@@ -10,7 +10,8 @@ A browser never holds the token. The login page sends it once to ``POST /v1/web/
 answers with an ``HttpOnly``, ``SameSite=Strict`` session cookie (``Secure`` behind https) and a
 CSRF value the page keeps in memory. Every request that changes something with that cookie must
 send the CSRF value in ``X-Gary-CSRF`` and, when the browser says where it comes from, an
-``Origin`` that is the page's own. Wrong tokens are rate-limited per client and in total.
+``Origin`` that is the page's own. Wrong tokens are rate-limited per client; the right token
+always signs in.
 Sessions live in ``web-sessions.json`` in Gary's home (only hashes of the cookies), last 30 days,
 and end when the token changes or on ``POST /v1/web/logout``.
 
@@ -43,10 +44,11 @@ SESSION_SECONDS = 30 * 86400
 MAX_SESSIONS = 64
 CSRF_HEADER = "x-gary-csrf"
 
-# Wrong tokens: this many per client address, and this many in total, in one window.
+# Wrong tokens: this many per client address in one window. The right token is never held up:
+# whoever sends wrong ones must not be able to lock the owner out.
 LOGIN_WINDOW_SECONDS = 60.0
 LOGIN_TRIES_PER_CLIENT = 5
-LOGIN_TRIES_TOTAL = 30
+LOGIN_CLIENTS_KEPT = 1024  # addresses whose wrong tokens are remembered, at most
 
 TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -181,37 +183,41 @@ class WebSession:
 
 
 class LoginLimiter:
-    """Counts wrong tokens per client and in total, in a sliding window."""
+    """Counts wrong tokens per client, in a sliding window."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self.clock = clock
         self.clients: dict[str, deque[float]] = {}
-        self.total: deque[float] = deque()
 
     def _trim(self, times: deque[float], now: float) -> None:
         while times and now - times[0] >= LOGIN_WINDOW_SECONDS:
             times.popleft()
 
     def wait(self, client: str) -> int:
-        """Seconds until this client may try again, or 0."""
+        """Seconds until this client's next wrong token is looked at again, or 0."""
         now = self.clock()
-        self._trim(self.total, now)
         mine = self.clients.get(client)
-        if mine is not None:
-            self._trim(mine, now)
-            if not mine:
-                del self.clients[client]
-        waits = []
-        if mine and len(mine) >= LOGIN_TRIES_PER_CLIENT:
-            waits.append(LOGIN_WINDOW_SECONDS - (now - mine[0]))
-        if len(self.total) >= LOGIN_TRIES_TOTAL:
-            waits.append(LOGIN_WINDOW_SECONDS - (now - self.total[0]))
-        return max(1, int(max(waits) + 0.999)) if waits else 0
+        if mine is None:
+            return 0
+        self._trim(mine, now)
+        if not mine:
+            del self.clients[client]
+            return 0
+        if len(mine) < LOGIN_TRIES_PER_CLIENT:
+            return 0
+        return max(1, int(LOGIN_WINDOW_SECONDS - (now - mine[0]) + 0.999))
 
     def failed(self, client: str) -> None:
         now = self.clock()
-        self.clients.setdefault(client, deque()).append(now)
-        self.total.append(now)
+        mine = self.clients.setdefault(client, deque(maxlen=LOGIN_TRIES_PER_CLIENT))
+        mine.append(now)
+        if len(self.clients) > LOGIN_CLIENTS_KEPT:
+            for name in list(self.clients):
+                self._trim(self.clients[name], now)
+                if not self.clients[name]:
+                    del self.clients[name]
+            while len(self.clients) > LOGIN_CLIENTS_KEPT:  # still too many: the oldest go
+                del self.clients[next(iter(self.clients))]
 
     def succeeded(self, client: str) -> None:
         self.clients.pop(client, None)
@@ -343,17 +349,22 @@ class WebAuth:
 
     def login(self, request: Request) -> Response:
         client = request.client or "?"
-        wait = self.limiter.wait(client)
-        if wait:
-            return Response(
-                429,
-                {"error": f"Too many wrong tokens. Try again in {wait} seconds.", "retry": wait},
-                {"retry-after": str(wait)},
-            )
         given = request.json().get("token")
+        # The token is looked at first: the right one signs in however many wrong ones came
+        # before it, from this address or any other. Only wrong ones are counted and held up.
         if not isinstance(given, str) or not hmac.compare_digest(
             given.strip().encode(), self.token.encode()
         ):
+            wait = self.limiter.wait(client)
+            if wait:
+                return Response(
+                    429,
+                    {
+                        "error": f"Too many wrong tokens. Try again in {wait} seconds.",
+                        "retry": wait,
+                    },
+                    {"retry-after": str(wait)},
+                )
             self.limiter.failed(client)
             return Response(
                 401, {"error": "That token is not right. It is in serve.token in Gary's home."}

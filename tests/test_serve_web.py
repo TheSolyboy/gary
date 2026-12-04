@@ -397,10 +397,33 @@ def test_bearer_tokens_work_as_before_and_a_wrong_one_is_not_saved_by_a_cookie(u
 def test_wrong_tokens_are_rate_limited(url, token):
     for _ in range(web.LOGIN_TRIES_PER_CLIENT):
         assert login(url, "wrong").status_code == 401
-    limited = login(url, token)  # even the right one waits
+    limited = login(url, "wrong again")
     assert limited.status_code == 429
     assert int(limited.headers["retry-after"]) > 0
     assert "Try again in" in limited.json()["error"]
+
+
+def test_the_right_token_signs_in_whatever_others_got_wrong(url, token, tmp_path):
+    """Audit lead v32: wrong tokens, from this address or from many, never close the door on
+    the owner."""
+    from gary.server.http import Request
+
+    auth = web.WebAuth(tmp_path, "token-one")
+    for index in range(200):
+        auth.limiter.failed(f"c{index}")
+    body = json.dumps({"token": "token-one"}).encode()
+    assert auth.login(Request("POST", "/v1/web/login", {}, {}, body, "9.9.9.9")).status == 200
+    for _ in range(web.LOGIN_TRIES_PER_CLIENT + 1):
+        auth.limiter.failed("9.9.9.9")
+    assert auth.login(Request("POST", "/v1/web/login", {}, {}, body, "9.9.9.9")).status == 200
+
+    # what a page on another site can send from the owner's own address: no JSON, no token
+    for _ in range(web.LOGIN_TRIES_PER_CLIENT):
+        empty = httpx2.post(f"{url}/v1/web/login", headers={"Content-Type": "text/plain"})
+        assert empty.status_code == 401
+    assert login(url, "wrong").status_code == 429
+    assert login(url, token).status_code == 200
+    assert login(url, "wrong").status_code == 401  # a sign-in clears this client's count
 
 
 def test_the_limiter_window_slides():
@@ -415,9 +438,10 @@ def test_the_limiter_window_slides():
     assert limiter.wait("a") == 1
     now[0] += 1
     assert limiter.wait("a") == 0
-    for index in range(web.LOGIN_TRIES_TOTAL):
+    for index in range(web.LOGIN_CLIENTS_KEPT * 2):
         limiter.failed(f"c{index}")
-    assert limiter.wait("fresh") > 0  # many clients at once hit the total
+    assert limiter.wait("fresh") == 0  # many clients at once hold nobody else up
+    assert len(limiter.clients) <= web.LOGIN_CLIENTS_KEPT  # and are not kept for ever
 
 
 def test_sessions_survive_a_restart_and_end_with_the_token(tmp_path):
