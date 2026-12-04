@@ -2,8 +2,8 @@
  * The sessions beside a chat: search, New chat, and the sessions in groups (Pinned, then by
  * time: Today, Yesterday, ...), the open one marked. Each row has a menu (the ⋯ button, or a
  * right-click) to rename, pin or delete it; rename edits the title in the row itself, and delete
- * asks there too. It belongs to Chat; the
- * window itself has no session sidebar.
+ * asks there too. While a chat is open, the Claude plan's 5-hour and weekly use sit at its foot.
+ * It belongs to Chat; the window itself has no session sidebar.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -15,6 +15,7 @@ import { useCached } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
 import { INBOX_SHOWN, ago, groupSessions, isJobSession, sessionTitle, splitInbox } from "../lib/strings";
 import { Icon } from "./Icons";
+import { SessionPlan } from "./PlanUsage";
 
 interface MenuAt {
   id: string;
@@ -378,6 +379,7 @@ export function SessionPane({
               </section>
             ))}
       </div>
+      <SessionPlan open={current !== null} />
       {menu &&
         target &&
         createPortal(

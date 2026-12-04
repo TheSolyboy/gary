@@ -216,7 +216,8 @@ CONFIG = {
         {"name": "discord", "enabled": False, "allow": [], "agent": "gary", "token": False, "running": False,
          "connected": False, "bot": None, "last_error": None, "last_error_at": None}],
     "serve": {"web": True, "web_running": True}, "ui": {"mascot": True}, "artifacts": {"enabled": True},
-    "review": {"enabled": True, "max_rounds": 2, "model": ""}, "suggestions": {"enabled": True},
+    "review": {"enabled": True, "max_rounds": 2, "model": ""}, "titles": {"model": ""},
+    "suggestions": {"enabled": True},
     "secrets": {"ANTHROPIC_API_KEY": False, "OPENAI_API_KEY": True, "OPENROUTER_API_KEY": False,
                 "GARY_TELEGRAM_TOKEN": True, "GARY_DISCORD_TOKEN": False},
     "providers": {"list": [{"name": "claude", "type": "anthropic", "access": "subscription"},
@@ -901,7 +902,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path.split("/") if p]
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if parts == ["v1", "health"]:
-            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": 22})
+            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": 23})
         if (method == "GET" and len(parts) == 4 and parts[:2] == ["v1", "artifacts"] and parts[3] == "raw"
                 and query.get("sig")):
             # an iframe or a web view can't carry the token: the signed path stands in

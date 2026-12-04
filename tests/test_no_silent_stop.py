@@ -119,3 +119,43 @@ def test_a_turn_cut_off_by_a_restart_says_why(store):
     assert store.messages(c.id)[-1]["content"][0]["text"] == "hello"
     # a second start changes nothing
     assert store.close_interrupted_turns(notice, INTERRUPTED, since=0) == []
+
+
+async def test_an_empty_reply_after_a_tool_is_asked_for_its_answer(config, store):
+    empty = [Completed([], "end_turn", Usage(10, 0), "fake-1")]
+    provider = FakeProvider([tool_turn(("c1", "terminal", {})), empty, text_turn("Done.")])
+    agent = make_agent(config, store, provider, [Recorder().tool])
+    session = store.create_session(model="fake/fake-1")
+    events = await collect(agent, session.id, "go")
+    assert isinstance(events[-1], TurnDone)
+    assert len(provider.requests) == 3
+    assert store.messages(session.id)[-1]["content"][0]["text"] == "Done."
+
+
+def test_a_note_after_tool_results_rides_inside_the_last_result():
+    from gary.agent.loop import fold_notes
+
+    note = {"type": "text", "text": "Background process p3 ended."}
+    messages = [
+        {"role": "user", "content": [{"type": "text", "text": "go"}]},
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": "a", "content": "one"},
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "b",
+                    "content": [{"type": "text", "text": "two"}],
+                },
+                note,
+            ],
+        },
+    ]
+    out = fold_notes(messages)
+    assert out[0] is messages[0]
+    blocks = out[1]["content"]
+    assert [b["type"] for b in blocks] == ["tool_result", "tool_result"]
+    assert blocks[0]["content"] == "one"
+    assert blocks[1]["content"] == [{"type": "text", "text": "two"}, note]
+    # the stored history is untouched
+    assert messages[1]["content"][-1] is note

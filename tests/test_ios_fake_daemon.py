@@ -152,6 +152,7 @@ def test_serves_a_memory_graph_and_banks(fake):
 REAL_CONFIG_KEYS = {
     "artifacts",
     "review",
+    "titles",
     "suggestions",
     "model",
     "effort",

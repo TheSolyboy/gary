@@ -15,6 +15,7 @@ import { useCached } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
 import { LEVEL_COLOURS, cellDate } from "../lib/usageMonth";
 import { halfGrid, type YearCell } from "../lib/usageHalf";
+import { PLAN_LABEL, PLAN_REFRESH_MS, PLAN_USAGE_DAYS, PLAN_USAGE_KEY } from "../lib/plan";
 import {
   ago,
   compactNumber,
@@ -58,7 +59,13 @@ export function Home({ go }: { go: (r: Route) => void }) {
   const keep = { persist: true };
   const sessions = useCached(cacheKey(client, "sessions:30"), () => client.sessions(30), [client, version], 10_000, keep);
   // every day of this half of the year (January to June, or July to December)
-  const usage = useCached(cacheKey(client, "usage:184"), () => client.usage(184), [client, version], 60_000, keep);
+  const usage = useCached(
+    cacheKey(client, PLAN_USAGE_KEY),
+    () => client.usage(PLAN_USAGE_DAYS),
+    [client, version],
+    PLAN_REFRESH_MS,
+    keep,
+  );
   const memory = useCached(
     status?.memory ? cacheKey(client, "memory:stats:") : null,
     () => (status?.memory ? client.memoryStats() : Promise.resolve(null)),
@@ -328,12 +335,6 @@ function StatusChip({ running, job }: { running?: boolean; job: boolean }) {
   return job ? <i className="chip wait">job</i> : <i className="chip ok">done</i>;
 }
 
-const PLAN_LABEL: Record<string, string> = {
-  five_hour: "5-hour window",
-  seven_day: "Week, all models",
-  seven_day_opus: "Week, Opus",
-  seven_day_sonnet: "Week, Sonnet",
-};
 const PLAN_DOTS = 32;
 
 /** The Claude subscription: how much of each window is used and how much is left. */

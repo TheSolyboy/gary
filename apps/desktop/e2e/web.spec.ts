@@ -269,9 +269,10 @@ test("chat from Home: a real turn streams, with the memory flow, through the coo
   if (phone(info)) {
     await page.getByTestId("sessions-toggle").click();
     await expect(page.getByTestId("session-pane")).toBeVisible();
-    await expect(page.getByTestId("feed")).toBeHidden();
+    await expect(page.getByTestId("sessions-scrim")).toHaveCSS("pointer-events", "auto");
     await shot(page, info, "05c-chat-sessions");
     await page.getByTestId("session-pane").locator(".srow.sel").click();
+    await expect(page.getByTestId("session-pane")).toBeHidden();
     await expect(page.getByTestId("feed")).toBeVisible();
   } else {
     await expect(page.getByTestId("session-pane").locator(".srow.sel")).toBeVisible();

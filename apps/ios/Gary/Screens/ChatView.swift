@@ -219,6 +219,10 @@ struct ChatScreen: View {
         }
         .sensoryFeedback(.warning, trigger: chat.approvalsAsked)
         .sensoryFeedback(.success, trigger: chat.turnsDone)
+        // a finished turn used some of the Claude plan: the side bar's usage row reads it again
+        .onChange(of: chat.turnsDone) {
+            Task { await app.refreshPlan() }
+        }
         .sensoryFeedback(.error, trigger: chat.errors)
         .onAppear {
             if appeared { chat.resume() }

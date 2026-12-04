@@ -22,7 +22,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from gary.agent import project, review
+from gary.agent import project, review, titles
 from gary.agent.approval import ALLOW, DENY, ApprovalPolicy, is_payment
 from gary.agent.compression import CompactionResult, Compressor, estimate_tokens
 from gary.agent.events import (
@@ -127,6 +127,48 @@ def _result_block(call: dict[str, Any], result: ToolResult) -> dict[str, Any]:
     return block
 
 
+def fold_notes(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The conversation as the model gets it: text that follows tool results in the same user
+    message (a background process that ended meanwhile) rides inside the last tool result.
+
+    A text block right after tool results makes Claude expect the user to speak next, and it
+    then often ends its turn with an empty reply. The stored history keeps the note on its own,
+    so the clients still show it as a process row. Messages that need no change are the same
+    objects.
+    """
+    out: list[dict[str, Any]] = []
+    for message in messages:
+        content = message.get("content")
+        if message.get("role") != "user" or not isinstance(content, list):
+            out.append(message)
+            continue
+        last = max(
+            (
+                i
+                for i, b in enumerate(content)
+                if isinstance(b, dict) and b.get("type") == "tool_result"
+            ),
+            default=-1,
+        )
+        texts = [
+            b
+            for b in content[last + 1 :]
+            if isinstance(b, dict) and b.get("type") == "text" and str(b.get("text") or "").strip()
+        ]
+        if last < 0 or not texts or len(texts) != len(content) - last - 1:
+            out.append(message)
+            continue
+        result = dict(content[last])
+        inner = result.get("content")
+        if isinstance(inner, str):
+            inner = [{"type": "text", "text": inner}] if inner else []
+        elif not isinstance(inner, list):
+            inner = []
+        result["content"] = [*inner, *({"type": "text", "text": b["text"]} for b in texts)]
+        out.append({**message, "content": [*content[:last], result]})
+    return out
+
+
 def _preview(text: str) -> str:
     line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
     return line[:PREVIEW_CHARS]
@@ -208,6 +250,9 @@ class Agent:
         self.vault: Any = None  # the gary.vault.Vault of this Gary (set by the runtime)
         self.computer: Any = None  # the gary.computer.Computer of this Gary (set by the runtime)
         self.on_child: Callable[[str], Callable[[Event | None], None]] | None = None
+        # Told (session id, title) when the titles model renamed a session (the daemon sends
+        # it to the clients).
+        self.on_title: Callable[[str, str], None] | None = None
         # What the learning log says made a skill change in this agent's turns: "live", or
         # "dreaming" and the dream for a dream's own agent.
         self.learning_source = "live"
@@ -540,7 +585,10 @@ class Agent:
             append("user", [_result_block(c, ToolResult(INTERRUPTED, True)) for c in dangling])
         if not messages and not session.title:
             names = ", ".join(str(b.get("name")) for b in attached)
-            store.set_title(session_id, title_from_text(typed if typed.strip() else names))
+            auto_title = title_from_text(typed if typed.strip() else names)
+            store.set_title(session_id, auto_title)
+            if titles.wanted(self.config.titles.model, session, speaker):
+                self._name_later(session_id, said, auto_title)
 
         work_dir = cwd or (Path(session.cwd) if session.cwd else Path.cwd())
         context = ToolContext(
@@ -677,8 +725,10 @@ class Agent:
                     async for item in provider.stream(
                         model=model,
                         system=system,
-                        messages=self.uploads.expand_for_model(
-                            session_id, messages, images=images, pdfs=pdfs
+                        messages=fold_notes(
+                            self.uploads.expand_for_model(
+                                session_id, messages, images=images, pdfs=pdfs
+                            )
                         ),
                         tools=specs,
                         max_tokens=self.config.max_tokens,
@@ -775,7 +825,9 @@ class Agent:
             elif has_text:
                 answered = True
             if not calls and not answered and final.stop_reason == wire.END_TURN:
-                if nudged or not final.content:
+                # An empty reply is asked too: after a tool result a model sometimes ends with
+                # nothing at all, even though it has more to say.
+                if nudged:
                     # still nothing to say: the chat says so, it does not just stop
                     notice = t("error.no_completion")
                     append("assistant", [{"type": "text", "text": notice}])
@@ -1211,6 +1263,20 @@ class Agent:
             raise
         except Exception as exc:  # a broken tool must not take the turn down
             return ToolResult(f"The tool failed: {type(exc).__name__}: {exc}", True)
+
+    def _name_later(self, session_id: str, message: str, auto_title: str) -> None:
+        """The titles model names the session in the background (gary/agent/titles.py)."""
+        titles.spawn(
+            titles.name_session(
+                store=self.store,
+                providers=self.providers,
+                spec=self.config.titles.model,
+                session_id=session_id,
+                message=message,
+                auto_title=auto_title,
+                on_title=self.on_title,
+            )
+        )
 
     def for_child(self, model_config: Config | None = None) -> Agent:
         """The agent a ``delegate`` call runs a subagent with: the same tools except delegate

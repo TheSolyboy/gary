@@ -137,6 +137,8 @@ class Runtime:
         self.on_child: Any = None
         # In the daemon: told when a save to memory ends, (session id, what it made)
         self.on_memory_saved: Any = None
+        # In the daemon: told when the titles model named a session, (session id, title)
+        self.on_title: Any = None
         self._build_agents()
 
     def _build_agents(self) -> None:
@@ -234,6 +236,7 @@ class Runtime:
             agent.computer = self.computer
             agent.interactive = self.can_ask and id(agent) not in alone
             agent.on_child = self.on_child
+            agent.on_title = self._title_named
 
     def _log_skill(self, ctx: Any, change: dict[str, str], before: str | None, after: str) -> None:
         """A skill created or changed, live or by a dream: one learning log entry."""
@@ -269,6 +272,11 @@ class Runtime:
             )
             self._banks[bank].on_saved = self._memory_saved
         return self._banks[bank]
+
+    def _title_named(self, session_id: str, title: str) -> None:
+        listener = getattr(self, "on_title", None)
+        if listener is not None:
+            listener(session_id, title)
 
     def _memory_saved(self, session_id: str, event: dict[str, Any]) -> None:
         listener = getattr(self, "on_memory_saved", None)

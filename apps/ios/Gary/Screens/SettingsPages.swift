@@ -827,6 +827,10 @@ struct ToolsPage: View {
             ReviewSettings(review: review)
         }
 
+        if let titles = config.titles {
+            TitlesSettings(titles: titles)
+        }
+
         Section {
             if config.mcpServers.isEmpty {
                 Text("None in config.toml. Add them under [mcp_servers.name] with a url or a command.")
@@ -911,6 +915,30 @@ struct ReviewSettings: View {
 
     private func change(_ fields: [String: JSONValue]) {
         Task { await app.changeConfig(["review": .object(fields)]) }
+    }
+}
+
+/// Session titles: the small model that names a new session from its first message, or off
+/// (the first line of the message).
+struct TitlesSettings: View {
+    let titles: ConfigState.Titles
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Section {
+            ModelChoice(
+                title: "Title model", selection: titles.model.isEmpty ? nil : titles.model,
+                allowDefault: "Off: first line of the message"
+            ) { model in
+                Task { await app.changeConfig(["titles": .object(["model": .string(model ?? "")])]) }
+            }
+            .accessibilityIdentifier("titles-model")
+        } header: {
+            Text("Session titles")
+        } footer: {
+            Text("A small, cheap model reads the first message of a new session and gives it a short title. It runs beside the turn and never slows it down.")
+        }
+        .listRowBackground(dim)
     }
 }
 

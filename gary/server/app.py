@@ -47,6 +47,7 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     GET  /v1/sessions/{id}/watch                  the session's own events (SSE): hello,
                                                   turn_started {source}, turn_ended, processes,
                                                   memory_saved {bank, outcome, saves, memories}
+                                                  session_title {title} (the titles model)
     GET  /v1/sessions/{id}/processes              its background processes
     GET  /v1/sessions/{id}/processes/{pid}?tail=N one, with the last N bytes of output
     POST /v1/sessions/{id}/processes/{pid}/kill
@@ -338,7 +339,9 @@ USAGE_DAYS_MAX = 366
 # 21: sessions can be renamed (POST /v1/sessions/{id}/title).
 # 22: send_file sends any file (big images, video, audio, anything): the `audio` kind, and
 #     GET /v1/sessions/{id}/attachments/{aid} answers byte ranges (206) and takes ?download=1.
-API_LEVEL = 22
+# 23: session titles by a small model: `titles` in /v1/config (PATCH titles: {model}), and the
+#     session_title {title} event, in the running turn and on /watch.
+API_LEVEL = 23
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -488,6 +491,15 @@ class TurnHub:
     def tell(self, session_id: str, event: dict[str, Any]) -> None:
         for queue in self.watchers.get(session_id, ()):
             queue.put_nowait(event)
+
+    def titled(self, session_id: str, title: str) -> None:
+        """The titles model named a session: the clients that follow its turn or watch it
+        show the new title at once (the others with their next session list)."""
+        event = {"type": "session_title", "title": title}
+        turn = self.running(session_id)
+        if turn is not None:
+            turn.put(event)
+        self.tell(session_id, event)
 
     def _register(self, turn: ActiveTurn) -> None:
         self.turns[turn.session_id] = turn
@@ -647,6 +659,7 @@ class App:
         runtime.on_memory_saved = lambda session_id, event: self.hub.tell(
             session_id, {"type": "memory_saved", **event}
         )
+        runtime.on_title = self.hub.titled
         runtime.processes.on_notice = lambda notice: self.hub._soon(
             self.hub.notify(notice.session_id)
         )
@@ -1772,6 +1785,7 @@ class App:
                 "max_rounds": config.review.max_rounds,
                 "model": config.review.model,
             },
+            "titles": {"model": config.titles.model},
             "suggestions": {"enabled": config.suggestions.enabled},
             "secrets": self.editor.secrets(),
             "providers": self._providers_json(),

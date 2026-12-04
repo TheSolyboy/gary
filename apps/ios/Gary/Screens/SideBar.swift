@@ -308,16 +308,24 @@ struct SideBar: View {
                 Text(host).font(Typeface.chip).foregroundStyle(Palette.dim).lineLimit(1).truncationMode(.middle)
             }
             .accessibilityElement(children: .combine)
-            if !app.plan.isEmpty {
-                Text("Claude plan · " + app.plan.map { "\($0.label) \(Int($0.percent.rounded()))%" }.joined(separator: " · "))
-                    .font(Typeface.chip)
-                    .foregroundStyle(app.plan.contains { $0.percent >= 85 } ? Palette.error : Palette.dim)
-                    .lineLimit(2)
+            if case .session = app.route, !planRow.isEmpty {
+                PlanStrip(windows: planRow)
             }
         }
         .padding(.horizontal, 18)
         .padding(.top, 2)
         .padding(.bottom, 12)
+    }
+
+    /// The Claude plan's 5-hour and week windows, shown under the connection inside a chat.
+    private var planRow: [PlanStrip.Item] {
+        var items: [PlanStrip.Item] = []
+        for (label, key) in [("5h", "five_hour"), ("Week", "seven_day")] {
+            if let window = app.plan.first(where: { $0.key == key }) {
+                items.append(PlanStrip.Item(label: label, window: window))
+            }
+        }
+        return items
     }
 
     private var host: String {

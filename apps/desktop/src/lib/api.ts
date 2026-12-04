@@ -348,6 +348,8 @@ export interface ConfigState {
   artifacts?: { enabled: boolean };
   /** Review after build (API 20): a separate reviewer checks a turn that changed code. */
   review?: { enabled: boolean; max_rounds: number; model: string };
+  /** Session titles (API 23): the small model that names a new chat; "" is off (the first line). */
+  titles?: { model: string };
   /** Next steps as buttons (API 20): the suggest tool. */
   suggestions?: { enabled: boolean };
   secrets: Record<string, boolean>;

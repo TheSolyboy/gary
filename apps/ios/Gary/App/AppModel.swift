@@ -253,8 +253,14 @@ final class AppModel {
         }
     }
 
+    /// When the plan was last asked for: the side bar and every finished turn ask, at most once
+    /// a minute.
+    @ObservationIgnored private var planAskedAt: Date?
+
     func refreshPlan() async {
         guard let client else { return }
+        if let asked = planAskedAt, Date().timeIntervalSince(asked) < 60 { return }
+        planAskedAt = Date()
         if let usage = try? await client.usage(days: 1) { plan = usage.plan?.windows ?? [] }
     }
 

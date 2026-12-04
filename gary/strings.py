@@ -98,6 +98,11 @@ EN: dict[str, str] = {
         "Gary's settings. Written by `gary setup`; see docs/config.md for everything else."
     ),
     "setup.saved": "Saved to {path}",
+    "setup.titles_intro": "Session titles: a small, cheap model names each new chat.",
+    "setup.titles_question": "Which model should name your chats?",
+    "setup.titles_off": "Off: first line of the message",
+    "setup.titles_saved": "Chats are named by {model}.",
+    "setup.titles_saved_off": "Chats are named after the first line of the message.",
     "setup.memory_intro": (
         "Memory: Gary remembers what matters across sessions with its own memory engine.\n"
         "It runs on this machine, needs about 1 GB of disk, and uses your model to write memories."
@@ -133,6 +138,7 @@ EN: dict[str, str] = {
     "setup.again_memory": "Set up memory",
     "setup.again_service": "Run Gary in the background",
     "setup.again_timezone": "Set my time zone",
+    "setup.again_titles": "Session title model",
     "setup.tz_intro": (
         "Your time zone: Gary dreams over the day's sessions at night, and runs your jobs on\n"
         "your clock. This machine says {zone}. On a server in the cloud that is often not yours."

@@ -174,6 +174,8 @@ class ConfigEditor:
                 self._switches(doc, "artifacts", value, ("enabled",))
             elif key == "review":
                 self._review(doc, value)
+            elif key == "titles":
+                self._titles(doc, value)
             elif key == "suggestions":
                 self._switches(doc, "suggestions", value, ("enabled",))
             elif key in self.sections:
@@ -254,6 +256,22 @@ class ConfigEditor:
                 raise ChangeError("the review model must be written provider/model")
             else:
                 table["model"] = model
+
+    @staticmethod
+    def _titles(doc: Any, value: Any) -> None:
+        """Session titles: the small model that names a new chat; empty turns it off."""
+        if not isinstance(value, dict) or set(value) != {"model"}:
+            raise ChangeError("titles takes {model}")
+        model = value["model"]
+        if model in (None, ""):
+            if "titles" in doc:
+                doc["titles"].pop("model", None)
+                if not doc["titles"]:
+                    doc.pop("titles")
+        elif not isinstance(model, str) or "/" not in model:
+            raise ChangeError("the titles model must be written provider/model")
+        else:
+            _table(doc, "titles")["model"] = model.strip()
 
     @staticmethod
     def _trust(doc: Any, value: Any) -> None:

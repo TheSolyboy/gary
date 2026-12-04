@@ -392,6 +392,10 @@ final class ChatModel: FileTray {
             if transcript.pendingApprovals.count > pendingBefore { approvalsAsked += 1 }
         case "turn_error":
             errors += 1
+        case "session_title":
+            // the titles model named this chat (API 23); the sidebar has it with its next load
+            let title = event.string("title")
+            if !title.isEmpty { session?.summary.title = title }
         case "tool_finished" where event.string("name") == artifactTool:
             if let made = event["artifact"]?.objectValue, let id = made["id"]?.stringValue {
                 app?.artifactsChanged(made: ArtifactRef(id: id, version: made["version"]?.numberValue.map { Int($0) }))

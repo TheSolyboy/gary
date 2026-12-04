@@ -1429,6 +1429,16 @@ button.tr:hover {
   color: var(--mut);
   font-weight: 400;
 }
+/* the dimmed chat behind the session list on a phone (styled in the phone block) */
+.cscrim {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .win .cgrid.listed > .spane,
+  .win .cscrim {
+    transition: none !important;
+  }
+}
 
 /* the sessions beside a chat */
 .spane {
@@ -1500,6 +1510,52 @@ button.tr:hover {
   flex: 1;
   height: 1px;
   background: var(--line);
+}
+/* the Claude plan at the foot of the list, while a chat is open: 5h and week, a thin bar each */
+.splan {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  flex: none;
+  padding: 9px 4px 0;
+  border-top: 1px solid var(--line);
+}
+.spw {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--dim);
+  cursor: default;
+}
+.spw i {
+  position: relative;
+  height: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(255, 236, 220, 0.09);
+}
+.spw i::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--p, 0%);
+  border-radius: 2px;
+  background: var(--o);
+  box-shadow: 0 0 6px rgba(242, 144, 43, 0.45);
+}
+.spw b {
+  font-weight: 500;
+  color: var(--mut);
+}
+.spw.hot i::after {
+  background: var(--o2);
+}
+.spw.hot b {
+  color: var(--o2);
 }
 .spane-l .none {
   padding: 8px 10px;
@@ -4208,22 +4264,72 @@ textarea.ta:focus {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* chat on a phone: only the conversation; the sessions open over it from the top bar */
+  /* chat on a phone: only the conversation; the sessions slide in over it from the left, from
+     the top bar or a swipe (lib/swipe.ts), and follow the finger while it drags (--drawer-p) */
   .win .cgrid.listed {
     grid-template-columns: minmax(0, 1fr);
   }
-  .win .cgrid.listed > .spane,
   .win .cgrid.listed > .rcol {
     display: none;
   }
   .win .tb.cnarrow {
     display: grid;
   }
-  .win .cgrid.listed.panes-open > .spane {
+  .win .cgrid.listed > .spane {
     display: flex;
+    position: absolute;
+    z-index: 31;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(84%, 320px);
+    padding: max(12px, env(safe-area-inset-top)) 12px 12px;
+    background: rgba(20, 15, 11, 0.94);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    backdrop-filter: blur(22px) saturate(140%);
+    box-shadow:
+      1px 0 0 var(--line),
+      18px 0 50px rgba(0, 0, 0, 0.5);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition:
+      transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
+      visibility 0s linear 0.28s;
   }
-  .win .cgrid.listed.panes-open > .chat {
-    display: none;
+  .win .cgrid.listed.panes-open > .spane {
+    transform: none;
+    visibility: visible;
+    transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .win .cgrid.listed.drawer-drag > .spane {
+    transform: translateX(calc((var(--drawer-p, 0) - 1) * 100%));
+    visibility: visible;
+    transition: none;
+  }
+  .win .cscrim {
+    display: block;
+    position: absolute;
+    z-index: 30;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: rgba(5, 3, 2, 0.55);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.28s ease;
+  }
+  .win .cgrid.listed.panes-open > .cscrim {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .win .cgrid.listed.drawer-drag > .cscrim {
+    opacity: var(--drawer-p, 0);
+    transition: none;
+  }
+  :root[data-motion="reduced"] .win .cgrid.listed > .spane,
+  :root[data-motion="reduced"] .win .cscrim {
+    transition: none;
   }
   .win .bub {
     max-width: 88%;

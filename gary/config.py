@@ -242,6 +242,14 @@ class ReviewConfig:
 
 
 @dataclass(frozen=True)
+class TitlesConfig:
+    """Session titles (gary/agent/titles.py): a small model names a new chat from its first
+    message, in the background. Empty: the first line of the message stays the title."""
+
+    model: str = ""  # provider/model; empty: off
+
+
+@dataclass(frozen=True)
 class SuggestionsConfig:
     """Next steps as buttons: the ``suggest`` tool and its line in the system prompt. Off
     removes both."""
@@ -410,6 +418,7 @@ class Config:
     computer: ComputerConfig = field(default_factory=ComputerConfig)
     artifacts: ArtifactsConfig = field(default_factory=ArtifactsConfig)
     review: ReviewConfig = field(default_factory=ReviewConfig)
+    titles: TitlesConfig = field(default_factory=TitlesConfig)
     suggestions: SuggestionsConfig = field(default_factory=SuggestionsConfig)
     agents: dict[str, AgentConfig] = field(default_factory=dict)
     channels: dict[str, ChannelConfig] = field(default_factory=dict)
@@ -634,6 +643,18 @@ def _review(raw: Any) -> ReviewConfig:
     if not isinstance(model, str) or (model.strip() and "/" not in model):
         raise ConfigError("[review] model must be written provider/model, or empty")
     return ReviewConfig(enabled=enabled, max_rounds=rounds, model=model.strip())
+
+
+def _titles(raw: Any) -> TitlesConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("[titles] must be a table")
+    unknown = set(raw) - set(TitlesConfig.__dataclass_fields__)
+    if unknown:
+        raise ConfigError(f"[titles] has unknown keys: {', '.join(sorted(unknown))}")
+    model = raw.get("model", "")
+    if not isinstance(model, str) or (model.strip() and "/" not in model):
+        raise ConfigError("[titles] model must be written provider/model, or empty")
+    return TitlesConfig(model=model.strip())
 
 
 def _suggestions(raw: Any) -> SuggestionsConfig:
@@ -1127,6 +1148,7 @@ def parse_config(home: Path, text: str, *, where: str = "config.toml") -> Config
         computer=_computer(data.get("computer", {})),
         artifacts=_artifacts(data.get("artifacts", {})),
         review=_review(data.get("review", {})),
+        titles=_titles(data.get("titles", {})),
         suggestions=_suggestions(data.get("suggestions", {})),
         agents=agents,
         channels=_channels(data.get("channels", {}), agents),

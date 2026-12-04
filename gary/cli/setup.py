@@ -197,6 +197,7 @@ class Wizard:
         model = self.pick_model(chosen)
         self.write(chosen, model)
         ask.say(t("setup.saved", path=self.home.config_path))
+        self.pick_title_model(chosen, model)
         self.pick_timezone()
         self.offer_memory(chosen, model)
         self.offer_service()
@@ -216,6 +217,7 @@ class Wizard:
                     ("memory", t("setup.again_memory")),
                     ("service", t("setup.again_service")),
                     ("timezone", t("setup.again_timezone")),
+                    ("titles", t("setup.again_titles")),
                     ("done", t("setup.again_done")),
                 ],
             )
@@ -240,6 +242,10 @@ class Wizard:
                 self.offer_service()
             elif what == "timezone":
                 self.pick_timezone()
+            elif what == "titles":
+                chosen = self.known_choices()
+                if chosen:
+                    self.pick_title_model(chosen, self.home.model())
 
     def known_choices(self) -> list[Choice]:
         """The providers already in the config, as choices (for picking a model again)."""
@@ -475,6 +481,31 @@ class Wizard:
                     self.home.set_secret(*choice.secret)
         doc["model"] = model
         self.home.save(doc)
+
+    # session titles ---------------------------------------------------------------------------
+
+    def pick_title_model(self, chosen: list[Choice], model: str) -> None:
+        """Which model names new chats ([titles] model): a cheap one of the connected
+        providers first, or off (the first line of the message stays the title)."""
+        ask = self.ask
+        ask.say()
+        ask.say(t("setup.titles_intro"))
+        options: list[tuple[str, str]] = [(m, m) for m in title_models(chosen, model)]
+        options.append(("", t("setup.titles_off")))
+        picked = ask.choose(t("setup.titles_question"), options, default=options[0][0])
+        doc = self.home.doc()
+        if picked:
+            titles = doc.get("titles")
+            if titles is None:
+                titles = tomlkit.table()
+                doc["titles"] = titles
+            titles["model"] = picked
+        elif "titles" in doc:
+            doc["titles"].pop("model", None)
+            if not doc["titles"]:
+                doc.pop("titles")
+        self.home.save(doc)
+        ask.say(t("setup.titles_saved", model=picked) if picked else t("setup.titles_saved_off"))
 
     # the owner's time zone ----------------------------------------------------------------
 
@@ -756,6 +787,25 @@ def _fetch_models(provider: ProviderConfig) -> list[str]:
     from gary.providers.catalog import fetch_models
 
     return fetch_models(provider)
+
+
+# words in a model's name that mark a small, cheap one: good enough to name a chat
+CHEAP = ("haiku", "mini", "flash", "nano", "lite", "small")
+TITLE_CHOICES = 12
+
+
+def title_models(chosen: list[Choice], model: str) -> list[str]:
+    """The models offered for session titles, as provider/model: the cheap ones first, then
+    the default model, then the rest of the connected providers' models."""
+    every: list[str] = []
+    for choice in chosen:
+        models = list(choice.models) or list(choice.preset.models)
+        if choice.preset.type == "anthropic" and not models:
+            models = _anthropic_names()
+        every += [f"{choice.name}/{m}" for m in models]
+    cheap = [m for m in every if any(word in m.rpartition("/")[2].lower() for word in CHEAP)]
+    first = [*cheap, *([model] if model else []), *every]
+    return list(dict.fromkeys(first))[:TITLE_CHOICES]
 
 
 def _anthropic_names() -> list[str]:

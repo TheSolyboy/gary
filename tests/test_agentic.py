@@ -190,7 +190,11 @@ async def test_the_loop_tells_the_model_about_a_process_that_ended(config, store
     last_request = provider.requests[-1]["messages"]
     results = last_request[-1]["content"]
     assert results[0]["type"] == "tool_result"
-    assert any(b.get("type") == "text" and "exit code 4" in b["text"] for b in results)
+    # the note rides inside the last tool result (a text block after results makes Claude
+    # end with an empty reply)
+    assert [b["type"] for b in results] == ["tool_result"]
+    inner = results[-1]["content"]
+    assert any(b.get("type") == "text" and "exit code 4" in b["text"] for b in inner)
     assert session.id not in registry.busy
 
 

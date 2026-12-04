@@ -151,6 +151,19 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         public var enabled: Bool
     }
 
+    /// `[titles]` (API 23): the small model that names new sessions. `model` empty: off, a new
+    /// session keeps the first line of its first message.
+    public struct Titles: Decodable, Sendable, Equatable {
+        public var model: String
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        }
+
+        enum CodingKeys: String, CodingKey { case model }
+    }
+
     /// `[review]` (API 20): review after build. `model` empty: the session's own model.
     public struct Review: Decodable, Sendable, Equatable {
         public var enabled: Bool
@@ -218,6 +231,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
     public var ui: UI?
     public var artifacts: Artifacts?
     public var review: Review?
+    public var titles: Titles?
     public var suggestions: Suggestions?
     public var secrets: [String: Bool]
     public var providers: Providers?
@@ -227,7 +241,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case model, effort, fallback, efforts, approval, memory, learning, agents, channels, serve, ui
-        case artifacts, review, suggestions
+        case artifacts, review, titles, suggestions
         case secrets, providers, restart, path
         case mcpServers = "mcp_servers"
     }
@@ -248,6 +262,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         ui = try? c.decodeIfPresent(UI.self, forKey: .ui)
         artifacts = try? c.decodeIfPresent(Artifacts.self, forKey: .artifacts)
         review = try? c.decodeIfPresent(Review.self, forKey: .review)
+        titles = try? c.decodeIfPresent(Titles.self, forKey: .titles)
         suggestions = try? c.decodeIfPresent(Suggestions.self, forKey: .suggestions)
         secrets = (try? c.decodeIfPresent([String: Bool].self, forKey: .secrets)) ?? [:]
         providers = try? c.decodeIfPresent(Providers.self, forKey: .providers)

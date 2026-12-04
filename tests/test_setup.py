@@ -137,6 +137,7 @@ def test_api_key_path_writes_a_config_that_loads(home):
             P.KEY, "deepseek", "sk-test-123",  # pay, provider, key
             False,  # another provider?
             "deepseek-reasoner",  # model
+            "deepseek/deepseek-chat",  # session titles
             "",  # time zone: the machine's
             True,  # memory
             True,  # service
@@ -146,6 +147,7 @@ def test_api_key_path_writes_a_config_that_loads(home):
     assert not ask.answers
     config = load_config(home)
     assert config.model == "deepseek/deepseek-reasoner"
+    assert config.titles.model == "deepseek/deepseek-chat"
     provider = config.providers["deepseek"]
     assert provider.base_url == "https://api.deepseek.com/v1"
     assert provider.resolve_api_key() == "sk-test-123"
@@ -164,7 +166,7 @@ def test_a_key_that_fails_can_be_saved_anyway(home):
     w, ask, _, _ = wizard(
         home,
         # the list of models is empty, so the model name is typed
-        [P.KEY, "xai", "bad-key", "keep", False, "grok-test", "", False, False],
+        [P.KEY, "xai", "bad-key", "keep", False, "grok-test", "", "", False, False],
         fetch=refuse,
     )
     assert w.run() == 0
@@ -181,7 +183,7 @@ def test_chatgpt_signs_in_and_lists_the_plans_models(home):
 
     w, ask, _, _ = wizard(
         home,
-        [P.SUBSCRIPTION, "chatgpt", False, "gpt-6-sol", "", False, False],
+        [P.SUBSCRIPTION, "chatgpt", False, "gpt-6-sol", "", "", False, False],
         fetch=lambda provider: ["gpt-6-sol", "gpt-6-luna"],
         chatgpt_login=login,
     )
@@ -205,7 +207,7 @@ def test_claude_plan_needs_a_yes_after_the_warning(home):
 def test_local_model(home):
     w, _, _, _ = wizard(
         home,
-        [P.LOCAL, "ollama", None, False, "qwen3:14b", "", False, False],
+        [P.LOCAL, "ollama", None, False, "qwen3:14b", "", "", False, False],
         fetch=lambda provider: ["qwen3:14b", "nomic-embed-text"],
     )
     assert w.run() == 0
@@ -215,7 +217,9 @@ def test_local_model(home):
 
 
 def test_running_it_again_adds_a_provider(home):
-    w, _, _, _ = wizard(home, [P.KEY, "deepseek", "sk-1", False, "deepseek-chat", "", False, False])
+    w, _, _, _ = wizard(
+        home, [P.KEY, "deepseek", "sk-1", False, "deepseek-chat", "", "", False, False]
+    )
     assert w.run() == 0
     w, ask, _, _ = wizard(
         home,
@@ -515,6 +519,7 @@ def test_the_time_zone_is_asked_and_written(home):
             "sk-1",
             False,
             "deepseek-chat",
+            "",  # session titles: off
             TYPE_IT,
             "Mars/Base",
             "America/New_York",
@@ -530,7 +535,7 @@ def test_the_time_zone_is_asked_and_written(home):
 def test_a_guessed_zone_is_offered_first(home):
     w, ask, _, _ = wizard(
         home,
-        [P.KEY, "deepseek", "sk-1", False, "deepseek-chat", "Europe/Oslo", False, False],
+        [P.KEY, "deepseek", "sk-1", False, "deepseek-chat", "", "Europe/Oslo", False, False],
         zones=FixedZones(machine="", guess="Europe/Oslo"),
     )
     assert w.run() == 0
@@ -561,3 +566,34 @@ def test_a_bad_time_zone_is_refused(tmp_path):
 
     with pytest.raises(ConfigError, match="unknown time zone"):
         parse_config(tmp_path, 'timezone = "Mars/Base"\n')
+
+
+def test_session_titles_offer_a_cheap_model_first_and_can_be_off(home):
+    from gary.cli.setup import Choice, title_models
+
+    claude = Choice(P.BY_ID["claude"], "claude", {})
+    models = title_models([claude], "claude/claude-opus-5-5")
+    assert models[0] == "claude/claude-haiku-5-5"
+    assert models[1] == "claude/claude-opus-5-5"
+    assert len(models) == len(set(models))
+    # nothing cheap: the default model comes first
+    deepseek = Choice(P.BY_ID["deepseek"], "deepseek", {})
+    deepseek.models = ("deepseek-chat", "deepseek-reasoner")
+    assert title_models([deepseek], "deepseek/deepseek-reasoner")[0] == "deepseek/deepseek-reasoner"
+
+
+def test_the_title_model_can_be_changed_and_turned_off_again(home):
+    w, _, _, _ = wizard(
+        home, [P.KEY, "deepseek", "sk-1", False, "deepseek-chat", "", "", False, False]
+    )
+    assert w.run() == 0
+    assert load_config(home).titles.model == ""
+    assert "[titles]" not in (home / "config.toml").read_text()
+    w, ask, _, _ = wizard(home, ["titles", "deepseek/deepseek-reasoner", "done"])
+    assert w.run() == 0
+    assert load_config(home).titles.model == "deepseek/deepseek-reasoner"
+    assert any("named by deepseek/deepseek-reasoner" in line for line in ask.said)
+    w, ask, _, _ = wizard(home, ["titles", "", "done"])
+    assert w.run() == 0
+    assert load_config(home).titles.model == ""
+    assert "[titles]" not in (home / "config.toml").read_text()

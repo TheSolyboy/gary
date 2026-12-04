@@ -47,6 +47,7 @@ import { autoGrow } from "../lib/hooks";
 import { QUIFF_LABEL, quiffBox, type QuiffSize } from "../lib/quiff";
 import { feetOf, type FlightKind, type Point } from "../lib/quiffJump";
 import { useMotion } from "../lib/motion";
+import { useDrawerSwipe } from "../lib/swipe";
 import { modelLabel, sessionTitle } from "../lib/strings";
 import {
   answerApproval,
@@ -91,7 +92,7 @@ export function Chat({
   const [draftModel, setDraftModel] = useState<string | null>(null);
   const [draftEffort, setDraftEffort] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  /** A phone: the session list over the chat, opened from the top bar. */
+  /** A phone: the session list over the chat, opened from the top bar or by a swipe. */
   const [listOpen, setListOpen] = useState(false);
   useEffect(() => setListOpen(false), [id, startAgent]);
   const [memory, setMemory] = useState<MemoryState | null>(null);
@@ -128,6 +129,8 @@ export function Chat({
   const [savedShare, saveShare] = usePref("artifactShare");
   const [share, setShare] = useState(() => clampShare(savedShare));
   const grid = useRef<HTMLDivElement>(null);
+  // a phone: swipe right on the chat to open the session list, left to shut it
+  useDrawerSwipe(grid, listOpen, setListOpen);
   /** The artifact tool made or changed one: show it at once, and let every list know. */
   const artifactMade = useCallback(
     (event: WireEvent) => {
@@ -158,6 +161,19 @@ export function Chat({
     window.addEventListener(RENAMED_EVENT, renamed);
     return () => window.removeEventListener(RENAMED_EVENT, renamed);
   }, []);
+
+  /** The titles model named the session (session_title, in its turn or on its watch stream):
+   * the open chat and the session lists show the new title at once, as after a rename. */
+  const titled = useCallback(
+    (sessionId: string, event: WireEvent) => {
+      const title = typeof event.title === "string" ? event.title : "";
+      if (!title) return;
+      window.dispatchEvent(new CustomEvent(RENAMED_EVENT, { detail: { id: sessionId, title } }));
+      invalidate(cacheKey(client, "sessions"));
+      touch();
+    },
+    [client, touch],
+  );
 
   const watchMemory = useCallback(
     (sessionId: string, news = true) => {
@@ -205,6 +221,7 @@ export function Chat({
               // and what happened before this window attached comes marked `replay`
               if (!event.replay && !(joined && event.type === "memory_recalled")) flowEvent.current(event);
               artifactMade(event);
+              if (event.type === "session_title") titled(sessionId, event);
             },
             onReconnecting: () => setLink("reconnecting"),
             onReconnected: () => setLink("ok"),
@@ -226,7 +243,7 @@ export function Chat({
       void refreshSession();
       watchMemory(sessionId);
     },
-    [client, touch, refreshSession, watchMemory, artifactMade],
+    [client, touch, refreshSession, watchMemory, artifactMade, titled],
   );
 
   /** Files picked, dropped or pasted: checked, then uploaded at once so sending is quick. */
@@ -431,6 +448,7 @@ export function Chat({
               void followElsewhere();
             }
             if (event.type === "memory_saved") flowEvent.current(event);
+            if (event.type === "session_title") titled(id, event);
           }
         } catch {
           /* dropped; try again below */
@@ -439,7 +457,7 @@ export function Chat({
       }
     })();
     return () => controller.abort();
-  }, [client, id, agentic, followElsewhere]);
+  }, [client, id, agentic, followElsewhere, titled]);
 
   useEffect(() => () => window.clearTimeout(memoryTimer.current), []);
   useEffect(() => {
@@ -673,6 +691,14 @@ export function Chat({
         style={panel ? ({ "--chat-fr": `${(1 - share).toFixed(3)}fr`, "--art-fr": `${share.toFixed(3)}fr` } as React.CSSProperties) : undefined}
       >
         <SessionPane current={id} go={go} onOpen={() => setListOpen(false)} />
+        {/* a phone: the dimmed chat behind the open list; a tap shuts it */}
+        <button
+          className="cscrim"
+          aria-label="Close sessions"
+          tabIndex={-1}
+          onClick={() => setListOpen(false)}
+          data-testid="sessions-scrim"
+        />
         <section
           ref={chatBox}
           className={`chat${dragging ? " dragging" : ""}`}

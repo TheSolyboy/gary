@@ -583,7 +583,42 @@ function GeneralSection({
           />
         </Row>
       )}
+      {config.titles && <TitleSettings model={config.titles.model} change={change} />}
     </Section>
+  );
+}
+
+/** Session titles: the small model that names a new chat from its first message, or off (the
+ * first line of the message stays the title). */
+function TitleSettings({
+  model,
+  change,
+}: {
+  model: string;
+  change: (changes: Record<string, unknown>) => Promise<void>;
+}) {
+  return (
+    <Row
+      label="Session titles"
+      hint={model ? "A small model names each new chat." : "Off: the first line of the message."}
+    >
+      <span className="srow-gap" data-testid="titles-model">
+        <ModelPicker
+          model={model}
+          label={model ? undefined : "Off: first line of the message"}
+          onPick={(picked) => void change({ titles: { model: picked } })}
+        />
+        {model && (
+          <button
+            className="ab sm"
+            onClick={() => void change({ titles: { model: "" } })}
+            data-testid="titles-off"
+          >
+            Turn off
+          </button>
+        )}
+      </span>
+    </Row>
   );
 }
 

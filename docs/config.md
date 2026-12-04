@@ -323,7 +323,7 @@ notification never stops a turn or a job. Restart `gary serve` after changing `[
 The Settings page in the desktop app and the web UI changes this file through `gary serve`
 (`GET` and `PATCH /v1/config`): the default model and effort, `[approval] mode`, `[memory]
 enabled`, `auto_retain` and `bank`, `enabled` on each MCP server, `[review]` (`enabled`,
-`max_rounds`, `model`) and `[suggestions] enabled`. The file is edited in place
+`max_rounds`, `model`), `[titles] model` and `[suggestions] enabled`. The file is edited in place
 (tomlkit), so comments and order stay; every change is checked by the same code that loads the
 config before it is written, and written atomically. Model, effort and the approval mode apply at
 once; memory and MCP servers when `gary serve` restarts, which the page says. Provider keys
@@ -615,6 +615,23 @@ for counts as one should finding. A failed review shows its error on the review 
 turn ends as usual. Stop stops the review and the fix turn too. Subagents, scheduled jobs and
 background notes are never reviewed. Each review is extra model calls on every turn that changes
 code.
+
+## Session titles
+
+Off by default. A new chat is named after the first line of its first message. With a model
+set, that model writes a short title (two to six words, in the language of the message) in the
+background as soon as the first message is stored; the chat keeps the first line until the
+title arrives, and the apps show the new title at once. A small, cheap model is enough.
+
+```toml
+[titles]
+model = ""        # provider/model, like anthropic/claude-haiku-5-5; empty: the first line
+```
+
+Settings > General ("Session titles") and `gary setup` set it. The call never holds up the turn,
+gives up after 20 seconds, and on any failure the first-line title simply stays. A chat you
+renamed meanwhile keeps your name. Scheduled jobs, subagents and dreams are never named this way.
+Its tokens count in the month's usage, not in the chat's own.
 
 ## Next steps as buttons
 
