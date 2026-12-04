@@ -1,13 +1,19 @@
 name: Desktop
 
-# Builds the desktop app for Linux, Windows and macOS as version 0.1.<run number>, so each build
-# is newer than the one before and the app's updater can tell. The release desktop-v0.1.<n>
-# starts as a draft; the installers are signed with the updater key (secrets
+# Builds the desktop app for Linux, Windows and macOS as version 0.2.<run number>, so each build
+# is newer than the one before and the app's updater can tell. The release desktop-v0.2.<n>
+# (0.2: above every 0.1.x the server once built, so apps on those versions update too) starts as a
+# draft; the installers are signed with the updater key (secrets
 # TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD), and when every platform is
 # built, `publish` adds latest.json and SHA256SUMS and publishes the release as the latest.
 # Installed apps read releases/latest/download/latest.json, so that is the update.
-# Runs by hand (Actions > Desktop > Run workflow).
+# Runs on every push to main that changes the app or the web UI, and by hand.
 on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/desktop/**"
+      - "gary/web/**"
   workflow_dispatch:
 
 permissions:
@@ -18,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  VERSION: 0.1.${{ github.run_number }}
+  VERSION: 0.2.${{ github.run_number }}
 
 jobs:
   test:
