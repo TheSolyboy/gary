@@ -13,7 +13,12 @@ from gary.config import Config
 from gary.runtime import Runtime
 from gary.server.app import App
 from gary.server.http import HttpServer
-from gary.server.info import load_or_create_token, remove_info, write_info
+from gary.server.info import (
+    load_or_create_token,
+    remove_info,
+    remove_stale_info,
+    write_info,
+)
 
 
 async def serve(
@@ -29,6 +34,7 @@ async def serve(
     host = host or config.serve_host
     stop = stop or _stop_on_signals()
     token = load_or_create_token(config.home)
+    remove_stale_info(config.home)  # a daemon that was killed left its address behind
     runtime = runtime or Runtime(config, can_ask=True)
     app: App | None = None
     server: HttpServer | None = None

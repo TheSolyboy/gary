@@ -509,6 +509,104 @@ def test_a_stale_address_file_is_ignored(provider, home, capsys, monkeypatch):
     assert capsys.readouterr().out == "Lokalt svar.\n"
 
 
+class _Listener:
+    """Something else on a port: it keeps what it was sent and answers 503."""
+
+    def __init__(self) -> None:
+        import socket
+
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.sock.settimeout(0.2)
+        self.port = self.sock.getsockname()[1]
+        self.heads: list[bytes] = []
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                continue
+            with conn:
+                conn.settimeout(2)
+                try:
+                    self.heads.append(conn.recv(65536))
+                    conn.sendall(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n")
+                except OSError:
+                    pass
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(5)
+        self.sock.close()
+
+
+def _a_pid_that_is_gone() -> int:
+    import subprocess
+
+    done = subprocess.Popen([sys.executable, "-c", "pass"])
+    done.wait()
+    return done.pid
+
+
+def test_the_token_is_not_sent_to_another_listener_on_a_stale_address(home):
+    """Audit lead v13: after a crash serve.json may name a port someone else now listens on."""
+    import os
+
+    from gary.server.info import process_start
+
+    home.mkdir(parents=True, exist_ok=True)
+    (home / TOKEN_FILE).write_text("dummy-token\n", encoding="ascii")
+    listener = _Listener()
+    try:
+        at = {"host": "127.0.0.1", "port": listener.port}
+        mine = process_start(os.getpid())
+        assert mine is not None and mine == process_start(os.getpid())
+        for stale in (
+            {"pid": _a_pid_that_is_gone(), "process_start": "x"},  # the daemon is dead
+            {"pid": _a_pid_that_is_gone()},  # ... and was an older Gary
+            {"pid": os.getpid(), "process_start": "not-" + mine},  # its pid is another's now
+            {"pid": "nonsense"},
+            {},
+        ):
+            (home / INFO_FILE).write_text(json.dumps(at | stale), encoding="utf-8")
+            assert find_daemon(load_config()) is None
+        assert listener.heads == []  # nothing at all was sent, so no token either
+
+        # the process that wrote the file is the one asked (an older daemon wrote no start)
+        for live in ({"pid": os.getpid(), "process_start": mine}, {"pid": os.getpid()}):
+            listener.heads.clear()
+            (home / INFO_FILE).write_text(json.dumps(at | live), encoding="utf-8")
+            assert find_daemon(load_config()) is None  # 503: not a daemon that answers
+            assert b"Bearer dummy-token" in listener.heads[0]
+    finally:
+        listener.close()
+
+
+def test_a_starting_daemon_removes_the_address_file_of_a_dead_one(home):
+    import os
+
+    from gary.server.info import process_start, remove_stale_info, write_info
+
+    home.mkdir(parents=True, exist_ok=True)
+    dead = {"host": "127.0.0.1", "port": 9, "pid": _a_pid_that_is_gone(), "process_start": "x"}
+    (home / INFO_FILE).write_text(json.dumps(dead), encoding="utf-8")
+    remove_stale_info(home)
+    assert not (home / INFO_FILE).exists()
+    write_info(home, "127.0.0.1", 9)
+    assert read_info(home)["process_start"] == process_start(os.getpid())
+    if sys.platform != "win32" and __import__("shutil").which("ps"):
+        from gary.server.info import _start_ps
+
+        # what macOS and the BSDs use: steady, and nothing for a pid that is gone
+        assert _start_ps(os.getpid()) and _start_ps(os.getpid()) == _start_ps(os.getpid())
+        assert _start_ps(_a_pid_that_is_gone()) is None
+    remove_stale_info(home)
+    assert (home / INFO_FILE).exists()  # a live daemon's file stays
+
+
 def test_serve_refuses_to_start_twice_and_cleans_up_after_itself(daemon, home, capsys):
     assert main(["serve"]) == 1
     assert "already running" in capsys.readouterr().err

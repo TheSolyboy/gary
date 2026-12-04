@@ -813,11 +813,14 @@ def find_daemon(config: Config) -> tuple[str, str] | None:
     """The base URL and token of a running ``gary serve`` on this machine, if there is one.
 
     Costs nothing when no daemon has left its address file. When there is a file, the daemon
-    gets a second to answer; a stale file from a crash is ignored.
+    gets a second to answer; a stale file from a crash is ignored. The token goes out only
+    while the process that wrote the file is alive: after a crash anything may listen there.
     """
-    from gary.server.info import read_info, read_token
+    from gary.server.info import daemon_alive, read_info, read_token
 
     info = read_info(config.home)
+    if info is not None and not daemon_alive(info):
+        return None
     token = read_token(config.home) if info else None
     if info is None or token is None:
         return None
