@@ -144,6 +144,12 @@ def _number(text: str) -> float | None:
 
 
 _EDGES = " '\"`.,;:()[]{}<>"
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def _addresses(text: str) -> set[str]:
+    """The whole e-mail addresses in a text, case-folded."""
+    return {a.casefold() for a in EMAIL.findall(text)}
 
 
 def terms_match(owner: str, action: str) -> bool:
@@ -152,6 +158,8 @@ def terms_match(owner: str, action: str) -> bool:
         return False
     if a == b:
         return True
+    if EMAIL.fullmatch(b):  # an address is the whole address or another one, never a part
+        return b in _addresses(a)
     # the owner's phrase names the value: "my saved login 'Fjord test'" and "Fjord test"
     if len(b) >= 3 and re.search(rf"(?<!\w){re.escape(b)}(?!\w)", a):
         return True
@@ -220,14 +228,11 @@ def verify(
     return True, "", quotes
 
 
-EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-
-
 def unnamed_recipients(owner: list[dict[str, Any]], action_text: str) -> list[str]:
     """Email addresses in the action that neither the owner typed nor saw in the Gary message
     they answered. Checked in code, whatever the checker says: the most common thing an
     injection wants is a message to an address of its own."""
-    seen = " ".join(f"{m.get('text', '')} {m.get('answered') or ''}" for m in owner).casefold()
+    seen = _addresses(" ".join(f"{m.get('text', '')} {m.get('answered') or ''}" for m in owner))
     return sorted({a for a in EMAIL.findall(action_text) if a.casefold() not in seen})
 
 

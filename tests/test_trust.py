@@ -23,7 +23,14 @@ from gary.jobs.runner import JobStore
 from gary.providers.base import Completed, TextDelta, Usage
 from gary.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 from gary.trust import checker as checker_module
-from gary.trust.checker import ALLOW, ASK, normalise, terms_match, verify
+from gary.trust.checker import (
+    ALLOW,
+    ASK,
+    normalise,
+    terms_match,
+    unnamed_recipients,
+    verify,
+)
 from tests.conftest import FAKE_MODEL, FakeProvider, Recorder, text_turn, tool_turn
 
 JUDGE = "judge/j-1"
@@ -227,10 +234,33 @@ def test_terms_must_match_the_action():
         ("300", "301", False),
         ("tomorrow", "2026-11-30", False),
         ("Anna@Example.com", "anna@example.com", True),
+        ("anna.berg@example.com", "berg@example.com", False),
+        ("anna@example.com", "anna@example.co", False),
+        ("mail anna@example.com today", "anna@example.com", True),
+        ("my saved login 'Fjord test'", "Fjord test", True),
+        ("the Fjord tests", "Fjord test", False),
     ],
 )
 def test_terms_match(owner, action, same):
     assert terms_match(owner, action) is same
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["anna@example.co", "nna@example.com", "a@example.com", "anna@example.com.evil.test"],
+)
+def test_an_address_that_is_only_part_of_the_owners_is_not_named(address):
+    other = json.dumps({"tool": "mail/send", "arguments": {"to": address}})
+    assert unnamed_recipients(OWNER, other) == [address]
+    assert verify(allow(7, "send Anna an email"), OWNER, other)[0] is False
+
+
+def test_the_owners_address_is_named_whatever_its_case_or_the_text_around_it():
+    owner = [{"id": 1, "text": "Mail it to <Anna@Example.com>, please.", "answered": None}]
+    action = json.dumps({"tool": "mail/send", "arguments": {"to": "anna@example.COM"}})
+    assert unnamed_recipients(owner, action) == []
+    seen = [{"id": 1, "text": "yes", "answered": "Send to bo@example.org?"}]
+    assert unnamed_recipients(seen, '{"to": "bo@example.org"}') == []
 
 
 def test_a_payment_is_never_allowed_by_the_answer():
