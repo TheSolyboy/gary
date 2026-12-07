@@ -100,6 +100,10 @@ export type GlowGrid = {
   strength: Float32Array;
   sin: Float32Array;
   cos: Float32Array;
+  /** Each kept cell's dither threshold, and the sine and cosine of its own shimmer phase. */
+  threshold: Float32Array;
+  shimmerSin: Float32Array;
+  shimmerCos: Float32Array;
 };
 
 export function glowGrid(
@@ -114,6 +118,9 @@ export function glowGrid(
   const strength: number[] = [];
   const sin: number[] = [];
   const cos: number[] = [];
+  const thresholds: number[] = [];
+  const shimmerSin: number[] = [];
+  const shimmerCos: number[] = [];
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
       const u = x / w;
@@ -131,6 +138,10 @@ export function glowGrid(
       strength.push(d);
       sin.push(Math.sin(phase));
       cos.push(Math.cos(phase));
+      thresholds.push(threshold(x, y));
+      const own = hash(x, y, 0) * Math.PI * 2;
+      shimmerSin.push(Math.sin(own));
+      shimmerCos.push(Math.cos(own));
     }
   return {
     w,
@@ -139,6 +150,9 @@ export function glowGrid(
     strength: Float32Array.from(strength),
     sin: Float32Array.from(sin),
     cos: Float32Array.from(cos),
+    threshold: Float32Array.from(thresholds),
+    shimmerSin: Float32Array.from(shimmerSin),
+    shimmerCos: Float32Array.from(shimmerCos),
   };
 }
 
@@ -147,6 +161,60 @@ export function glowGridAt(grid: GlowGrid, i: number, t: number, seed = 0): numb
   const a = t * 0.9 + seed;
   // sin(a + phase) = sin a cos phase + cos a sin phase
   return grid.strength[i] * (0.7 + 0.3 * (Math.sin(a) * grid.cos[i] + Math.cos(a) * grid.sin[i]));
+}
+
+/**
+ * How lit a cell is, 0..1. A hard dither pops a cell on at its threshold; here it fades in over
+ * `soft` above the threshold, so a wave passing through looks smooth at any frame rate.
+ */
+export function ditherFade(value: number, cellThreshold: number, soft = 0.12): number {
+  const k = (value - cellThreshold) / soft;
+  if (k <= 0) return 0;
+  if (k >= 1) return 1;
+  return k * k * (3 - 2 * k);
+}
+
+/** How much each cell's own slow shimmer adds to or takes from the glow. */
+export const SHIMMER = 0.07;
+
+/**
+ * Paint the glow at time t into RGBA `data` (w x h, one pixel a cell, cleared first): every kept
+ * cell fades in above its threshold and takes its colour from along the ramp, so nothing jumps
+ * from one frame to the next.
+ */
+export function paintGlow(
+  grid: GlowGrid,
+  data: Uint8ClampedArray,
+  t: number,
+  ramp: readonly (readonly [number, number, number, number])[],
+  seed = 0,
+): void {
+  data.fill(0);
+  const wave = t * 0.9 + seed;
+  const sw = Math.sin(wave);
+  const cw = Math.cos(wave);
+  const own = t * 1.3;
+  const so = Math.sin(own);
+  const co = Math.cos(own);
+  const last = ramp.length - 1;
+  const { cells, strength, sin, cos, threshold: th, shimmerSin, shimmerCos } = grid;
+  for (let i = 0; i < cells.length; i++) {
+    const value =
+      strength[i] * (0.7 + 0.3 * (sw * cos[i] + cw * sin[i])) + SHIMMER * (so * shimmerCos[i] + co * shimmerSin[i]);
+    const fade = ditherFade(value, th[i]);
+    if (fade <= 0) continue;
+    const at = Math.min(last, Math.max(0, value * ramp.length * 0.9));
+    const lo = Math.floor(at);
+    const hi = Math.min(last, lo + 1);
+    const f = at - lo;
+    const a = ramp[lo];
+    const b = ramp[hi];
+    const o = cells[i] * 4;
+    data[o] = a[0] + (b[0] - a[0]) * f;
+    data[o + 1] = a[1] + (b[1] - a[1]) * f;
+    data[o + 2] = a[2] + (b[2] - a[2]) * f;
+    data[o + 3] = (a[3] + (b[3] - a[3]) * f) * fade;
+  }
 }
 
 /** "rgba(120,52,14,.4)" or "#c9701f" as four bytes, for writing straight into image data. */

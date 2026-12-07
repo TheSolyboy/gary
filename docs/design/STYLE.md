@@ -66,7 +66,9 @@ pixel sections of `static/site.css` in the gary-site repo), in the desktop app a
    filling 4/5 of the cell, a slow wave through the light and a little flicker. In the apps the
    ramp stays in the browns (`rgba(120,52,14,.4)`, `rgba(160,76,20,.5)`, `rgba(194,98,28,.6)`,
    `#c9701f`) because text sits straight on the ground; a contained picture (the website's
-   plates) may go up to `#e2801f` and `#ffb35c`. It is redrawn about five times a second, never
+   plates) may go up to `#e2801f` and `#ffb35c`. A cell fades in above its threshold instead of popping on,
+   and takes its colour from along the ramp, so the light moves smoothly; it is drawn about
+   thirty times a second, never
    while the window is hidden or the surface is off screen, and stands still with motion
    reduced. It keeps out of the chat's transcript (anything marked `data-calm`): around it the
    pixels thin out, so nobody reads on top of them.

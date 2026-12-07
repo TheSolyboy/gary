@@ -1,8 +1,9 @@
 /**
  * The warm glow behind the panels, drawn as ordered-dither pixels that drift slowly instead of
- * blurred shapes (docs/design/STYLE.md, "The pixel layer"). A few frames a second are enough
- * for a drift; nothing is drawn while the window is hidden or the canvas is off screen, and
- * with motion reduced it is one still picture.
+ * blurred shapes (docs/design/STYLE.md, "The pixel layer"). Cells fade in and out as the light
+ * moves through them (no popping), drawn about thirty times a second; nothing is drawn while
+ * the window is hidden or the canvas is off screen, and with motion reduced it is one still
+ * picture.
  *
  * The glow keeps out of anything marked `data-calm` (the chat's transcript): around it the
  * pixels thin out, so text is never read on top of them.
@@ -15,15 +16,15 @@ import {
   WINDOW_GLOW,
   calmFactor,
   colourBytes,
-  ditherLevel,
   glowGrid,
-  glowGridAt,
+  paintGlow,
   type Blob,
   type Calm,
   type GlowGrid,
 } from "../lib/pixel";
 
-const FPS = 5;
+/** Milliseconds between two frames (about 30 a second). */
+const FRAME_MS = 1000 / 30;
 /** A frame never touches more cells than this: a very large window gets larger cells. */
 const MAX_CELLS = 90_000;
 /** How far from a calm area the glow is back to full, in px. */
@@ -119,21 +120,7 @@ export function DitherGlow({
       const calm = calmNow();
       if ((!grid || keyOf(calm) !== calmKey) && !lay(calm)) return;
       if (!grid || !image) return;
-      const { w, cells } = grid;
-      const data = image.data;
-      data.fill(0);
-      const frame = Math.floor(t * 7);
-      for (let i = 0; i < cells.length; i++) {
-        const at = cells[i];
-        const level = ditherLevel(glowGridAt(grid, i, t, seed), at % w, (at / w) | 0, frame, RAMP.length);
-        if (level < 0) continue;
-        const c = RAMP[level];
-        const o = at * 4;
-        data[o] = c[0];
-        data[o + 1] = c[1];
-        data[o + 2] = c[2];
-        data[o + 3] = c[3];
-      }
+      paintGlow(grid, image.data, t, RAMP, seed);
       smallCtx.putImageData(image, 0, 0);
       ctx.globalCompositeOperation = "copy";
       ctx.imageSmoothingEnabled = false;
@@ -154,15 +141,18 @@ export function DitherGlow({
       timer = 0;
       if (!awake()) return;
       const now = performance.now();
-      t += Math.min(0.5, (now - last) / 1000);
-      last = now;
-      draw();
-      timer = window.setTimeout(tick, 1000 / FPS);
+      // every other frame on a 60 Hz screen: smooth enough for a slow drift, half the work
+      if (now - last >= FRAME_MS - 4) {
+        t += Math.min(0.25, (now - last) / 1000);
+        last = now;
+        draw();
+      }
+      timer = requestAnimationFrame(tick);
     };
     const wake = () => {
       if (timer || !awake()) return;
       last = performance.now();
-      timer = window.setTimeout(tick, 1000 / FPS);
+      timer = requestAnimationFrame(tick);
     };
 
     fit();
@@ -186,7 +176,7 @@ export function DitherGlow({
           if (!document.hidden && keyOf(calmNow()) !== calmKey) draw();
         }, 1000);
     return () => {
-      window.clearTimeout(timer);
+      cancelAnimationFrame(timer);
       window.clearInterval(still);
       resize?.disconnect();
       seen?.disconnect();

@@ -5,8 +5,11 @@ import {
   HOLD_MS,
   WINDOW_GLOW,
   calmFactor,
+  GLOW_RAMP,
   colourBytes,
+  ditherFade,
   ditherLevel,
+  paintGlow,
   glowAt,
   glowGrid,
   glowGridAt,
@@ -97,6 +100,46 @@ describe("the glow", () => {
     expect(none.cells.length).toBe(0);
     expect(half.cells.length).toBeLessThan(all.cells.length);
     expect([...half.cells].every((at) => at % 40 >= 20)).toBe(true);
+  });
+
+  it("a cell fades in above its threshold instead of popping", () => {
+    expect(ditherFade(0.3, 0.5)).toBe(0);
+    expect(ditherFade(0.5, 0.5)).toBe(0);
+    expect(ditherFade(0.56, 0.5)).toBeCloseTo(0.5);
+    expect(ditherFade(0.62, 0.5)).toBe(1);
+    expect(ditherFade(0.9, 0.5)).toBe(1);
+    // more light never makes a cell dimmer
+    let before = 0;
+    for (let v = 0.4; v < 0.8; v += 0.01) {
+      const now = ditherFade(v, 0.5);
+      expect(now).toBeGreaterThanOrEqual(before);
+      before = now;
+    }
+  });
+
+  it("paints only kept cells, and a thirtieth of a second later almost the same picture", () => {
+    const ramp = GLOW_RAMP.map(colourBytes);
+    const grid = glowGrid(WINDOW_GLOW, 60, 40, 0.75);
+    const a = new Uint8ClampedArray(60 * 40 * 4);
+    const b = new Uint8ClampedArray(60 * 40 * 4);
+    paintGlow(grid, a, 3, ramp);
+    paintGlow(grid, b, 3 + 1 / 30, ramp);
+    const kept = new Set(grid.cells);
+    let lit = 0;
+    let biggestStep = 0;
+    for (let i = 0; i < 60 * 40; i++) {
+      if (a[i * 4 + 3]) {
+        lit++;
+        expect(kept.has(i)).toBe(true);
+      }
+      biggestStep = Math.max(biggestStep, Math.abs(a[i * 4 + 3] - b[i * 4 + 3]));
+    }
+    expect(lit).toBeGreaterThan(100);
+    // no cell goes from dark to fully lit between two frames: that is what looked like a low frame rate
+    expect(biggestStep).toBeLessThan(60);
+    // and over a few seconds the picture does move
+    paintGlow(grid, b, 6, ramp);
+    expect(a.some((v, i) => v !== b[i])).toBe(true);
   });
 
   it("reads the ramp's colours as bytes", () => {
