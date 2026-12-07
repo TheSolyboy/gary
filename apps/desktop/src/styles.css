@@ -7886,3 +7886,33 @@ canvas.sweep {
   overflow: hidden;
   isolation: isolate;
 }
+/* the orange button (New chat) and the segmented controls share the buttons' corners */
+.newc {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 0;
+  clip-path: var(--pc);
+}
+.newc::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  z-index: -1;
+  background: repeating-conic-gradient(rgba(60, 28, 6, 0.3) 0 25%, transparent 0 50%) 0 0 / 2px 2px;
+}
+.newc:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px #fff;
+}
+.seg {
+  border-radius: 0;
+  clip-path: var(--pc);
+  background-image: var(--pc-steps);
+}
+.seg button {
+  border-radius: 0;
+}
