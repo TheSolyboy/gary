@@ -492,7 +492,8 @@ struct ApprovalCard: View {
                     Button(role: .destructive) {
                         onAnswer(row, false)
                     } label: {
-                        Text("Deny").frame(maxWidth: .infinity)
+                        // as wide as its word: the hold takes the rest of the row
+                        Text("Deny").fixedSize().frame(minHeight: 22)
                     }
                     .buttonStyle(GaryButtonStyle(kind: .quiet))
                     .disabled(held)
@@ -500,7 +501,6 @@ struct ApprovalCard: View {
                     HoldToApprove(shown: app.launch.demo == "hold" ? 0.62 : nil, onHeld: { held = true }) {
                         onAnswer(row, true)
                     }
-                    .layoutPriority(1)
                 }
             }
         }

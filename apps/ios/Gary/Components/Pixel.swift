@@ -332,6 +332,8 @@ struct HoldToApprove: View {
     let action: @MainActor () -> Void
 
     @Environment(\.garyMotion) private var motion
+    /// As tall as a button, and taller with larger type; never under a 44 pt tap target.
+    @ScaledMetric(relativeTo: .callout) private var height: CGFloat = 44
     @State private var hold = HoldProgress()
     @State private var animating = false
     /// Counts presses and releases, so an old timer never acts on a newer press.
@@ -353,7 +355,8 @@ struct HoldToApprove: View {
                     .padding(.horizontal, 12)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .frame(maxWidth: .infinity)
+        .frame(height: max(44, height))
         .background(shape.fill(Color.white.opacity(0.06)))
         .clipShape(shape)
         .overlay(shape.strokeBorder(hold.completed ? Palette.orange : Palette.line2, lineWidth: 1))
