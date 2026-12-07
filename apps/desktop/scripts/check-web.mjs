@@ -4,8 +4,9 @@
 
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../../../gary/web/static/", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../../../gary/web/static/", import.meta.url));
 const assets = join(root, "assets");
 
 // Words only the desktop app shows.
@@ -40,7 +41,7 @@ if (missing.length) {
   process.exit(1);
 }
 
-const licences = new URL("../licenses/", import.meta.url).pathname;
+const licences = fileURLToPath(new URL("../licenses/", import.meta.url));
 mkdirSync(join(root, "licenses"), { recursive: true });
 for (const name of readdirSync(licences)) copyFileSync(join(licences, name), join(root, "licenses", name));
 

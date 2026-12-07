@@ -205,6 +205,6 @@ updates**.
 
 ## Licences
 
-The fonts are bundled from Fontsource: Plus Jakarta Sans and Geist Mono, both under the SIL Open
-Font License 1.1. The 3D memory view bundles three.js (MIT). The licence texts are in
+The fonts are bundled from Fontsource: Plus Jakarta Sans, Geist Mono and Doto (the dot-matrix
+numbers), all under the SIL Open Font License 1.1. The 3D memory view bundles three.js (MIT). The licence texts are in
 `licenses/`.
