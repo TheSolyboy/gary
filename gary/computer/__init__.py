@@ -261,7 +261,12 @@ class Computer:
         elif kind == "key":
             await self.call({"op": "key", "combo": str(event.get("combo") or "")})
         elif kind == "scroll":
-            await self.call({"op": "scroll", "dy": float(event.get("dy", 400))})
+            scroll: dict[str, Any] = {"op": "scroll", "dy": float(event.get("dy", 400))}
+            # where the wheel or finger was, so the part of the page under it scrolls
+            for k in ("x", "y", "dx"):
+                if isinstance(event.get(k), (int, float)):
+                    scroll[k] = float(event[k])
+            await self.call(scroll)
         elif kind == "open":
             await self.call({"op": "open", "url": str(event.get("url") or "")})
         else:

@@ -5,7 +5,7 @@
  * after pictures and the trust decision.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as PEvent } from "react";
 import { Icon, Spinner } from "../components/Icons";
 import { TopBar } from "../components/Shell";
 import type { ComputerInfo, ComputerStep } from "../lib/api";
@@ -24,6 +24,15 @@ export function toScreen(
   const sx = size[0] / Math.max(1, shown.width);
   const sy = size[1] / Math.max(1, shown.height);
   return [Math.round(x * sx), Math.round(y * sy)];
+}
+
+/** How far a finger may move before a tap counts as a swipe (CSS px). */
+export const SWIPE = 10;
+
+/** A swipe on the shown picture as a scroll on the computer's screen: the finger drags the page,
+ * so moving up scrolls down, scaled from the picture to the real screen. */
+export function swipeScroll(dy: number, shownHeight: number, height: number): number {
+  return Math.round((-dy * height) / Math.max(1, shownHeight));
 }
 
 /** One line for a step in the log. */
@@ -85,8 +94,97 @@ export function Computer({ go }: { go: (route: Route) => void }) {
       .catch((e: Error) => setError(e.message))
       .finally(() => setBusy(false));
   };
-  const input = (body: Record<string, unknown>) =>
-    client.computerPost<{ ok: boolean }>("input", body).catch((e: Error) => setError(e.message));
+  const [sending, setSending] = useState(0);
+  const input = (body: Record<string, unknown>) => {
+    setSending((n) => n + 1);
+    setError(null);
+    return client
+      .computerPost<{ ok: boolean }>("input", body)
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setSending((n) => n - 1));
+  };
+  const live = !!state?.owner_control;
+  const size = state?.size ?? [1280, 800];
+
+  // a tap: where it landed (a ring that fades), or the note that the owner must take over first
+  const [tap, setTap] = useState<{ x: number; y: number; n: number } | null>(null);
+  const [needTakeover, setNeedTakeover] = useState(false);
+  useEffect(() => {
+    if (!needTakeover) return;
+    const t = setTimeout(() => setNeedTakeover(false), 3500);
+    return () => clearTimeout(t);
+  }, [needTakeover]);
+  useEffect(() => {
+    if (live) setNeedTakeover(false);
+  }, [live]);
+
+  // the wheel: deltas gather while one scroll is on its way, then go as one
+  const wheel = useRef({ dy: 0, x: 0, y: 0, busy: false });
+  const sendWheel = useRef<() => void>(() => undefined);
+  sendWheel.current = () => {
+    const w = wheel.current;
+    if (w.busy || !w.dy) return;
+    const dy = Math.max(-2400, Math.min(2400, w.dy));
+    w.dy = 0;
+    w.busy = true;
+    void client
+      .computerPost<{ ok: boolean }>("input", { kind: "scroll", dy, x: w.x, y: w.y })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => {
+        w.busy = false;
+        sendWheel.current();
+      });
+  };
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  useEffect(() => {
+    const el = img.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!liveRef.current) return;
+      e.preventDefault(); // the page under it stays put
+      const box = el.getBoundingClientRect();
+      const [x, y] = toScreen(e.clientX - box.left, e.clientY - box.top, box, sizeRef.current);
+      const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? sizeRef.current[1] : 1;
+      const w = wheel.current;
+      w.dy += e.deltaY * unit;
+      w.x = x;
+      w.y = y;
+      sendWheel.current();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [frame !== null]);
+
+  // a press on the picture: a tap clicks there, a finger's swipe scrolls
+  const press = useRef<{ x: number; y: number; id: number; kind: string } | null>(null);
+  const onDown = (e: PEvent<HTMLImageElement>) => {
+    if (e.button !== 0) return;
+    press.current = { x: e.clientX, y: e.clientY, id: e.pointerId, kind: e.pointerType };
+    if (live && e.pointerType !== "mouse") e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onUp = (e: PEvent<HTMLImageElement>) => {
+    const start = press.current;
+    press.current = null;
+    if (!start || start.id !== e.pointerId || !img.current) return;
+    if (!live) {
+      if (state?.running) setNeedTakeover(true);
+      return;
+    }
+    const box = img.current.getBoundingClientRect();
+    const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+    if (moved > SWIPE) {
+      if (start.kind === "mouse") return; // a mouse drag is not a click
+      const [x, y] = toScreen(start.x - box.left, start.y - box.top, box, size);
+      void input({ kind: "scroll", dy: swipeScroll(e.clientY - start.y, box.height, size[1]), x, y });
+      return;
+    }
+    const [x, y] = toScreen(e.clientX - box.left, e.clientY - box.top, box, size);
+    setTap({ x: e.clientX - box.left, y: e.clientY - box.top, n: Date.now() });
+    void input({ kind: "click", x, y });
+  };
 
   let body;
   if (!state) {
@@ -115,7 +213,7 @@ export function Computer({ go }: { go: (route: Route) => void }) {
     );
   } else {
     body = (
-      <div className="cgrid">
+      <div className="cgrid comp">
         <section className="glass cview" data-testid="computer-view">
           {state.owner_control && (
             <div className="cbanner" data-testid="takeover-banner">
@@ -131,7 +229,7 @@ export function Computer({ go }: { go: (route: Route) => void }) {
           <div className="cbar">
             <span className={`chip ${state.running ? "ok" : "idle"}`}>{state.running ? "running" : "stopped"}</span>
             <span className="mono mut cu">{frame?.url || state.url || "about:blank"}</span>
-            <span className="mono mut">{fps ? `${fps.toFixed(1)} fps` : ""}</span>
+            <span className="mono mut">{sending > 0 ? <Spinner /> : fps ? `${fps.toFixed(1)} fps` : ""}</span>
             {!state.running && (
               <button className="ab sm" onClick={() => void act("start")} disabled={busy} data-testid="computer-start">
                 Start
@@ -148,20 +246,30 @@ export function Computer({ go }: { go: (route: Route) => void }) {
               </button>
             )}
           </div>
-          <div className={`cscreen${state.owner_control ? " live" : ""}`}>
+          <div className={`cscreen${live ? " live" : ""}`}>
             {frame ? (
-              <img
-                ref={img}
-                src={`data:image/jpeg;base64,${frame.data}`}
-                alt="Gary's computer, live"
-                data-testid="computer-frame"
-                onClick={(e) => {
-                  if (!state.owner_control || !img.current) return;
-                  const box = img.current.getBoundingClientRect();
-                  const [x, y] = toScreen(e.clientX - box.left, e.clientY - box.top, box, state.size);
-                  void input({ kind: "click", x, y });
-                }}
-              />
+              <div className="cpic" style={{ ["--ar" as string]: String(size[0] / size[1]) } as CSSProperties}>
+                <img
+                  ref={img}
+                  src={`data:image/jpeg;base64,${frame.data}`}
+                  alt="Gary's computer, live"
+                  data-testid="computer-frame"
+                  draggable={false}
+                  onPointerDown={onDown}
+                  onPointerUp={onUp}
+                  onPointerCancel={() => (press.current = null)}
+                  onContextMenu={(e) => live && e.preventDefault()}
+                />
+                {tap && <span key={tap.n} className="ctap" style={{ left: tap.x, top: tap.y }} />}
+                {needTakeover && (
+                  <div className="chint" data-testid="takeover-hint">
+                    <span>Gary is driving. Take over to click and scroll yourself.</span>
+                    <button className="gen sm" onClick={() => void act("takeover")} disabled={busy}>
+                      Take over
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : (
               <div className="cpanel-empty">{state.running ? <Spinner /> : "Not running. Gary starts it when it needs it."}</div>
             )}
@@ -191,8 +299,11 @@ export function Computer({ go }: { go: (route: Route) => void }) {
                   {k}
                 </button>
               ))}
-              <button type="button" className="ab sm" onClick={() => void input({ kind: "scroll", dy: 400 })}>
-                Scroll
+              <button type="button" className="ab sm" aria-label="Scroll up" onClick={() => void input({ kind: "scroll", dy: -500 })}>
+                ↑
+              </button>
+              <button type="button" className="ab sm" aria-label="Scroll down" onClick={() => void input({ kind: "scroll", dy: 500 })}>
+                ↓
               </button>
             </form>
           )}
