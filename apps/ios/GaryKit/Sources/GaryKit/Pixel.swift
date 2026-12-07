@@ -2,8 +2,8 @@ import Foundation
 
 // The pixel layer's maths (docs/design/STYLE.md, "The pixel layer"; the same as the website's
 // static/dither.js in the gary-site repo): ordered dither, the glow field behind cards, the
-// rolling edge, the sweep across a button, the hold that approves, and the stepped corners of
-// controls. Nothing here draws; the views in the app do.
+// rolling edge, the sweep across a button and the hold that approves. Nothing here draws; the
+// views in the app do.
 
 /// Ordered dither on the 4 x 4 Bayer matrix.
 public enum Dither {
@@ -120,7 +120,13 @@ public struct GlowGrid: Sendable, Equatable {
         public let sinPhase: Double
         public let cosPhase: Double
         public let threshold: Double
+        /// The cell's own slow shimmer: the sine and cosine of where it starts.
+        public let shimmerSin: Double
+        public let shimmerCos: Double
     }
+
+    /// How far a cell's own shimmer moves its light, each way.
+    public static let shimmer = 0.07
 
     public let columns: Int
     public let rows: Int
@@ -144,10 +150,11 @@ public struct GlowGrid: Sendable, Equatable {
                     // never lit: too dark even with the wave at its top and the flicker at its most
                     guard strength > 0.01, strength + abs(flicker) / 2 > threshold else { continue }
                     let phase = field.phase(u: u, v: v)
+                    let own = Dither.hash(x, y, 0) * 2 * Double.pi
                     cells.append(
                         Cell(
                             x: x, y: y, strength: strength, sinPhase: sin(phase), cosPhase: cos(phase),
-                            threshold: threshold))
+                            threshold: threshold, shimmerSin: sin(own), shimmerCos: cos(own)))
                 }
             }
         }
@@ -170,6 +177,84 @@ public struct GlowGrid: Sendable, Equatable {
             lit(cell.x, cell.y, min(levels - 1, max(0, Int(light * Double(levels) * 0.9))))
         }
     }
+
+    /// The light of `cell` at `time`: the wave through its strength, plus its own shimmer.
+    public func light(_ cell: Cell, time: Double) -> Double {
+        let wave = time * 0.9
+        let own = time * 1.3
+        return cell.strength * (0.7 + 0.3 * (sin(wave) * cell.cosPhase + cos(wave) * cell.sinPhase))
+            + GlowGrid.shimmer * (sin(own) * cell.shimmerCos + cos(own) * cell.shimmerSin)
+    }
+
+    /// The glow at `time` as a picture, one pixel per cell: `columns` x `rows` pixels of red,
+    /// green, blue and alpha (premultiplied), row by row. This is the smooth glow: a cell fades
+    /// in over its dither threshold instead of popping (`ditherFade`), shimmers slowly on its
+    /// own, and takes its colour from anywhere along `ramp` (dark to light). The same maths as
+    /// the desktop's `paintGlow` (apps/desktop/src/lib/pixel.ts).
+    public func pixels(time: Double, ramp: [GlowColour]) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: columns * rows * 4)
+        guard !ramp.isEmpty else { return out }
+        let wave = time * 0.9
+        let own = time * 1.3
+        let sinWave = sin(wave)
+        let cosWave = cos(wave)
+        let sinOwn = sin(own)
+        let cosOwn = cos(own)
+        let last = ramp.count - 1
+        let width = columns
+        out.withUnsafeMutableBufferPointer { buffer in
+            for cell in cells {
+                let value =
+                    cell.strength * (0.7 + 0.3 * (sinWave * cell.cosPhase + cosWave * cell.sinPhase))
+                    + GlowGrid.shimmer * (sinOwn * cell.shimmerCos + cosOwn * cell.shimmerSin)
+                let fade = ditherFade(value, cell.threshold)
+                if fade <= 0 { continue }
+                let at = min(Double(last), max(0, value * Double(ramp.count) * 0.9))
+                let low = Int(at)
+                let high = min(last, low + 1)
+                let mix = at - Double(low)
+                let from = ramp[low]
+                let to = ramp[high]
+                let alpha = (from.alpha + (to.alpha - from.alpha) * mix) * fade
+                let offset = (cell.y * width + cell.x) * 4
+                buffer[offset] = colourByte((from.red + (to.red - from.red) * mix) * alpha)
+                buffer[offset + 1] = colourByte((from.green + (to.green - from.green) * mix) * alpha)
+                buffer[offset + 2] = colourByte((from.blue + (to.blue - from.blue) * mix) * alpha)
+                buffer[offset + 3] = colourByte(alpha)
+            }
+        }
+        return out
+    }
+}
+
+/// One colour of a ramp: red, green, blue and alpha, each 0 to 1 (not premultiplied).
+public struct GlowColour: Sendable, Equatable {
+    public var red: Double
+    public var green: Double
+    public var blue: Double
+    public var alpha: Double
+
+    public init(red: Double, green: Double, blue: Double, alpha: Double = 1) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.alpha = alpha
+    }
+}
+
+/// How lit a dithered cell is, 0 to 1: nothing at or under its threshold, full from `soft` over
+/// it, and a smooth step between. This is what makes pixels fade instead of pop.
+public func ditherFade(_ value: Double, _ threshold: Double, soft: Double = 0.12) -> Double {
+    guard soft > 0 else { return value > threshold ? 1 : 0 }
+    let k = (value - threshold) / soft
+    if k <= 0 { return 0 }
+    if k >= 1 { return 1 }
+    return k * k * (3 - 2 * k)
+}
+
+/// 0 to 1 as a byte.
+func colourByte(_ value: Double) -> UInt8 {
+    UInt8(max(0, min(255, (value * 255).rounded())))
 }
 
 /// Where one surface dissolves into the next: 1 on the surface's own side, falling to 0 across
@@ -263,44 +348,4 @@ public struct HoldProgress: Sendable, Equatable {
         if filled > start + 0.33 { return 1 }
         return 0
     }
-}
-
-/// The outline of a control with stepped, pixel-grid corners instead of round ones: `steps`
-/// steps of `step` points at each corner, clockwise from the left edge under the top left
-/// corner. Fewer steps when the control is too small for them.
-public func steppedCorners(width: Double, height: Double, step: Double, steps: Int) -> [CGPoint] {
-    guard width > 0, height > 0 else { return [] }
-    let fits = step > 0 ? Int((min(width, height) / 2 / step).rounded(.down)) : 0
-    let n = max(0, min(steps, fits))
-    guard n > 0 else {
-        return [CGPoint(x: 0, y: 0), CGPoint(x: width, y: 0), CGPoint(x: width, y: height), CGPoint(x: 0, y: height)]
-    }
-    let s = step
-    let cut = Double(n) * s
-    var points: [CGPoint] = []
-    // top left
-    points.append(CGPoint(x: 0, y: cut))
-    for k in 1...n {
-        points.append(CGPoint(x: Double(k) * s, y: Double(n - k + 1) * s))
-        points.append(CGPoint(x: Double(k) * s, y: Double(n - k) * s))
-    }
-    // top right
-    points.append(CGPoint(x: width - cut, y: 0))
-    for k in 1...n {
-        points.append(CGPoint(x: width - Double(n - k + 1) * s, y: Double(k) * s))
-        points.append(CGPoint(x: width - Double(n - k) * s, y: Double(k) * s))
-    }
-    // bottom right
-    points.append(CGPoint(x: width, y: height - cut))
-    for k in 1...n {
-        points.append(CGPoint(x: width - Double(k) * s, y: height - Double(n - k + 1) * s))
-        points.append(CGPoint(x: width - Double(k) * s, y: height - Double(n - k) * s))
-    }
-    // bottom left
-    points.append(CGPoint(x: cut, y: height))
-    for k in 1...n {
-        points.append(CGPoint(x: Double(n - k + 1) * s, y: height - Double(k) * s))
-        points.append(CGPoint(x: Double(n - k) * s, y: height - Double(k) * s))
-    }
-    return points
 }

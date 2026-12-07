@@ -249,6 +249,15 @@ struct PageWordsTests {
         #expect(choices[0].name == "Automatic")
         #expect(choices[1].name.contains("Norwegian"))
         #expect(speechLocale("nb-NO").identifier == "nb-NO")
-        #expect(speechLocale("", current: Locale(identifier: "en_GB")).identifier == "en_GB")
+        // Automatic is the phone's first language, not the app's (English only)
+        #expect(speechLocale("", phone: ["nb-NO", "en-GB"], current: Locale(identifier: "en_NO")).identifier == "nb-NO")
+        #expect(speechLocale("", phone: [], current: Locale(identifier: "en_GB")).identifier == "en_GB")
+        #expect(speechLocale("en-US", phone: ["nb-NO"]).identifier == "en-US")
+        // the recogniser's own spelling of a language, or the same language somewhere else
+        #expect(speechMatch("nb_NO", supported: ["en-US", "nb-NO"]) == "nb-NO")
+        #expect(speechMatch("nb", supported: ["en_US", "nb_NO"]) == "nb-NO")
+        #expect(speechMatch("en-NO", supported: ["en-AU", "en-GB", "en-US", "nb-NO"]) == "en-US")
+        #expect(speechMatch("fr-CH", supported: ["fr-FR", "fr-CA"]) == "fr-CA")
+        #expect(speechMatch("fi-FI", supported: ["en-US", "nb-NO"]) == nil)
     }
 }

@@ -311,7 +311,7 @@ struct HomeComposerBox: View {
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(Color(hex: 0x1a120c))
                         .frame(width: 38, height: 38)
-                        .pixelFill(Palette.whiteButton, steps: 3, strip: true)
+                        .background(Circle().fill(Palette.whiteButton))
                         .opacity(composer.canSend ? 1 : 0.4)
                 }
                 .disabled(!composer.canSend)
@@ -320,7 +320,7 @@ struct HomeComposerBox: View {
             }
         }
         .padding(12)
-        .garyGlassPixel()
+        .garyGlass(20)
         // what is typed stays when Home is left and opened again
         .onChange(of: composer.text) { _, _ in composer.keepDraft() }
         .onChange(of: app.keyboardDismissals) { _, _ in focused = false }

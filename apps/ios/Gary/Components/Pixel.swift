@@ -2,10 +2,10 @@ import GaryKit
 import SwiftUI
 
 // The pixel layer (docs/design/STYLE.md, "The pixel layer"): clean app UI with pixel art as the
-// accent. Glows are ordered-dither pixels that drift, counts and stats are dot-matrix, controls
-// have stepped corners, the approval is a hold, and a band of pixels sweeps a button on success.
-// The maths is GaryKit's Pixel.swift, the same as the website's static/dither.js (the gary-site
-// repo).
+// accent. Glows are ordered-dither pixels that drift, counts and stats are dot-matrix, the
+// approval is a hold with a pixel bar, and a band of pixels sweeps a button on success. Buttons,
+// inputs and every outline keep their ordinary round corners. The maths is GaryKit's
+// Pixel.swift, the same as the website's static/dither.js (the gary-site repo).
 
 extension Typeface {
     /// Doto, the dot-matrix face: counts and stats only, never body text.
@@ -15,66 +15,12 @@ extension Typeface {
 }
 
 /// The glow's colours from dark to light: the warm palette as pixels.
-private let glowRamp: [Color] = [
-    Color(.sRGB, red: 120 / 255, green: 52 / 255, blue: 14 / 255, opacity: 0.55),
-    Color(.sRGB, red: 194 / 255, green: 98 / 255, blue: 28 / 255, opacity: 0.7),
-    Color(hex: 0xe2801f),
-    Color(hex: 0xffb35c),
+private let glowRamp: [GlowColour] = [
+    GlowColour(red: 120 / 255, green: 52 / 255, blue: 14 / 255, alpha: 0.55),
+    GlowColour(red: 194 / 255, green: 98 / 255, blue: 28 / 255, alpha: 0.7),
+    GlowColour(red: 0xe2 / 255, green: 0x80 / 255, blue: 0x1f / 255),
+    GlowColour(red: 0xff / 255, green: 0xb3 / 255, blue: 0x5c / 255),
 ]
-
-/// A control's shape: stepped, pixel-grid corners instead of round ones. Cards and sheets keep
-/// their round corners; buttons, inputs and code blocks get these.
-struct PixelCorners: InsettableShape {
-    var step: CGFloat = 3
-    var steps: Int = 2
-    var inset: CGFloat = 0
-
-    func path(in rect: CGRect) -> Path {
-        let box = rect.insetBy(dx: inset, dy: inset)
-        var path = Path()
-        let points = steppedCorners(width: box.width, height: box.height, step: step, steps: steps)
-        guard let first = points.first else { return path }
-        path.move(to: CGPoint(x: box.minX + first.x, y: box.minY + first.y))
-        for point in points.dropFirst() {
-            path.addLine(to: CGPoint(x: box.minX + point.x, y: box.minY + point.y))
-        }
-        path.closeSubpath()
-        return path
-    }
-
-    func inset(by amount: CGFloat) -> PixelCorners {
-        var shape = self
-        shape.inset += amount
-        return shape
-    }
-}
-
-/// A checker of whole pixels: the dithered strip a primary button stands on.
-struct PixelChecker: View {
-    var color: Color
-    var cell: CGFloat = 1.5
-
-    var body: some View {
-        let tint = color
-        let pitch = cell
-        Canvas { context, size in
-            let columns = Int((size.width / pitch).rounded(.up))
-            let rows = Int((size.height / pitch).rounded(.up))
-            guard columns > 0, rows > 0 else { return }
-            var path = Path()
-            for y in 0..<rows {
-                for x in 0..<columns {
-                    if (x + y) % 2 == 0 {
-                        path.addRect(CGRect(x: CGFloat(x) * pitch, y: CGFloat(y) * pitch, width: pitch, height: pitch))
-                    }
-                }
-            }
-            context.fill(path, with: .color(tint))
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
 
 /// A divider as a row of pixels: 3 on, 3 off.
 struct PixelRule: View {
@@ -98,9 +44,10 @@ struct PixelRule: View {
 }
 
 /// The warm glow behind cards, drawn as ordered-dither pixels that slowly drift. Which cells a
-/// light reaches is worked out once per size (GlowGrid); a frame, five a second, only touches
-/// those. Still under Reduce Motion, and it stops while it is off screen, `covered` by a sheet,
-/// or the app is not in front.
+/// light reaches is worked out once per size (GlowGrid). A frame, thirty a second (ten in Low
+/// Power Mode), is one small picture with a pixel per cell, scaled up without smoothing; the
+/// cells fade in and out instead of popping, so the drift reads as smooth. Still under Reduce
+/// Motion, and it stops while it is off screen, `covered` by a sheet, or the app is not in front.
 struct DitherGlow: View {
     var field: GlowField = .screen
     var cell: CGFloat = 4
@@ -117,32 +64,36 @@ struct DitherGlow: View {
         let lit = grid
         let step = pitch
         let moving = motion
-        TimelineView(
-            .animation(minimumInterval: 1.0 / 5, paused: !(motion && onScreen && !covered && scenePhase == .active))
-        ) { timeline in
-            // an hour of drift, then the same hour again: the wave never needs a large number
-            let time = moving ? timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600) : 0
-            Canvas { context, _ in
-                guard let lit else { return }
-                let dot = step * 0.8
-                var paths = Array(repeating: Path(), count: glowRamp.count)
-                lit.forEachLit(time: time, still: !moving) { x, y, level in
-                    paths[level].addRect(CGRect(x: CGFloat(x) * step, y: CGFloat(y) * step, width: dot, height: dot))
-                }
-                for (index, path) in paths.enumerated() {
-                    context.fill(path, with: .color(glowRamp[index]))
+        let rate: Double = ProcessInfo.processInfo.isLowPowerModeEnabled ? 10 : 30
+        Color.clear
+            .overlay(alignment: .topLeading) {
+                TimelineView(
+                    .animation(
+                        minimumInterval: 1.0 / rate, paused: !(motion && onScreen && !covered && scenePhase == .active))
+                ) { timeline in
+                    // an hour of drift, then the same hour again: the wave never needs a large number
+                    let time =
+                        moving ? timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600) : 0
+                    if let lit, let picture = glowPicture(lit, time: time) {
+                        Image(decorative: picture, scale: 1)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: CGFloat(lit.columns) * step, height: CGFloat(lit.rows) * step)
+                    }
                 }
             }
-        }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { size in
-            layOut(size)
-        }
-        .onAppear { onScreen = true }
-        .onDisappear { onScreen = false }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+            .clipped()
+            // the gap between two dots, cut once (not per frame)
+            .mask { DotMask(step: step) }
+            .onGeometryChange(for: CGSize.self) { proxy in
+                proxy.size
+            } action: { size in
+                layOut(size)
+            }
+            .onAppear { onScreen = true }
+            .onDisappear { onScreen = false }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     /// The grid for this size. A large screen (an iPad) gets larger pixels, so it stays cheap.
@@ -157,6 +108,44 @@ struct DitherGlow: View {
         if let grid, grid.columns == columns, grid.rows == rows, pitch == next { return }
         pitch = next
         grid = GlowGrid(field: field, columns: columns, rows: rows, levels: glowRamp.count)
+    }
+}
+
+/// The glow at `time` as an image with one pixel per cell.
+private func glowPicture(_ grid: GlowGrid, time: Double) -> CGImage? {
+    guard grid.columns > 0, grid.rows > 0 else { return nil }
+    let pixels = grid.pixels(time: time, ramp: glowRamp)
+    guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+    return CGImage(
+        width: grid.columns, height: grid.rows, bitsPerComponent: 8, bitsPerPixel: 32,
+        bytesPerRow: grid.columns * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue), provider: provider,
+        decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+}
+
+/// Everything but the gaps between cells `step` apart: what turns scaled-up pixels into dots.
+private struct DotMask: View {
+    let step: CGFloat
+
+    var body: some View {
+        let pitch = step
+        Canvas { context, size in
+            let gap = pitch * 0.2
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+            var gaps = Path()
+            var x = pitch - gap
+            while x < size.width {
+                gaps.addRect(CGRect(x: x, y: 0, width: gap, height: size.height))
+                x += pitch
+            }
+            var y = pitch - gap
+            while y < size.height {
+                gaps.addRect(CGRect(x: 0, y: y, width: size.width, height: gap))
+                y += pitch
+            }
+            context.blendMode = .destinationOut
+            context.fill(gaps, with: .color(.black))
+        }
     }
 }
 
@@ -261,29 +250,6 @@ extension View {
         modifier(PixelSweep(trigger: trigger, color: color, duration: duration))
     }
 
-    /// A filled ground with stepped corners. A primary button (`strip`) stands on a dithered
-    /// pixel strip instead of a blurred shadow.
-    func pixelFill<Fill: ShapeStyle>(_ fill: Fill, step: CGFloat = 3, steps: Int = 2, strip: Bool = false) -> some View {
-        let shape = PixelCorners(step: step, steps: steps)
-        return self
-            .background(shape.fill(fill))
-            .overlay(alignment: .bottom) {
-                if strip {
-                    PixelChecker(color: Color(hex: 0x1b1714, opacity: 0.22)).frame(height: 3)
-                }
-            }
-            .clipShape(shape)
-    }
-
-    /// A quiet control's ground with stepped corners and a 1 px stepped edge.
-    func pixelFrame(
-        step: CGFloat = 3, steps: Int = 2, fill: Color = Color.white.opacity(0.06), edge: Color = Palette.line2
-    ) -> some View {
-        let shape = PixelCorners(step: step, steps: steps)
-        return self
-            .background(shape.fill(fill))
-            .overlay(shape.strokeBorder(edge, lineWidth: 1))
-    }
 }
 
 /// The segmented bar of the hold: each segment goes from empty through a coarse checker and a
@@ -366,7 +332,7 @@ struct HoldToApprove: View {
     @State private var done = 0
 
     var body: some View {
-        let shape = PixelCorners(step: 3, steps: 2)
+        let shape = RoundedRectangle(cornerRadius: 10)
         TimelineView(.animation(paused: !animating)) { timeline in
             ZStack {
                 HoldBar(progress: max(shown ?? 0, hold.value(at: timeline.date.timeIntervalSinceReferenceDate)))

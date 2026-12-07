@@ -84,14 +84,31 @@ layer"; the website's version is `static/dither.js` in the gary-site repo). On t
 `GaryTests/PixelTests.swift`):
 
 - `DitherGlow`: the warm light behind every screen but the chat, as ordered-dither pixels that
-  drift, five frames a second over a grid worked out once per size (`GlowGrid`). A still frame
-  under Reduce Motion, and it stops off screen, in the background and under a sheet the screen
-  itself shows (`garyScreen(covered:)`).
+  drift over a grid worked out once per size (`GlowGrid`). A frame is one small picture with a
+  pixel a cell, thirty a second (ten in Low Power Mode); a cell fades in over its threshold
+  instead of popping, so the drift is smooth. A still frame under Reduce Motion, and it stops
+  off screen, in the background and under a sheet the screen itself shows
+  (`garyScreen(covered:)`).
 - `Typeface.dot`: Doto, for counts and stats only.
-- `PixelCorners`: stepped corners for buttons, inputs and code blocks. Cards and sheets stay round.
+- Buttons, inputs, the composer and code blocks keep their ordinary round corners and plain
+  edges: the pixels never shape a control.
 - `HoldToApprove`: the approval card's Approve is a hold of 1.2 s with a segmented pixel bar
   and light ticks under the finger. When the hold completes there is a success tap and a sweep,
   and then the answer is sent. With VoiceOver it is a plain button.
 - `pixelSweep`: a band of pixels across Copy when it has copied, and across the approval when
   the hold completes.
 - `DitherEdge`: the side bar's edge dissolving into the chat; it fades out as the bar closes.
+- `TextFlightOverlay` (`Components/TextFlight.swift`, maths in GaryKit's `TextFlight.swift`):
+  Send turns the composer's text into pixels that fly up and settle as the new message's words.
+  Not with Motion reduced.
+- `VoiceWave` (`Components/Voice.swift`, maths in GaryKit's `VoiceWave.swift`): the row of pixel
+  columns over the composer that rises with your voice while the mic is on.
+
+## Voice
+
+The mic turns speech into text in the composer; nothing is sent until Send. Recognition is
+Apple's: the speech model of iOS 26 (`SpeechAnalyzer` with a `SpeechTranscriber`, on the iPhone
+itself) wherever the iPhone has it for the language, which downloads the language the first
+time; otherwise the older `SFSpeechRecognizer` by Apple's servers. Settings > Voice says which
+one a language gets. Automatic is the phone's first language (Settings > General > Language),
+not the app's own, which is English only.

@@ -169,7 +169,8 @@ struct ConnectView: View {
                 .font(Typeface.body)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 11)
-                .pixelFrame(fill: Color.black.opacity(0.25))
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.25)))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line2, lineWidth: 1))
         }
     }
 

@@ -1088,6 +1088,8 @@ struct AppearancePage: View {
 struct VoicePage: View {
     @Environment(AppModel.self) private var app
     @State private var query = ""
+    /// How the chosen language is recognised here (asked of the iPhone when the page opens).
+    @State private var engine: SpeechEngine?
 
     var body: some View {
         let chosen = app.speechLanguage
@@ -1097,12 +1099,11 @@ struct VoicePage: View {
                 Spacer()
                 Text(name(chosen)).font(Typeface.callout).foregroundStyle(Palette.orange)
             }
-            Text(VoiceInput.onDevice(chosen)
-                ? "This language can also be recognised on the iPhone itself, but Gary uses Apple's servers: they are much better at Norwegian."
-                : "Recognised by Apple's servers; this language has no on-device model.")
+            Text(engineNote)
                 .font(Typeface.small)
                 .foregroundStyle(Palette.muted)
                 .accessibilityIdentifier("speech-on-device")
+                .task(id: chosen) { engine = await VoiceInput.engine(for: chosen) }
         } footer: {
             Text("Every recording uses it. Touch and hold the mic in a chat to switch quickly.")
         }
@@ -1119,7 +1120,7 @@ struct VoicePage: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(choice.name).font(Typeface.callout)
-                            Text(choice.id.isEmpty ? "The phone's language (\(Locale.current.identifier))" : choice.id)
+                            Text(choice.id.isEmpty ? "The phone's language (\(speechLocale("").identifier))" : choice.id)
                                 .font(Typeface.chip).foregroundStyle(Palette.dim)
                         }
                         Spacer()
@@ -1147,6 +1148,17 @@ struct VoicePage: View {
 
     private func name(_ id: String) -> String {
         VoiceInput.choices.first { $0.id == id }?.name ?? id
+    }
+
+    private var engineNote: String {
+        switch engine {
+        case .new:
+            "Recognised on this iPhone by the speech model of iOS 26. The language is downloaded the first time you use it."
+        case .old:
+            "Recognised by Apple's servers: this iPhone has no newer speech model for this language."
+        case nil:
+            "Checking how this iPhone recognises this language."
+        }
     }
 }
 

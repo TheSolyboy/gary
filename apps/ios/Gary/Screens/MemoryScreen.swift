@@ -132,7 +132,7 @@ struct MemoryScreen: View {
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
-            .pixelFrame()
+            .background(RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(0.06)))
             if let problem {
                 NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
             }

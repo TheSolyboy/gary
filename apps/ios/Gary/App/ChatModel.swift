@@ -84,6 +84,16 @@ extension FileTray {
     }
 }
 
+/// What was typed, on its way as pixels from the composer to the new message (see
+/// TextFlightOverlay). While it flies, the message's own text is held back.
+struct SentFlight: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    /// Where the composer's text stood when it was sent: its box, in global coordinates.
+    let from: CGRect
+    let started = Date()
+}
+
 /// Quiff on its way from where it stood to under the newest message: out of the composer on a
 /// new chat's first message (a jump), or down to the new message on a later one (a hop). While
 /// it flies, the overlay draws it and the Quiff waiting at the end is hidden, so there is one.
@@ -132,6 +142,21 @@ final class ChatModel: FileTray {
     var loads = 0
     /// The microphone is on and words go into `text`.
     var listening = false
+    /// Said in place of the wave while the speech language is fetched (the first time only).
+    var voiceNote: String? = nil
+    /// What the microphone hears, for the wave over the composer. Not observed: the wave reads
+    /// it once a frame.
+    let meter = VoiceMeter()
+    /// Counts recordings, and goes up when a message is sent: words that arrive late from an
+    /// older recording are dropped instead of landing in an emptied composer.
+    @ObservationIgnored private var voiceTake = 0
+    /// What was typed, in flight to the new message (see SentFlight).
+    private(set) var sentFlight: SentFlight? = nil
+    /// Where the composer's text stands (global), written by the composer. Not observed.
+    @ObservationIgnored var fieldRect: CGRect? = nil
+    /// Where the newest message's text stands (global), written by its bubble, for the flight
+    /// to land on. Not observed.
+    @ObservationIgnored var sentRect: CGRect? = nil
 
     // a new chat: who answers, on which model and effort
     var draftAgent: String
@@ -292,7 +317,37 @@ final class ChatModel: FileTray {
 
     // --- a turn ------------------------------------------------------------------------------
 
-    func send() async {
+    /// A recording starts: its number, to hand back with what it hears.
+    func beginVoice() -> Int {
+        voiceTake += 1
+        return voiceTake
+    }
+
+    /// Everything recording `take` has heard so far, for the composer.
+    func heard(_ words: String, take: Int) {
+        if take == voiceTake { text = words }
+    }
+
+    /// Recording `take` has to fetch its language first.
+    func preparingVoice(_ take: Int) {
+        if take == voiceTake, listening { voiceNote = "Getting this language ready. The first time takes a moment." }
+    }
+
+    /// Recording `take` is over.
+    func endVoice(_ take: Int) {
+        guard take == voiceTake else { return }
+        listening = false
+        voiceNote = nil
+    }
+
+    /// The flight of what was typed has landed: the message shows its own text.
+    func endSentFlight(_ id: UUID) {
+        if sentFlight?.id == id { sentFlight = nil }
+    }
+
+    /// Send what is in the composer. `fly`: what was typed flies up to the new message as pixels
+    /// (the composer passes Motion; never with Motion reduced).
+    func send(fly: Bool = false) async {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = readyFiles
         guard canSend, let client else { return }
@@ -313,6 +368,14 @@ final class ChatModel: FileTray {
         }
         guard let id else { return }
         Drafts().save(drafted, "")
+        // anything a recording still has to say stays out of the emptied composer
+        voiceTake += 1
+        sentRect = nil
+        if fly, let from = fieldRect, !prompt.isEmpty, prompt.count <= 600 {
+            sentFlight = SentFlight(text: prompt, from: from)
+        } else {
+            sentFlight = nil
+        }
         text = ""
         files = []
         show(prompt, attachments: attachments)

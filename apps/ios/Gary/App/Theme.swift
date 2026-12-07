@@ -5,7 +5,7 @@ import UIKit
 // Gary's look on the phone (docs/design/STYLE.md): warm dark ground with orange light behind the
 // content, glass tinted warm, Plus Jakarta Sans for words, Geist Mono for times and commands and
 // the dot-matrix face for counts. Every colour and font the screens use comes from here; the
-// pixel layer (dithered glows, stepped corners, the hold) is Components/Pixel.swift.
+// pixel layer (dithered glows, dot-matrix numbers, the hold) is Components/Pixel.swift.
 
 extension Color {
     init(hex: UInt32, opacity: Double = 1) {
@@ -158,14 +158,6 @@ extension View {
             .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Palette.line, lineWidth: 1))
     }
 
-    /// Glass for an input (the composer): stepped, pixel-grid corners and a 1 px stepped edge.
-    func garyGlassPixel(steps: Int = 3, tint: Color = Palette.orange, strength: Double = 0.08) -> some View {
-        let shape = PixelCorners(step: 3, steps: steps)
-        return self
-            .glassEffect(.regular.tint(tint.opacity(strength)), in: shape)
-            .overlay(shape.strokeBorder(Palette.line2, lineWidth: 1))
-    }
-
     /// A flat card for long lists, where glass on every row would be too much.
     func garyCard(_ radius: CGFloat = 14, selected: Bool = false) -> some View {
         self
@@ -229,8 +221,7 @@ struct Chip: View {
     }
 }
 
-/// The orange primary button and the white Send button, with stepped pixel corners. The two
-/// filled ones stand on a dithered pixel strip; the quiet one has a 1 px stepped edge.
+/// The orange primary button, the white Send button and the quiet one with a 1 px edge.
 struct GaryButtonStyle: ButtonStyle {
     enum Kind {
         case orange, white, quiet
@@ -239,7 +230,7 @@ struct GaryButtonStyle: ButtonStyle {
     var kind: Kind = .orange
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = PixelCorners(step: 3, steps: 2)
+        let shape = RoundedRectangle(cornerRadius: 10)
         return configuration.label
             .font(Typeface.sans(15, .semibold, relativeTo: .callout))
             .foregroundStyle(kind == .quiet ? Palette.text : Color(hex: 0x1a120c))
@@ -254,12 +245,6 @@ struct GaryButtonStyle: ButtonStyle {
                         .overlay(shape.strokeBorder(Palette.line2, lineWidth: 1))
                 }
             }
-            .overlay(alignment: .bottom) {
-                if kind != .quiet {
-                    PixelChecker(color: Color(hex: 0x1b1714, opacity: 0.22)).frame(height: 3)
-                }
-            }
-            .clipShape(shape)
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }

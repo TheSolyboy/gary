@@ -74,6 +74,7 @@ struct ChatScreen: View {
         let blocks = chatBlocks(chat.transcript.items)
         // next-step buttons under the last answer only, and not while a turn runs
         let stepsIn = chat.transcript.running ? nil : blocks.last?.id
+        let newest = blocks.last(where: { $0.user != nil })?.id
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 if chat.isNew && chat.transcript.items.isEmpty {
@@ -81,7 +82,10 @@ struct ChatScreen: View {
                 }
                 ForEach(blocks) { block in
                     if case .user(_, let text, let files)? = block.user {
-                        UserBubble(text: text, attachments: files, session: chat.session?.id)
+                        // what was typed lands on the newest message as pixels
+                        UserBubble(
+                            text: text, attachments: files, session: chat.session?.id,
+                            landing: block.id == newest ? chat : nil)
                     } else {
                         // the newest answer has the live Quiff under it instead of a portrait
                         AgentBlock(
@@ -168,6 +172,13 @@ struct ChatScreen: View {
             if let flight = chat.flight {
                 QuiffFlightOverlay(chat: chat, flight: flight)
                     .id(flight.id)
+            }
+        }
+        // what was typed, as pixels on their way from the composer to the new message
+        .overlay {
+            if let sent = chat.sentFlight {
+                TextFlightOverlay(chat: chat, flight: sent)
+                    .id(sent.id)
             }
         }
         .sheet(item: $artifact) { ref in
@@ -587,6 +598,7 @@ struct NewChatHeader: View {
 struct Composer: View {
     @Bindable var chat: ChatModel
     @Environment(AppModel.self) private var app
+    @Environment(\.garyMotion) private var motion
     @State private var focused = false
 
     /// Something to say about the connection.
@@ -641,6 +653,20 @@ struct Composer: View {
                 .onTapGesture { chat.problem = nil }
                 .accessibilityIdentifier("chat-problem")
             }
+            if chat.listening {
+                // the mic is on: a wave of pixels that rises with the voice
+                Group {
+                    if let note = chat.voiceNote {
+                        Text(note)
+                            .font(Typeface.small)
+                            .foregroundStyle(Palette.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        VoiceWave(meter: chat.meter)
+                    }
+                }
+                .transition(.opacity)
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: chat)
                 ComposerField(
@@ -648,6 +674,10 @@ struct Composer: View {
                     identifier: "composer"
                 ) { images in
                     chat.addPasted(images)
+                }
+                // where the typed text stands, for its flight to the new message
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                    chat.fieldRect = rect
                 }
                 .padding(.vertical, 8)
                 VoiceButton(chat: chat)
@@ -658,19 +688,21 @@ struct Composer: View {
                         Image(systemName: "stop.fill")
                             .font(.system(size: 15, weight: .bold))
                             .frame(width: 38, height: 38)
-                            .pixelFrame(steps: 3, fill: Color.white.opacity(0.1))
+                            .background(Circle().fill(Color.white.opacity(0.1)))
+                            .overlay(Circle().strokeBorder(Palette.line2, lineWidth: 1))
                     }
                     .accessibilityLabel("Stop")
                     .accessibilityIdentifier("stop")
                 } else {
                     Button {
-                        Task { await chat.send() }
+                        let fly = motion
+                        Task { await chat.send(fly: fly) }
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(Color(hex: 0x1a120c))
                             .frame(width: 38, height: 38)
-                            .pixelFill(Palette.whiteButton, steps: 3, strip: true)
+                            .background(Circle().fill(Palette.whiteButton))
                             .opacity(chat.canSend ? 1 : 0.4)
                     }
                     .disabled(!chat.canSend)
@@ -680,7 +712,7 @@ struct Composer: View {
             }
         }
         .padding(12)
-        .garyGlassPixel()
+        .garyGlass(20)
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
         // what is typed stays when the chat is left (or the app is closed) and opened again

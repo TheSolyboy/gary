@@ -9,8 +9,12 @@ struct UserBubble: View {
     let text: String
     let attachments: [AttachmentRef]
     let session: String?
+    /// The chat, for the newest message only: what was typed lands on it as pixels
+    /// (TextFlightOverlay), and until they have landed its own text is held back.
+    var landing: ChatModel? = nil
 
     var body: some View {
+        let awaited = landing?.sentFlight?.text == text
         VStack(alignment: .trailing, spacing: 6) {
             if !attachments.isEmpty {
                 AttachmentStrip(files: attachments, session: session)
@@ -18,6 +22,11 @@ struct UserBubble: View {
             if !text.isEmpty {
                 Text(text)
                     .font(Typeface.body)
+                    .opacity(awaited ? 0 : 1)
+                    .animation(.easeOut(duration: 0.16), value: awaited)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                        landing?.sentRect = rect
+                    }
                     .textSelection(.enabled)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)

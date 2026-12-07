@@ -290,8 +290,14 @@ public func speechChoices(_ identifiers: [String], automatic: String = "Automati
     return [SpeechChoice(id: "", name: automatic)] + list
 }
 
-/// The locale a recording uses: the chosen one, else the phone's own.
-public func speechLocale(_ chosen: String?, current: Locale = .current) -> Locale {
-    guard let chosen, !chosen.isEmpty else { return current }
-    return Locale(identifier: chosen)
+/// The locale a recording uses: the chosen one, else the phone's first language. `phone` is the
+/// phone's own list of languages (Settings > General > Language). `Locale.current` is not that:
+/// it is the language the app runs in, and the app is in English only, so Automatic listened
+/// for English on a Norwegian phone.
+public func speechLocale(
+    _ chosen: String?, phone: [String] = Locale.preferredLanguages, current: Locale = .current
+) -> Locale {
+    if let chosen, !chosen.isEmpty { return Locale(identifier: chosen) }
+    if let first = phone.first(where: { !$0.isEmpty }) { return Locale(identifier: first) }
+    return current
 }
