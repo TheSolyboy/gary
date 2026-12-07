@@ -757,6 +757,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("cache-control", "no-store")
         self.end_headers()
         seq = 0
+        if script is LIVE and not after:
+            # opened from the start: the approval waits again, also after a test answered it
+            answered.clear()
         try:
             for delay, event in script:
                 seq += 1

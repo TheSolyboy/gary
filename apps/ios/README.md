@@ -67,10 +67,26 @@ A connection given this way is never saved.
 | `-garyPage memory` | open over the chat: `sidebar`, `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `settings-<page>` (`settings-features`, `settings-voice`, ...) |
 | `-garySpeech nb-NO` | start with this speech language for voice input |
 | `-garySession s-live` | open this session instead of a new chat |
-| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice`, `picker`, `artifact-sheet` (the chat's first artifact opens) |
+| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice`, `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled) |
 | `-garyMotion reduced` | full, system, reduced |
 
 ## Fonts
 
-Plus Jakarta Sans and Geist Mono (SIL Open Font License 1.1, licences next to the files in
-`Gary/Resources/Fonts`), Latin subset, converted from WOFF by `scripts/fonts.py`.
+Plus Jakarta Sans, Geist Mono and Doto, the dot-matrix face for counts and stats (SIL Open Font
+License 1.1, licences next to the files in `Gary/Resources/Fonts`), Latin subset, converted from
+WOFF by `scripts/fonts.py`.
+
+## The pixel layer
+
+Gary's look is clean app UI with pixel art as the accent (`docs/design/STYLE.md`). On the phone
+it is `Gary/Components/Pixel.swift`, with the maths in GaryKit's `Pixel.swift` (tested in
+`GaryTests/PixelTests.swift`):
+
+- `DitherGlow`: the warm light behind every screen but the chat, as ordered-dither pixels that
+  drift. A still frame under Reduce Motion, and it stops off screen and in the background.
+- `Typeface.dot`: Doto, for counts and stats only.
+- `PixelCorners`: stepped corners for buttons, inputs and code blocks. Cards and sheets stay round.
+- `HoldToApprove`: the approval card's Approve is a hold of 1.2 s with a segmented pixel bar,
+  light ticks under the finger and a success tap. With VoiceOver it is a plain button.
+- `pixelSweep`: a band of pixels across Copy and the approval when they succeed.
+- `DitherEdge`: the side bar's edge dissolving into the chat.

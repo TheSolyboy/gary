@@ -460,11 +460,15 @@ struct ToolLine: View {
     }
 }
 
-/// Approve or deny a tool call, with one button each.
+/// Approve or deny a tool call. Deny is a tap; Approve is a hold (HoldToApprove), since what
+/// waits here is something Gary can't take back.
 struct ApprovalCard: View {
     let row: ToolRow
     let reason: String
     var onAnswer: ((ToolRow, Bool) -> Void)?
+    @Environment(AppModel.self) private var app
+    /// The hold was kept to the end and the answer is on its way: Deny is off.
+    @State private var held = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -491,14 +495,12 @@ struct ApprovalCard: View {
                         Text("Deny").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(GaryButtonStyle(kind: .quiet))
+                    .disabled(held)
                     .accessibilityIdentifier("deny")
-                    Button {
+                    HoldToApprove(shown: app.launch.demo == "hold" ? 0.62 : nil, onHeld: { held = true }) {
                         onAnswer(row, true)
-                    } label: {
-                        Label("Approve", systemImage: "checkmark").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(GaryButtonStyle(kind: .orange))
-                    .accessibilityIdentifier("approve")
+                    .layoutPriority(1)
                 }
             }
         }
@@ -624,7 +626,7 @@ struct LiveQuiffRow: View {
                     let started = chat.turnStartedAt ?? Date()
                     TimelineView(.periodic(from: started, by: 1)) { context in
                         Text("\(max(0, Int(context.date.timeIntervalSince(started))))s")
-                            .font(Typeface.chip)
+                            .font(Typeface.dot(13, relativeTo: .caption2))
                             .foregroundStyle(Palette.dim)
                     }
                 }

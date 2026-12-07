@@ -68,11 +68,18 @@ shot 34-artifact-sheet-reduced 7 "${GARY[@]}" -garySession s-art -garyDemo artif
 # review after build and next steps as buttons (API 20)
 shot 35-review-and-steps 4 "${GARY[@]}" -garySession s-review
 
+# the pixel layer: the hold on its way (drawn by -garyDemo hold), and Reduce Motion, where the
+# dithered glow is a still frame
+shot 36-approval-hold 9 "${GARY[@]}" -garySession s-live -garyDemo hold
+shot 37-approval-reduced 9 "${GARY[@]}" -garySession s-live -garyMotion reduced
+shot 38-home-reduced 5 "${GARY[@]}" -garyPage home -garyMotion reduced
+
 # Dynamic Type at a large accessibility size
 xcrun simctl ui "$UDID" content_size accessibility-extra-large
 shot 17-large-type-new-chat 5 "${GARY[@]}"
 shot 18-large-type-chat 4 "${GARY[@]}" -garySession s-tools
 shot 19-large-type-sidebar 5 "${GARY[@]}" -garyPage sidebar
+shot 39-large-type-approval 9 "${GARY[@]}" -garySession s-live
 xcrun simctl ui "$UDID" content_size large
 
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true

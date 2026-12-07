@@ -17,7 +17,8 @@ struct ChatView: View {
                 Color.clear
             }
         }
-        .garyScreen()
+        // the chat keeps the soft glow: the transcript stays calm
+        .garyScreen(dither: false)
         .task {
             guard chat == nil else { return }
             let model = ChatModel(app: app, route: route)
@@ -657,8 +658,7 @@ struct Composer: View {
                         Image(systemName: "stop.fill")
                             .font(.system(size: 15, weight: .bold))
                             .frame(width: 38, height: 38)
-                            .background(Circle().fill(Color.white.opacity(0.1)))
-                            .overlay(Circle().strokeBorder(Palette.line2, lineWidth: 1))
+                            .pixelFrame(steps: 3, fill: Color.white.opacity(0.1))
                     }
                     .accessibilityLabel("Stop")
                     .accessibilityIdentifier("stop")
@@ -670,7 +670,7 @@ struct Composer: View {
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(Color(hex: 0x1a120c))
                             .frame(width: 38, height: 38)
-                            .background(Circle().fill(Palette.whiteButton))
+                            .pixelFill(Palette.whiteButton, steps: 3, strip: true)
                             .opacity(chat.canSend ? 1 : 0.4)
                     }
                     .disabled(!chat.canSend)
@@ -680,7 +680,7 @@ struct Composer: View {
             }
         }
         .padding(12)
-        .garyGlass(20)
+        .garyGlassPixel()
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
         // what is typed stays when the chat is left (or the app is closed) and opened again

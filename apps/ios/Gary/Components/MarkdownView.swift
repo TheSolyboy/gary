@@ -108,7 +108,9 @@ struct QuoteBlock: View {
                         .foregroundStyle(Palette.muted)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line2, lineWidth: 1))
+                        .pixelFrame(step: 2, fill: .clear)
+                        .pixelSweep(trigger: copied, color: Palette.ok.opacity(0.4))
+                        .clipShape(PixelCorners(step: 2))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Copy quote")
@@ -140,7 +142,9 @@ struct CodeBlock: View {
                 .accessibilityLabel("Copy code")
             }
             .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .padding(.vertical, 8)
+            .pixelSweep(trigger: copied, color: Palette.ok.opacity(0.35))
+            PixelRule(color: Palette.line)
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
                     .font(Typeface.code)
@@ -149,8 +153,8 @@ struct CodeBlock: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.35)))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line, lineWidth: 1))
+        .clipShape(PixelCorners())
+        .pixelFrame(fill: Color.black.opacity(0.35), edge: Palette.line)
         .sensoryFeedback(.success, trigger: copied)
     }
 }

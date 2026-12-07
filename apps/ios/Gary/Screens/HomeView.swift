@@ -142,7 +142,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Palette.muted)
-                Text(value).font(Typeface.mono(14, .medium, relativeTo: .subheadline))
+                Text(value).font(Typeface.dot(16, relativeTo: .subheadline))
             }
             HStack(spacing: 5) {
                 Circle().fill(tone).frame(width: 6, height: 6)
@@ -308,7 +308,7 @@ struct HomeComposerBox: View {
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(Color(hex: 0x1a120c))
                         .frame(width: 38, height: 38)
-                        .background(Circle().fill(Palette.whiteButton))
+                        .pixelFill(Palette.whiteButton, steps: 3, strip: true)
                         .opacity(composer.canSend ? 1 : 0.4)
                 }
                 .disabled(!composer.canSend)
@@ -317,7 +317,7 @@ struct HomeComposerBox: View {
             }
         }
         .padding(12)
-        .garyGlass(20)
+        .garyGlassPixel()
         // what is typed stays when Home is left and opened again
         .onChange(of: composer.text) { _, _ in composer.keepDraft() }
         .onChange(of: app.keyboardDismissals) { _, _ in focused = false }
@@ -366,7 +366,7 @@ struct HalfCard: View {
             HStack(alignment: .firstTextBaseline) {
                 SectionLabel(text: "Usage \(grid.label)")
                 if usage != nil {
-                    Text("\(compactNumber(grid.total)) tokens")
+                    Text("\(Text(compactNumber(grid.total)).font(Typeface.dot(17, relativeTo: .subheadline))) tokens")
                         .font(Typeface.mono(14, .medium, relativeTo: .subheadline))
                         .foregroundStyle(Palette.orangeLight)
                         .fixedSize()
@@ -393,7 +393,7 @@ struct HalfCard: View {
     private func fact(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title).font(Typeface.chip).foregroundStyle(Palette.dim)
-            Text(value).font(Typeface.mono(13, .medium, relativeTo: .subheadline))
+            Text(value).font(Typeface.dot(15, relativeTo: .subheadline))
         }
         .accessibilityElement(children: .combine)
     }

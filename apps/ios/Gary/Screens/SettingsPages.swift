@@ -1195,7 +1195,7 @@ struct ConnectionPage: View {
                 }
             }
             if let health = app.health {
-                row("Gary") { Text("\(health.version), API \(health.api ?? 1)").font(Typeface.mono(13, relativeTo: .footnote)) }
+                row("Gary") { Text("\(health.version), API \(health.api ?? 1)").font(Typeface.dot(15, relativeTo: .footnote)) }
             }
             if let path = app.config?.path, !path.isEmpty {
                 row("Config") { Text(homePath(path)).font(Typeface.mono(13, relativeTo: .footnote)).lineLimit(1) }
@@ -1232,13 +1232,13 @@ struct AboutPage: View {
             HStack {
                 Text("App").font(Typeface.callout)
                 Spacer()
-                Text(appVersion).font(Typeface.mono(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                Text(appVersion).font(Typeface.dot(15, relativeTo: .footnote)).foregroundStyle(Palette.muted)
             }
             if let health = app.health {
                 HStack {
                     Text("Gary").font(Typeface.callout)
                     Spacer()
-                    Text("\(health.version), API \(health.api ?? 1)").font(Typeface.mono(13, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    Text("\(health.version), API \(health.api ?? 1)").font(Typeface.dot(15, relativeTo: .footnote)).foregroundStyle(Palette.muted)
                 }
             }
             Text("Gary, with Quiff. The iPhone app of Gary's core on your own server.")

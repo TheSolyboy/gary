@@ -2,9 +2,10 @@ import GaryKit
 import SwiftUI
 import UIKit
 
-// Gary's look on the phone (docs/design/STYLE.md): warm dark ground with soft orange light behind
-// the content, glass tinted warm, Plus Jakarta Sans for words and Geist Mono for numbers, times
-// and commands. Every colour and font the screens use comes from here.
+// Gary's look on the phone (docs/design/STYLE.md): warm dark ground with orange light behind the
+// content, glass tinted warm, Plus Jakarta Sans for words, Geist Mono for times and commands and
+// the dot-matrix face for counts. Every colour and font the screens use comes from here; the
+// pixel layer (dithered glows, stepped corners, the hold) is Components/Pixel.swift.
 
 extension Color {
     init(hex: UInt32, opacity: Double = 1) {
@@ -96,10 +97,27 @@ enum Typeface {
     }
 }
 
-/// The ground every screen stands on: dark, with large blurred warm light behind the content.
-/// Without something behind it glass looks flat, so it is always there.
+/// The ground every screen stands on: dark, with warm light behind the content. Without
+/// something behind it glass looks flat, so it is always there. The light is drawn as
+/// ordered-dither pixels that drift (DitherGlow); behind the chat it stays a soft blur, so the
+/// transcript reads calmly.
 struct GaryBackground: View {
+    var dither = true
+
     var body: some View {
+        if dither {
+            ZStack {
+                Palette.ground
+                DitherGlow(field: .screen)
+            }
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+        } else {
+            blurred
+        }
+    }
+
+    private var blurred: some View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
@@ -138,6 +156,14 @@ extension View {
             .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Palette.line, lineWidth: 1))
     }
 
+    /// Glass for an input (the composer): stepped, pixel-grid corners and a 1 px stepped edge.
+    func garyGlassPixel(steps: Int = 3, tint: Color = Palette.orange, strength: Double = 0.08) -> some View {
+        let shape = PixelCorners(step: 3, steps: steps)
+        return self
+            .glassEffect(.regular.tint(tint.opacity(strength)), in: shape)
+            .overlay(shape.strokeBorder(Palette.line2, lineWidth: 1))
+    }
+
     /// A flat card for long lists, where glass on every row would be too much.
     func garyCard(_ radius: CGFloat = 14, selected: Bool = false) -> some View {
         self
@@ -161,11 +187,11 @@ extension View {
                     .strokeBorder(selected ? Palette.orange.opacity(0.35) : Palette.line, lineWidth: 1))
     }
 
-    /// The screen's ground and Gary's text colour.
-    func garyScreen() -> some View {
+    /// The screen's ground and Gary's text colour. `dither: false` for the chat.
+    func garyScreen(dither: Bool = true) -> some View {
         self
             .scrollContentBackground(.hidden)
-            .background(GaryBackground())
+            .background(GaryBackground(dither: dither))
             .foregroundStyle(Palette.text)
             .tint(Palette.orange)
     }
@@ -200,7 +226,8 @@ struct Chip: View {
     }
 }
 
-/// The orange primary button and the white Send button.
+/// The orange primary button and the white Send button, with stepped pixel corners. The two
+/// filled ones stand on a dithered pixel strip; the quiet one has a 1 px stepped edge.
 struct GaryButtonStyle: ButtonStyle {
     enum Kind {
         case orange, white, quiet
@@ -209,20 +236,27 @@ struct GaryButtonStyle: ButtonStyle {
     var kind: Kind = .orange
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let shape = PixelCorners(step: 3, steps: 2)
+        return configuration.label
             .font(Typeface.sans(15, .semibold, relativeTo: .callout))
             .foregroundStyle(kind == .quiet ? Palette.text : Color(hex: 0x1a120c))
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
             .background {
                 switch kind {
-                case .orange: RoundedRectangle(cornerRadius: 10).fill(Palette.orangeButton)
-                case .white: RoundedRectangle(cornerRadius: 10).fill(Palette.whiteButton)
+                case .orange: shape.fill(Palette.orangeButton)
+                case .white: shape.fill(Palette.whiteButton)
                 case .quiet:
-                    RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line2, lineWidth: 1))
+                    shape.fill(Color.white.opacity(0.06))
+                        .overlay(shape.strokeBorder(Palette.line2, lineWidth: 1))
                 }
             }
+            .overlay(alignment: .bottom) {
+                if kind != .quiet {
+                    PixelChecker(color: Color(hex: 0x1b1714, opacity: 0.22)).frame(height: 3)
+                }
+            }
+            .clipShape(shape)
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }

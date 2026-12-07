@@ -69,17 +69,16 @@ struct SideBar: View {
         .background {
             ZStack {
                 Palette.ground
-                Circle()
-                    .fill(Color(hex: 0xc2621c))
-                    .frame(width: 260)
-                    .blur(radius: 90)
-                    .opacity(0.3)
-                    .offset(x: -80, y: -300)
+                DitherGlow(field: .sidebar)
             }
             .ignoresSafeArea()
         }
+        // the bar's edge dissolves into the chat beside it in a rolling wave of pixels
         .overlay(alignment: .trailing) {
-            Rectangle().fill(Palette.line2).frame(width: 1).ignoresSafeArea()
+            DitherEdge(color: Palette.ground)
+                .frame(width: 24)
+                .offset(x: 24)
+                .ignoresSafeArea()
         }
         .task(id: query) {
             if !query.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
@@ -186,7 +185,7 @@ struct SideBar: View {
                 if let note { Chip(text: note) }
                 if let count {
                     Text("\(count)")
-                        .font(Typeface.chip)
+                        .font(Typeface.dot(14, relativeTo: .caption))
                         .foregroundStyle(Palette.muted)
                 }
                 if alert {

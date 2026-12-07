@@ -16,7 +16,7 @@ struct PlanCard: View {
                         Text(window.label).font(Typeface.sans(14, .medium, relativeTo: .subheadline))
                         Spacer()
                         Text("\(Int(window.percent.rounded()))%")
-                            .font(Typeface.mono(14, .medium, relativeTo: .subheadline))
+                            .font(Typeface.dot(17, relativeTo: .subheadline))
                             .foregroundStyle(window.percent >= 85 ? Palette.error : Palette.orangeLight)
                     }
                     DotBar(fraction: min(max(window.percent / 100, 0), 1))
@@ -90,7 +90,7 @@ struct UsageCard: View {
             HStack(alignment: .firstTextBaseline) {
                 SectionLabel(text: "Tokens this week")
                 Text(compactNumber(usage.week?.totalTokens ?? 0))
-                    .font(Typeface.mono(16, .medium, relativeTo: .headline))
+                    .font(Typeface.dot(19, relativeTo: .headline))
                     .foregroundStyle(Palette.orangeLight)
             }
             DotChart(values: usage.daily.suffix(7).map(\.totalTokens))
