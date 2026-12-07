@@ -23,6 +23,7 @@ import {
 import { QuiffFlight, type Flight } from "../components/QuiffFlight";
 import { AttachButtons, PendingFiles, usePendingFiles } from "../components/Attachments";
 import { MessageInput } from "../components/MessageInput";
+import { textFlight } from "../lib/textFlight";
 import { MemoryFlowCard, MemoryFlowLayer, useMemoryFlow } from "../components/MemoryFlow";
 import {
   AGENTIC_API,
@@ -285,6 +286,7 @@ export function Chat({
           });
           handOff(created.id, { text: prompt, attachments });
           newChat.current = created.id;
+          textFlight(typedIn(box.current), prompt);
           type("");
           clearFiles();
           touch();
@@ -295,6 +297,8 @@ export function Chat({
         return;
       }
       if (!given) {
+        // what was typed turns into pixels and flies up to the new message
+        textFlight(typedIn(box.current), prompt);
         type("");
         clearFiles();
       }
@@ -1093,4 +1097,9 @@ function landing(el: HTMLElement | null): Point | null {
 function shown(el: HTMLElement | null): { left: number; top: number; right: number; bottom: number } | null {
   const rect = el?.getBoundingClientRect();
   return rect ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } : null;
+}
+
+/** The box the message is typed in: the textarea, or on a phone's browser the contenteditable. */
+function typedIn(box: HTMLTextAreaElement | null): HTMLElement | null {
+  return box ?? document.querySelector<HTMLElement>(".composer .rich-input");
 }

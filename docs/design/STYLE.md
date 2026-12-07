@@ -35,8 +35,7 @@ the background is always there. Glass blurs it; between the panels the pixels sh
 status chips, Doto (900, the dot-matrix face) for counts and stats. Home's heading is 44px,
 weight 400, `letter-spacing -0.025em`.
 
-**Radius:** cards 13 to 16px, the window 16px. Controls (buttons, inputs, the composer, code
-blocks) have stepped pixel corners instead of a radius. No pills by default.
+**Radius:** controls 9 to 10px, cards 13 to 16px, the window 16px. No pills by default.
 
 **Icons:** line icons, stroke 1.7, round caps. No emoji.
 
@@ -55,11 +54,12 @@ blocks) have stepped pixel corners instead of a radius. No pills by default.
 ## The pixel layer
 
 Gary's look is clean app UI mixed with pixel art. Text, spacing and surfaces stay modern; the
-pixels are an accent. The same six pieces are used on the website (`static/dither.js` and the
+pixels are an accent. The same pieces are used on the website (`static/dither.js` and the
 pixel sections of `static/site.css` in the gary-site repo), in the desktop app and web UI
-(`apps/desktop/src/lib/pixel.ts`, `lib/sweep.ts`, `components/Dither.tsx`,
-`components/HoldButton.tsx`, the last section of `styles.css`) and in the iPhone app (GaryKit
-`Pixel.swift`, `Components/Pixel.swift`).
+(`apps/desktop/src/lib/pixel.ts`, `lib/sweep.ts`, `lib/wave.ts`, `lib/textFlight.ts`,
+`components/Dither.tsx`, `components/HoldButton.tsx`, the last section of `styles.css`) and in
+the iPhone app (GaryKit `Pixel.swift`, `TextFlight.swift` and `VoiceWave.swift`;
+`Components/Pixel.swift`, `TextFlight.swift` and `Voice.swift`).
 
 1. **Dithered glows.** The warm light behind cards and panels is an ordered dither, not a smooth
    gradient: Bayer 4 x 4 (`0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5`), 4px cells with the dot
@@ -74,12 +74,11 @@ pixel sections of `static/site.css` in the gary-site repo), in the desktop app a
    pixels thin out, so nobody reads on top of them.
 2. **Dot-matrix numbers.** Counts, step numbers, clocks, versions and stats are set in Doto 900.
    Running text, names and anything under about 13px stay in the sans or the mono.
-3. **Pixel corners and edges.** Buttons, inputs, the composer and code blocks have stepped
-   corners on a pixel grid (two steps of 2px in the apps, 3px on the website and on a phone's
-   44pt controls; three steps for the composer), with the 1px edge following the steps. Rules
-   inside such a block are dashed (2px on, 2px off). The light primary button stands on a strip
-   of dithered pixels, not a blurred shadow. Keyboard focus lights the edge itself, because an
-   outline would be cut off by the corners. Cards, panels and sheets keep their radius.
+3. **Controls stay ordinary.** In the apps, buttons, inputs, the composer, code blocks and every
+   outline keep their round corners, a plain 1px ring and the usual focus outline: no stepped
+   corners, no pixel edges, no dithered strip under a button. The pixel accent inside a
+   block is the rule: a divider under a code block's header or over an approval is dashed, 2px
+   on and 2px off. The website's own controls are the exception and keep their stepped corners.
 4. **Hold to approve.** An approval is a hold, not a click: a segmented pixel bar fills in 1.2
    seconds while the button is held (pointer, Space or Enter; a finger on the phone, with a
    light haptic tick as it fills and a success haptic at the end), each segment passing through a
@@ -95,12 +94,24 @@ pixel sections of `static/site.css` in the gary-site repo), in the desktop app a
    the wave is the line between the two pages. Ahead of it is still Home, behind it is already
    the new chat; it is dithered at both edges and solid at its crest, and crosses the window
    in about 0.9 seconds. Not with motion reduced.
+7. **The text flight.** Send in a chat turns what was typed into pixels where it stands (2px
+   cells, read from the text itself), and they fly up to the new message and settle as its
+   words: in reading order, so a word lands as that word, warm orange in the air and the text's
+   own colour at both ends, about 0.7 seconds in all. The message's own text is held back until
+   they have landed. Not with motion reduced, and not for a very long message.
+8. **The voice wave** (the phone, while the mic is on). A row of pixel columns over the composer
+   rises with the voice: what is said shows in the middle first and travels to the edges, the
+   top of each column fades in over the dither thresholds, light orange in the middle row and
+   deeper outward. Silent, it breathes as a low ripple. With motion reduced it is a still row of
+   dots.
 
 ## Don't
 
 - No retro game UI: no pixel fonts for text, no chunky borders, no scanlines. One pixel accent
   too many is worse than one too few.
 - No pixels behind the chat's text, and no decoration that makes a tap target smaller.
+- No pixel shapes on controls in the apps: a button, an input or an outline is never stepped or
+  dithered.
 - No purple gradients, glass with nothing behind it, emoji as icons, fake numbers in the
   finished product, or em dashes in UI text.
 - No terminal pastiche in the apps.
