@@ -2,10 +2,12 @@
 
 iOS cannot load WOFF, so the Latin subset of each weight is turned back into TrueType, with its
 names set so every weight has its own PostScript name (the name SwiftUI's Font.custom uses).
-Both fonts are under the SIL Open Font License 1.1; their LICENSE files are copied next to them.
+All three fonts are under the SIL Open Font License 1.1; their LICENSE files are copied next to
+them.
 
     cd apps/desktop && npm ci   # the @fontsource packages
-    python3 apps/ios/scripts/fonts.py
+    python3 apps/ios/scripts/fonts.py            # every font
+    python3 apps/ios/scripts/fonts.py doto       # only the named packages
 
 Needs fontTools (pip install fonttools). WOFF (zlib) needs nothing else.
 """
@@ -13,6 +15,7 @@ Needs fontTools (pip install fonttools). WOFF (zlib) needs nothing else.
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
@@ -21,16 +24,20 @@ ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / "apps/desktop/node_modules/@fontsource"
 OUT = ROOT / "apps/ios/Gary/Resources/Fonts"
 
-STYLES = {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold"}
+STYLES = {400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold", 900: "Black"}
 FONTS = {
     "plus-jakarta-sans": ("Plus Jakarta Sans", "PlusJakartaSans", [400, 500, 600, 700]),
     "geist-mono": ("Geist Mono", "GeistMono", [400, 500]),
+    # the dot-matrix face for counts and stats (the pixel layer, docs/design/STYLE.md)
+    "doto": ("Doto", "Doto", [900]),
 }
 
 
-def build() -> None:
+def build(only: list[str] | None = None) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for package, (family, ps_family, weights) in FONTS.items():
+        if only and package not in only:
+            continue
         for weight in weights:
             style = STYLES[weight]
             source = SOURCE / package / "files" / f"{package}-latin-{weight}-normal.woff"
@@ -61,4 +68,4 @@ def build() -> None:
 
 
 if __name__ == "__main__":
-    build()
+    build(sys.argv[1:] or None)

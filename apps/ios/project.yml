@@ -65,6 +65,7 @@ targets:
           - PlusJakartaSans-Bold.ttf
           - GeistMono-Regular.ttf
           - GeistMono-Medium.ttf
+          - Doto-Black.ttf
         NSCameraUsageDescription: Gary uses the camera to scan the pairing code from the desktop app and to take photos you send in a chat.
         NSMicrophoneUsageDescription: Gary listens while you hold the mic button, to type what you say into the message.
         NSSpeechRecognitionUsageDescription: Gary turns what you say into text on this iPhone before you send it.
