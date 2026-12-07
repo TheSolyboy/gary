@@ -280,3 +280,21 @@ export function segmentCount(width: number): number {
 export function sweepLit(x: number, y: number, head: number, band: number): boolean {
   return 1 - Math.abs(x - head) / band > threshold(x, y) + 0.05;
 }
+
+/** The page wave (lib/wave.ts): how wide the wave is, in parts of its whole reach. */
+export const WAVE_BAND = 0.24;
+
+/**
+ * One cell of the page wave, the line between the old page and the new one. `distance` is how
+ * far the cell is from the wave's origin (0..1) and `front` how far the wave's leading edge has
+ * come. `alpha` is how solid the cell is: nothing ahead of the wave or behind it, dithered at
+ * both edges, solid at the crest (the middle), where the old page is cut away. `depth` runs
+ * from 0 at the leading edge to 1 at the trailing one, for the colour.
+ */
+export function waveCell(distance: number, front: number, cellThreshold: number): { alpha: number; depth: number } {
+  const depth = (front - distance) / WAVE_BAND;
+  if (depth <= 0 || depth >= 1) return { alpha: 0, depth: 0 };
+  // 0 at both edges, 1 at the crest; the ordered dither decides which cells of an edge are lit
+  const crest = 1 - Math.abs(2 * depth - 1);
+  return { alpha: ditherFade(crest * 1.3, cellThreshold * 0.85, 0.15), depth };
+}

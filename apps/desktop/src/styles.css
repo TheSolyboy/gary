@@ -7916,3 +7916,26 @@ canvas.sweep {
 .seg button {
   border-radius: 0;
 }
+/* the page wave (lib/wave.ts): one canvas pixel a cell, scaled up with hard edges */
+.pixel-wave {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 400;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+/* the picture of the page the wave is leaving: over the new page, under the wave */
+.page-wave-old {
+  position: fixed;
+  z-index: 399;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--bg);
+}
+.page-wave-old > .main {
+  width: 100%;
+  height: 100%;
+}

@@ -9,6 +9,7 @@ import { AgentPicker, ModelPicker } from "../components/Pickers";
 import { TopBar, uptime } from "../components/Shell";
 import { ATTACH_API, type PlanWindow, type SessionSummary } from "../lib/api";
 import { handOff, openSettings, useGary, type Route } from "../lib/context";
+import { centreOf, pageWave } from "../lib/wave";
 import { GARY, useAgents } from "../lib/agents";
 import type { Agent } from "../lib/api";
 import { useCached } from "../lib/hooks";
@@ -49,6 +50,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
   };
   const [model, setModel] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const sendButton = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const box = useRef<HTMLTextAreaElement>(null);
@@ -77,24 +79,28 @@ export function Home({ go }: { go: (r: Route) => void }) {
   const chosenModel = model ?? (agent.model || status?.model) ?? "";
   const hello = greeting();
 
-  const send = async (prompt: string, withFiles = true) => {
+  const send = async (prompt: string, withFiles = true, from: Element | null = sendButton.current) => {
     const clean = prompt.trim();
     const attachments = withFiles ? pending.ready : [];
     if ((!clean && !attachments.length) || sending || (withFiles && pending.uploading)) return;
     setSending(true);
     setError(null);
+    const origin = centreOf(from);
     try {
       const session = await client.createSession({
         ...(model ? { model } : {}),
         ...(agent.id !== "gary" ? { agent: agent.id } : {}),
       });
       handOff(session.id, { text: clean, attachments });
+      // one wave of pixels rolls out from the button: ahead of it Home, behind it the new chat
+      const wave = pageWave(origin, document.querySelector<HTMLElement>(".main"));
       if (withFiles) {
         type("");
         pending.clear();
       }
       touch();
       go({ name: "chat", id: session.id });
+      wave?.();
     } catch (e) {
       setError((e as Error).message);
       setSending(false);
@@ -162,6 +168,8 @@ export function Home({ go }: { go: (r: Route) => void }) {
                 </div>
                 <button
                   className="gen"
+                  ref={sendButton}
+                  data-testid="home-send"
                   onClick={() => void send(text)}
                   disabled={(!text.trim() && !pending.ready.length) || pending.uploading || sending}
                 >
@@ -171,7 +179,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
               </div>
             </div>
             <div className="qa">
-              <button className="qc glass" onClick={() => void send(CHECK_SERVER, false)}>
+              <button className="qc glass" onClick={(e) => void send(CHECK_SERVER, false, e.currentTarget)}>
                 <div className="qi">
                   <Icon name="server" />
                 </div>

@@ -3,6 +3,7 @@ import {
   BAYER,
   DRAIN_MS,
   HOLD_MS,
+  WAVE_BAND,
   WINDOW_GLOW,
   calmFactor,
   GLOW_RAMP,
@@ -19,6 +20,7 @@ import {
   segmentLevels,
   sweepLit,
   threshold,
+  waveCell,
 } from "./pixel";
 
 describe("ordered dither", () => {
@@ -185,6 +187,30 @@ describe("hold to approve", () => {
     expect(segmentCount(40)).toBe(8);
     expect(segmentCount(180)).toBe(20);
     expect(segmentCount(2000)).toBe(40);
+  });
+});
+
+describe("the page wave", () => {
+  it("is nothing ahead of the front and nothing behind the wave", () => {
+    expect(waveCell(0.5, 0.3, 0.03).alpha).toBe(0);
+    expect(waveCell(0.5, 0.5, 0.03).alpha).toBe(0);
+    expect(waveCell(0.5, 0.5 + WAVE_BAND, 0.03).alpha).toBe(0);
+    expect(waveCell(0.5, 2, 0.03).alpha).toBe(0);
+  });
+
+  it("is solid at its crest whatever the cell's threshold, so the cut under it is never seen", () => {
+    for (const cellThreshold of [0.03, 0.5, 0.97])
+      for (const off of [-0.08, 0, 0.08])
+        expect(waveCell(0.5, 0.5 + WAVE_BAND * (0.5 + off), cellThreshold).alpha).toBe(1);
+  });
+
+  it("both edges are dithered: cells with a low threshold are lit, those with a high one are not", () => {
+    for (const depth of [0.12, 0.88]) {
+      const front = 0.5 + WAVE_BAND * depth;
+      expect(waveCell(0.5, front, 0.03).alpha).toBe(1);
+      expect(waveCell(0.5, front, 0.9).alpha).toBe(0);
+      expect(waveCell(0.5, front, 0.03).depth).toBeCloseTo(depth);
+    }
   });
 });
 

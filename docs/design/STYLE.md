@@ -90,7 +90,11 @@ pixel sections of `static/site.css` in the gary-site repo), in the desktop app a
    mouse (never on touch), and across Copy and the approval on success. Not with motion reduced.
 6. **Pixel transitions.** Where one surface meets another it may dissolve in pixels: the orange
    footer on the website, the glow thinning out around the chat, the side bar's edge on the
-   phone. Use it sparingly, at most one or two places on a screen.
+   phone. Use it sparingly, at most one or two places on a screen. The one big one is the page
+   wave (`lib/wave.ts`): Send on Home sets off one wave of dithered pixels from the button, and
+   the wave is the line between the two pages. Ahead of it is still Home, behind it is already
+   the new chat; it is dithered at both edges and solid at its crest, and crosses the window
+   in about 0.9 seconds. Not with motion reduced.
 
 ## Don't
 
