@@ -30,6 +30,8 @@ the config all live in `~/.gary/` on your machine, not in somebody's cloud.
   <img src="docs/readme/home.webp" alt="Gary's Home: ask, recent sessions, the Claude plan, usage and the agents" width="100%">
 </p>
 
+<p align="center"><img src="docs/readme/divider.webp" alt="" width="100%"></p>
+
 ## What Gary does
 
 <img align="right" width="120" src="docs/readme/quiff/working.gif" alt="Quiff at work">
@@ -88,6 +90,10 @@ page where all of them live.
 
 Dangerous commands (`rm -rf`, force pushes, deploys, dropping tables, pruning Docker volumes) stop
 and wait for you, with the reason spelled out. The rules are yours to change in `config.toml`.
+
+<p align="center">
+  <img src="docs/readme/approve.webp" alt="Hold to approve: a pixel bar fills while you hold, then the command runs" width="100%">
+</p>
 
 <p align="center">
   <img src="docs/readme/approval.webp" alt="Gary waits for approval before docker system prune" width="100%">
@@ -180,6 +186,8 @@ And the boring parts that matter: Anthropic, OpenAI, OpenRouter and any OpenAI-c
 (local models too), switchable per session; token usage per day and per model; long sessions
 compacted without losing the thread; one daemon that stays small and doesn't need a restart.
 
+<p align="center"><img src="docs/readme/divider.webp" alt="" width="100%"></p>
+
 ## Meet Quiff
 
 Gary's mascot is Quiff: a little five-armed creature with its mantle swept back like a pompadour,
@@ -211,6 +219,8 @@ Quiff is made of plain squares in four colours, so it is easy to animate, easy t
 easy to draw. Fan art very welcome. The pixels live in
 [`docs/design/mascot/quiff.json`](docs/design/mascot/quiff.json), and the sprite sheet for your own
 apps in [`assets/mascot/`](assets/mascot/README.md).
+
+<p align="center"><img src="docs/readme/divider.webp" alt="" width="100%"></p>
 
 ## Run it
 
@@ -263,6 +273,8 @@ commands, and `/model` opens the model picker. See [the chat](docs/config.md#the
 Everything else (providers, approval rules, MCP servers, jobs, memory, channels, push) is in
 [docs/config.md](docs/config.md).
 
+<p align="center"><img src="docs/readme/divider.webp" alt="" width="100%"></p>
+
 ## Develop
 
 ```bash
@@ -279,7 +291,9 @@ the SQLite storage, and `memory/` the memory engine. The desktop and web app liv
 
 The screenshots above come from a demo with made-up data and a scripted model
 (`apps/desktop/e2e/shoot-readme.mjs`); the Quiffs are cut from the sprite sheet by
-`scripts/readme_quiffs.py`.
+`scripts/readme_quiffs.py`. The banner, the hold-to-approve loop and the dividers are drawn from
+`docs/readme/src/` by `apps/desktop/e2e/shoot-readme-art.mjs`, in the same pixel style as
+[gary-agent.space](https://gary-agent.space).
 
 ## License
 

@@ -4,19 +4,15 @@
      (the demo's Home), terminal.png (the demo's backup fix in `gary`), phone.png (the iPhone app
      in the simulator, from the iOS workflow's screenshots). -->
 <html><head><meta charset="utf-8">
+<link rel="stylesheet" href="pixel.css">
 <style>
 @font-face{font-family:Jakarta;font-weight:500;src:url(../../../apps/desktop/node_modules/@fontsource/plus-jakarta-sans/files/plus-jakarta-sans-latin-500-normal.woff2)}
 @font-face{font-family:Mono;font-weight:500;src:url(../../../apps/desktop/node_modules/@fontsource/geist-mono/files/geist-mono-latin-500-normal.woff2)}
 *{box-sizing:border-box;margin:0}
 html,body{background:transparent}
-.b{position:relative;width:1900px;height:780px;border-radius:26px;overflow:hidden;background:#0d0a08;font-family:Jakarta,sans-serif;color:#efe9e3}
-.glow{position:absolute;border-radius:50%;filter:blur(90px)}
-.g1{width:1300px;height:520px;left:300px;top:160px;background:#c2621c;opacity:.42}
-.g2{width:420px;height:300px;left:700px;top:-120px;background:#ff9a3d;opacity:.28}
-.g3{width:700px;height:500px;left:-200px;bottom:-280px;background:#5a2a10;opacity:.7}
-.g4{width:600px;height:500px;right:-200px;bottom:-260px;background:#5a2a10;opacity:.6}
-.noise{position:absolute;inset:0;opacity:.05;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
-.edge{position:absolute;inset:0;border-radius:26px;box-shadow:inset 0 0 0 1px rgba(255,236,220,.10)}
+.b{position:relative;width:1900px;height:780px;overflow:hidden;background:#0b0806;clip-path:var(--pc-b);font-family:Jakarta,sans-serif;color:#efe9e3}
+.b>canvas{inset:0;width:100%;height:100%}
+.edge{position:absolute;inset:0;clip-path:var(--pc-b);background:rgba(255,236,220,.12);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);padding:1.5px}
 
 .desk{position:absolute;left:600px;top:150px;width:920px;border-radius:14px;overflow:hidden;background:#15100c;
   box-shadow:0 0 0 1px rgba(255,236,220,.12),0 40px 90px rgba(0,0,0,.6)}
@@ -34,22 +30,22 @@ html,body{background:transparent}
 .phone .island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:96px;height:28px;border-radius:20px;background:#000}
 
 /* labels */
-.tag{position:absolute;font:500 15px Mono;letter-spacing:.06em;text-transform:uppercase;color:#ffb35c;
-  padding:7px 12px;border-radius:9px;background:rgba(20,14,10,.82);border:1px solid rgba(242,144,43,.45)}
+.tag{position:absolute;display:flex;align-items:center;gap:10px;font:500 15px Mono;letter-spacing:.06em;text-transform:uppercase;color:#efe9e3;padding:8px 14px 8px 12px}
+.tag .dot{font-size:16px;letter-spacing:.02em;color:#ffb35c}
 .quiff{position:absolute;left:1032px;top:22px;width:108px;image-rendering:pixelated;filter:drop-shadow(0 10px 18px rgba(0,0,0,.5))}
 </style></head><body>
 <div class="b" id="hero">
-  <div class="glow g1"></div><div class="glow g2"></div><div class="glow g3"></div><div class="glow g4"></div>
-  <div class="noise"></div>
+  <canvas data-px="hero" data-cell="8"></canvas>
   <img class="quiff" src="../quiff/quiff.png" alt="" style="left:196px;top:86px;width:176px">
 
   <div class="desk"><div class="bar"><i></i><i></i><i></i><span>Gary</span></div><div class="shot"><img src="hero/desktop.png" alt=""></div></div>
   <div class="term"><img src="hero/terminal.png" alt=""></div>
   <div class="phone"><div class="screen"><img src="hero/phone.png" alt=""><div class="island"></div></div></div>
 
-  <div class="tag" style="left:600px;top:102px">Desktop · Web</div>
-  <div class="tag" style="left:40px;top:265px">Terminal</div>
-  <div class="tag" style="left:1560px;top:62px">iPhone</div>
+  <div class="tag px o" style="left:600px;top:100px"><b class="dot">02</b>Desktop · Web</div>
+  <div class="tag px o" style="left:40px;top:263px"><b class="dot">01</b>Terminal</div>
+  <div class="tag px o" style="left:1560px;top:60px"><b class="dot">03</b>iPhone</div>
   <div class="edge"></div>
 </div>
+<script src="pixel.js"></script>
 </body></html>

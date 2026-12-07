@@ -1,0 +1,12 @@
+/* The pixel layer for the README pictures, as on gary-agent.space: stepped pixel corners,
+   dot-matrix numbers (Doto), dithered fills. */
+@font-face{font-family:Doto;font-weight:900;src:url(fonts/doto-900.woff2)}
+:root{--pc-s:polygon(0px 6px, 3px 6px, 3px 3px, 6px 3px, 6px 0px, calc(100% - 6px) 0px, calc(100% - 6px) 3px, calc(100% - 3px) 3px, calc(100% - 3px) 6px, calc(100% - 0px) 6px, calc(100% - 0px) calc(100% - 6px), calc(100% - 3px) calc(100% - 6px), calc(100% - 3px) calc(100% - 3px), calc(100% - 6px) calc(100% - 3px), calc(100% - 6px) calc(100% - 0px), 6px calc(100% - 0px), 6px calc(100% - 3px), 3px calc(100% - 3px), 3px calc(100% - 6px), 0px calc(100% - 6px));--pc-b:polygon(0px 16px, 4px 16px, 4px 8px, 8px 8px, 8px 4px, 16px 4px, 16px 0px, calc(100% - 16px) 0px, calc(100% - 16px) 4px, calc(100% - 8px) 4px, calc(100% - 8px) 8px, calc(100% - 4px) 8px, calc(100% - 4px) 16px, calc(100% - 0px) 16px, calc(100% - 0px) calc(100% - 16px), calc(100% - 4px) calc(100% - 16px), calc(100% - 4px) calc(100% - 8px), calc(100% - 8px) calc(100% - 8px), calc(100% - 8px) calc(100% - 4px), calc(100% - 16px) calc(100% - 4px), calc(100% - 16px) calc(100% - 0px), 16px calc(100% - 0px), 16px calc(100% - 4px), 8px calc(100% - 4px), 8px calc(100% - 8px), 4px calc(100% - 8px), 4px calc(100% - 16px), 0px calc(100% - 16px))}
+canvas[data-px]{position:absolute;display:block;pointer-events:none}
+.px{position:relative;isolation:isolate;clip-path:var(--pc-s);background:rgba(255,236,220,.2)}
+.px::before{content:"";position:absolute;inset:1.5px;z-index:-1;clip-path:var(--pc-s);background:#15100c}
+.px.big,.px.big::before{clip-path:var(--pc-b)}
+.px.o{background:rgba(242,144,43,.6)}
+.px.o::before{background:#1d130b}
+.dot{font-family:Doto;font-weight:900}
+.dith{background:repeating-conic-gradient(var(--c,#e8743b) 0 25%,transparent 0 50%) 0 0/4px 4px}

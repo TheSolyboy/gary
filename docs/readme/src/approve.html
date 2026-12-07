@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- "It asks first": hold to approve, as a loop. Rendered to ../approve.webp by apps/desktop/e2e/shoot-readme-art.mjs. -->
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="pixel.css">
+<style>
+@font-face{font-family:Jakarta;font-weight:500;src:url(../../../apps/desktop/node_modules/@fontsource/plus-jakarta-sans/files/plus-jakarta-sans-latin-500-normal.woff2)}
+@font-face{font-family:Jakarta;font-weight:600;src:url(../../../apps/desktop/node_modules/@fontsource/plus-jakarta-sans/files/plus-jakarta-sans-latin-600-normal.woff2)}
+@font-face{font-family:Mono;font-weight:500;src:url(../../../apps/desktop/node_modules/@fontsource/geist-mono/files/geist-mono-latin-500-normal.woff2)}
+*{box-sizing:border-box;margin:0}
+html,body{background:transparent}
+.b{position:relative;width:1280px;height:480px;overflow:hidden;background:#0b0806;color:#efe9e3;font-family:Jakarta,sans-serif;clip-path:var(--pc-b)}
+.b>canvas{inset:0;width:100%;height:100%}
+.edge{position:absolute;inset:0;clip-path:var(--pc-b);background:rgba(255,236,220,.12);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);padding:1.5px}
+.card{position:absolute;left:250px;top:56px;width:780px;padding:30px 32px 28px}
+.card::before{background:#130e0a}
+.top{display:flex;gap:20px}
+.ico{flex:none;width:58px;height:58px;display:grid;place-items:center;color:#ffb35c}
+.ico svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+h3{font-size:25px;font-weight:600;letter-spacing:-.015em}
+.top p{margin-top:6px;color:#9a9089;font-size:19px;line-height:1.45;font-weight:500}
+.cmd{display:flex;align-items:center;gap:14px;margin-top:24px;padding:14px 18px;font:500 18px Mono;color:#e8dccf}
+.cmd .s{color:#ffb35c}
+.cmd .sp{flex:1}
+.cmd .n{font-family:Doto;font-weight:900;font-size:21px;color:#5bd68a}
+.cmd small{font:500 16px Jakarta;color:#9a9089}
+.hold{position:relative;margin-top:16px;height:70px;display:grid;place-items:center;font-size:21px;font-weight:600}
+.hold::before{background:repeating-linear-gradient(90deg,rgba(255,255,255,.035) 0 3px,transparent 3px 7px),#17110c}
+.segs{position:absolute;inset:8px;display:grid;grid-template-columns:repeat(28,1fr);gap:4px}
+.segs i[data-l="1"]{background:repeating-conic-gradient(#e8743b 0 25%,transparent 0 50%) 0 0/6px 6px}
+.segs i[data-l="2"]{background:repeating-conic-gradient(#e8743b 0 25%,transparent 0 50%) 0 0/3px 3px}
+.segs i[data-l="3"]{background:#e8743b;box-shadow:0 0 14px rgba(232,116,59,.55)}
+.lbl{position:relative;text-shadow:0 1px 10px rgba(0,0,0,.8)}
+.hold.done{color:#1d1007}
+.hold.done .lbl{text-shadow:none}
+.hold canvas{inset:0;width:100%;height:100%;z-index:1;mix-blend-mode:screen}
+.res{display:flex;align-items:baseline;justify-content:center;gap:10px;height:0;overflow:hidden;color:#9a9089;font-size:19px;font-weight:500;opacity:0}
+.res b{font-family:Doto;font-weight:900;font-size:26px;color:#ffb35c}
+.res.on{height:30px;margin-top:16px;opacity:1}
+.cur{position:absolute;width:30px;filter:drop-shadow(0 4px 8px rgba(0,0,0,.6))}
+.cur.down{transform:scale(.9)}
+</style></head><body>
+<div class="b" id="approve">
+  <canvas data-px="card" data-cell="8"></canvas>
+  <div class="card px big">
+    <div class="top">
+      <span class="ico px o"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+      <div><h3>Approve this command?</h3><p>It deletes every unused image on the server. Running stacks keep theirs.</p></div>
+    </div>
+    <div class="cmd px"><span class="s">$</span>docker image prune -a --filter 'until=720h'<span class="sp"></span><b class="n">14</b><small>images</small></div>
+    <div class="hold px" id="hold"><canvas id="sw"></canvas><span class="segs" id="segs"></span><span class="lbl" id="lbl">Hold to approve</span></div>
+    <p class="res" id="res"><b>23 GB</b>back. Gary is checking the stacks.</p>
+  </div>
+  <svg class="cur" id="cur" viewBox="0 0 18 22"><path d="M1 1v17l4.6-4.4 3 6.8 3-1.3-3-6.6H15z" fill="#fff" stroke="#1b1714" stroke-width="1.4" stroke-linejoin="round"/></svg>
+  <div class="edge"></div>
+</div>
+<script>
+const N = 28, segs = document.getElementById("segs"), hold = document.getElementById("hold"), lbl = document.getElementById("lbl");
+const res = document.getElementById("res"), cur = document.getElementById("cur"), sw = document.getElementById("sw");
+segs.innerHTML = "<i></i>".repeat(N);
+const cells = [...segs.children];
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + .5) / 16);
+const clamp = (v) => Math.max(0, Math.min(1, v)), span = (u, a, b) => clamp((u - a) / (b - a)), ease = (t) => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+window.scene = (u) => {
+  // 0-.14 the cursor comes in, .14-.6 held, .6-.92 approved, then back
+  const p = span(u, .16, .6), done = u >= .6 && u < .93;
+  const f = done ? N : p * N;
+  cells.forEach((c, i) => { c.dataset.l = f >= i + 1 ? 3 : f > i + .66 ? 2 : f > i + .33 ? 1 : 0; });
+  hold.classList.toggle("done", done);
+  lbl.textContent = done ? "Approved" : p > 0 ? `Approving in ${((1 - p) * 1.6).toFixed(1)} s` : "Hold to approve";
+  res.classList.toggle("on", done);
+  const r = hold.getBoundingClientRect(), A = [1120, 440], B = [r.left + r.width * .62, r.top + r.height * .5];
+  const k = ease(span(u, .02, .15)) * (1 - ease(span(u, .66, .8)));
+  cur.style.left = A[0] + (B[0] - A[0]) * k + "px"; cur.style.top = A[1] + (B[1] - A[1]) * k + "px";
+  cur.classList.toggle("down", u >= .15 && u < .6);
+  // the sweep when it lands
+  const rr = hold.getBoundingClientRect(), d = 2; sw.width = rr.width * d; sw.height = rr.height * d;
+  const c = sw.getContext("2d"), s = 4 * d, W = Math.ceil(sw.width / s), H = Math.ceil(sw.height / s), band = W * .35;
+  const q = span(u, .6, .7);
+  if (q > 0 && q < 1) {
+    const head = -band + q * (W + band * 2); c.fillStyle = "rgba(255,224,166,.75)";
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const k2 = 1 - Math.abs(x - head) / band; if (k2 > BAYER[(y & 3) * 4 + (x & 3)] + .05) c.fillRect(x * s, y * s, s - d, s - d); }
+  }
+};
+</script>
+<script src="pixel.js"></script>
+</body></html>
