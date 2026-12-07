@@ -1,14 +1,14 @@
 /**
  * The page wave: Send on Home sets off one wave of dithered pixels from the button. The wave is
  * the line between the two pages: ahead of it is still Home, behind it is already the new chat.
- * Not with motion reduced: then the chat just opens.
+ * Not with motion reduced or Big animations off: then the chat just opens.
  *
  * How: the chat is put in at once. A still copy of Home lies over it, cut away by a growing
  * circle; the wave's pixels are drawn on the circle's edge, solid at its crest, so the cut is
  * never seen.
  */
 
-import { motionOn } from "./motion";
+import { bigMotionOn } from "./motion";
 import { threshold, waveCell, WAVE_BAND } from "./pixel";
 
 const CELL = 6;
@@ -90,7 +90,7 @@ function copyOf(page: HTMLElement): HTMLElement {
  * Null when nothing should move.
  */
 export function pageWave(origin: { x: number; y: number }, page: HTMLElement | null): (() => void) | null {
-  if (typeof document === "undefined" || !page || !motionOn()) return null;
+  if (typeof document === "undefined" || !page || !bigMotionOn()) return null;
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext?.("2d");
   if (!ctx) return null;

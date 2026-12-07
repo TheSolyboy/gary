@@ -9,6 +9,11 @@
  * Kept per app or browser in localStorage. Every animation reads it through `useMotion()` (React)
  * or `motionOn()`; CSS reads `data-motion` on the root element, which `applyMotion()` keeps
  * current.
+ *
+ * Big animations have a switch of their own next to it: the large set pieces (the page wave from
+ * Home's Send, what was typed flying up to the new message, Quiff's jump to it, the dots that fly
+ * between the memory cloud and Quiff). Off, those are left out and everything small still moves.
+ * They read `useBigMotion()` or `bigMotionOn()`, which is never true when Motion says still.
  */
 
 import { useSyncExternalStore } from "react";
@@ -22,6 +27,8 @@ export const MOTION_SETTINGS: { value: MotionSetting; label: string; hint: strin
 ];
 
 export const MOTION_KEY = "gary.motion";
+/** "off" when the big animations are switched off; anything else is on. */
+export const BIG_MOTION_KEY = "gary.motion.big";
 const QUERY = "(prefers-reduced-motion: reduce)";
 
 /** Whether things move, for a setting and whether the system asks for less motion. */
@@ -51,7 +58,16 @@ function systemReduced(): boolean {
   }
 }
 
+function readBig(): boolean {
+  try {
+    return localStorage.getItem(BIG_MOTION_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
 let setting: MotionSetting | null = null;
+let big: boolean | null = null;
 const listeners = new Set<() => void>();
 let watching = false;
 
@@ -75,8 +91,9 @@ function watchSystem() {
   }
   // another window or tab of the same app changed it
   window.addEventListener("storage", (event) => {
-    if (event.key !== MOTION_KEY) return;
-    setting = parseMotion(event.newValue);
+    if (event.key === MOTION_KEY) setting = parseMotion(event.newValue);
+    else if (event.key === BIG_MOTION_KEY) big = event.newValue !== "off";
+    else return;
     notify();
   });
 }
@@ -125,7 +142,46 @@ export function useMotion(): boolean {
   return useSyncExternalStore(subscribe, motionOn, () => true);
 }
 
-/** For tests: forget the cached setting so the next read goes to storage. */
+// --- big animations ----------------------------------------------------------------------------
+
+function currentBig(): boolean {
+  big ??= readBig();
+  return big;
+}
+
+/** The Big animations switch as it is set (whatever Motion says). */
+export function getBigMotionSetting(): boolean {
+  return currentBig();
+}
+
+export function setBigMotionSetting(on: boolean) {
+  big = on;
+  try {
+    localStorage.setItem(BIG_MOTION_KEY, on ? "on" : "off");
+  } catch {
+    /* not kept; it applies until the window closes */
+  }
+  notify();
+}
+
+/** Whether the big animations play right now: the switch is on, and things move at all. */
+export function bigMotionOn(): boolean {
+  return currentBig() && motionOn();
+}
+
+/** The switch, and a way to change it. */
+export function useBigMotionSetting(): [boolean, (on: boolean) => void] {
+  const value = useSyncExternalStore(subscribe, currentBig, () => true);
+  return [value, setBigMotionSetting];
+}
+
+/** True when the big animations may play (the switch, and Motion). */
+export function useBigMotion(): boolean {
+  return useSyncExternalStore(subscribe, bigMotionOn, () => true);
+}
+
+/** For tests: forget the cached settings so the next read goes to storage. */
 export function resetMotionForTests() {
   setting = null;
+  big = null;
 }

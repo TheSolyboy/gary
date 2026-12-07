@@ -48,7 +48,7 @@ import { usePref } from "../lib/prefs";
 import { autoGrow } from "../lib/hooks";
 import { QUIFF_LABEL, quiffBox, type QuiffSize } from "../lib/quiff";
 import { feetOf, type FlightKind, type Point } from "../lib/quiffJump";
-import { useMotion } from "../lib/motion";
+import { useBigMotion } from "../lib/motion";
 import { useDrawerSwipe } from "../lib/swipe";
 import { modelLabel, sessionTitle } from "../lib/strings";
 import {
@@ -125,7 +125,8 @@ export function Chat({
   /** Set by a send, taken by the render that draws the new message: where the flight starts. */
   const takeOff = useRef<{ from: Point; fromSize: QuiffSize; kind: FlightKind } | null>(null);
   const flightKey = useRef(0);
-  const moving = useMotion();
+  // Quiff's jump to a new message is one of the big animations; without them it fades in there
+  const jumping = useBigMotion();
   /** The artifact open in the panel beside the chat (its version; null: the newest). */
   const [panel, setPanel] = useState<{ id: string; version: number | null } | null>(null);
   const [savedShare, saveShare] = usePref("artifactShare");
@@ -304,7 +305,7 @@ export function Chat({
       }
       if (box.current) box.current.style.height = "auto";
       stick.current = true;
-      takeOff.current = standing(chatBox.current, moving);
+      takeOff.current = standing(chatBox.current, jumping);
       setT((prev) => startTurn(prev, prompt, attachments));
       touch();
       const ids = attachments.map((a) => a.id);
@@ -312,7 +313,7 @@ export function Chat({
       // The first message names the session; show the title while the turn runs.
       window.setTimeout(() => void refreshSession(), 800);
     },
-    [id, client, draftModel, draftEffort, draftAgent, go, run, touch, refreshSession, ready, uploading, moving, type, clearFiles],
+    [id, client, draftModel, draftEffort, draftAgent, go, run, touch, refreshSession, ready, uploading, jumping, type, clearFiles],
   );
 
   /** A next-step button under the last answer: the label is the owner's message in the chat,
@@ -321,12 +322,12 @@ export function Chat({
     (step: NextStep) => {
       if (!id || t.running) return;
       stick.current = true;
-      takeOff.current = standing(chatBox.current, moving);
+      takeOff.current = standing(chatBox.current, jumping);
       setT((prev) => startTurn(prev, step.label));
       touch();
       void run(id, (signal) => client.turn(id, step.prompt, signal, [], step));
     },
-    [id, t.running, client, run, touch, moving],
+    [id, t.running, client, run, touch, jumping],
   );
 
   /** Bumped when the page comes back after a while away (a phone's browser in the background,

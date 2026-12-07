@@ -46,7 +46,7 @@ import {
   type Saved,
   type XY,
 } from "../lib/memoryFlow";
-import { useMotion } from "../lib/motion";
+import { useBigMotion, useMotion } from "../lib/motion";
 import { Constellation } from "./Constellation";
 import { Icon } from "./Icons";
 import { webglWorks } from "./MemoryView";
@@ -509,10 +509,12 @@ export function useMemoryFlow({
   storedTokens: number | undefined;
 }): MemoryFlow {
   const motion = useMotion();
+  // the dots that fly between the cloud and Quiff are one of the big animations
+  const flying = useBigMotion();
   const fxRef = useRef<FlowFx | null>(null);
   fxRef.current ??= new FlowFx();
   const fx = fxRef.current;
-  fx.motion = motion;
+  fx.motion = flying;
 
   const { health } = useGary();
   const api = health.api ?? 1;

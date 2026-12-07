@@ -34,7 +34,7 @@ import type {
 import { ATTACH_API, MEMORY_EDIT_API, MIN_API } from "../lib/api";
 import { useGary } from "../lib/context";
 import { cacheKey, invalidate, peek, put } from "../lib/cache";
-import { MOTION_SETTINGS, useMotionSetting } from "../lib/motion";
+import { MOTION_SETTINGS, useBigMotionSetting, useMotion, useMotionSetting } from "../lib/motion";
 import { FEATURES, blockedBy, whenItApplies } from "../lib/features";
 import {
   GATE_MAX,
@@ -101,6 +101,40 @@ export function MotionChoice() {
             data-value={m.value}
           >
             {m.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Big animations: the large set pieces, apart from Motion. Kept in this app or browser. */
+export function BigMotionChoice() {
+  const [big, setBig] = useBigMotionSetting();
+  const moving = useMotion();
+  const hint = !moving
+    ? "Off while Motion is still"
+    : big
+      ? "The wave from Home, your message flying up, Quiff's jump, the memory dots"
+      : "Left out. Everything small still moves";
+  return (
+    <div className="seg-row" data-testid="big-motion-setting">
+      <span>
+        Big animations
+        <br />
+        <span className="fine">{hint}</span>
+      </span>
+      <div className="seg" role="radiogroup" aria-label="Big animations">
+        {[true, false].map((on) => (
+          <button
+            key={on ? "on" : "off"}
+            role="radio"
+            aria-checked={big === on}
+            disabled={!moving}
+            onClick={() => setBig(on)}
+            data-value={on ? "on" : "off"}
+          >
+            {on ? "On" : "Off"}
           </button>
         ))}
       </div>
@@ -2580,6 +2614,7 @@ function AppearanceSection() {
         <i style={{ background: "#8f78f0" }} />
       </div>
       <MotionChoice />
+      <BigMotionChoice />
       <Row
         label="Tool calls"
         hint={

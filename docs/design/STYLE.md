@@ -105,6 +105,13 @@ the iPhone app (GaryKit `Pixel.swift`, `TextFlight.swift` and `VoiceWave.swift`;
    deeper outward. Silent, it breathes as a low ripple. With motion reduced it is a still row of
    dots.
 
+The large set pieces have a switch of their own, Settings > Appearance > Big animations: the page
+wave, the text flight, Quiff's jump to a new message and the dots that fly between the memory
+cloud and Quiff. Off, they are left out and everything small still moves (the glow, Quiff, the
+hold bar, sweeps). They never play while Motion is still. A new animation of that size goes
+behind the same switch (`bigMotionOn()` in the apps' `lib/motion.ts`, `garyBigMotion` on the
+phone).
+
 ## Don't
 
 - No retro game UI: no pixel fonts for text, no chunky borders, no scanlines. One pixel accent

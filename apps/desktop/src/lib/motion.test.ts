@@ -7,7 +7,11 @@ import {
   motionAllowed,
   motionOn,
   parseMotion,
+  BIG_MOTION_KEY,
+  bigMotionOn,
+  getBigMotionSetting,
   resetMotionForTests,
+  setBigMotionSetting,
   setMotionSetting,
 } from "./motion";
 
@@ -61,5 +65,31 @@ describe("motion", () => {
     localStorage.setItem(MOTION_KEY, "nonsense");
     resetMotionForTests();
     expect(getMotionSetting()).toBe("full");
+  });
+
+  it("has a switch of its own for the big animations", () => {
+    // on by default
+    expect(getBigMotionSetting()).toBe(true);
+    expect(bigMotionOn()).toBe(true);
+    // off: the big ones stop, everything else still moves
+    setBigMotionSetting(false);
+    expect(localStorage.getItem(BIG_MOTION_KEY)).toBe("off");
+    expect(bigMotionOn()).toBe(false);
+    expect(motionOn()).toBe(true);
+    // the choice is kept
+    resetMotionForTests();
+    expect(getBigMotionSetting()).toBe(false);
+    setBigMotionSetting(true);
+    expect(localStorage.getItem(BIG_MOTION_KEY)).toBe("on");
+    expect(bigMotionOn()).toBe(true);
+    // never while nothing moves at all, whatever the switch says
+    setMotionSetting("reduced");
+    expect(getBigMotionSetting()).toBe(true);
+    expect(bigMotionOn()).toBe(false);
+    setMotionSetting("system");
+    systemAsksForLessMotion(true);
+    expect(bigMotionOn()).toBe(false);
+    systemAsksForLessMotion(false);
+    expect(bigMotionOn()).toBe(true);
   });
 });

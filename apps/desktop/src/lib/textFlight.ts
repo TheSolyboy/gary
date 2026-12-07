@@ -1,7 +1,7 @@
 /**
  * The text flight: Send in a chat turns what was typed into pixels where it stands, and the
- * pixels fly up and settle as the words of the new message. Not with motion reduced: then the
- * message is simply there.
+ * pixels fly up and settle as the words of the new message. Not with motion reduced or Big
+ * animations off: then the message is simply there.
  *
  * How: the typed text is drawn again on a hidden canvas, word by word where the browser laid it
  * out, and read back as a grid of lit cells. The same is done for the new message once it is in
@@ -12,7 +12,7 @@
  * iPhone app has the same in GaryKit's TextFlight.swift.
  */
 
-import { motionOn } from "./motion";
+import { bigMotionOn } from "./motion";
 import { hash } from "./pixel";
 
 /** How long the pixels are in the air, first to leave until last to land. */
@@ -201,7 +201,7 @@ const STUCK_MS = 3000;
  * `feed` (a `.bub` that was not there before, holding `text`); the pixels fly to it.
  */
 export function textFlight(box: HTMLElement | null, text: string, feed: () => ParentNode | null = () => document): void {
-  if (typeof document === "undefined" || !box || !text.trim() || !motionOn()) return;
+  if (typeof document === "undefined" || !box || !text.trim() || !bigMotionOn()) return;
   // a textarea's words cannot be asked where they are: a hidden copy of it can
   const mirror = box instanceof HTMLTextAreaElement ? mirrorOf(box) : null;
   const read = mirror ?? box;
