@@ -6245,8 +6245,8 @@ select.finput {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* the screen takes the room left in the panel and the picture fits it whole, never cropped:
-   as wide as the room allows, as tall as the room allows, whichever is less */
+/* the screen takes the room left in the panel and the browser window fits it whole, never
+   cropped: as wide as the room allows, as tall as the room allows, whichever is less */
 .cscreen {
   flex: 1 1 0;
   min-height: 120px;
@@ -6255,14 +6255,22 @@ select.finput {
   justify-content: center;
   align-items: flex-start;
 }
+.cwin {
+  --chrome: 0px;
+  width: min(100cqw, calc((100cqh - var(--chrome)) * var(--ar, 1.6)));
+  border-radius: 12px;
+  overflow: hidden;
+  background: #2b2622;
+  box-shadow: 0 0 0 1px var(--line2), 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.cwin:has(.cchrome) {
+  --chrome: 80px;
+}
 .cpic {
   position: relative;
-  width: min(100cqw, calc(100cqh * var(--ar, 1.6)));
+  width: 100%;
   aspect-ratio: var(--ar, 1.6);
-  border-radius: 10px;
-  overflow: hidden;
   background: #000;
-  box-shadow: inset 0 0 0 1px var(--line2);
 }
 .cpic img {
   display: block;
@@ -6272,7 +6280,7 @@ select.finput {
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
-.cscreen.live .cpic {
+.cscreen.live .cwin {
   box-shadow: 0 0 0 2px var(--o), 0 0 24px rgba(242, 144, 43, 0.35);
 }
 .cscreen.live img {
@@ -6314,15 +6322,21 @@ select.finput {
   box-shadow: inset 0 0 0 1px rgba(242, 144, 43, 0.45);
   font-size: 12.5px;
 }
-/* the browser's tabs and address bar, above the picture */
+/* the browser's own top: a tab strip and a toolbar, like Chrome's dark theme. The shown tab is
+   the toolbar's colour and runs into it; the others sit on the darker strip. */
 .cchrome {
+  height: 80px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  font-family: inherit;
 }
 .ctabs {
   display: flex;
-  gap: 4px;
+  align-items: flex-end;
+  gap: 0;
+  height: 40px;
+  padding: 0 8px;
+  background: #171412;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -6330,75 +6344,169 @@ select.finput {
   display: none;
 }
 .ctab {
+  position: relative;
   display: flex;
   align-items: center;
-  min-width: 0;
-  max-width: 200px;
-  flex: 0 1 auto;
+  flex: 0 1 220px;
+  min-width: 56px;
+  height: 34px;
+  padding: 0 4px 0 10px;
+  border-radius: 10px 10px 0 0;
+  color: #a8a29b;
+}
+/* the thin line between two tabs, gone next to the shown one and on hover */
+.ctab + .ctab::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.ctab.on::before,
+.ctab.on + .ctab::before,
+.ctab:hover::before,
+.ctab:hover + .ctab::before {
+  display: none;
+}
+.ctab:not(.on):hover {
+  background: rgba(255, 255, 255, 0.06);
+  height: 30px;
+  margin-bottom: 4px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
-  box-shadow: inset 0 0 0 1px var(--line);
 }
 .ctab.on {
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 0 0 1px var(--line2);
+  background: #2b2622;
+  color: #f1ece6;
+}
+/* the shown tab's feet curve out into the toolbar */
+.ctab.on::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: -10px;
+  right: -10px;
+  height: 10px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 0 0, transparent 10px, #2b2622 10.5px) left bottom / 10px 10px no-repeat,
+    radial-gradient(circle at 100% 0, transparent 10px, #2b2622 10.5px) right bottom / 10px 10px no-repeat;
 }
 .ctab-l {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 5px 4px 5px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0;
   font: inherit;
   font-size: 12px;
-  color: var(--mut);
+  color: inherit;
   background: none;
   border: 0;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
 }
-.ctab.on .ctab-l {
-  color: var(--txt);
-}
-.ctab-x,
-.ctab-new {
+.ctab-ic {
   display: grid;
   place-items: center;
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #171412;
+  background: #a8a29b;
+}
+.ctab.on .ctab-ic {
+  background: var(--o);
+}
+.ctab-t {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent);
+}
+.ctab-x,
+.ctab-new,
+.cnav {
+  display: grid;
+  place-items: center;
+  flex: none;
   border: 0;
-  border-radius: 6px;
   background: none;
-  color: var(--mut);
+  color: #a8a29b;
   cursor: pointer;
   font: inherit;
+  padding: 0;
 }
-.ctab-x:hover,
-.ctab-new:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--txt);
+.ctab-x {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+}
+.ctab-x svg {
+  width: 11px;
+  height: 11px;
 }
 .ctab-new {
-  font-size: 17px;
+  width: 28px;
+  height: 28px;
+  margin: 0 0 3px 6px;
+  border-radius: 50%;
+  font-size: 18px;
+  line-height: 1;
+}
+.ctab-x:hover,
+.ctab-new:hover,
+.cnav:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f1ece6;
+}
+.ctool {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 8px 0 6px;
+  background: #2b2622;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.4);
+}
+.cnav {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-size: 16px;
+}
+.caddr {
+  flex: 1;
+  min-width: 0;
+  margin-left: 4px;
 }
 .caddr input {
   width: 100%;
   box-sizing: border-box;
-  background: rgba(0, 0, 0, 0.25);
-  border: 1px solid var(--line2);
-  border-radius: 9px;
-  color: var(--txt);
-  padding: 6px 10px;
-  font-size: 12.5px;
+  height: 30px;
+  background: #171412;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: #f1ece6;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
 }
 .caddr input:read-only {
-  color: var(--mut);
+  color: #a8a29b;
 }
 .caddr input:focus:not(:read-only) {
   outline: none;
   border-color: var(--o);
+  background: #0f0d0c;
 }
 /* the hidden box that takes the keyboard for the computer; 16px so a phone doesn't zoom */
 .ckeys {
@@ -6414,7 +6522,7 @@ select.finput {
   font-size: 16px;
   pointer-events: none;
 }
-.cscreen.live.keys .cpic {
+.cscreen.live.keys .cwin {
   box-shadow: 0 0 0 2px var(--o), 0 0 0 5px rgba(242, 144, 43, 0.25), 0 0 28px rgba(242, 144, 43, 0.45);
 }
 .ctype .ab.on {
@@ -6548,8 +6656,11 @@ select.finput {
     min-height: 0;
     container-type: normal;
   }
-  .cgrid.comp .cpic {
+  .cgrid.comp .cwin {
     width: 100%;
+  }
+  .ctab {
+    flex-basis: 150px;
   }
   .chint {
     font-size: 12px;

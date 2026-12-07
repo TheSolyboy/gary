@@ -86,6 +86,28 @@ def serve() -> None:
 # the DevTools protocol ------------------------------------------------------------------------
 
 
+# Passkeys can't work here: they live on the owner's phone or laptop, and this browser has no
+# Bluetooth or screen lock to reach them. Without this a sign-in that asks for one (Google does)
+# waits forever on "Verifying it's you". So the page is told at once that there is no passkey
+# here, and offers its other ways (password, a code, a prompt on the phone).
+NO_PASSKEYS = r"""
+(() => {
+  const c = navigator.credentials;
+  if (!c || c.__garyNoPasskeys) return;
+  const no = () => Promise.reject(new DOMException("No passkeys on this computer.", "NotAllowedError"));
+  const get = c.get.bind(c), create = c.create.bind(c);
+  c.get = (o) => (o && o.publicKey ? no() : get(o));
+  c.create = (o) => (o && o.publicKey ? no() : create(o));
+  try { Object.defineProperty(c, "__garyNoPasskeys", { value: true }); } catch (e) {}
+  const P = window.PublicKeyCredential;
+  if (P) {
+    P.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(false);
+    P.isConditionalMediationAvailable = () => Promise.resolve(false);
+  }
+})()
+"""
+
+
 class Browser:
     """One DevTools connection, to the tab that is shown. A tab a page opens (a link with
     target=_blank, a sign-in popup) is followed; a tab that closes falls back to another."""
@@ -128,6 +150,8 @@ class Browser:
         self.known.add(chosen["id"])
         self._call("Page.enable")
         self._call("Runtime.enable")
+        self._call("Page.addScriptToEvaluateOnNewDocument", {"source": NO_PASSKEYS})
+        self._call("Runtime.evaluate", {"expression": NO_PASSKEYS})
         self._call(
             "Emulation.setDeviceMetricsOverride",
             {"width": WIDTH, "height": HEIGHT, "deviceScaleFactor": 1, "mobile": False},
@@ -492,6 +516,19 @@ def handle(req: dict) -> dict:
             time.sleep(0.3)
             B.follow()
             B.wait_loaded(8)
+        return {"url": B.js("location.href")}
+    if op == "history":
+        # back, forward or reload, like the browser's own buttons
+        go = str(req.get("go") or "")
+        if go == "reload":
+            B.call("Page.reload")
+        else:
+            h = B.call("Page.getNavigationHistory")
+            at = h["currentIndex"] + (-1 if go == "back" else 1)
+            if 0 <= at < len(h["entries"]):
+                B.call("Page.navigateToHistoryEntry", {"entryId": h["entries"][at]["id"]})
+        time.sleep(0.3)
+        B.wait_loaded(8)
         return {"url": B.js("location.href")}
     if op == "tabs":
         return {"tabs": B.tabs(), "url": B.js("location.href")}

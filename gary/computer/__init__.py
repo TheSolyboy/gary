@@ -286,6 +286,12 @@ class Computer:
         elif kind == "open":
             self._run = ""
             await self.call({"op": "open", "url": str(event.get("url") or "")})
+        elif kind == "history":
+            go = str(event.get("go") or "")
+            if go not in ("back", "forward", "reload"):
+                raise ComputerError("unknown history step")
+            self._run = ""
+            await self.call({"op": "history", "go": go})
         elif kind == "tab":
             # the tab strip: show, open or close a tab
             what = str(event.get("action") or "")

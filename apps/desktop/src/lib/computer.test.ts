@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ComputerStep } from "./api";
-import { addressToUrl, keyCombo, stepText, swipeScroll, tabLabel, toScreen } from "../screens/Computer";
+import { addressToUrl, keyCombo, stepText, swipeScroll, tabInitial, tabLabel, toScreen } from "../screens/Computer";
 
 describe("the Computer screen", () => {
   it("maps a click on the shown picture to the computer's own screen", () => {
@@ -29,6 +29,8 @@ describe("the Computer screen", () => {
     expect(tabLabel(t("Finn", "https://finn.no/"))).toBe("Finn");
     expect(tabLabel(t("", "https://finn.no/"))).toBe("finn.no");
     expect(tabLabel(t("about:blank", "about:blank"))).toBe("New tab");
+    expect(tabInitial(t("", "https://www.google.com/x"))).toBe("G");
+    expect(tabInitial(t("", "about:blank"))).toBe("·");
   });
 
   it("sends named keys and shortcuts as keys, and leaves text and paste to input", () => {

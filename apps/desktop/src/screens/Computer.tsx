@@ -64,6 +64,12 @@ export function tabLabel(tab: Tab): string {
   return tab.url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 }
 
+/** The letter a tab shows in place of a site icon: the site's first, or a dot. */
+export function tabInitial(tab: Tab): string {
+  const host = /^https?:\/\/(?:www\.)?([^/:]+)/i.exec(tab.url)?.[1] ?? "";
+  return host ? host[0].toUpperCase() : "·";
+}
+
 /** A key pressed while Gary's computer has the keyboard: the combo to send, or null when it is
  * text (that comes as input) or nothing the computer needs. */
 export function keyCombo(e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): string | null {
@@ -334,6 +340,13 @@ export function Computer({ go }: { go: (route: Route) => void }) {
     (document.activeElement as HTMLElement | null)?.blur();
     if (url) void input({ kind: "open", url });
   };
+  const nav = (go: string) => {
+    if (!live) {
+      if (state?.running) setNeedTakeover(true);
+      return;
+    }
+    void input({ kind: "history", go });
+  };
   const tab = (action: string, extra: Record<string, unknown> = {}) => {
     if (!live) {
       if (state?.running) setNeedTakeover(true);
@@ -402,85 +415,105 @@ export function Computer({ go }: { go: (route: Route) => void }) {
               </button>
             )}
           </div>
-          {state.running && (
-            <div className="cchrome">
-              <div className="ctabs" role="tablist" data-testid="computer-tabs">
-                {tabs.map((t) => (
-                  <div key={t.id} className={`ctab${t.active ? " on" : ""}`} role="tab" aria-selected={t.active} title={t.url}>
-                    <button className="ctab-l" onClick={() => !t.active && tab("switch", { tab: t.id })}>
-                      {tabLabel(t)}
-                    </button>
-                    <button className="ctab-x" aria-label={`Close ${tabLabel(t)}`} onClick={() => tab("close", { tab: t.id })}>
-                      <Icon name="x" small />
-                    </button>
-                  </div>
-                ))}
-                <button className="ctab-new" aria-label="New tab" onClick={() => tab("new")} data-testid="computer-new-tab">
-                  +
-                </button>
-              </div>
-              <form className="caddr" onSubmit={go_}>
-                <input
-                  className="mono"
-                  value={address ?? shownUrl}
-                  readOnly={!live}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  enterKeyHint="go"
-                  aria-label="Address"
-                  placeholder="Search or type an address"
-                  onFocus={(e) => (live ? e.currentTarget.select() : setNeedTakeover(true))}
-                  onChange={(e) => setAddress(e.target.value)}
-                  onBlur={() => setAddress(null)}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Escape") e.currentTarget.blur();
-                  }}
-                  data-testid="computer-address"
-                />
-              </form>
-            </div>
-          )}
           <div className={`cscreen${live ? " live" : ""}${keysOn && live ? " keys" : ""}`}>
-            {frame ? (
-              <div className="cpic" style={{ ["--ar" as string]: String(size[0] / size[1]) } as CSSProperties}>
-                <img
-                  ref={img}
-                  src={`data:image/jpeg;base64,${frame.data}`}
-                  alt="Gary's computer, live"
-                  data-testid="computer-frame"
-                  draggable={false}
-                  onPointerDown={onDown}
-                  onPointerUp={onUp}
-                  onPointerCancel={() => (press.current = null)}
-                  onContextMenu={(e) => live && e.preventDefault()}
-                />
-                <textarea
-                  ref={keys}
-                  className="ckeys"
-                  aria-label="Type into Gary's computer"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  autoComplete="off"
-                  spellCheck={false}
-                  tabIndex={-1}
-                  data-testid="computer-keys"
-                  {...keyHandlers}
-                />
-                {tap && <span key={tap.n} className="ctap" style={{ left: tap.x, top: tap.y }} />}
-                {needTakeover && (
-                  <div className="chint" data-testid="takeover-hint">
-                    <span>Gary is driving. Take over to click, type and scroll yourself.</span>
-                    <button className="gen sm" onClick={() => void act("takeover")} disabled={busy}>
-                      Take over
+            <div className="cwin" style={{ ["--ar" as string]: String(size[0] / size[1]) } as CSSProperties}>
+              {state.running && (
+                <div className="cchrome">
+                  <div className="ctabs" role="tablist" data-testid="computer-tabs">
+                    {tabs.map((t) => (
+                      <div key={t.id} className={`ctab${t.active ? " on" : ""}`} role="tab" aria-selected={t.active} title={t.url}>
+                        <button className="ctab-l" onClick={() => !t.active && tab("switch", { tab: t.id })}>
+                          <span className="ctab-ic" aria-hidden>
+                            {tabInitial(t)}
+                          </span>
+                          <span className="ctab-t">{tabLabel(t)}</span>
+                        </button>
+                        <button className="ctab-x" aria-label={`Close ${tabLabel(t)}`} onClick={() => tab("close", { tab: t.id })}>
+                          <Icon name="x" small />
+                        </button>
+                      </div>
+                    ))}
+                    <button className="ctab-new" aria-label="New tab" onClick={() => tab("new")} data-testid="computer-new-tab">
+                      +
                     </button>
                   </div>
-                )}
-              </div>
-            ) : (
-              <div className="cpanel-empty">{state.running ? <Spinner /> : "Not running. Gary starts it when it needs it."}</div>
-            )}
+                  <div className="ctool">
+                    <button className="cnav" aria-label="Back" onClick={() => nav("back")}>
+                      ←
+                    </button>
+                    <button className="cnav" aria-label="Forward" onClick={() => nav("forward")}>
+                      →
+                    </button>
+                    <button className="cnav" aria-label="Reload" onClick={() => nav("reload")}>
+                      ↻
+                    </button>
+                    <form className="caddr" onSubmit={go_}>
+                      <input
+                        value={address ?? shownUrl.replace(/^https:\/\//, "")}
+                        readOnly={!live}
+                        spellCheck={false}
+                        autoCapitalize="off"
+                        autoCorrect="off"
+                        enterKeyHint="go"
+                        aria-label="Address"
+                        placeholder="Search or type an address"
+                        onFocus={(e) => {
+                          if (!live) return setNeedTakeover(true);
+                          setAddress(shownUrl);
+                          const el = e.currentTarget;
+                          requestAnimationFrame(() => el.select());
+                        }}
+                        onChange={(e) => setAddress(e.target.value)}
+                        onBlur={() => setAddress(null)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Escape") e.currentTarget.blur();
+                        }}
+                        data-testid="computer-address"
+                      />
+                    </form>
+                  </div>
+                </div>
+              )}
+              {frame ? (
+                <div className="cpic">
+                  <img
+                    ref={img}
+                    src={`data:image/jpeg;base64,${frame.data}`}
+                    alt="Gary's computer, live"
+                    data-testid="computer-frame"
+                    draggable={false}
+                    onPointerDown={onDown}
+                    onPointerUp={onUp}
+                    onPointerCancel={() => (press.current = null)}
+                    onContextMenu={(e) => live && e.preventDefault()}
+                  />
+                  <textarea
+                    ref={keys}
+                    className="ckeys"
+                    aria-label="Type into Gary's computer"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    autoComplete="off"
+                    spellCheck={false}
+                    tabIndex={-1}
+                    data-testid="computer-keys"
+                    {...keyHandlers}
+                  />
+                  {tap && <span key={tap.n} className="ctap" style={{ left: tap.x, top: tap.y }} />}
+                  {needTakeover && (
+                    <div className="chint" data-testid="takeover-hint">
+                      <span>Gary is driving. Take over to click, type and scroll yourself.</span>
+                      <button className="gen sm" onClick={() => void act("takeover")} disabled={busy}>
+                        Take over
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="cpanel-empty">{state.running ? <Spinner /> : "Not running. Gary starts it when it needs it."}</div>
+              )}
+            </div>
           </div>
           {live && (
             <div className="ctype">
