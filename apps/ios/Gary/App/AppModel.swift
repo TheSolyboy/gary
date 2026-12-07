@@ -63,6 +63,9 @@ final class AppModel {
     /// The speech language for voice input: a BCP-47 identifier, or "" for the phone's own.
     private(set) var speechLanguage: String
     private(set) var motion: MotionSetting
+    /// Settings > Appearance > Big animations: Quiff's jump and the text flight. Off, they are
+    /// left out and everything small still moves.
+    private(set) var bigMotion: Bool
     /// The connection error to show on the Connect screen when the saved one stopped working.
     var connectProblem: String? = nil
     /// Pictures of files sent from this phone, so a sent message shows them without a download.
@@ -86,6 +89,7 @@ final class AppModel {
     init() {
         store = ConnectionStore(accessGroup: Bundle.main.object(forInfoDictionaryKey: "GaryKeychainGroup") as? String)
         motion = MotionSetting(rawValue: UserDefaults.standard.string(forKey: "gary.motion") ?? "") ?? .full
+        bigMotion = UserDefaults.standard.string(forKey: AppModel.bigMotionKey) != "off"
         speechLanguage = UserDefaults.standard.string(forKey: AppModel.speechKey) ?? ""
         if let forced = launch.speech { speechLanguage = forced }
         if let forced = launch.motion { motion = forced }
@@ -456,6 +460,14 @@ final class AppModel {
     func setMotion(_ value: MotionSetting) {
         motion = value
         UserDefaults.standard.set(value.rawValue, forKey: "gary.motion")
+    }
+
+    /// "off" when the big animations are switched off (the same key as the desktop app's).
+    static let bigMotionKey = "gary.motion.big"
+
+    func setBigMotion(_ on: Bool) {
+        bigMotion = on
+        UserDefaults.standard.set(on ? "on" : "off", forKey: AppModel.bigMotionKey)
     }
 
     // --- voice ---------------------------------------------------------------------------------

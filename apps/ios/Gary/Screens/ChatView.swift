@@ -598,7 +598,7 @@ struct NewChatHeader: View {
 struct Composer: View {
     @Bindable var chat: ChatModel
     @Environment(AppModel.self) private var app
-    @Environment(\.garyMotion) private var motion
+    @Environment(\.garyBigMotion) private var big
     @State private var focused = false
 
     /// Something to say about the connection.
@@ -695,7 +695,7 @@ struct Composer: View {
                     .accessibilityIdentifier("stop")
                 } else {
                     Button {
-                        let fly = motion
+                        let fly = big
                         Task { await chat.send(fly: fly) }
                     } label: {
                         Image(systemName: "arrow.up")

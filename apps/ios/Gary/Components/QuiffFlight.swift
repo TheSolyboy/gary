@@ -13,12 +13,13 @@ import SwiftUI
 struct QuiffFlightOverlay: View {
     let chat: ChatModel
     let flight: QuiffFlight
-    @Environment(\.garyMotion) private var motion
+    @Environment(\.garyBigMotion) private var big
 
     private let scale = 2.0
 
-    /// Motion off (the setting, or Reduce Motion when it is followed): a fade, never a jump.
-    private var kind: QuiffFlightKind { motion ? flight.kind : .fade }
+    /// Motion off (the setting, or Reduce Motion when it is followed) or Big animations off:
+    /// a fade, never a jump.
+    private var kind: QuiffFlightKind { big ? flight.kind : .fade }
 
     var body: some View {
         GeometryReader { proxy in

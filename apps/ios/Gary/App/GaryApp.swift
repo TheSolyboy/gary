@@ -40,6 +40,7 @@ struct RootView: View {
         }
         .animation(.easeOut(duration: 0.2), value: model.phase)
         .environment(\.garyMotion, model.motion.allows(systemReduced: reduceMotion))
+        .environment(\.garyBigMotion, model.bigMotion && model.motion.allows(systemReduced: reduceMotion))
     }
 }
 

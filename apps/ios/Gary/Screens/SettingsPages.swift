@@ -1081,6 +1081,15 @@ struct AppearancePage: View {
             Text("Quiff, spinners, the waveform and the memory cloud. Full moves even when iOS asks for less motion.")
         }
         .listRowBackground(dim)
+
+        Section {
+            Toggle("Big animations", isOn: Binding(get: { app.bigMotion }, set: { app.setBigMotion($0) }))
+                .tint(Palette.orange)
+                .accessibilityIdentifier("big-motion")
+        } footer: {
+            Text("Quiff's jump to a new message, and your message flying up to the chat as pixels. Off, they are left out and everything small still moves. They never play while Motion is still.")
+        }
+        .listRowBackground(dim)
     }
 }
 

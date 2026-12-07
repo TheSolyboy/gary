@@ -104,6 +104,9 @@ layer"; the website's version is `static/dither.js` in the gary-site repo). On t
 - `VoiceWave` (`Components/Voice.swift`, maths in GaryKit's `VoiceWave.swift`): the row of pixel
   columns over the composer that rises with your voice while the mic is on.
 
+Settings > Appearance > Big animations switches Quiff's jump and the text flight off on their
+own (`garyBigMotion` in the environment); everything small still moves.
+
 ## Voice
 
 The mic turns speech into text in the composer; nothing is sent until Send. Recognition is

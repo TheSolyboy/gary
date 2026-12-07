@@ -176,10 +176,21 @@ private struct GaryMotionKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+private struct GaryBigMotionKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
 extension EnvironmentValues {
     /// True when things may move: the Motion setting, and Reduce Motion when it is followed.
     var garyMotion: Bool {
         get { self[GaryMotionKey.self] }
         set { self[GaryMotionKey.self] = newValue }
+    }
+
+    /// True when the big animations may play (Quiff's jump to a new message, what was typed
+    /// flying up to it): the Big animations switch, and never when `garyMotion` is false.
+    var garyBigMotion: Bool {
+        get { self[GaryBigMotionKey.self] }
+        set { self[GaryBigMotionKey.self] = newValue }
     }
 }
