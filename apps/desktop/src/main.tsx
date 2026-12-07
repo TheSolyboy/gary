@@ -4,7 +4,6 @@ import "@fontsource/plus-jakarta-sans/600.css";
 import "@fontsource/plus-jakarta-sans/700.css";
 import "@fontsource/geist-mono/400.css";
 import "@fontsource/geist-mono/500.css";
-import "@fontsource/doto/latin-700.css";
 import "@fontsource/doto/latin-900.css";
 import "./styles.css";
 
