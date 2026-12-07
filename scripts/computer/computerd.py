@@ -21,6 +21,7 @@ import urllib.request
 import websocket  # python3-websocket
 
 CDP = "http://127.0.0.1:9222"
+STOPPING = "/tmp/gary-stopping"  # the box is being stopped: the browser isn't started again
 WIDTH = int(os.environ.get("GARY_COMPUTER_WIDTH", "1280"))
 HEIGHT = int(os.environ.get("GARY_COMPUTER_HEIGHT", "800"))
 
@@ -70,7 +71,7 @@ def serve() -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-    while True:  # keep the browser up; a crash is restarted
+    while not os.path.exists(STOPPING):  # keep the browser up; a crash is restarted
         # a lock left by a container that stopped (the profile volume outlives it) would make
         # Chromium refuse the profile
         for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
@@ -530,6 +531,20 @@ def handle(req: dict) -> dict:
         time.sleep(0.3)
         B.wait_loaded(8)
         return {"url": B.js("location.href")}
+    if op == "close_browser":
+        # a clean exit, so the cookie store is written out and sign-ins survive the stop
+        with open(STOPPING, "w"):
+            pass
+        with urllib.request.urlopen(f"{CDP}/json/version", timeout=5) as r:
+            url = json.load(r)["webSocketDebuggerUrl"]
+        ws = websocket.create_connection(url, timeout=10)
+        ws.send(json.dumps({"id": 1, "method": "Browser.close"}))
+        end = time.time() + 8
+        while time.time() < end:
+            if subprocess.run(["pgrep", "-x", "chromium"], capture_output=True).returncode != 0:
+                return {"closed": True}
+            time.sleep(0.2)
+        return {"closed": False}
     if op == "tabs":
         return {"tabs": B.tabs(), "url": B.js("location.href")}
     if op == "tab_switch":

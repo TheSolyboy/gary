@@ -145,7 +145,7 @@ class DockerComputer:
             # one made from an older image is replaced (the profile volume keeps sign-ins)
             if not rev or await self._label("container", self.name) == rev:
                 return
-            await self._close_rpc()
+            await self.stop()
         await self._docker("rm", "-f", self.name, timeout=30)  # a stopped or outdated one
         have = await self._label("image", self.image)
         if have is None or (rev and have != rev):
@@ -205,6 +205,10 @@ class DockerComputer:
             raise ComputerError(f"Building the image {self.image} failed: {out.strip()[-300:]}")
 
     async def stop(self) -> None:
+        # the browser first, cleanly: a killed Chromium loses cookies it hadn't written yet
+        with contextlib.suppress(ComputerError, OSError, ValueError):
+            if await self.running():
+                await self.call({"op": "close_browser"}, timeout=15)
         await self._close_rpc()
         await self._docker("rm", "-f", self.name, timeout=30)
 

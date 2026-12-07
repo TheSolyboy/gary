@@ -21,6 +21,9 @@ RUN apt-get update \
 COPY entrypoint.sh /opt/gary/entrypoint.sh
 COPY computerd.py /opt/gary/computerd.py
 COPY testsite /opt/gary/testsite
+# Chromium's own sign-in off: without it, Chromium's Google account check (DICE) signs the
+# browser out of Google on the web after a restart. Sites' own sign-ins are unaffected.
+COPY policies/gary.json /etc/chromium/policies/managed/gary.json
 RUN chmod 0755 /opt/gary/entrypoint.sh && chmod -R a+rX /opt/gary
 
 ENTRYPOINT ["/opt/gary/entrypoint.sh"]
