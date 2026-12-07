@@ -78,15 +78,20 @@ WOFF by `scripts/fonts.py`.
 
 ## The pixel layer
 
-Gary's look is clean app UI with pixel art as the accent (`docs/design/STYLE.md`). On the phone
-it is `Gary/Components/Pixel.swift`, with the maths in GaryKit's `Pixel.swift` (tested in
+Gary's look is clean app UI with pixel art as the accent (`docs/design/STYLE.md`, "The pixel
+layer"; the website's version is `static/dither.js` in the gary-site repo). On the phone it is
+`Gary/Components/Pixel.swift`, with the maths in GaryKit's `Pixel.swift` (tested in
 `GaryTests/PixelTests.swift`):
 
 - `DitherGlow`: the warm light behind every screen but the chat, as ordered-dither pixels that
-  drift. A still frame under Reduce Motion, and it stops off screen and in the background.
+  drift, five frames a second over a grid worked out once per size (`GlowGrid`). A still frame
+  under Reduce Motion, and it stops off screen, in the background and under a sheet the screen
+  itself shows (`garyScreen(covered:)`).
 - `Typeface.dot`: Doto, for counts and stats only.
 - `PixelCorners`: stepped corners for buttons, inputs and code blocks. Cards and sheets stay round.
-- `HoldToApprove`: the approval card's Approve is a hold of 1.2 s with a segmented pixel bar,
-  light ticks under the finger and a success tap. With VoiceOver it is a plain button.
-- `pixelSweep`: a band of pixels across Copy and the approval when they succeed.
-- `DitherEdge`: the side bar's edge dissolving into the chat.
+- `HoldToApprove`: the approval card's Approve is a hold of 1.2 s with a segmented pixel bar
+  and light ticks under the finger. When the hold completes there is a success tap and a sweep,
+  and then the answer is sent. With VoiceOver it is a plain button.
+- `pixelSweep`: a band of pixels across Copy when it has copied, and across the approval when
+  the hold completes.
+- `DitherEdge`: the side bar's edge dissolving into the chat; it fades out as the bar closes.

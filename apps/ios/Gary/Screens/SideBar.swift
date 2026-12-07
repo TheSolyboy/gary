@@ -5,6 +5,10 @@ import SwiftUI
 /// Memory, Artifacts), every chat (Pinned, Today, Yesterday, Earlier; swipe to pin or delete), and at the
 /// bottom Settings, the connection and the Claude plan.
 struct SideBar: View {
+    /// How much of the pixel-wave edge shows: 1 while the bar is out, 0 once it is closed, so
+    /// the edge leaves with the bar instead of staying over the chat.
+    var edge: Double = 1
+
     @Environment(AppModel.self) private var app
     @State private var sessions: [SessionSummary] = []
 
@@ -75,9 +79,10 @@ struct SideBar: View {
         }
         // the bar's edge dissolves into the chat beside it in a rolling wave of pixels
         .overlay(alignment: .trailing) {
-            DitherEdge(color: Palette.ground)
+            DitherEdge(color: Palette.ground, live: edge > 0)
                 .frame(width: 24)
                 .offset(x: 24)
+                .opacity(edge)
                 .ignoresSafeArea()
         }
         .task(id: query) {

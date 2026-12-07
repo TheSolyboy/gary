@@ -55,7 +55,7 @@ struct MemoryScreen: View {
                     .foregroundStyle(Palette.muted)
             }
         }
-        .garyScreen()
+        .garyScreen(covered: open != nil)
         .navigationTitle("Memory")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

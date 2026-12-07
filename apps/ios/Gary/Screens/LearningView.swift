@@ -37,7 +37,7 @@ struct LearningView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .garyScreen()
+        .garyScreen(covered: editing != nil)
         .navigationTitle("Learning")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

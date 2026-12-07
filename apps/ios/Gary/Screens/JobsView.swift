@@ -77,7 +77,7 @@ struct JobsView: View {
         .navigationDestination(for: String.self) { id in
             JobDetail(id: id, jobs: $jobs)
         }
-        .garyScreen()
+        .garyScreen(covered: adding)
     }
 
     private func load() async {
@@ -251,7 +251,7 @@ struct JobDetail: View {
                 .padding(16)
             }
         }
-        .garyScreen()
+        .garyScreen(covered: editing)
         .navigationTitle(job?.name ?? "Job")
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: started)

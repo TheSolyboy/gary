@@ -103,12 +103,14 @@ enum Typeface {
 /// transcript reads calmly.
 struct GaryBackground: View {
     var dither = true
+    /// A sheet is over this screen: the glow holds its frame.
+    var covered = false
 
     var body: some View {
         if dither {
             ZStack {
                 Palette.ground
-                DitherGlow(field: .screen)
+                DitherGlow(field: .screen, covered: covered)
             }
             .ignoresSafeArea()
             .accessibilityHidden(true)
@@ -187,11 +189,12 @@ extension View {
                     .strokeBorder(selected ? Palette.orange.opacity(0.35) : Palette.line, lineWidth: 1))
     }
 
-    /// The screen's ground and Gary's text colour. `dither: false` for the chat.
-    func garyScreen(dither: Bool = true) -> some View {
+    /// The screen's ground and Gary's text colour. `dither: false` for the chat; `covered` while
+    /// the screen shows a sheet over itself, so the glow under it stops drawing.
+    func garyScreen(dither: Bool = true, covered: Bool = false) -> some View {
         self
             .scrollContentBackground(.hidden)
-            .background(GaryBackground(dither: dither))
+            .background(GaryBackground(dither: dither, covered: covered))
             .foregroundStyle(Palette.text)
             .tint(Palette.orange)
     }

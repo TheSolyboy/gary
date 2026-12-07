@@ -1,10 +1,11 @@
 import GaryKit
 import SwiftUI
 
-// The pixel layer (docs/design/STYLE.md): clean app UI with pixel art as the accent. Glows are
-// ordered-dither pixels that drift, counts and stats are dot-matrix, controls have stepped
-// corners, the approval is a hold, and a band of pixels sweeps a button on success. The maths
-// is GaryKit's Pixel.swift, shared in spirit with the website's dither.js.
+// The pixel layer (docs/design/STYLE.md, "The pixel layer"): clean app UI with pixel art as the
+// accent. Glows are ordered-dither pixels that drift, counts and stats are dot-matrix, controls
+// have stepped corners, the approval is a hold, and a band of pixels sweeps a button on success.
+// The maths is GaryKit's Pixel.swift, the same as the website's static/dither.js (the gary-site
+// repo).
 
 extension Typeface {
     /// Doto, the dot-matrix face: counts and stats only, never body text.
@@ -96,58 +97,76 @@ struct PixelRule: View {
     }
 }
 
-/// The warm glow behind cards, drawn as ordered-dither pixels that slowly drift. Still under
-/// Reduce Motion, and it stops while it is off screen or the app is not in front.
+/// The warm glow behind cards, drawn as ordered-dither pixels that slowly drift. Which cells a
+/// light reaches is worked out once per size (GlowGrid); a frame, five a second, only touches
+/// those. Still under Reduce Motion, and it stops while it is off screen, `covered` by a sheet,
+/// or the app is not in front.
 struct DitherGlow: View {
     var field: GlowField = .screen
     var cell: CGFloat = 4
+    /// Something (a sheet) is over this glow: hold the frame.
+    var covered = false
 
     @Environment(\.garyMotion) private var motion
     @Environment(\.scenePhase) private var scenePhase
     @State private var onScreen = false
+    @State private var grid: GlowGrid?
+    @State private var pitch: CGFloat = 4
 
     var body: some View {
-        let glow = field
-        let base = cell
+        let lit = grid
+        let step = pitch
         let moving = motion
-        TimelineView(.animation(minimumInterval: 1.0 / 8, paused: !(motion && onScreen && scenePhase == .active))) { timeline in
+        TimelineView(
+            .animation(minimumInterval: 1.0 / 5, paused: !(motion && onScreen && !covered && scenePhase == .active))
+        ) { timeline in
             // an hour of drift, then the same hour again: the wave never needs a large number
             let time = moving ? timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600) : 0
-            Canvas { context, size in
-                // a large screen (an iPad) gets larger pixels, so the grid stays cheap to draw
-                let pitch = size.width * size.height > 600_000 ? base * 1.5 : base
-                let columns = Int((size.width / pitch).rounded(.up))
-                let rows = Int((size.height / pitch).rounded(.up))
-                guard columns > 0, rows > 0 else { return }
-                let dot = pitch * 0.8
+            Canvas { context, _ in
+                guard let lit else { return }
+                let dot = step * 0.8
                 var paths = Array(repeating: Path(), count: glowRamp.count)
-                for y in 0..<rows {
-                    for x in 0..<columns {
-                        guard
-                            let level = glow.level(
-                                x: x, y: y, columns: columns, rows: rows, time: time, levels: glowRamp.count,
-                                flicker: moving ? 0.16 : 0)
-                        else { continue }
-                        paths[level].addRect(CGRect(x: CGFloat(x) * pitch, y: CGFloat(y) * pitch, width: dot, height: dot))
-                    }
+                lit.forEachLit(time: time, still: !moving) { x, y, level in
+                    paths[level].addRect(CGRect(x: CGFloat(x) * step, y: CGFloat(y) * step, width: dot, height: dot))
                 }
                 for (index, path) in paths.enumerated() {
                     context.fill(path, with: .color(glowRamp[index]))
                 }
             }
         }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { size in
+            layOut(size)
+        }
         .onAppear { onScreen = true }
         .onDisappear { onScreen = false }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+
+    /// The grid for this size. A large screen (an iPad) gets larger pixels, so it stays cheap.
+    private func layOut(_ size: CGSize) {
+        let next = size.width * size.height > 600_000 ? cell * 1.5 : cell
+        let columns = Int((size.width / next).rounded(.up))
+        let rows = Int((size.height / next).rounded(.up))
+        guard columns > 0, rows > 0 else {
+            grid = nil
+            return
+        }
+        if let grid, grid.columns == columns, grid.rows == rows, pitch == next { return }
+        pitch = next
+        grid = GlowGrid(field: field, columns: columns, rows: rows, levels: glowRamp.count)
+    }
 }
 
 /// A surface's edge dissolving into what is beside it, in a rolling wave of pixels. Used
-/// sparingly: the side bar's edge. `leading` is the surface's own side.
+/// sparingly: the side bar's edge. `leading` is the surface's own side. Not `live`: it holds
+/// its frame (the bar is closing and the edge has faded out).
 struct DitherEdge: View {
     var color: Color = Palette.ground
     var cell: CGFloat = 4
+    var live = true
 
     @Environment(\.garyMotion) private var motion
     @Environment(\.scenePhase) private var scenePhase
@@ -157,7 +176,9 @@ struct DitherEdge: View {
         let tint = color
         let pitch = cell
         let moving = motion
-        TimelineView(.animation(minimumInterval: 1.0 / 8, paused: !(motion && onScreen && scenePhase == .active))) { timeline in
+        TimelineView(
+            .animation(minimumInterval: 1.0 / 5, paused: !(motion && live && onScreen && scenePhase == .active))
+        ) { timeline in
             let time = moving ? timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600) : 0
             Canvas { context, size in
                 let columns = Int((size.width / pitch).rounded(.up))
@@ -320,15 +341,18 @@ private func checker(_ path: inout Path, in box: CGRect, cell: CGFloat) {
 }
 
 /// Approve by holding: the bar fills while the finger is down, empties when it lifts early, and
-/// at the end the action runs after a short sweep. Light ticks under the finger while it fills,
-/// a success tap when it confirms. With VoiceOver, Switch Control or a keyboard it is a plain
-/// button named Approve: a timed hold is not something those can do.
+/// when the hold completes there is a success tap and a short sweep, and then the action runs.
+/// Light ticks under the finger while it fills. A completed hold always sends: if the button
+/// leaves the screen before the sweep is over, the action runs at once. With VoiceOver, Switch
+/// Control or a keyboard it is a plain button named Approve: a timed hold is not something those
+/// can do.
 struct HoldToApprove: View {
     var seconds: Double = 1.2
     /// A bar drawn this full while nothing is pressed (0 to 1): a state for a screenshot.
     var shown: Double? = nil
-    /// The hold was kept to the end; the action follows after the sweep.
-    var onHeld: (() -> Void)? = nil
+    /// True when the hold was kept to the end (the action follows after the sweep); false when
+    /// the button is ready again because the answer did not go through.
+    var onHeld: ((Bool) -> Void)? = nil
     let action: @MainActor () -> Void
 
     @Environment(\.garyMotion) private var motion
@@ -370,6 +394,19 @@ struct HoldToApprove: View {
         }
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: ticks)
         .sensoryFeedback(.success, trigger: done)
+        .task(id: done) {
+            guard done > 0 else { return }
+            // the sweep shows, then the answer goes. If the button leaves meanwhile this task is
+            // cancelled, the sleep ends early and the answer goes at once: a completed hold
+            // always sends, and never later than the button is there.
+            try? await Task.sleep(for: .seconds(motion ? 0.45 : 0.15))
+            action()
+            // still here a moment later: the answer failed and the approval waits again
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            hold.reset()
+            onHeld?(false)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Approve")
         .accessibilityHint("Double tap to approve")
@@ -417,12 +454,6 @@ struct HoldToApprove: View {
         turn += 1
         animating = false
         done += 1
-        onHeld?()
-        let wait = motion ? 0.45 : 0.15
-        let run = action
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(wait))
-            run()
-        }
+        onHeld?(true)
     }
 }

@@ -53,6 +53,47 @@ struct PixelTests {
         #expect(field.level(x: 0, y: 0, columns: 0, rows: 0, time: 0) == nil)
     }
 
+    @Test func theGridGivesTheSamePixelsAsThePlainFormula() {
+        for (field, columns, rows) in [(GlowField.screen, 30, 64), (GlowField.sidebar, 21, 40)] {
+            let grid = GlowGrid(field: field, columns: columns, rows: rows)
+            #expect(grid.cells.count > 0)
+            #expect(grid.cells.count < columns * rows)
+            for time in [0.0, 0.4, 3.3, 17.9, 1234.5] {
+                for still in [false, true] {
+                    var fromGrid: [Int: Int] = [:]
+                    grid.forEachLit(time: time, still: still) { x, y, level in
+                        fromGrid[y * columns + x] = level
+                    }
+                    var plain: [Int: Int] = [:]
+                    for y in 0..<rows {
+                        for x in 0..<columns {
+                            if let level = field.level(
+                                x: x, y: y, columns: columns, rows: rows, time: time, flicker: still ? 0 : 0.16)
+                            {
+                                plain[y * columns + x] = level
+                            }
+                        }
+                    }
+                    #expect(!plain.isEmpty)
+                    #expect(fromGrid == plain)
+                }
+            }
+        }
+        // the wave by two multiplies is the wave by a sine
+        let field = GlowField.screen
+        for step in 0..<50 {
+            let u = Double(step) / 50
+            let v = Double(step * 7 % 50) / 50
+            let phase = field.phase(u: u, v: v)
+            let time = Double(step) * 0.37
+            let split = sin(time * 0.9) * cos(phase) + cos(time * 0.9) * sin(phase)
+            #expect(abs(split - sin(time * 0.9 + phase)) < 1e-12)
+            #expect(abs(field.strength(u: u, v: v) * (0.7 + 0.3 * split) - field.value(u: u, v: v, time: time)) < 1e-12)
+        }
+        // nothing to draw on an empty grid
+        #expect(GlowGrid(field: field, columns: 0, rows: 10).cells.isEmpty)
+    }
+
     @Test func theScreenGlowStaysLowBehindText() {
         // the phone's ground never reaches the two bright colours of the ramp
         for time in [0.0, 1.3, 7.7, 40.0] {

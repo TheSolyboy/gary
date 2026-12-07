@@ -498,7 +498,7 @@ struct ApprovalCard: View {
                     .buttonStyle(GaryButtonStyle(kind: .quiet))
                     .disabled(held)
                     .accessibilityIdentifier("deny")
-                    HoldToApprove(shown: app.launch.demo == "hold" ? 0.62 : nil, onHeld: { held = true }) {
+                    HoldToApprove(shown: app.launch.demo == "hold" ? 0.62 : nil, onHeld: { held = $0 }) {
                         onAnswer(row, true)
                     }
                 }

@@ -1195,7 +1195,7 @@ struct ConnectionPage: View {
                 }
             }
             if let health = app.health {
-                row("Gary") { Text("\(health.version), API \(health.api ?? 1)").font(Typeface.dot(15, relativeTo: .footnote)) }
+                row("Gary") { versionText(health) }
             }
             if let path = app.config?.path, !path.isEmpty {
                 row("Config") { Text(homePath(path)).font(Typeface.mono(13, relativeTo: .footnote)).lineLimit(1) }
@@ -1238,7 +1238,7 @@ struct AboutPage: View {
                 HStack {
                     Text("Gary").font(Typeface.callout)
                     Spacer()
-                    Text("\(health.version), API \(health.api ?? 1)").font(Typeface.dot(15, relativeTo: .footnote)).foregroundStyle(Palette.muted)
+                    versionText(health).foregroundStyle(Palette.muted)
                 }
             }
             Text("Gary, with Quiff. The iPhone app of Gary's core on your own server.")
@@ -1253,4 +1253,12 @@ struct AboutPage: View {
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return "\(version) (\(build))"
     }
+}
+
+/// "0.2.31, API 23": the version and the API number in the dot-matrix face, the words in mono.
+@MainActor
+func versionText(_ health: Health) -> Text {
+    let version = Text(health.version).font(Typeface.dot(15, relativeTo: .footnote))
+    let api = Text(String(health.api ?? 1)).font(Typeface.dot(15, relativeTo: .footnote))
+    return Text("\(version), API \(api)").font(Typeface.mono(13, relativeTo: .footnote))
 }

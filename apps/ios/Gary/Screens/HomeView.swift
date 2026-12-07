@@ -125,24 +125,27 @@ struct HomeView: View {
         let servers = app.config?.mcpServers ?? []
         let down = servers.filter { $0.state == "down" }.count
         return HStack(spacing: 18) {
-            fact(icon: "powerplug", value: "\(servers.count) MCP", line: down > 0 ? "\(down) down" : servers.isEmpty ? "none" : "all up",
+            fact(icon: "powerplug", number: "\(servers.count)", word: "MCP", line: down > 0 ? "\(down) down" : servers.isEmpty ? "none" : "all up",
                  tone: down > 0 ? Palette.error : servers.isEmpty ? Palette.dim : Palette.ok)
             fact(icon: "circle.hexagongrid",
-                 value: memory.map { compactNumber($0.total) } ?? (app.status?.memory == true ? "–" : "Off"),
+                 number: memory.map { compactNumber($0.total) },
+                 word: memory == nil ? (app.status?.memory == true ? "–" : "Off") : nil,
                  line: memoryProblem ? "not answering" : app.status?.memory == true ? "memories" : "memory",
                  tone: memoryProblem ? Palette.error : app.status?.memory == true ? Palette.ok : Palette.dim)
-            fact(icon: "book.closed", value: "\(app.status?.skills ?? 0)", line: "skills", tone: Palette.dim)
+            fact(icon: "book.closed", number: "\(app.status?.skills ?? 0)", line: "skills", tone: Palette.dim)
             Spacer(minLength: 0)
         }
         .padding(16)
         .garyGlass(16)
     }
 
-    private func fact(icon: String, value: String, line: String, tone: Color) -> some View {
+    /// A count in the dot-matrix face, and a word beside it (or in its place) in mono.
+    private func fact(icon: String, number: String? = nil, word: String? = nil, line: String, tone: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Palette.muted)
-                Text(value).font(Typeface.dot(16, relativeTo: .subheadline))
+                if let number { Text(number).font(Typeface.dot(16, relativeTo: .subheadline)) }
+                if let word { Text(word).font(Typeface.mono(14, .medium, relativeTo: .subheadline)) }
             }
             HStack(spacing: 5) {
                 Circle().fill(tone).frame(width: 6, height: 6)
@@ -378,9 +381,9 @@ struct HalfCard: View {
                 .foregroundStyle(picked == nil ? Palette.dim : Palette.muted)
                 .accessibilityIdentifier("usage-day")
             HStack(alignment: .top, spacing: 18) {
-                fact("Busiest", grid.busiest.map { "\(shortDate($0.day)) · \(compactNumber($0.tokens))" } ?? "–")
-                fact("Days used", "\(grid.used)")
-                fact("Streak", "\(grid.streak) / \(grid.longest)")
+                fact("Busiest", number: grid.busiest.map { compactNumber($0.tokens) }, word: grid.busiest.map { shortDate($0.day) } ?? "–")
+                fact("Days used", number: "\(grid.used)")
+                fact("Streak", number: "\(grid.streak) / \(grid.longest)")
                 Spacer(minLength: 0)
             }
         }
@@ -390,10 +393,14 @@ struct HalfCard: View {
         .accessibilityIdentifier("usage-half")
     }
 
-    private func fact(_ title: String, _ value: String) -> some View {
+    /// A number in the dot-matrix face; a word before it (a date) stays in mono.
+    private func fact(_ title: String, number: String?, word: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title).font(Typeface.chip).foregroundStyle(Palette.dim)
-            Text(value).font(Typeface.dot(15, relativeTo: .subheadline))
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                if let word { Text(word).font(Typeface.mono(13, .medium, relativeTo: .subheadline)) }
+                if let number { Text(number).font(Typeface.dot(15, relativeTo: .subheadline)) }
+            }
         }
         .accessibilityElement(children: .combine)
     }

@@ -105,7 +105,7 @@ struct MainShell: View {
                 // Mounted while it shows or slides; taken out once it is closed, for the same
                 // reason as the dimming above.
                 if barMounted || shown > 0 {
-                    SideBar()
+                    SideBar(edge: min(1, Double(shown) / 48))
                         .frame(width: width)
                         .offset(x: shown - width)
                         .accessibilityHidden(!app.sidebarOpen)

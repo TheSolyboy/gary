@@ -1,8 +1,9 @@
 import Foundation
 
-// The pixel layer's maths (docs/design/STYLE.md, the same as the website's dither.js): ordered
-// dither, the glow field behind cards, the rolling edge, the sweep across a button, the hold that
-// approves, and the stepped corners of controls. Nothing here draws; the views in the app do.
+// The pixel layer's maths (docs/design/STYLE.md, "The pixel layer"; the same as the website's
+// static/dither.js in the gary-site repo): ordered dither, the glow field behind cards, the
+// rolling edge, the sweep across a button, the hold that approves, and the stepped corners of
+// controls. Nothing here draws; the views in the app do.
 
 /// Ordered dither on the 4 x 4 Bayer matrix.
 public enum Dither {
@@ -71,8 +72,8 @@ public struct GlowField: Sendable, Equatable {
     public static let sidebar = GlowField(
         blobs: [GlowBlob(x: 0.1, y: 0.0, radiusX: 0.9, radiusY: 0.3, strength: 0.9)], gain: 0.42, seed: 1.7)
 
-    /// The brightness at (u, v), both 0 to 1, at `time` seconds.
-    public func value(u: Double, v: Double, time: Double) -> Double {
+    /// The brightness at (u, v), both 0 to 1, before the wave: the lights' sum times the gain.
+    public func strength(u: Double, v: Double) -> Double {
         var sum = 0.0
         for blob in blobs {
             let dx = (u - blob.x) / blob.radiusX
@@ -80,7 +81,17 @@ public struct GlowField: Sendable, Equatable {
             let q = dx * dx + dy * dy
             if q < 1 { sum += blob.strength * (1 - q) * (1 - q) }
         }
-        return gain * sum * (0.7 + 0.3 * sin(time * 0.9 + seed + u * 9 - v * 5))
+        return gain * sum
+    }
+
+    /// Where the wave is at (u, v) when time is 0.
+    public func phase(u: Double, v: Double) -> Double {
+        seed + u * 9 - v * 5
+    }
+
+    /// The brightness at (u, v), both 0 to 1, at `time` seconds.
+    public func value(u: Double, v: Double, time: Double) -> Double {
+        strength(u: u, v: v) * (0.7 + 0.3 * sin(time * 0.9 + phase(u: u, v: v)))
     }
 
     /// The colour of the cell (x, y) in a grid of `columns` by `rows`, as an index into a ramp of
@@ -94,6 +105,70 @@ public struct GlowField: Sendable, Equatable {
         light += (Dither.hash(x, y, Int(time * 7)) - 0.5) * flicker
         if light <= Dither.threshold(x, y) { return nil }
         return min(levels - 1, max(0, Int(light * Double(levels) * 0.9)))
+    }
+}
+
+/// A glow on a grid of a fixed size, worked out once: only the cells a light reaches, each with
+/// its strength, its dither threshold and the sine and cosine of its wave phase. A frame then
+/// touches the lit cells only, with two multiplies each instead of a sine
+/// (sin(a + p) = sin a cos p + cos a sin p), and gives the same pixels as `GlowField.level`.
+public struct GlowGrid: Sendable, Equatable {
+    public struct Cell: Sendable, Equatable {
+        public let x: Int
+        public let y: Int
+        public let strength: Double
+        public let sinPhase: Double
+        public let cosPhase: Double
+        public let threshold: Double
+    }
+
+    public let columns: Int
+    public let rows: Int
+    public let levels: Int
+    public let flicker: Double
+    public let cells: [Cell]
+
+    public init(field: GlowField, columns: Int, rows: Int, levels: Int = 4, flicker: Double = 0.16) {
+        self.columns = max(0, columns)
+        self.rows = max(0, rows)
+        self.levels = levels
+        self.flicker = flicker
+        var cells: [Cell] = []
+        if columns > 0, rows > 0, levels > 0 {
+            for y in 0..<rows {
+                for x in 0..<columns {
+                    let u = Double(x) / Double(columns)
+                    let v = Double(y) / Double(rows)
+                    let strength = field.strength(u: u, v: v)
+                    let threshold = Dither.threshold(x, y)
+                    // never lit: too dark even with the wave at its top and the flicker at its most
+                    guard strength > 0.01, strength + abs(flicker) / 2 > threshold else { continue }
+                    let phase = field.phase(u: u, v: v)
+                    cells.append(
+                        Cell(
+                            x: x, y: y, strength: strength, sinPhase: sin(phase), cosPhase: cos(phase),
+                            threshold: threshold))
+                }
+            }
+        }
+        self.cells = cells
+    }
+
+    /// Calls `lit` with (x, y, level) for every cell that is lit at `time`; `still` leaves the
+    /// flicker out (Reduce Motion).
+    public func forEachLit(time: Double, still: Bool = false, _ lit: (Int, Int, Int) -> Void) {
+        let angle = time * 0.9
+        let sinTime = sin(angle)
+        let cosTime = cos(angle)
+        let frame = Int(time * 7)
+        let jitter = still ? 0 : flicker
+        for cell in cells {
+            var light = cell.strength * (0.7 + 0.3 * (sinTime * cell.cosPhase + cosTime * cell.sinPhase))
+            if light <= 0.01 { continue }
+            if jitter != 0 { light += (Dither.hash(cell.x, cell.y, frame) - 0.5) * jitter }
+            if light <= cell.threshold { continue }
+            lit(cell.x, cell.y, min(levels - 1, max(0, Int(light * Double(levels) * 0.9))))
+        }
     }
 }
 

@@ -142,9 +142,10 @@ struct CodeBlock: View {
                 .accessibilityLabel("Copy code")
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.top, 8)
             .pixelSweep(trigger: copied, color: Palette.ok.opacity(0.35))
-            PixelRule(color: Palette.line)
+            // a row of pixels under the header, in the code's own top padding: no added height
+            .overlay(alignment: .bottom) { PixelRule(color: Palette.line).offset(y: 6) }
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
                     .font(Typeface.code)

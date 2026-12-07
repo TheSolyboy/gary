@@ -130,7 +130,7 @@ struct ConnectView: View {
             .padding(.bottom, 30)
         }
         .scrollDismissesKeyboard(.interactively)
-        .garyScreen()
+        .garyScreen(covered: scanning)
         .sensoryFeedback(.success, trigger: connected)
         .sensoryFeedback(.error, trigger: problem) { _, new in new != nil }
         .sheet(isPresented: $scanning) {
