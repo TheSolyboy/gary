@@ -132,43 +132,6 @@ a {
   overflow: hidden;
   pointer-events: none;
 }
-.bg i {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(70px);
-}
-.bg .b1 {
-  width: 520px;
-  height: 420px;
-  left: 34%;
-  top: -120px;
-  background: #c2621c;
-  opacity: 0.55;
-}
-.bg .b2 {
-  width: 300px;
-  height: 360px;
-  left: 50%;
-  top: 40px;
-  background: #ff9a3d;
-  opacity: 0.28;
-}
-.bg .b3 {
-  width: 620px;
-  height: 380px;
-  left: 24%;
-  top: 49%;
-  background: #5a2a10;
-  opacity: 0.5;
-}
-.bg .b4 {
-  width: 380px;
-  height: 380px;
-  left: -80px;
-  top: 54%;
-  background: #3a1a0a;
-  opacity: 0.6;
-}
 .grain {
   position: absolute;
   inset: 0;
@@ -7675,4 +7638,251 @@ a.ab {
 }
 .ycard .ufoot {
   margin-top: 4px;
+}
+
+/* the pixel layer --------------------------------------------------------------------------------
+   Clean app UI on top, pixel art as the accent (docs/design/STYLE.md, "The pixel layer"): the
+   window's glow as ordered-dither pixels, dot-matrix numbers, stepped corners on controls, hold
+   to approve, and pixel sweeps. Cards and panels keep their rounded corners. */
+
+:root {
+  --dot: "Doto", var(--mono);
+  /* the colour of a control's 1px edge, along the steps too */
+  --pc-edge: var(--line2);
+  --dash: repeating-linear-gradient(90deg, rgba(255, 236, 220, 0.2) 0 2px, transparent 2px 4px);
+  --dash-o: repeating-linear-gradient(90deg, rgba(242, 144, 43, 0.4) 0 2px, transparent 2px 4px);
+  /* stepped corners: a clip-path, and the layers that draw the edge along its steps (the straight
+     sides keep their inset 1px ring). Small for controls, large for the composer, one step for
+     small chips. Made by a script from the corner's points; change all of a size together. */
+  --pc: polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px));
+  --pc-steps: linear-gradient(var(--pc-edge), var(--pc-edge)) left 4px top 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 2px top 2px / 2px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 2px top 3px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 1px top 4px / 1px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 4px bottom 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 2px bottom 2px / 2px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 2px bottom 3px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 1px bottom 4px / 1px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 4px top 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 2px top 2px / 2px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 2px top 3px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 1px top 4px / 1px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 4px bottom 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 2px bottom 2px / 2px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 2px bottom 3px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 1px bottom 4px / 1px 1px no-repeat;
+  --pc-l: polygon(0 8px, 2px 8px, 2px 4px, 4px 4px, 4px 2px, 8px 2px, 8px 0, calc(100% - 8px) 0, calc(100% - 8px) 2px, calc(100% - 4px) 2px, calc(100% - 4px) 4px, calc(100% - 2px) 4px, calc(100% - 2px) 8px, 100% 8px, 100% calc(100% - 8px), calc(100% - 2px) calc(100% - 8px), calc(100% - 2px) calc(100% - 4px), calc(100% - 4px) calc(100% - 4px), calc(100% - 4px) calc(100% - 2px), calc(100% - 8px) calc(100% - 2px), calc(100% - 8px) 100%, 8px 100%, 8px calc(100% - 2px), 4px calc(100% - 2px), 4px calc(100% - 4px), 2px calc(100% - 4px), 2px calc(100% - 8px), 0 calc(100% - 8px));
+  --pc-l-steps: linear-gradient(var(--pc-edge), var(--pc-edge)) left 8px top 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 4px top 2px / 4px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 4px top 3px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 2px top 4px / 2px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 2px top 5px / 1px 4px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 1px top 8px / 1px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 8px bottom 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 4px bottom 2px / 4px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 4px bottom 3px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 2px bottom 4px / 2px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 2px bottom 5px / 1px 4px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 1px bottom 8px / 1px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 8px top 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 4px top 2px / 4px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 4px top 3px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 2px top 4px / 2px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 2px top 5px / 1px 4px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 1px top 8px / 1px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 8px bottom 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 4px bottom 2px / 4px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 4px bottom 3px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 2px bottom 4px / 2px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 2px bottom 5px / 1px 4px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 1px bottom 8px / 1px 1px no-repeat;
+  --pc-xs: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
+  --pc-xs-steps: linear-gradient(var(--pc-edge), var(--pc-edge)) left 2px top 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 1px top 2px / 1px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 2px bottom 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) left 1px bottom 2px / 1px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 2px top 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 1px top 2px / 1px 1px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 2px bottom 1px / 1px 2px no-repeat, linear-gradient(var(--pc-edge), var(--pc-edge)) right 1px bottom 2px / 1px 1px no-repeat;
+}
+
+/* the window's glow, as pixels (components/Dither.tsx) */
+.bg canvas.dith {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* dot-matrix numbers: counts and stats, never running text */
+.hm-num b,
+.hm-total b,
+.ufacts dd,
+.dotnum {
+  font-family: var(--dot);
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  font-feature-settings: normal;
+}
+.hm-num b {
+  font-size: 27px;
+}
+.ufacts dd {
+  font-size: 14px;
+}
+
+/* stepped corners. The edge along the steps is a background image, kept (important) through
+   every hover and variant that sets the background again. */
+.ab,
+.pc,
+.srch,
+.inp,
+.finput,
+.qform input,
+.secret-form input,
+textarea.ta,
+.codeblock,
+.hold {
+  border-radius: 0;
+  clip-path: var(--pc);
+  background-image: var(--pc-steps) !important;
+}
+.gen,
+.gen.sm {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 0;
+  clip-path: var(--pc);
+  /* the light button stands on a strip of dithered pixels, not a blurred shadow */
+  box-shadow: inset 0 1px 0 #fff;
+}
+.gen::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  z-index: -1;
+  background: repeating-conic-gradient(rgba(27, 23, 20, 0.26) 0 25%, transparent 0 50%) 0 0 / 2px 2px;
+}
+.ab.danger.solid {
+  --pc-edge: rgba(255, 122, 102, 0.35);
+}
+.inp:focus-within,
+.finput:focus,
+.qform input:focus,
+.secret-form input:focus,
+.medit textarea:focus,
+textarea.ta:focus {
+  --pc-edge: rgba(242, 144, 43, 0.55);
+}
+/* keyboard focus: an outline would be cut off by the corners, so the edge itself lights up */
+.gen:focus-visible,
+.ab:focus-visible,
+button.pc:focus-visible,
+.hold:focus-visible {
+  outline: none;
+  --pc-edge: var(--o2);
+  box-shadow: inset 0 0 0 2px var(--o2);
+}
+
+/* the composer and Home's prompt: the larger corner, on glass */
+.prompt.glass,
+.composer.glass {
+  border-radius: 0;
+  clip-path: var(--pc-l);
+  background-image: var(--pc-l-steps), linear-gradient(180deg, rgba(40, 30, 24, 0.55), rgba(24, 18, 14, 0.5));
+  box-shadow:
+    inset 0 0 0 1px var(--pc-edge),
+    inset 0 2px 0 -1px rgba(255, 240, 225, 0.07);
+  transition: --pc-edge 0.15s;
+}
+.prompt.glass:focus-within,
+.composer.glass:focus-within {
+  --pc-edge: rgba(242, 144, 43, 0.4);
+}
+
+/* code blocks: dashed rule under the header */
+.codeblock {
+  --pc-edge: var(--line);
+}
+.codeblock header {
+  border-bottom: 0;
+  background: var(--dash) 0 100% / 100% 1px no-repeat;
+}
+.codeblock header button,
+.quote-copy {
+  overflow: hidden;
+  isolation: isolate;
+}
+.codeblock header button {
+  position: relative;
+  border-radius: 0;
+}
+
+/* pixel sweeps (lib/sweep.ts): a canvas behind the label */
+canvas.sweep {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* the approval: a dashed pixel rule, and hold to approve (components/HoldButton.tsx) */
+.approval {
+  border-top: 0;
+  background:
+    var(--dash-o) 0 0 / 100% 1px no-repeat,
+    linear-gradient(90deg, rgba(242, 144, 43, 0.1), rgba(242, 144, 43, 0.02));
+}
+.hold {
+  --pc-edge: rgba(255, 236, 220, 0.3);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 152px;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--txt);
+  background-color: rgba(18, 13, 9, 0.7);
+  box-shadow: inset 0 0 0 1px var(--pc-edge);
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+.hold:hover {
+  --pc-edge: rgba(255, 236, 220, 0.5);
+}
+.hold:active {
+  transform: translateY(1px);
+}
+.hold .segs {
+  position: absolute;
+  inset: 4px;
+  z-index: -1;
+  display: grid;
+  gap: 2px;
+}
+.hold .segs i[data-l="1"] {
+  background: repeating-conic-gradient(var(--o) 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+}
+.hold .segs i[data-l="2"] {
+  background: repeating-conic-gradient(var(--o) 0 25%, transparent 0 50%) 0 0 / 2px 2px;
+}
+.hold .segs i[data-l="3"] {
+  background: var(--o);
+}
+.hold .hold-label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+}
+.hold canvas.sweep {
+  z-index: 0;
+}
+.hold.done {
+  --pc-edge: var(--o2);
+  color: #1d1007;
+}
+.hold.done .hold-label {
+  text-shadow: none;
+}
+/* a narrow chat: the question on its own line, the two answers under it, big enough for a finger */
+.approval {
+  flex-wrap: wrap;
+}
+.approval .why {
+  flex: 1 1 240px;
+}
+@media (max-width: 760px) {
+  .approval .why {
+    flex-basis: 100%;
+  }
+  .approval .ab,
+  .approval .hold {
+    height: 44px;
+  }
+  .approval .ab {
+    padding: 0 18px;
+  }
+  .approval .hold {
+    flex: 1;
+    font-size: 14px;
+  }
+}
+.upd-toast {
+  overflow: hidden;
+  isolation: isolate;
 }

@@ -2,7 +2,7 @@
 
 `app.spec.ts` drives the built UI in headless Chromium against a real `gary serve`, takes a
 screenshot of every screen, and runs one real chat turn: a harmless `ls`, then an `rm -rf` of a
-folder the test makes, which waits for the Approve button. The page is reloaded while the
+folder the test makes, which waits for the approval (a click must not approve it, a hold does). The page is reloaded while the
 approval waits, to prove that the app attaches to the running turn again.
 
 ```bash

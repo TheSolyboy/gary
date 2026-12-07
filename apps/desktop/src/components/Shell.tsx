@@ -13,6 +13,7 @@ import { useCached } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
 import { usePref } from "../lib/prefs";
 import { isJobSession, sessionTitle } from "../lib/strings";
+import { DitherGlow } from "./Dither";
 import { Icon } from "./Icons";
 import { Quiff } from "./Quiff";
 import type { QuiffState } from "../lib/quiff";
@@ -23,10 +24,7 @@ export function Backdrop() {
   return (
     <>
       <div className="bg">
-        <i className="b1" />
-        <i className="b2" />
-        <i className="b3" />
-        <i className="b4" />
+        <DitherGlow />
       </div>
       <div className="grain" />
     </>

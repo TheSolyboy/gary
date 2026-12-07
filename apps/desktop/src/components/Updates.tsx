@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useUpdates } from "../lib/updates";
 import { ago, bannerVisible, canSelfUpdate, fraction, megabytes, type UpdateState } from "../lib/updater";
+import { SWEEP, pixelSweep } from "../lib/sweep";
 import { Icon, Spinner } from "./Icons";
 import { Quiff } from "./Quiff";
 
@@ -43,7 +44,18 @@ export function UpdateBanner() {
   const self = canSelfUpdate(kind);
   const failed = state.phase === "error" && state.failed === "install";
   return (
-    <div className="upd-toast glass" role="status" aria-live="polite" data-testid="update-banner">
+    <div
+      className="upd-toast glass"
+      role="status"
+      aria-live="polite"
+      data-testid="update-banner"
+      ref={(el) => {
+        // a pixel sweep once, as the card arrives
+        if (!el || el.dataset.swept) return;
+        el.dataset.swept = "1";
+        pixelSweep(el, SWEEP.dark, 700);
+      }}
+    >
       <div className="upd-head">
         <Quiff state={failed ? "error" : working ? "working" : "waiting"} size="compact" scale={2} />
         <div className="upd-text">

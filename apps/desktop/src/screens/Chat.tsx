@@ -733,6 +733,7 @@ export function Chat({
             className="feed"
             ref={feed}
             data-testid="feed"
+            data-calm=""
             onScroll={(e) => {
               const el = e.currentTarget;
               stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;

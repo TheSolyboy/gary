@@ -1,10 +1,11 @@
 /** Gary's answers as markdown, with highlighted code blocks. Raw HTML is never rendered. */
 
 import { memo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
+import { SWEEP, pixelSweep } from "../lib/sweep";
 import { Icon } from "./Icons";
 
 function text(node: ReactNode): string {
@@ -18,10 +19,12 @@ function text(node: ReactNode): string {
 
 function CodeBlock({ language, children }: { language: string; children: ReactNode }) {
   const [copied, setCopied] = useState(false);
-  const copy = async () => {
+  const copy = async (event: MouseEvent<HTMLButtonElement>) => {
+    const button = event.currentTarget;
     try {
       await navigator.clipboard.writeText(text(children).replace(/\n$/, ""));
       setCopied(true);
+      pixelSweep(button, SWEEP.ok, 480);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
       /* the clipboard can be off limits; nothing to do */
@@ -46,10 +49,12 @@ function CodeBlock({ language, children }: { language: string; children: ReactNo
 function Quote({ children }: { children: ReactNode }) {
   const body = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
-  const copy = async () => {
+  const copy = async (event: MouseEvent<HTMLButtonElement>) => {
+    const button = event.currentTarget;
     try {
       await navigator.clipboard.writeText((body.current?.innerText ?? "").trim());
       setCopied(true);
+      pixelSweep(button, SWEEP.ok, 480);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
       /* the clipboard can be off limits; nothing to do */

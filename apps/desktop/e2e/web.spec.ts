@@ -305,7 +305,7 @@ test("chat: an approval approved and one denied", async ({ page }, info) => {
   await expect(card).toBeVisible({ timeout: 60_000 });
   await expect(card).toContainText("Approve this command?");
   await shot(page, info, "06-chat-approval");
-  await card.getByTestId("approve").click();
+  await card.getByTestId("approve").click({ delay: 1600 }); // hold to approve
   await expect(page.getByTestId("send")).toBeVisible({ timeout: 120_000 });
   expect(existsSync(yes)).toBe(false);
 

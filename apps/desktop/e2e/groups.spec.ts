@@ -76,7 +76,7 @@ test("a real multi-tool turn shows as one group, live and then folded", async ({
   // count may jump straight to its total)
   expect(summaries.length).toBeGreaterThan(0);
   expect(summaries[summaries.length - 1]).toMatch(/· waiting for approval$/);
-  await approve.click();
+  await approve.click({ delay: 1600 }); // hold to approve
 
   // done: folded to the summary line; the failed read stays visible
   await expect(page.getByTestId("send")).toBeVisible({ timeout: 120_000 });

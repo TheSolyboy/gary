@@ -28,6 +28,7 @@ import {
 } from "../lib/transcript";
 import type { TodoItem } from "../lib/api";
 import { DotMeter } from "./DotChart";
+import { HoldButton } from "./HoldButton";
 import { Icon, Spinner, toolIcon } from "./Icons";
 import { Markdown } from "./Markdown";
 import { Quiff } from "./Quiff";
@@ -817,10 +818,7 @@ function Children({
                 <button className="ab danger" onClick={() => actions.onAnswer?.(child.approval!.id, false)} data-testid="deny">
                   Deny
                 </button>
-                <button className="gen" onClick={() => actions.onAnswer?.(child.approval!.id, true)} data-testid="approve">
-                  <Icon name="check" small />
-                  Approve
-                </button>
+                <HoldButton onDone={() => actions.onAnswer?.(child.approval!.id, true)} testId="approve" />
               </div>
             )}
           </Fragment>
@@ -987,10 +985,7 @@ function ToolLine({
           <button className="ab danger" onClick={() => onAnswer(row.id, false)} data-testid="deny">
             Deny
           </button>
-          <button className="gen" onClick={() => onAnswer(row.id, true)} data-testid="approve">
-            <Icon name="check" small />
-            Approve
-          </button>
+          <HoldButton onDone={() => onAnswer(row.id, true)} testId="approve" />
         </div>
       )}
       {row.children?.length ? <Children rows={row.children} now={now} actions={actions} /> : null}

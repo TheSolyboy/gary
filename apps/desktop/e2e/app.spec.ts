@@ -131,7 +131,11 @@ test("a real turn with a tool call and an approval, attached again after a reloa
   // The app goes away and comes back: the turn is still waiting, and the app attaches to it.
   await page.reload();
   await expect(page.getByTestId("approval")).toBeVisible({ timeout: 30_000 });
+  // approving is a hold: a plain click leaves the approval waiting
   await page.getByTestId("approve").click();
+  await page.waitForTimeout(800);
+  await expect(page.getByTestId("approval")).toBeVisible();
+  await page.getByTestId("approve").click({ delay: 1600 });
 
   await expect(page.getByTestId("send")).toBeVisible({ timeout: 120_000 });
   await expect(page.getByTestId("tool-group-summary")).toHaveText("Ran 2 commands");
