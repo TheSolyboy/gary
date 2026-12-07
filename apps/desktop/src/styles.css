@@ -6314,6 +6314,116 @@ select.finput {
   box-shadow: inset 0 0 0 1px rgba(242, 144, 43, 0.45);
   font-size: 12.5px;
 }
+/* the browser's tabs and address bar, above the picture */
+.cchrome {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ctabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ctabs::-webkit-scrollbar {
+  display: none;
+}
+.ctab {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 200px;
+  flex: 0 1 auto;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.ctab.on {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.ctab-l {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 4px 5px 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--mut);
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.ctab.on .ctab-l {
+  color: var(--txt);
+}
+.ctab-x,
+.ctab-new {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--mut);
+  cursor: pointer;
+  font: inherit;
+}
+.ctab-x:hover,
+.ctab-new:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--txt);
+}
+.ctab-new {
+  font-size: 17px;
+}
+.caddr input {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--line2);
+  border-radius: 9px;
+  color: var(--txt);
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+.caddr input:read-only {
+  color: var(--mut);
+}
+.caddr input:focus:not(:read-only) {
+  outline: none;
+  border-color: var(--o);
+}
+/* the hidden box that takes the keyboard for the computer; 16px so a phone doesn't zoom */
+.ckeys {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  font-size: 16px;
+  pointer-events: none;
+}
+.cscreen.live.keys .cpic {
+  box-shadow: 0 0 0 2px var(--o), 0 0 0 5px rgba(242, 144, 43, 0.25), 0 0 28px rgba(242, 144, 43, 0.45);
+}
+.ctype .ab.on {
+  box-shadow: inset 0 0 0 1px var(--o);
+  color: var(--txt);
+}
+.ctype .ab svg {
+  vertical-align: -3px;
+}
 .cbanner {
   display: flex;
   align-items: center;

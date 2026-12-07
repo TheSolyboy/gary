@@ -1002,7 +1002,7 @@ class App:
                 return Response(201, item.public())
             if method == "POST" and route == ["input"]:
                 await comp.owner_input(request.json())
-                return Response(200, {"ok": True, "url": comp.url})
+                return Response(200, {"ok": True, "url": comp.url, "tabs": comp.tabs})
             if method == "GET" and route == ["frames"]:
                 return EventStream(self._frames(comp, _int(request.query.get("fps"), 4)))
         except ComputerError as exc:
@@ -1031,14 +1031,18 @@ class App:
                     await asyncio.sleep(2)
                 else:
                     shot = await comp.call({"op": "screenshot", "format": "jpeg", "quality": 55})
-                    if index % 4 == 0:  # the address now and then, for the bar above the view
-                        await comp.call({"op": "origin"})
+                    if index % 4 == 0:  # the tabs and address now and then, for the bars above
+                        try:
+                            comp.tabs = list((await comp.call({"op": "tabs"})).get("tabs") or [])
+                        except ComputerError:  # an image from before tabs: the address alone
+                            await comp.call({"op": "origin"})
                     frame = {
                         "type": "frame",
                         "data": shot["data"],
                         "width": shot.get("width"),
                         "height": shot.get("height"),
                         "url": comp.url,
+                        "tabs": comp.tabs,
                         "owner_control": comp.owner_control,
                     }
             except ComputerError as exc:

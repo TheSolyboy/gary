@@ -5,7 +5,17 @@
  * after pictures and the trust decision.
  */
 
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as PEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type CompositionEvent,
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent,
+  type PointerEvent as PEvent,
+} from "react";
 import { Icon, Spinner } from "../components/Icons";
 import { TopBar } from "../components/Shell";
 import type { ComputerInfo, ComputerStep } from "../lib/api";
@@ -35,6 +45,44 @@ export function swipeScroll(dy: number, shownHeight: number, height: number): nu
   return Math.round((-dy * height) / Math.max(1, shownHeight));
 }
 
+/** A tab of the computer's browser, as the frames and input answers list it. */
+export type Tab = { id: string; url: string; title: string; active: boolean };
+
+/** What the address bar opens: an address as it is (https:// added), words as a search. */
+export function addressToUrl(text: string): string {
+  const t = text.trim();
+  if (!t) return "";
+  if (/^[a-z][a-z0-9+.-]*:/i.test(t) && !/^[^/]+\.[a-z]{2,}:\d/i.test(t)) return t;
+  if (!/\s/.test(t) && (/^[^/\s]+\.[a-z]{2,}(:\d+)?([/?#].*)?$/i.test(t) || /^localhost(:\d+)?/i.test(t))) return `https://${t}`;
+  return `https://duckduckgo.com/?q=${encodeURIComponent(t)}`;
+}
+
+/** A tab's label: its title, else its address without the scheme. */
+export function tabLabel(tab: Tab): string {
+  if (tab.title && tab.title !== tab.url) return tab.title;
+  if (!tab.url || tab.url === "about:blank") return "New tab";
+  return tab.url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+}
+
+/** A key pressed while Gary's computer has the keyboard: the combo to send, or null when it is
+ * text (that comes as input) or nothing the computer needs. */
+export function keyCombo(e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): string | null {
+  const named: Record<string, string> = {
+    Enter: "enter", Tab: "tab", Backspace: "backspace", Delete: "delete", Escape: "escape",
+    ArrowUp: "arrowup", ArrowDown: "arrowdown", ArrowLeft: "arrowleft", ArrowRight: "arrowright",
+    Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown",
+  };
+  const mods = [e.ctrlKey && "ctrl", e.metaKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift"].filter(Boolean) as string[];
+  const unique = [...new Set(mods)];
+  if (named[e.key]) return [...unique, named[e.key]].join("+");
+  // a shortcut (select all, undo...): Cmd on a Mac is Ctrl on the Linux browser. Paste comes
+  // as its own event with the text, so Ctrl+V is left to it.
+  if ((e.ctrlKey || e.metaKey) && e.key.length === 1 && e.key.toLowerCase() !== "v") {
+    return [...unique, e.key.toLowerCase()].join("+");
+  }
+  return null;
+}
+
 /** One line for a step in the log. */
 export function stepText(step: ComputerStep): string {
   const a = step.action as Record<string, unknown>;
@@ -54,10 +102,10 @@ export function Computer({ go }: { go: (route: Route) => void }) {
   });
   const log = useCached(cacheKey(client, "computer-log"), () => client.computerLog(), [client, kick], 5_000);
   const [frame, setFrame] = useState<{ data: string; url: string } | null>(null);
+  const [tabs, setTabs] = useState<Tab[]>([]);
   const [fps, setFps] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [typed, setTyped] = useState("");
   const [offer, setOffer] = useState<ComputerInfo["save_offer"]>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const img = useRef<HTMLImageElement>(null);
@@ -69,6 +117,7 @@ export function Computer({ go }: { go: (route: Route) => void }) {
     const stop = client.computerFrames((next) => {
       if (next.type !== "frame" || !next.data) return;
       setFrame({ data: String(next.data), url: String(next.url ?? "") });
+      if (Array.isArray(next.tabs)) setTabs(next.tabs as Tab[]);
       const now = performance.now();
       times.push(now);
       while (times.length && now - times[0] > 3000) times.shift();
@@ -95,13 +144,42 @@ export function Computer({ go }: { go: (route: Route) => void }) {
       .finally(() => setBusy(false));
   };
   const [sending, setSending] = useState(0);
+  // every input goes in order: a click, then the letters typed into what it focused
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
   const input = (body: Record<string, unknown>) => {
     setSending((n) => n + 1);
     setError(null);
-    return client
-      .computerPost<{ ok: boolean }>("input", body)
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setSending((n) => n - 1));
+    const next = queue.current.then(() =>
+      client
+        .computerPost<{ ok: boolean; tabs?: Tab[] }>("input", body)
+        .then((answer) => {
+          if (Array.isArray(answer.tabs) && answer.tabs.length) setTabs(answer.tabs);
+        })
+        .catch((e: Error) => setError(e.message))
+        .finally(() => setSending((n) => n - 1)),
+    );
+    queue.current = next;
+    return next;
+  };
+  // letters typed straight in gather for a moment and go as one text
+  const pending = useRef("");
+  const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flush = () => {
+    if (flushTimer.current) clearTimeout(flushTimer.current);
+    flushTimer.current = null;
+    const text = pending.current;
+    pending.current = "";
+    if (text) void input({ kind: "type", text });
+  };
+  const typeText = (text: string) => {
+    if (!text) return;
+    pending.current += text;
+    if (flushTimer.current) clearTimeout(flushTimer.current);
+    flushTimer.current = setTimeout(flush, 60);
+  };
+  const sendKey = (combo: string) => {
+    flush();
+    void input({ kind: "key", combo });
   };
   const live = !!state?.owner_control;
   const size = state?.size ?? [1280, 800];
@@ -163,6 +241,8 @@ export function Computer({ go }: { go: (route: Route) => void }) {
   const onDown = (e: PEvent<HTMLImageElement>) => {
     if (e.button !== 0) return;
     press.current = { x: e.clientX, y: e.clientY, id: e.pointerId, kind: e.pointerType };
+    // the press would move the focus off the keyboard box (a tap's mousedown comes after)
+    if (live) e.preventDefault();
     if (live && e.pointerType !== "mouse") e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onUp = (e: PEvent<HTMLImageElement>) => {
@@ -183,7 +263,83 @@ export function Computer({ go }: { go: (route: Route) => void }) {
     }
     const [x, y] = toScreen(e.clientX - box.left, e.clientY - box.top, box, size);
     setTap({ x: e.clientX - box.left, y: e.clientY - box.top, n: Date.now() });
+    flush();
     void input({ kind: "click", x, y });
+    // the keyboard follows the click: at once with a mouse, on a phone once its keyboard is open
+    if (start.kind === "mouse" || keysOn) keys.current?.focus({ preventScroll: true });
+  };
+
+  // the keyboard: a hidden box that has the focus while the owner types into the computer.
+  // Named keys and shortcuts go as keys; text (also a phone keyboard's, and pastes) as text.
+  const keys = useRef<HTMLTextAreaElement>(null);
+  const [keysOn, setKeysOn] = useState(false);
+  const composing = useRef(false);
+  useEffect(() => {
+    if (!live) keys.current?.blur();
+  }, [live]);
+  const keyHandlers = {
+    onFocus: () => setKeysOn(true),
+    onBlur: () => {
+      flush();
+      setKeysOn(false);
+    },
+    onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => {
+      e.stopPropagation(); // the app's own shortcuts stay out of it
+      if (!live || composing.current || e.nativeEvent.isComposing) return;
+      const combo = keyCombo(e);
+      if (combo === null) return;
+      e.preventDefault();
+      sendKey(combo);
+    },
+    onBeforeInput: (e: FormEvent<HTMLTextAreaElement>) => {
+      const ev = e.nativeEvent as InputEvent;
+      if (!live || composing.current) return;
+      if (ev.inputType === "insertText" || ev.inputType === "insertReplacementText") {
+        e.preventDefault();
+        typeText(ev.data ?? "");
+      } else if (ev.inputType === "insertLineBreak" || ev.inputType === "insertParagraph") {
+        e.preventDefault();
+        sendKey("enter");
+      } else if (ev.inputType === "deleteContentBackward") {
+        e.preventDefault();
+        sendKey("backspace");
+      }
+    },
+    onInput: (e: FormEvent<HTMLTextAreaElement>) => {
+      // what a keyboard put in anyway (one that ignores the above) goes as text
+      const el = e.currentTarget;
+      if (composing.current || !el.value) return;
+      if (live) typeText(el.value);
+      el.value = "";
+    },
+    onCompositionStart: () => (composing.current = true),
+    onCompositionEnd: (e: CompositionEvent<HTMLTextAreaElement>) => {
+      composing.current = false;
+      if (live) typeText(e.data);
+      e.currentTarget.value = "";
+    },
+    onPaste: (e: ClipboardEvent<HTMLTextAreaElement>) => {
+      e.preventDefault();
+      if (live) typeText(e.clipboardData.getData("text/plain"));
+    },
+  };
+
+  // the address bar: what the shown tab has open, and where the owner wants to go
+  const [address, setAddress] = useState<string | null>(null);
+  const shownUrl = frame?.url || state?.url || "";
+  const go_ = (e: FormEvent) => {
+    e.preventDefault();
+    const url = addressToUrl(address ?? "");
+    setAddress(null);
+    (document.activeElement as HTMLElement | null)?.blur();
+    if (url) void input({ kind: "open", url });
+  };
+  const tab = (action: string, extra: Record<string, unknown> = {}) => {
+    if (!live) {
+      if (state?.running) setNeedTakeover(true);
+      return;
+    }
+    void input({ kind: "tab", action, ...extra });
   };
 
   let body;
@@ -228,7 +384,7 @@ export function Computer({ go }: { go: (route: Route) => void }) {
           )}
           <div className="cbar">
             <span className={`chip ${state.running ? "ok" : "idle"}`}>{state.running ? "running" : "stopped"}</span>
-            <span className="mono mut cu">{frame?.url || state.url || "about:blank"}</span>
+            <span className="grow" />
             <span className="mono mut">{sending > 0 ? <Spinner /> : fps ? `${fps.toFixed(1)} fps` : ""}</span>
             {!state.running && (
               <button className="ab sm" onClick={() => void act("start")} disabled={busy} data-testid="computer-start">
@@ -246,7 +402,47 @@ export function Computer({ go }: { go: (route: Route) => void }) {
               </button>
             )}
           </div>
-          <div className={`cscreen${live ? " live" : ""}`}>
+          {state.running && (
+            <div className="cchrome">
+              <div className="ctabs" role="tablist" data-testid="computer-tabs">
+                {tabs.map((t) => (
+                  <div key={t.id} className={`ctab${t.active ? " on" : ""}`} role="tab" aria-selected={t.active} title={t.url}>
+                    <button className="ctab-l" onClick={() => !t.active && tab("switch", { tab: t.id })}>
+                      {tabLabel(t)}
+                    </button>
+                    <button className="ctab-x" aria-label={`Close ${tabLabel(t)}`} onClick={() => tab("close", { tab: t.id })}>
+                      <Icon name="x" small />
+                    </button>
+                  </div>
+                ))}
+                <button className="ctab-new" aria-label="New tab" onClick={() => tab("new")} data-testid="computer-new-tab">
+                  +
+                </button>
+              </div>
+              <form className="caddr" onSubmit={go_}>
+                <input
+                  className="mono"
+                  value={address ?? shownUrl}
+                  readOnly={!live}
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  enterKeyHint="go"
+                  aria-label="Address"
+                  placeholder="Search or type an address"
+                  onFocus={(e) => (live ? e.currentTarget.select() : setNeedTakeover(true))}
+                  onChange={(e) => setAddress(e.target.value)}
+                  onBlur={() => setAddress(null)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Escape") e.currentTarget.blur();
+                  }}
+                  data-testid="computer-address"
+                />
+              </form>
+            </div>
+          )}
+          <div className={`cscreen${live ? " live" : ""}${keysOn && live ? " keys" : ""}`}>
             {frame ? (
               <div className="cpic" style={{ ["--ar" as string]: String(size[0] / size[1]) } as CSSProperties}>
                 <img
@@ -260,10 +456,22 @@ export function Computer({ go }: { go: (route: Route) => void }) {
                   onPointerCancel={() => (press.current = null)}
                   onContextMenu={(e) => live && e.preventDefault()}
                 />
+                <textarea
+                  ref={keys}
+                  className="ckeys"
+                  aria-label="Type into Gary's computer"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  tabIndex={-1}
+                  data-testid="computer-keys"
+                  {...keyHandlers}
+                />
                 {tap && <span key={tap.n} className="ctap" style={{ left: tap.x, top: tap.y }} />}
                 {needTakeover && (
                   <div className="chint" data-testid="takeover-hint">
-                    <span>Gary is driving. Take over to click and scroll yourself.</span>
+                    <span>Gary is driving. Take over to click, type and scroll yourself.</span>
                     <button className="gen sm" onClick={() => void act("takeover")} disabled={busy}>
                       Take over
                     </button>
@@ -274,28 +482,26 @@ export function Computer({ go }: { go: (route: Route) => void }) {
               <div className="cpanel-empty">{state.running ? <Spinner /> : "Not running. Gary starts it when it needs it."}</div>
             )}
           </div>
-          {state.owner_control && (
-            <form
-              className="ctype"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (typed) void input({ kind: "type", text: typed });
-                setTyped("");
-              }}
-            >
-              <input
-                value={typed}
-                type="password"
-                placeholder="Type into the box you clicked"
-                aria-label="Type into Gary's computer"
-                onChange={(e) => setTyped(e.target.value)}
-                data-testid="computer-type"
-              />
-              <button className="ab sm" type="submit">
-                Type
+          {live && (
+            <div className="ctype">
+              <button
+                type="button"
+                className={`ab sm${keysOn ? " on" : ""}`}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => (keysOn ? keys.current?.blur() : keys.current?.focus({ preventScroll: true }))}
+                data-testid="computer-keyboard"
+              >
+                <Icon name="keyboard" small /> {keysOn ? "Typing into Gary's computer" : "Keyboard"}
               </button>
-              {["Enter", "Tab", "Backspace"].map((k) => (
-                <button key={k} type="button" className="ab sm" onClick={() => void input({ kind: "key", combo: k.toLowerCase() })}>
+              <span className="grow" />
+              {["Tab", "Esc"].map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  className="ab sm"
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => sendKey(k === "Esc" ? "escape" : "tab")}
+                >
                   {k}
                 </button>
               ))}
@@ -305,7 +511,7 @@ export function Computer({ go }: { go: (route: Route) => void }) {
               <button type="button" className="ab sm" aria-label="Scroll down" onClick={() => void input({ kind: "scroll", dy: 500 })}>
                 ↓
               </button>
-            </form>
+            </div>
           )}
           {offer && (
             <div className="vbar" data-testid="save-login-offer">

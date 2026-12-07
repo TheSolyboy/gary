@@ -72,6 +72,22 @@ def image_context() -> Path | None:
     return None
 
 
+def image_revision(context: Path | None = None) -> str:
+    """A hash of the image's files, so a Gary with a newer computerd.py rebuilds the image."""
+    context = context or image_context()
+    if context is None:
+        return ""
+    digest = hashlib.sha256()
+    files = (p for p in context.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+    for path in sorted(files):
+        digest.update(str(path.relative_to(context)).encode())
+        digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+REV_LABEL = "gary.computer.rev"
+
+
 class DockerComputer:
     def __init__(
         self,
@@ -115,12 +131,24 @@ class DockerComputer:
         )
         return code == 0 and out.strip() == "true"
 
+    async def _label(self, kind: str, name: str) -> str | None:
+        """The image revision a container or image was made from; None when it doesn't exist."""
+        code, out = await self._docker(
+            kind, "inspect", "--format", f'{{{{index .Config.Labels "{REV_LABEL}"}}}}', name,
+            timeout=15,
+        )  # fmt: skip
+        return out.strip().replace("<no value>", "") if code == 0 else None
+
     async def start(self) -> None:
+        rev = image_revision()
         if await self.running():
-            return
-        await self._docker("rm", "-f", self.name, timeout=30)  # a stopped one of ours
-        code, out = await self._docker("image", "inspect", self.image, timeout=15)
-        if code != 0:
+            # one made from an older image is replaced (the profile volume keeps sign-ins)
+            if not rev or await self._label("container", self.name) == rev:
+                return
+            await self._close_rpc()
+        await self._docker("rm", "-f", self.name, timeout=30)  # a stopped or outdated one
+        have = await self._label("image", self.image)
+        if have is None or (rev and have != rev):
             await self._build()
         args = [
             "run", "-d", "--name", self.name,
@@ -145,6 +173,7 @@ class DockerComputer:
             "-e", f"GARY_COMPUTER_WIDTH={self.width}",
             "-e", f"GARY_COMPUTER_HEIGHT={self.height}",
             "--label", "gary.computer=1",
+            "--label", f"{REV_LABEL}={image_revision()}",
         ]  # fmt: skip
         if self.testsite:
             args += ["-e", "GARY_COMPUTER_TESTSITE=1"]
@@ -168,7 +197,10 @@ class DockerComputer:
                 f"The image {self.image} isn't built and its files aren't here. Build it with "
                 f"`docker build -t {self.image} scripts/computer`."
             )
-        code, out = await self._docker("build", "-t", self.image, str(context), timeout=1200)
+        code, out = await self._docker(
+            "build", "-t", self.image, "--label", f"{REV_LABEL}={image_revision(context)}",
+            str(context), timeout=1200,
+        )  # fmt: skip
         if code != 0:
             raise ComputerError(f"Building the image {self.image} failed: {out.strip()[-300:]}")
 

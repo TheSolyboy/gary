@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from gary.agent.events import ApprovalNeeded, SecretNeeded
-from gary.computer import Computer, classify, mask
+from gary.computer import Computer, ComputerError, classify, mask
 from gary.computer.tool import run_computer
 from gary.config import ComputerConfig, TrustConfig
 from gary.store import Store
@@ -343,6 +343,79 @@ def test_the_owner_s_control_pauses_the_agent_and_hides_what_was_typed(setup):
     assert waited == "True"
     assert output.startswith("The owner had control from")
     assert "my own secret words" not in output
+
+
+def test_typing_straight_in_hides_the_whole_run_not_just_its_pieces(setup):
+    """Typed straight into the view, text comes a few letters at a time; what is hidden from the
+    model is the run as a whole, with a Backspace taken into account."""
+    agent, comp, box, ctx, events, answers, judge, session = setup
+
+    async def go() -> None:
+        comp.take_over()
+        await comp.owner_input({"kind": "click", "x": 10, "y": 10})
+        for piece in ("my ", "own ", "secrett"):
+            await comp.owner_input({"kind": "type", "text": piece})
+        await comp.owner_input({"kind": "key", "combo": "backspace"})
+        comp.give_back()
+
+    asyncio.run(go())
+    assert comp.scrub("note: my own secret here") == "note: [typed by the owner] here"
+    assert [c["text"] for c in box.calls if c["op"] == "type"] == ["my ", "own ", "secrett"]
+
+
+def test_the_tab_strip_goes_to_the_box_and_only_with_control(setup):
+    agent, comp, box, ctx, events, answers, judge, session = setup
+    tabs = [{"id": "A", "url": "https://a.example", "title": "A", "active": True}]
+
+    async def fake(request: dict[str, Any], timeout: float = 45) -> dict[str, Any]:  # noqa: ASYNC109
+        box.calls.append(request)
+        return {"tabs": tabs, "url": "https://a.example"}
+
+    box.call = fake  # type: ignore[method-assign]
+
+    async def go() -> None:
+        with pytest.raises(ComputerError, match="Take over first"):
+            await comp.owner_input({"kind": "tab", "action": "new"})
+        comp.take_over()
+        await comp.owner_input({"kind": "tab", "action": "new", "url": "https://a.example"})
+        await comp.owner_input({"kind": "tab", "action": "switch", "tab": "A"})
+        await comp.owner_input({"kind": "tab", "action": "close", "tab": "A"})
+        with pytest.raises(ComputerError):
+            await comp.owner_input({"kind": "tab", "action": "explode"})
+
+    asyncio.run(go())
+    assert [c["op"] for c in box.calls] == ["tab_new", "tab_switch", "tab_close"]
+    assert box.calls[1]["tab"] == "A" and comp.tabs == tabs
+
+
+async def test_a_container_from_an_older_image_is_replaced(tmp_path, monkeypatch):
+    """A Gary with a newer computerd.py rebuilds the image and starts the box again from it."""
+    from gary.computer import docker as dk
+
+    computer = dk.DockerComputer(tmp_path, image="gary-computer-test-old")
+    rev = dk.image_revision()
+    assert rev
+    calls: list[tuple[str, ...]] = []
+
+    async def fake_docker(*args, timeout=120):  # noqa: ASYNC109
+        calls.append(args)
+        if args[0] == "inspect":
+            return 0, "true"  # running
+        if args[:2] in (("container", "inspect"), ("image", "inspect")):
+            return 0, "old"
+        return 0, ""
+
+    async def fake_call(request, timeout=45):  # noqa: ASYNC109
+        return {"ok": True}
+
+    monkeypatch.setattr(computer, "_docker", fake_docker)
+    monkeypatch.setattr(computer, "call", fake_call)
+    await computer.start()
+    built = [c for c in calls if c[0] == "build"]
+    assert built and f"{dk.REV_LABEL}={rev}" in built[0]
+    assert any(c[0] == "rm" for c in calls)
+    run_args = next(c for c in calls if c[0] == "run")
+    assert f"{dk.REV_LABEL}={rev}" in run_args
 
 
 # the container, for real (Docker and the test image) ---------------------------------------

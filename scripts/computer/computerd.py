@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 import websocket  # python3-websocket
@@ -86,38 +87,64 @@ def serve() -> None:
 
 
 class Browser:
+    """One DevTools connection, to the tab that is shown. A tab a page opens (a link with
+    target=_blank, a sign-in popup) is followed; a tab that closes falls back to another."""
+
     def __init__(self) -> None:
         self.ws = None
         self.next_id = 0
+        self.target = ""  # the id of the tab that is shown
+        self.known: set[str] = set()  # tabs seen so far; one not in here is new
+        self.order: list[str] = []  # the tabs in the order they opened, for the strip
 
     def _targets(self) -> list:
         with urllib.request.urlopen(f"{CDP}/json/list", timeout=5) as r:
             return json.load(r)
 
-    def connect(self) -> None:
+    def pages(self) -> list:
+        return [t for t in self._targets() if t.get("type") == "page"]
+
+    def connect(self, target: str = "") -> None:
         for _ in range(100):
             try:
-                pages = [t for t in self._targets() if t.get("type") == "page"]
+                pages = self.pages()
                 break
             except OSError:
                 time.sleep(0.2)
         else:
             raise RuntimeError("the browser did not start")
         if not pages:
-            req = urllib.request.Request(f"{CDP}/json/new?about:blank", method="PUT")
-            with urllib.request.urlopen(req, timeout=5) as r:
-                pages = [json.load(r)]
-        self.ws = websocket.create_connection(pages[0]["webSocketDebuggerUrl"], timeout=30)
-        self.call("Page.enable")
-        self.call("Runtime.enable")
-        self.call(
+            pages = [self._new("about:blank")]
+        if not self.known:
+            self.known = {t["id"] for t in pages}
+        chosen = next((t for t in pages if t["id"] == (target or self.target)), pages[0])
+        if self.ws is not None:
+            try:
+                self.ws.close()
+            except Exception:
+                pass
+        self.ws = websocket.create_connection(chosen["webSocketDebuggerUrl"], timeout=30)
+        self.target = chosen["id"]
+        self.known.add(chosen["id"])
+        self._call("Page.enable")
+        self._call("Runtime.enable")
+        self._call(
             "Emulation.setDeviceMetricsOverride",
             {"width": WIDTH, "height": HEIGHT, "deviceScaleFactor": 1, "mobile": False},
         )
+        try:
+            self._call("Page.bringToFront")
+        except RuntimeError:
+            pass
 
-    def call(self, method: str, params: dict | None = None) -> dict:
-        if self.ws is None:
-            self.connect()
+    def _new(self, url: str) -> dict:
+        req = urllib.request.Request(
+            f"{CDP}/json/new?{urllib.parse.quote(url, safe=':/?&=#%')}", method="PUT"
+        )
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.load(r)
+
+    def _call(self, method: str, params: dict | None = None) -> dict:
         self.next_id += 1
         wanted = self.next_id
         self.ws.send(json.dumps({"id": wanted, "method": method, "params": params or {}}))
@@ -127,6 +154,85 @@ class Browser:
                 if "error" in message:
                     raise RuntimeError(message["error"].get("message", "DevTools error"))
                 return message.get("result", {})
+
+    def call(self, method: str, params: dict | None = None) -> dict:
+        if self.ws is None:
+            self.connect()
+        try:
+            return self._call(method, params)
+        except (websocket.WebSocketException, OSError):
+            # the tab went away (a popup that closed itself): show another and try once more
+            self.ws = None
+            self.connect()
+            return self._call(method, params)
+
+    # tabs -----------------------------------------------------------------------------------
+
+    def follow(self) -> None:
+        """Show a tab a page has just opened, the newest one."""
+        try:
+            pages = self.pages()
+        except OSError:
+            return
+        if not self.known:
+            self.known = {t["id"] for t in pages}
+            return
+        fresh = [t for t in pages if t["id"] not in self.known]
+        self.known = {t["id"] for t in pages} | {self.target}
+        if fresh:
+            self.connect(fresh[0]["id"])  # /json/list puts the newest first
+        elif self.target not in {t["id"] for t in pages}:
+            self.ws = None
+            self.connect()
+
+    def tabs(self) -> list:
+        self.follow()
+        return [
+            {
+                "id": t["id"],
+                "url": t.get("url", ""),
+                "title": t.get("title", "")[:80],
+                "active": t["id"] == self.target,
+            }
+            for t in self._ordered(self.pages())
+        ]
+
+    def _ordered(self, pages: list) -> list:
+        """Oldest first, like a tab strip. The browser lists the last used first, which would
+        reorder the strip on every switch."""
+        ids = {t["id"] for t in pages}
+        self.order = [i for i in self.order if i in ids]
+        for t in reversed(pages):  # ones not seen yet: the browser's list is newest first
+            if t["id"] not in self.order:
+                self.order.append(t["id"])
+        rank = {i: n for n, i in enumerate(self.order)}
+        return sorted(pages, key=lambda t: rank[t["id"]])
+
+    def switch(self, target: str) -> None:
+        if target not in {t["id"] for t in self.pages()}:
+            raise RuntimeError("that tab is gone")
+        self.connect(target)
+
+    def new_tab(self, url: str) -> None:
+        tab = self._new(url or "about:blank")
+        self.known.add(tab["id"])
+        self.connect(tab["id"])
+        self.wait_loaded()
+
+    def close_tab(self, target: str) -> None:
+        pages = self.pages()
+        if target not in {t["id"] for t in pages}:
+            raise RuntimeError("that tab is gone")
+        if len(pages) == 1:  # the last tab: a blank one takes its place, the browser stays
+            self.known.add(self._new("about:blank")["id"])
+        with urllib.request.urlopen(f"{CDP}/json/close/{target}", timeout=5):
+            pass
+        self.known.discard(target)
+        if target == self.target:
+            self.ws = None
+            time.sleep(0.2)
+            rest = [t for t in self.pages() if t["id"] != target]
+            self.connect(rest[0]["id"] if rest else "")
 
     def js(self, expression: str):
         result = self.call(
@@ -348,6 +454,7 @@ def handle(req: dict) -> dict:
             mouse("mousePressed", x, y, button, n)
             mouse("mouseReleased", x, y, button, n)
         time.sleep(0.3)
+        B.follow()
         B.wait_loaded(8)
         return {"url": B.js("location.href")}
     if op == "move":
@@ -378,10 +485,25 @@ def handle(req: dict) -> dict:
         B.call("Input.insertText", {"text": str(req["text"])})
         return {}
     if op == "key":
-        key(str(req["combo"]))
-        time.sleep(0.3)
-        B.wait_loaded(8)
+        combo = str(req["combo"])
+        key(combo)
+        if combo.lower().replace(" ", "").split("+")[-1] in ("enter", "space"):
+            # Enter may submit or open something; other keys edit text and need no wait
+            time.sleep(0.3)
+            B.follow()
+            B.wait_loaded(8)
         return {"url": B.js("location.href")}
+    if op == "tabs":
+        return {"tabs": B.tabs(), "url": B.js("location.href")}
+    if op == "tab_switch":
+        B.switch(str(req["tab"]))
+        return {"tabs": B.tabs(), "url": B.js("location.href")}
+    if op == "tab_new":
+        B.new_tab(str(req.get("url") or "about:blank"))
+        return {"tabs": B.tabs(), "url": B.js("location.href")}
+    if op == "tab_close":
+        B.close_tab(str(req["tab"]))
+        return {"tabs": B.tabs(), "url": B.js("location.href")}
     if op == "fill":
         boxes = []
         for field in req.get("fields", []):

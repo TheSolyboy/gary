@@ -133,6 +133,8 @@ class Computer:
         # what the owner typed while in control, kept only for "Save login to Vault"
         self.pending_offer: dict[str, Any] | None = None
         self.owner_texts: set[str] = set()
+        self._run = ""  # what the owner has typed into the focused box so far, as one text
+        self.tabs: list[dict[str, Any]] = []
 
     def reconfigure(self, config: Any) -> None:
         """Take changed [computer] settings into use without a restart. Turning it off stops a
@@ -242,24 +244,38 @@ class Computer:
             x, y = float(event.get("x", 0)), float(event.get("y", 0))
             got = await self.call({"op": "describe", "x": x, "y": y})
             self._focus = got.get("target")
+            self._run = ""
             await self.call({"op": "click", "x": x, "y": y, "button": event.get("button", "left")})
         elif kind == "type":
             text = str(event.get("text") or "")
             focus = self._focus or {}
             # the box the owner types into is the owner's: hidden from the model's snapshot,
-            # masked in its screenshots, and its text removed from what tools return
+            # masked in its screenshots, and its text removed from what tools return. Typed
+            # straight in, it comes a few letters at a time: the run so far is what is hidden.
             marked = (await self.call({"op": "mark_focus"})).get("mark")
             if marked:
                 self.add_masks(OWNER, str(marked.get("url") or self.url), [marked["box"]])
             if text:
-                self.owner_texts.add(text)
+                self._run += text
+                self.owner_texts.add(self._run)
             if focus.get("password"):
                 self._typed["password"] += text
             elif focus.get("field") and focus.get("type") in ("email", "text", ""):
                 self._typed["username"] += text
             await self.call({"op": "type", "text": text})
         elif kind == "key":
-            await self.call({"op": "key", "combo": str(event.get("combo") or "")})
+            combo = str(event.get("combo") or "")
+            last = combo.lower().replace(" ", "").split("+")[-1]
+            if last == "backspace" and "+" not in combo:
+                self._run = self._run[:-1]
+                if self._run:
+                    self.owner_texts.add(self._run)
+                focus = self._focus or {}
+                which = "password" if focus.get("password") else "username"
+                self._typed[which] = self._typed[which][:-1]
+            elif last not in ("shift", "arrowleft", "arrowright", "home", "end"):
+                self._run = ""
+            await self.call({"op": "key", "combo": combo})
         elif kind == "scroll":
             scroll: dict[str, Any] = {"op": "scroll", "dy": float(event.get("dy", 400))}
             # where the wheel or finger was, so the part of the page under it scrolls
@@ -268,7 +284,19 @@ class Computer:
                     scroll[k] = float(event[k])
             await self.call(scroll)
         elif kind == "open":
+            self._run = ""
             await self.call({"op": "open", "url": str(event.get("url") or "")})
+        elif kind == "tab":
+            # the tab strip: show, open or close a tab
+            what = str(event.get("action") or "")
+            self._run = ""
+            if what == "new":
+                got = await self.call({"op": "tab_new", "url": str(event.get("url") or "")})
+            elif what in ("switch", "close"):
+                got = await self.call({"op": f"tab_{what}", "tab": str(event.get("tab") or "")})
+            else:
+                raise ComputerError("unknown tab action")
+            self.tabs = list(got.get("tabs") or [])
         else:
             raise ComputerError("unknown input")
 
