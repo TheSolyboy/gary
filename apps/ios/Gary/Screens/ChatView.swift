@@ -667,6 +667,10 @@ struct Composer: View {
                 }
                 .transition(.opacity)
             }
+            // "/" lists what the chat can do itself and the skills; a tap fills the name in
+            SlashMenu(
+                text: $chat.text,
+                commands: chat.id == nil ? [] : ChatModel.commands)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: chat)
                 ComposerField(

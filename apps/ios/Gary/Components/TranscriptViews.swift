@@ -89,6 +89,8 @@ struct AgentBlock: View {
                 icon: "arrow.down.right.and.arrow.up.left",
                 text: (summarized ? "Compacted the session" : "Trimmed old tool output")
                     + ": \(compactNumber(before)) to \(compactNumber(after)) tokens")
+        case .skill(_, let name):
+            NoteRow(icon: "book.closed", text: "Used the skill \(name) for this message")
         case .summary(_, let text):
             SummaryCard(text: text)
         case .notice(_, let tone, let text):

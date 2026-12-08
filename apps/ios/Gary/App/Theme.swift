@@ -38,6 +38,8 @@ enum Palette {
     static let ok = Color(hex: 0x5bd68a)
     static let planned = Color(hex: 0x8f78f0)
     static let error = Color(hex: 0xf06a4f)
+    /// A link in a composer: blue, the one place the eye expects it.
+    static let link = Color(hex: 0x6cb1ff)
     static let dotEmpty = Color(white: 1, opacity: 0.06)
     static let dotFull = Color(hex: 0xb9671f)
 

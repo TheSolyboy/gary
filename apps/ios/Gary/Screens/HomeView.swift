@@ -294,6 +294,7 @@ struct HomeComposerBox: View {
                 .contentShape(Rectangle())
                 .onTapGesture { composer.problem = nil }
             }
+            SlashMenu(text: $composer.text)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: composer)
                 ComposerField(

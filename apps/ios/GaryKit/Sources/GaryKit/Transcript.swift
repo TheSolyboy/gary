@@ -124,6 +124,8 @@ public enum Item: Sendable, Equatable, Identifiable {
     case tools(key: String, rows: [ToolRow])
     case recall(key: String, ms: Int, results: Int, outcome: String)
     case compacted(key: String, before: Int, after: Int, summarized: Bool)
+    /// "/name" at the start of the message loaded that skill before it.
+    case skill(key: String, name: String)
     case summary(key: String, text: String)
     case notice(key: String, tone: NoticeTone, text: String)
     /// The artifact tool made or changed an artifact: a card that opens it (API 15).
@@ -139,6 +141,7 @@ public enum Item: Sendable, Equatable, Identifiable {
         switch self {
         case .user(let key, _, _), .text(let key, _), .tools(let key, _),
             .recall(let key, _, _, _), .compacted(let key, _, _, _), .summary(let key, _),
+            .skill(let key, _),
             .notice(let key, _, _), .artifact(let key, _), .sent(let key, _), .review(let key, _),
             .steps(let key, _):
             return key
@@ -153,6 +156,7 @@ public enum Item: Sendable, Equatable, Identifiable {
         case .tools: "tools"
         case .recall: "recall"
         case .compacted: "compacted"
+        case .skill: "skill"
         case .summary: "summary"
         case .notice: "notice"
         case .artifact: "artifact"
@@ -251,6 +255,10 @@ public struct Transcript: Sendable, Equatable {
                 items.append(.summary(key: newKey(), text: String(text.dropFirst(summaryPrefix.count))))
             } else if !text.isEmpty || !files.isEmpty {
                 items.append(.user(key: newKey(), text: text, attachments: files))
+            }
+            // "/name" loaded a skill before this message: the same row the live turn showed
+            for name in message.meta?["skills"]?.arrayValue ?? [] {
+                if let name = name.stringValue { items.append(.skill(key: newKey(), name: name)) }
             }
             if let recalled {
                 items.append(.recall(key: newKey(), ms: -1, results: recalled, outcome: "ok"))
@@ -461,6 +469,8 @@ public struct Transcript: Sendable, Equatable {
                 .recall(
                     key: newKey(), ms: event.int("ms"), results: event.int("results"),
                     outcome: event.optionalString("outcome") ?? "ok"))
+        case "skill_loaded":
+            items.append(.skill(key: newKey(), name: event.string("name")))
         case "context_compacted":
             items.append(
                 .compacted(

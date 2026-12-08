@@ -5,7 +5,8 @@ import UIKit
 /// The text of a composer (the chat's and Home's): a text view, so the edit menu offers Paste
 /// for a picture on the clipboard too, not only for text as a SwiftUI TextField does. A pasted
 /// picture becomes a pending file (`onImages`), text goes in as always. It grows from one line
-/// to `maxLines`, then scrolls; Return makes a new line.
+/// to `maxLines`, then scrolls; Return makes a new line. A link that is typed or pasted turns
+/// blue, so it is plain that Gary reads it as a link.
 struct ComposerField: UIViewRepresentable {
     let placeholder: String
     @Binding var text: String
@@ -31,6 +32,7 @@ struct ComposerField: UIViewRepresentable {
         view.accessibilityIdentifier = identifier
         view.text = text
         view.refreshPlaceholder()
+        view.paintLinks()
         return view
     }
 
@@ -43,6 +45,7 @@ struct ComposerField: UIViewRepresentable {
         if view.text != text, view.markedTextRange == nil {
             view.text = text
             view.refreshPlaceholder()
+            view.paintLinks()
         }
         if !focused, view.isFirstResponder {
             view.resignFirstResponder()
@@ -75,6 +78,7 @@ struct ComposerField: UIViewRepresentable {
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text
             (textView as? PasteTextView)?.refreshPlaceholder()
+            (textView as? PasteTextView)?.paintLinks()
             textView.invalidateIntrinsicContentSize()
             if textView.isScrollEnabled { textView.scrollRangeToVisible(textView.selectedRange) }
         }
@@ -120,6 +124,23 @@ final class PasteTextView: UITextView {
 
     func refreshPlaceholder() {
         placeholderLabel.isHidden = !text.isEmpty
+    }
+
+    /// Colour the links in the text blue and everything else as text. Only colours change: the
+    /// words, the caret and the selection stay as they are. Left alone while a keyboard is still
+    /// composing a character (marked text).
+    func paintLinks() {
+        guard markedTextRange == nil else { return }
+        let plain = UIColor(Palette.text)
+        let whole = NSRange(location: 0, length: textStorage.length)
+        textStorage.beginEditing()
+        textStorage.addAttribute(.foregroundColor, value: plain, range: whole)
+        for range in linkRanges(text) where NSMaxRange(range) <= textStorage.length {
+            textStorage.addAttribute(.foregroundColor, value: UIColor(Palette.link), range: range)
+        }
+        textStorage.endEditing()
+        // what is typed next, right after a link, is text again
+        typingAttributes[.foregroundColor] = plain
     }
 
     override func layoutSubviews() {

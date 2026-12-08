@@ -345,12 +345,22 @@ final class ChatModel: FileTray {
         if sentFlight?.id == id { sentFlight = nil }
     }
 
+    /// What the chat does itself when it is sent (see `send`); the skills join them in the menu.
+    static let commands = [SlashRow(name: "compress", about: "Compact this chat now", kind: .command)]
+
     /// Send what is in the composer. `fly`: what was typed flies up to the new message as pixels
     /// (the composer passes Motion; never with Motion reduced).
     func send(fly: Bool = false) async {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = readyFiles
         guard canSend, let client else { return }
+        // the chat's own command (the menu under "/" lists it); "/skill" goes to the daemon
+        if id != nil, attachments.isEmpty, prompt.lowercased() == "/compress" {
+            Drafts().save(draftKey, "")
+            text = ""
+            await compact()
+            return
+        }
         // the draft goes with the message (a new chat's is under its agent, not the new id)
         let drafted = draftKey
         if id == nil {
