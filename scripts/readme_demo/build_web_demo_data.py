@@ -29,6 +29,7 @@ for art in listing["artifacts"]:
     else:
         turn_artifacts.add(art["id"])
 listing["artifacts"] = keep
+listing["total"] = len(keep)
 fixtures["GET /v1/artifacts"]["text"] = json.dumps(listing)
 
 # the clean-up chat was left at an approval nobody gave: in the demo it was given
@@ -59,12 +60,19 @@ for key, entry in fixtures.items():
                     )
     entry["text"] = json.dumps(session)
 
-# the raw html of every artifact, by id, so the page can make its own frame for it
+# the raw html of every artifact, as a file next to the data: the app's sandboxed frame loads it
+# by address (the page's own answers can't reach a frame)
+raw_dir = Path(out_path).parent / "raw"
+raw_dir.mkdir(parents=True, exist_ok=True)
 raws = {}
 for key in list(fixtures):
     if "/raw?" in key:
         art_id = key.split("/v1/artifacts/")[1].split("/")[0]
-        raws[art_id] = fixtures.pop(key)["text"]
+        if art_id in turn_artifacts:
+            fixtures.pop(key)
+            continue
+        (raw_dir / f"{art_id}.html").write_text(fixtures.pop(key)["text"].replace(HOME, ALEX))
+        raws[art_id] = f"raw/{art_id}.html"
 
 turns = {}
 for sse in sorted(turns_dir.glob("*.sse")):

@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>November runs</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d0a08;color:#efe9e3;font:14px system-ui,sans-serif;padding:26px}
+h1{font-weight:500;font-size:26px;margin:0 0 4px;letter-spacing:-.02em}p.sub{color:#9a9089;margin:0 0 20px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:16px}.s{background:#1a1410;border:1px solid rgba(255,236,220,.08);border-radius:13px;padding:13px}
+.s b{display:block;white-space:nowrap;font:600 22px ui-monospace,monospace;color:#ffb35c}.s span{color:#9a9089;font-size:12px}
+.card{background:#1a1410;border:1px solid rgba(255,236,220,.08);border-radius:13px;padding:16px;margin-bottom:16px}
+.card h2{font-size:13px;font-weight:600;color:#9a9089;margin:0 0 12px;text-transform:uppercase;letter-spacing:.06em}
+.bars{display:flex;align-items:flex-end;gap:5px;height:170px}
+.col{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end}
+.b{width:100%;background:linear-gradient(180deg,#ffb35c,#ef8a24);border-radius:4px 4px 2px 2px}.b.off{background:rgba(255,255,255,.06)}
+.col i{font:10px ui-monospace,monospace;color:#6d655f;font-style:normal}
+table{width:100%;border-collapse:collapse}td{padding:7px 0;border-top:1px solid rgba(255,236,220,.06)}td:last-child{text-align:right;font-family:ui-monospace,monospace;color:#ffb35c}
+</style></head><body>
+<h1>November runs</h1><p class="sub">Every run this month, by day</p>
+<div class="stats"><div class="s"><b>142 km</b><span>distance</span></div><div class="s"><b>18</b><span>runs</span></div><div class="s"><b>5:21</b><span>avg pace /km</span></div><div class="s"><b>16 km</b><span>longest</span></div></div>
+<div class="card"><h2>Kilometres per day</h2><div class="bars" id="bars"></div></div>
+<div class="card"><h2>Longest runs</h2><table>
+<tr><td>Sun 22 Nov, around the lake</td><td>16.0 km</td></tr>
+<tr><td>Sun 15 Nov, long run</td><td>14.2 km</td></tr>
+<tr><td>Sat 7 Nov, trails</td><td>12.1 km</td></tr>
+</table></div>
+<script>
+const km=[6,0,5,0,8,0,12.1,0,7,0,6,5.7,0,5,14.2,0,8,0,7,5,0,16,0,6,8,0,7,10,6,0];
+const max=Math.max(...km);const el=document.getElementById('bars');
+km.forEach((k,i)=>{const c=document.createElement('div');c.className='col';const d=document.createElement('div');d.className='b'+(k?'':' off');d.style.height=(k?k/max*100:3)+'%';c.appendChild(d);const l=document.createElement('i');l.textContent=(i%5==0)?String(i+1):'';c.appendChild(l);el.appendChild(c);});
+</script></body></html>

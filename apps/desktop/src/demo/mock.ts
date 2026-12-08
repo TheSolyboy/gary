@@ -400,15 +400,11 @@ function runTurn(session: Session, text: string, signal: AbortSignal | null | un
 
 // --- artifacts ----------------------------------------------------------------------------------
 
-const rawUrls = new Map<string, string>();
+/** Where an artifact's page is: a file next to demo-data.json, as a path from the origin (the
+ * app puts its server address in front). The sandboxed frame loads it by address. */
 function rawUrl(id: string): string {
-  if (!rawUrls.has(id)) {
-    const html = data.raws[id] ?? "<p>Not in the demo.</p>";
-    // a data: URL, not a blob: one: the frame is sandboxed without allow-same-origin, and a
-    // sandboxed frame may not load a blob the page made
-    rawUrls.set(id, `data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-  }
-  return rawUrls.get(id)!;
+  const file = data.raws[id] ?? data.raws[Object.keys(data.raws)[0]];
+  return `${new URL(file, document.baseURI).pathname}?demo=1`;
 }
 
 function withRaw<T>(value: T, source?: string): T {
@@ -544,8 +540,9 @@ async function answer(method: string, url: URL, init?: RequestInit): Promise<Res
   // artifacts made in the demo
   if (parts[1] === "artifacts") {
     if (parts.length === 2 && method === "GET") {
-      const list = fixture("GET /v1/artifacts") as { artifacts: Json[] };
+      const list = fixture("GET /v1/artifacts") as { artifacts: Json[]; total?: number };
       list.artifacts = [...[...artifacts.values()].reverse(), ...withRaw(list.artifacts)];
+      list.total = list.artifacts.length;
       return json(list);
     }
     const made = parts[2] ? artifacts.get(parts[2]) : undefined;
