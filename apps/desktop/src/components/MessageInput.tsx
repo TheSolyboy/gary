@@ -89,13 +89,10 @@ export function MessageInput(props: Props) {
     wrap.current?.querySelector<HTMLElement>("textarea, .rich-input")?.focus();
   };
   const choose = (row: SlashRow) => {
+    // the box keeps the focus, and the caret ends up after the name (a textarea puts it there
+    // when its value is set; the contenteditable does it where it takes the new text)
     onChange(`/${row.name} `);
-    window.requestAnimationFrame(() => {
-      focus();
-      const box = wrap.current?.querySelector("textarea");
-      if (box) box.selectionStart = box.selectionEnd = box.value.length;
-      else caretToEnd(wrap.current?.querySelector<HTMLElement>(".rich-input") ?? null);
-    });
+    focus();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -280,7 +277,11 @@ function RichInput({ value, onChange, onKeyDown, onFiles, placeholder, ariaLabel
   // typed is already there, and writing it again would move the caret to the start
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && textOf(el) !== value) el.innerText = value;
+    if (el && textOf(el) !== value) {
+      el.innerText = value;
+      // text put in while it is being typed in (a name picked from the menu): go on after it
+      if (document.activeElement === el) caretToEnd(el);
+    }
     paintLinks(el);
   }, [value]);
   useEffect(() => () => paintLinks(null), []);
