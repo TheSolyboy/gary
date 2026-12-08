@@ -404,7 +404,9 @@ const rawUrls = new Map<string, string>();
 function rawUrl(id: string): string {
   if (!rawUrls.has(id)) {
     const html = data.raws[id] ?? "<p>Not in the demo.</p>";
-    rawUrls.set(id, URL.createObjectURL(new Blob([html], { type: "text/html" })));
+    // a data: URL, not a blob: one: the frame is sandboxed without allow-same-origin, and a
+    // sandboxed frame may not load a blob the page made
+    rawUrls.set(id, `data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   }
   return rawUrls.get(id)!;
 }
