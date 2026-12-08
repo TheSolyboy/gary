@@ -140,6 +140,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                 ariaLabel={`Ask ${agent.name}`}
                 onChange={type}
                 onFiles={canAttach ? pending.add : undefined}
+                menu="down"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();

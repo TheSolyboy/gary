@@ -23,6 +23,7 @@ import {
 import { QuiffFlight, type Flight } from "../components/QuiffFlight";
 import { AttachButtons, PendingFiles, usePendingFiles } from "../components/Attachments";
 import { MessageInput } from "../components/MessageInput";
+import type { SlashRow } from "../lib/compose";
 import { textFlight } from "../lib/textFlight";
 import { MemoryFlowCard, MemoryFlowLayer, useMemoryFlow } from "../components/MemoryFlow";
 import {
@@ -272,12 +273,26 @@ export function Chat({
     });
   }, [draft]);
 
+  // "/compress" in the box runs the same compaction as the button (set below, where it is)
+  const compactNow = useRef<() => Promise<void>>(async () => {});
   const send = useCallback(
     async (raw: string, given?: AttachmentRef[]) => {
       const prompt = raw.trim();
       const attachments = given ?? ready;
       if (!prompt && !attachments.length) return;
       if (!given && uploading) return;
+      // the app's own commands (the menu under "/" lists them); "/skill" goes to the daemon
+      const command = given ? "" : prompt.toLowerCase();
+      if (command === "/new") {
+        type("");
+        go({ name: "chat", id: null });
+        return;
+      }
+      if (command === "/compress" && id) {
+        type("");
+        void compactNow.current();
+        return;
+      }
       if (!id) {
         try {
           const created = await client.createSession({
@@ -578,6 +593,7 @@ export function Chat({
       setCompacting(false);
     }
   };
+  compactNow.current = compact;
 
   const pickModel = async (model: string) => {
     if (!id) {
@@ -835,6 +851,7 @@ export function Chat({
                 }
               }}
               onFiles={canAttach ? addFiles : undefined}
+              commands={id ? CHAT_COMMANDS : CHAT_COMMANDS.slice(0, 1)}
             />
             <div className="prow">
               <div className="ctools">
@@ -1101,6 +1118,12 @@ function shown(el: HTMLElement | null): { left: number; top: number; right: numb
 }
 
 /** The box the message is typed in: the textarea, or on a phone's browser the contenteditable. */
+/** What the chat itself does when it is sent (see send); the skills join them in the menu. */
+const CHAT_COMMANDS: SlashRow[] = [
+  { name: "new", about: "Start a new chat", kind: "command" },
+  { name: "compress", about: "Compact this chat now", kind: "command" },
+];
+
 function typedIn(box: HTMLTextAreaElement | null): HTMLElement | null {
   return box ?? document.querySelector<HTMLElement>(".composer .rich-input");
 }

@@ -419,6 +419,10 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
       } else if (text || files.length) {
         t.items.push({ kind: "user", key: key(t), text, ...(files.length ? { attachments: files } : {}) });
       }
+      // "/name" loaded a skill before this message: the same row the live turn showed
+      for (const name of Array.isArray(message.meta?.skills) ? message.meta.skills : []) {
+        t.items.push({ kind: "skill", key: key(t), name: String(name), action: "loaded", file: "" });
+      }
       if (recalled !== null) t.items.push({ kind: "recall", key: key(t), ms: -1, results: recalled, outcome: "ok" });
       t.items.push(...after);
       return;
@@ -824,6 +828,9 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
       }
       break;
     }
+    case "skill_loaded":
+      t.items.push({ kind: "skill", key: key(t), name: String(event.name ?? ""), action: "loaded", file: "" });
+      break;
     case "skill_changed":
       t.items.push({
         kind: "skill",

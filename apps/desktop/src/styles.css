@@ -12,6 +12,8 @@
   --ok: #5bd68a;
   --wait: #8f78f0;
   --err: #ff7a66;
+  /* a link in the message box: blue, the one place the eye expects it */
+  --link: #6cb1ff;
   --sans: "Plus Jakarta Sans", system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
 }
@@ -618,6 +620,72 @@ h1 {
 .prompt textarea::placeholder,
 .composer textarea::placeholder {
   color: #a3978d;
+}
+/* the message box with what is drawn on it: the links in blue, and the menu under "/" */
+.minput {
+  position: relative;
+  width: 100%;
+  display: flex;
+}
+.minput .mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--txt);
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.minput textarea {
+  position: relative;
+}
+.minput textarea.has-links {
+  color: transparent;
+  caret-color: var(--txt);
+}
+.typed-link {
+  color: var(--link);
+}
+::highlight(gary-typed-link) {
+  color: var(--link);
+}
+.pop.slash-menu {
+  left: 0;
+  right: 0;
+  max-height: 264px;
+  z-index: 30;
+}
+.pop.slash-menu.up {
+  top: auto;
+  bottom: calc(100% + 10px);
+}
+/* the open menu lies over what comes after the composer (Home's shortcuts) */
+.prompt:has(.slash-menu),
+.composer:has(.slash-menu) {
+  position: relative;
+  z-index: 30;
+}
+.pop.slash-menu.down {
+  top: calc(100% + 10px);
+}
+.pop.slash-menu button .mono {
+  flex: none;
+  color: #fff;
+}
+.pop.slash-menu button .about {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mut);
+}
+.pop.slash-menu button.on {
+  background: linear-gradient(90deg, rgba(242, 144, 43, 0.28), rgba(242, 144, 43, 0.12));
+  box-shadow: inset 0 0 0 1px rgba(242, 144, 43, 0.22);
+  color: #fff;
 }
 /* a phone's browser: the box is a contenteditable (see MessageInput), styled as the textarea */
 .rich-input {

@@ -369,9 +369,14 @@ function renderItem(item: Item, actions: TranscriptActions) {
       return (
         <div className="row-note" data-testid="skill-note">
           <Icon name="skills" small />
-          {item.action === "create" ? "Saved a new skill: " : "Changed the skill "}
+          {item.action === "loaded"
+            ? "Used the skill "
+            : item.action === "create"
+              ? "Saved a new skill: "
+              : "Changed the skill "}
           <span className="mono">{item.name}</span>
           {item.action !== "create" && item.file ? <span className="mut"> ({item.file})</span> : null}
+          {item.action === "loaded" ? <span className="mut"> for this message</span> : null}
         </div>
       );
     case "recall":

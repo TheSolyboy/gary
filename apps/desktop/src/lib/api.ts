@@ -580,6 +580,8 @@ export interface NextStep {
  * `suggestions`: drawn after the message. */
 export interface MessageMeta {
   label?: string;
+  /** The skills "/name" put before this message (the label is what was typed). */
+  skills?: string[];
   auto?: string;
   round?: number;
   findings?: number;

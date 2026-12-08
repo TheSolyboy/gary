@@ -634,3 +634,27 @@ describe("next steps as buttons", () => {
     expect(fromMessages([{ role: "assistant", content: "hi" }]).items.map((i) => i.kind)).toEqual(["text"]);
   });
 });
+
+describe("a skill loaded with /name", () => {
+  it("shows which skill was used, live and from history", () => {
+    seq = 0;
+    let t = startTurn(emptyTranscript(), "/graphify notatene");
+    t = applyEvent(t, ev("skill_loaded", { name: "graphify" }));
+    expect(t.items.map((i) => i.kind)).toEqual(["user", "skill"]);
+    expect(t.items[1]).toMatchObject({ kind: "skill", name: "graphify", action: "loaded" });
+
+    const stored = fromMessages([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: '[The owner typed /graphify: the skill "graphify" is loaded. …]' },
+          { type: "text", text: "/graphify notatene" },
+        ],
+        meta: { label: "/graphify notatene", skills: ["graphify"] },
+      },
+    ] as StoredMessage[]);
+    // the words typed, never the skill's text; then the same row
+    expect(stored.items[0]).toMatchObject({ kind: "user", text: "/graphify notatene" });
+    expect(stored.items[1]).toMatchObject({ kind: "skill", name: "graphify", action: "loaded" });
+  });
+});
