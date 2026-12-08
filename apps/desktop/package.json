@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:demo": "tsc --noEmit && vite build --mode demo",
     "build:web": "tsc --noEmit && vite build --mode web && node scripts/check-web.mjs",
     "preview": "vite preview",
     "test": "vitest run",

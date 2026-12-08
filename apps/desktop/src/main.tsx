@@ -21,6 +21,12 @@ applyMotion();
 watchHoverSweeps();
 
 // One of the two is left out of each build: WEB is known when Vite builds.
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>{WEB ? <WebApp /> : <App />}</StrictMode>,
-);
+const render = () =>
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>{WEB ? <WebApp /> : <App />}</StrictMode>,
+  );
+
+// The demo answers the app's requests itself before the app makes any. The mode is written out
+// here (not DEMO from lib/target) so the other builds leave the demo's chunk out entirely.
+if (import.meta.env.MODE === "demo") void import("./demo/mock").then((demo) => demo.installDemo()).then(render);
+else render();

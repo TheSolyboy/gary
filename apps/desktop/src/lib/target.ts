@@ -6,4 +6,5 @@
  * is left out of the other. Keep every branch on it to those differences (sign-in, transport,
  * updates).
  */
-export const WEB: boolean = import.meta.env.MODE === "web";
+export const WEB: boolean = import.meta.env.MODE === "web" || import.meta.env.MODE === "demo";
+// `--mode demo` is the web UI too, with a made-up Gary inside the page (src/demo, main.tsx).
