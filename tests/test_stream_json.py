@@ -343,3 +343,37 @@ def test_plain_print_takes_the_same_flags(fake, home, capsys):
         assert store.list_sessions()[0].effort == "max"
     finally:
         store.close()
+
+
+def test_slash_skill_through_gary_serve(fake, daemon, home):
+    import httpx2
+
+    from gary.server.info import TOKEN_FILE
+
+    skill = home / "skills" / "note"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: note\ndescription: Use when noting.\n---\n\nSKRIV KORT.\n", encoding="utf-8"
+    )
+    fake.turns = [text_turn("Kort.")]
+    token = (home / TOKEN_FILE).read_text(encoding="ascii").strip()
+    with httpx2.Client(
+        base_url=f"http://127.0.0.1:{daemon.port}",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=30,
+    ) as api:
+        sid = api.post("/v1/sessions", json={}).json()["id"]
+
+        stream = api.post(f"/v1/sessions/{sid}/turns", json={"text": "/note handleliste"}).text
+
+        assert '"type": "skill_loaded"' in stream and '"name": "note"' in stream
+        blocks = fake.requests[0]["messages"][-1]["content"]
+        assert "SKRIV KORT." in blocks[0]["text"] and blocks[-1]["text"] == "/note handleliste"
+        first = api.get(f"/v1/sessions/{sid}?messages=1").json()["messages"][0]
+        assert first["meta"] == {"label": "/note handleliste", "skills": ["note"]}
+
+        stream = api.post(f"/v1/sessions/{sid}/turns", json={"text": "/finnesikke"}).text
+
+        assert '"type": "turn_error"' in stream
+        assert "There is no command or skill named /finnesikke." in stream
+        assert len(fake.requests) == 1

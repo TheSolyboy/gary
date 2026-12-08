@@ -555,6 +555,13 @@ The system prompt lists each skill as its name and one line of description. The 
 instructions with `skill_view(name)` when a task calls for them, and reads the files that come
 with a skill with `skill_view(name, file_path)`.
 
+You can load a skill yourself: start a message with `/` and the skill's name, as in
+`/weekly-review the last sprint`. Its SKILL.md goes before the message, and the chat says which
+skill was used. This works the same in the terminal, the web UI, the desktop app, the iPhone app
+and `gary -p`. A `/word` that is no command and no skill is an error, and nothing is sent to the
+model. In the apps, typing `/` opens a menu of their commands and the skills that narrows as you
+type.
+
 A session keeps the list of skills and MCP tools it started with. A skill added later can still
 be loaded by name, and new sessions see it in their list.
 

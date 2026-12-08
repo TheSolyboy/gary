@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from gary.agent.events import TurnDone
+from gary.agent.events import SkillLoaded, TurnDone, TurnError
 from gary.config import load_config
 from gary.runtime import Runtime
-from gary.skills import SkillSet, discover, parse_front_matter
+from gary.skills import SkillSet, discover, parse_front_matter, slash
 from tests.conftest import FAKE_MODEL, FakeProvider, collect, make_agent, text_turn, tool_turn
 
 DEPLOY = """---
@@ -220,3 +220,87 @@ def test_the_runtime_lists_the_computer_skill_only_while_the_tool_is_on(tmp_path
         assert "- computer: " in runtime.skills.prompt_section()
     finally:
         runtime.close()
+
+
+# /skillname ---------------------------------------------------------------------------------------
+
+
+def test_a_command_word_is_one_word_after_the_slash():
+    assert slash.command_word("/deploy-app til prod") == "deploy-app"
+    assert slash.command_word("  /notes") == "notes"
+    assert slash.command_word("/etc/hosts er feil") is None  # a path
+    assert slash.command_word("se /notes") is None
+    assert slash.command_word("/ hei") is None
+    assert slash.command_word("hei") is None
+
+
+async def owner_turn(agent, session_id: str, text: str, speaker: str = "owner"):
+    return [event async for event in agent.run_turn(session_id, text, speaker=speaker)]
+
+
+async def test_slash_and_a_skills_name_loads_it_before_the_message(config, store, skills: Path):
+    provider = FakeProvider([text_turn("Ruller ut."), text_turn("Notert.")])
+    agent = make_agent(config, store, provider)
+    agent.skills = SkillSet(skills)
+    session = store.create_session(model=FAKE_MODEL)
+
+    events = await owner_turn(agent, session.id, "/deploy-app til prod")
+
+    assert SkillLoaded("deploy-app") in events and isinstance(events[-1], TurnDone)
+    content = provider.requests[0]["messages"][-1]["content"]
+    assert "2. Check the health endpoint." in content[0]["text"]
+    assert content[0]["text"].startswith("[The owner typed /deploy-app")
+    assert content[1]["text"] == "/deploy-app til prod"
+    stored = store.messages(session.id)[0]
+    # what a client draws: the words typed and which skill was used, never the skill's text
+    assert stored["meta"] == {"label": "/deploy-app til prod", "skills": ["deploy-app"]}
+    assert store.get_session(session.id).title.startswith("/deploy-app til prod")
+
+    # capitals don't matter, and the name alone is enough
+    events = await owner_turn(agent, session.id, "/Notes")
+    assert SkillLoaded("notes") in events
+    assert "Body" in provider.requests[1]["messages"][-1]["content"][0]["text"]
+
+
+async def test_a_skill_made_after_the_start_is_found(config, store, skills: Path):
+    provider = FakeProvider([text_turn("Ok.")])
+    agent = make_agent(config, store, provider)
+    agent.skills = SkillSet(skills)
+    make_skill(skills, "late", "---\nname: late\ndescription: New.\n---\nNew instructions")
+    session = store.create_session(model=FAKE_MODEL)
+
+    assert SkillLoaded("late") in await owner_turn(agent, session.id, "/late")
+
+
+async def test_an_unknown_slash_word_is_an_error_and_nothing_is_sent(config, store, skills: Path):
+    provider = FakeProvider([text_turn("Skal ikke brukes.")])
+    agent = make_agent(config, store, provider)
+    agent.skills = SkillSet(skills)
+    session = store.create_session(model=FAKE_MODEL)
+
+    events = await owner_turn(agent, session.id, "/finnesikke gjør noe")
+
+    assert events == [
+        TurnError(
+            "There is no command or skill named /finnesikke. Type / to see the ones there are."
+        )
+    ]
+    assert provider.requests == [] and store.messages(session.id) == []
+
+
+async def test_paths_buttons_and_chat_platforms_are_left_alone(config, store, skills: Path):
+    provider = FakeProvider([text_turn("En."), text_turn("To."), text_turn("Tre.")])
+    agent = make_agent(config, store, provider)
+    agent.skills = SkillSet(skills)
+    session = store.create_session(model=FAKE_MODEL)
+
+    # a path is a message
+    events = await owner_turn(agent, session.id, "/etc/hosts er feil")
+    assert isinstance(events[-1], TurnDone)
+    # a chat platform has commands of its own: an unknown one is a message there
+    events = await owner_turn(agent, session.id, "/start", speaker="channel:telegram:1")
+    assert isinstance(events[-1], TurnDone)
+    # no human typed it (a job's prompt, a note): never a command
+    events = [event async for event in agent.run_turn(session.id, "/notes")]
+    assert isinstance(events[-1], TurnDone) and SkillLoaded("notes") not in events
+    assert len(provider.requests[2]["messages"][-1]["content"]) == 1

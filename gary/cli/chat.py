@@ -38,6 +38,7 @@ from gary.agent.events import (
     ReviewStarted,
     SecretNeeded,
     SkillChanged,
+    SkillLoaded,
     StepUsage,
     SubagentFinished,
     SubagentStarted,
@@ -57,6 +58,7 @@ from gary.cli.main import number, sessions_text, usage_line
 from gary.config import DEFAULT_AGENT, Config, ConfigError, load_config
 from gary.providers.base import MAX_TOKENS, REFUSAL
 from gary.providers.registry import parse_model
+from gary.skills import slash
 from gary.store import Session
 from gary.strings import t
 from gary.tools.clarify import CLARIFY_TOOL, choice_answer
@@ -585,6 +587,8 @@ async def render_turn(
             elif isinstance(event, SkillChanged):
                 key = "cli.skill_changed" if event.file == "SKILL.md" else "cli.skill_changed_file"
                 console.stats(t(key, name=event.name, action=event.action, file=event.file))
+            elif isinstance(event, SkillLoaded):
+                console.stats(t("cli.skill_loaded", name=event.name))
             elif isinstance(event, ProcessNote):
                 console.process_note(event)
             elif isinstance(event, ReviewStarted):
@@ -1128,9 +1132,11 @@ class Chat:
                 return 0
             if not line:
                 continue
-            if line.startswith("/"):
-                word, _, rest = line.partition(" ")
-                command = commands.find(word)
+            word, _, rest = line.partition(" ")
+            command = commands.find(word) if line.startswith("/") else None
+            # "/name" that is no command of the terminal's is a message: the turn loads the
+            # skill of that name, or says there is none (gary/skills/slash.py)
+            if line.startswith("/") and (command is not None or slash.command_word(line) is None):
                 if command is not None and command.name == "/exit":
                     return 0
                 try:

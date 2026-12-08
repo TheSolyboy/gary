@@ -23,6 +23,10 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     POST /v1/sessions/{id}/turns                  {text, cwd?, attachments?: [upload id],
                                                   preface?: [text]} -> event stream; preface
                                                   goes before text (skills a caller loads)
+                                                  text that starts with /name loads that
+                                                  skill before it (a skill_loaded event, and
+                                                  meta.skills on the stored message); an
+                                                  unknown /name is a turn_error
     GET  /v1/sessions/{id}/attachments/{aid}      a file sent in the session (its bytes; Range
                                                   for a part, ?download=1 to save it)
     POST /v1/uploads                              the file's bytes as the body, its name in

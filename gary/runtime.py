@@ -233,6 +233,7 @@ class Runtime:
         for agent in {id(a): a for a in every}.values():
             agent.processes = self.processes
             agent.vault = self.vault
+            agent.skills = self.skills
             agent.computer = self.computer
             agent.interactive = self.can_ask and id(agent) not in alone
             agent.on_child = self.on_child

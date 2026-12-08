@@ -182,6 +182,13 @@ class SkillChanged:
 
 
 @dataclass(frozen=True)
+class SkillLoaded:
+    """The message started with ``/name`` and that skill was put before it (gary/skills/slash)."""
+
+    name: str
+
+
+@dataclass(frozen=True)
 class ProcessNote:
     """A background process ended and its note starts this turn (a notify turn)."""
 
@@ -393,6 +400,7 @@ _WIRE_NAMES: dict[type, str] = {
     SubagentUpdate: "subagent_update",
     SubagentFinished: "subagent_finished",
     SkillChanged: "skill_changed",
+    SkillLoaded: "skill_loaded",
     ProcessNote: "process_note",
     ReviewStarted: "review_started",
     ReviewFinished: "review_finished",
@@ -463,6 +471,7 @@ _PLAIN: dict[str, type] = {
     "subagent_update": SubagentUpdate,
     "subagent_finished": SubagentFinished,
     "skill_changed": SkillChanged,
+    "skill_loaded": SkillLoaded,
     "process_note": ProcessNote,
     "review_started": ReviewStarted,
     "review_finished": ReviewFinished,

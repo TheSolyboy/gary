@@ -212,6 +212,9 @@ EN: dict[str, str] = {
     "vault.ask_reason": "uses the Vault secret '{name}'",
     # agent loop
     "error.no_session": "Session {id} not found.",
+    "error.unknown_command": (
+        "There is no command or skill named /{name}. Type / to see the ones there are."
+    ),
     "error.config": "Configuration error: {error}",
     "error.no_images": (
         "{model} cannot read images. Pick a model that can (Claude, GPT) or remove the image, "
@@ -297,6 +300,7 @@ EN: dict[str, str] = {
     "cli.project_system": "Project instructions: {files}",
     "cli.project_message": "Project instructions from the new directory: {files}",
     "cli.todo_title": "Tasks {progress}",
+    "cli.skill_loaded": "Loaded the skill {name}",
     "cli.skill_changed": "Saved the skill {name} ({action})",
     "cli.skill_changed_file": "Saved the skill {name} ({action} {file})",
     "cli.process_ended": "Background process {id} ended with exit code {code}: {command}",

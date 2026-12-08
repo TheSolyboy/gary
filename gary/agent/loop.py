@@ -35,6 +35,7 @@ from gary.agent.events import (
     Retrying,
     ReviewFinished,
     ReviewStarted,
+    SkillLoaded,
     StepUsage,
     Suggestions,
     TextDelta,
@@ -52,6 +53,7 @@ from gary.learning import store as learned
 from gary.memory.gate import previous_answer
 from gary.providers import base as wire
 from gary.providers.registry import ProviderRegistry
+from gary.skills import slash
 from gary.store import Store, title_from_text
 from gary.strings import t
 from gary.tools.base import ToolContext, ToolRegistry, ToolResult, truncate, validate_input
@@ -248,6 +250,7 @@ class Agent:
         # A subagent can't ask by itself, but its approvals go to its parent's turn.
         self.parent_interactive = False
         self.vault: Any = None  # the gary.vault.Vault of this Gary (set by the runtime)
+        self.skills: Any = None  # the gary.skills.SkillSet of this Gary (set by the runtime)
         self.computer: Any = None  # the gary.computer.Computer of this Gary (set by the runtime)
         self.on_child: Callable[[str], Callable[[Event | None], None]] | None = None
         # Told (session id, title) when the titles model renamed a session (the daemon sends
@@ -536,6 +539,20 @@ class Agent:
         except ConfigError as exc:
             yield TurnError(t("error.config", error=exc))
             return
+        # "/name" from a human: that skill goes before the message. A word that names nothing is
+        # an error for the owner (a chat platform has commands of its own, so there it is a
+        # message like any other).
+        loaded: str | None = None
+        word = slash.command_word(user_text) if speaker and not label and self.skills else None
+        if word is not None:
+            skill = slash.find(self.skills, word)
+            text = slash.block(skill) if skill is not None else None
+            if text is not None and skill is not None:
+                loaded = skill.name
+                preface = [{"type": "text", "text": text}, *(preface or [])]
+            elif speaker == "owner":
+                yield TurnError(t("error.unknown_command", name=word))
+                return
         attached = list(attachments or [])
         if not images and any(b.get("kind") == "image" for b in attached):
             # before anything is stored: the person can pick another model and send again
@@ -568,6 +585,8 @@ class Agent:
                     compacted.tokens_before, compacted.tokens_after, compacted.summarized
                 )
 
+        if loaded:
+            yield SkillLoaded(loaded)
         messages = store.context(session_id)
 
         def append(
@@ -699,6 +718,9 @@ class Agent:
         # step: the label they chose, never the model's prompt behind it)
         if label:
             meta = {**(meta or {}), "label": label}
+        if loaded:
+            # the label is what a client draws for this message: the words typed, not the skill
+            meta = {**(meta or {}), "label": user_text.strip(), "skills": [loaded]}
         append("user", user_content, speaker=speaker, said=typed if speaker else None, meta=meta)
         specs = self.tools.specs()
         thinking_reset = False

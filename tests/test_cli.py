@@ -166,7 +166,7 @@ def test_interactive_session_with_commands_and_approval(fake, home, capsys, monk
     assert (tmp_path / "build").is_dir()
     assert "This session: 60 in, 23 out"  # the turn and the trust check in out
     assert "New session" in out and "New session, nytt svar." in out
-    assert "Unknown command: /finnesikke" in out
+    assert "There is no command or skill named /finnesikke." in out
 
     store = Store(home / "gary.db")
     try:
@@ -425,7 +425,8 @@ def test_the_styled_chat_from_start_to_end(fake, home, monkeypatch, tmp_path):
     assert "    Tilbake i den første." in lines
     # the turns, plus the trust check's request for the rm -rf (the test judge: 30 in, 10 out)
     assert any(line.startswith("    This session: 70 in, 28 out") for line in lines)
-    assert "  × Unknown command: /finnesikke. Type /help." in lines
+    unknown = "There is no command or skill named /finnesikke. Type / to see the ones there are."
+    assert f"  × Error: {unknown}" in lines
     assert "    Press Ctrl+D or type /exit to quit." in lines
     assert "    first token" in text
     assert not any(line.startswith("  thinking") for line in lines)  # no status line is left
