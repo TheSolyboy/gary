@@ -6,11 +6,24 @@ Usage: python3 build_web_demo_data.py fixtures.json turns_dir out.json
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from check_private import BLOCKED, digest, tokens  # noqa: E402
+
 HOME = "/tmp/gary-demo/home"
 ALEX = "/home/alex"
+# built-in skills report the path of the checkout the daemon ran from: the demo has its own
+BUILTIN = re.compile(r'(?<=["\s])/[^"\\\s]*?/gary/skills/builtin\b')
+INSTALL = "/opt/gary"
+
+
+def neutral(text: str) -> str:
+    """The recording with every path of the recording machine swapped for a made-up one."""
+    return BUILTIN.sub(f"{INSTALL}/gary/skills/builtin", text.replace(HOME, ALEX))
+
 
 fixtures_path, turns_dir, out_path = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
 recorded = json.load(open(fixtures_path))
@@ -71,7 +84,7 @@ for key in list(fixtures):
         if art_id in turn_artifacts:
             fixtures.pop(key)
             continue
-        (raw_dir / f"{art_id}.html").write_text(fixtures.pop(key)["text"].replace(HOME, ALEX))
+        (raw_dir / f"{art_id}.html").write_text(neutral(fixtures.pop(key)["text"]))
         raws[art_id] = f"raw/{art_id}.html"
 
 turns = {}
@@ -96,7 +109,9 @@ text = json.dumps(
     },
     separators=(",", ":"),
 )
-text = text.replace(HOME, ALEX)
+text = neutral(text)
+if any(digest(token) in BLOCKED for token in tokens(text)):
+    sys.exit("the demo data still names something private (scripts/check_private.py): not written")
 Path(out_path).parent.mkdir(parents=True, exist_ok=True)
 Path(out_path).write_text(text)
 print(f"{out_path}: {len(text) / 1e6:.1f} MB, {len(fixtures)} answers, {len(turns)} turns")
