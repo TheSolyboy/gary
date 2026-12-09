@@ -8750,6 +8750,10 @@ button.ab.use:hover:not(:disabled) {
 .ab.mic {
   padding: 6px 9px;
 }
+.pill.mic {
+  padding-left: 8px;
+  padding-right: 8px;
+}
 @media (max-width: 760px) {
   .vviz {
     height: 150px;

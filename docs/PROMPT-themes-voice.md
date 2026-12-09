@@ -706,3 +706,168 @@ CSP with `theme-boot.js`, the store) was not started. The iPhone's memory stage 
 Chromium, not in a WKWebView. No real model call, no real GitHub or website.
 
 Next: phase 3 (voice mode) can read the theme's colours as above.
+
+### Phase 3: voice mode in the desktop app and web UI
+
+Done: 3a, 3b, 3c and 3d as the brief lists them, with the exceptions below. Commits: `f01f979`
+(the loop, end of speech, what is spoken; the daemon's credits and stock default voice, API 26),
+`f627b65` (voice mode end to end with a first visualizer), `9cd0f9c` (three visualizers),
+`ec7ab23` (Settings > Voice, credits, Home and Ctrl K, talking over Gary, `media-src`), `c56795b`
+(the Tauri microphone parts), `b62c107` (the e2e spec, the demo), `9062f4a` (docs, two fixes),
+and the last one (the mic moved into the pickers' row, this note).
+
+How it is built:
+- **The loop** is a pure reducer (`lib/voiceLoop.ts`: opening, listening, hearing, sending,
+  thinking, speaking, waiting, failed); `lib/voice.ts` (`voice`, one for the app) does what a
+  state asks. The chat attaches itself as the host and feeds it the transcript on every change
+  (`voice.follow(t)`): the answer's text (`answerSoFar`), pending approvals, open questions, the
+  turn's end. Home and Ctrl K call `requestVoice(client)`, which opens voice mode inside the tap
+  when the cached `GET /v1/voice` says it can, and the chat that opens takes it over.
+- **End of speech** is `lib/voiceEnd.ts` `ENDING` (one place): 13 dB over a room floor learnt in
+  the first 300 ms, 120 ms of speech starts a message, 1100 ms of quiet ends it, less than 300 ms
+  of speech in all is dropped, 120 s at most. With the fake microphone (speech ending 4.0 s into
+  the file, a 0.6 s pause inside it) the recording was sent 4.6 to 6.3 s after the microphone
+  opened in every run (the first try measured 4.9 s), never cut at the pause; silence and a cough
+  were never sent.
+- **Speaking**: `lib/voiceSpeech.ts` `Sentences` hands out each finished sentence of the
+  streaming markdown (not at 3.5, e.g., J. Smith, "kr. now" or a list's number; a code block or a
+  table becomes "There is code on screen." / "There is a table on screen." once; links keep their
+  words; no markdown symbols or emoji; a sentence over 280 characters is cut at a comma). The
+  first sentence goes alone; after that one speak request is kept ahead of what plays and what
+  piled up meanwhile goes together (5 requests for the fake's long answer instead of 10). In the
+  e2e the first sentence was asked for several seconds before the answer was complete.
+- **Sound** (`lib/voiceAudio.ts`): one AudioContext, unlocked in the tap. Playback is Media
+  Source (`ManagedMediaSource` where it exists) into one audio element in `sequence` mode when
+  `audio/mpeg` is supported, else each clip decoded by Web Audio and scheduled after the last.
+  Both go through an analyser; the microphone has its own. The spectrum is 40 log bands
+  (90 Hz to 7 kHz) shown against their recent peak and gated by the level, so a quiet room draws
+  nothing. Recording is MediaRecorder with the first type the browser has (webm/opus, mp4, ogg).
+- **Visualizers** (`lib/visualizers.ts`, one canvas `components/VoiceVisualizer.tsx`): each is
+  `(field, {t, dt, sound, phase, still}, memory)` filling a grid of 4 px cells with a value and a
+  tone; `paintField` lights a cell through the Bayer threshold (scaled so 1 is always solid) in
+  the theme's colours via `colour()`, redrawn on `useThemeStamp()`. His voice is the text colour,
+  Gary's the accent, thinking the deep glow. **Ember** is the default (ring / embers / orb),
+  **Columns** (mirrored spectrum bars), **Trace** (his voice slides in from the right, Gary's from
+  the left, as tall as it was loud). The choice and "interrupt by talking" are kept in the app
+  (`lib/prefs.ts`), not on the daemon.
+- **Layout**: voice mode takes the composer's place and grows (the visualizer 150 to 240 px high,
+  captions under it, a bar with the state, a note and End). The transcript stays above and
+  scrolls as always. A pending approval shows at the top of the panel with Deny and the hold
+  button (the transcript's own card is there too); the visualizer shrinks under it. No Quiff
+  was added; with voice mode open in a new chat the composer's Quiff is not on screen at all.
+- **Daemon (API 26)**: `GET /v1/voice/usage` reads ElevenLabs `GET /v1/user/subscription`
+  (`character_count`, `character_limit`, `next_character_count_reset_unix`, `tier`, read from
+  elevenlabs.io/docs on 2026-12-09) and answers `{used, limit, left, resets_at, tier, unit}`, not
+  cached. Voices carry `category`; with no voice chosen the first `premade` voice speaks (else the
+  first voice), and `GET /v1/voice/voices` says which (`default`). Tests in `tests/test_voice.py`.
+  `tests/fake_elevenlabs.py --audio` streams real mp3 (ffmpeg) and takes `POST /_fake`;
+  `tests/fake_voice_model.py` is a scripted OpenAI-compatible model for the e2e.
+- **CSP**: `media-src 'self' blob:` added to the web UI's CSP (`gary/server/web.py`, with a test)
+  and to `tauri.conf.json`. Without it the Media Source's `blob:` url is refused. The desktop app's
+  chat audio and video (also `blob:` urls) were blocked by the same missing directive.
+
+Measured (headless Chromium on this machine, 1440 x 900, the fake microphone, the default build;
+the full table is `gary-work/themes-voice/voice/logs/measure.json` and `measure-table.md`). Share
+of the visualizer's pixels changed between frames 100 ms apart, in %:
+
+| visualizer | motion | quiet room | his voice | thinking | Gary's voice | fps speaking |
+|---|---|---:|---:|---:|---:|---:|
+| Ember | Full | 0.01 | 3.6 to 4.2 | 0.25 to 0.32 | 1.0 | 15 to 22 |
+| Ember | Reduced | 0.00 | 4.7 to 5.1 | 0.00 | 1.1 to 1.2 | 29 to 30 |
+| Columns | Full | 0.06 to 0.07 | 2.9 to 3.5 | 0.32 to 0.50 | 1.1 to 1.3 | 21 |
+| Columns | Reduced | 0.00 | 5.0 to 5.4 | 0.00 | 1.1 to 1.3 | 27 to 30 |
+| Trace | Full | 0.02 | 2.6 to 2.9 | 1.5 to 1.9 | 2.1 to 2.3 | 20 to 22 |
+| Trace | Reduced | 0.00 | 0.8 to 1.1 | 0.00 | 0.3 | 30 |
+
+(Each range is over Gary's theme, Paper and Terminal.) Quiet is calm (a slow drift at Full,
+nothing at Reduced), sound moves it, and Reduced still shows the level. Trace's thinking at Full
+is its strip fading out. Hidden window: 0 frames drawn in 1.5 s, in all 18 runs. Frames: at
+Reduced the page is otherwise still and the visualizer gets its 30 a second; at Full the page's
+own frame rate in headless Chromium here was 17 to 42 a second (the background glow on a software
+canvas), and the visualizer draws on every frame it gets. CPU of the renderer's main thread
+(CDP `TaskDuration`): the open chat without voice mode 29 to 41 % of a core at Full (0 % at
+Reduced); speaking at Reduced 12 to 24 %; at Full 27 to 38 %, about what the chat costs without
+it. One frame's own computation (offline, 200 x 60 cells): Ember 1.2 to 1.3 ms, Columns 0.2 to
+0.5 ms, Trace 0.2 to 0.6 ms (Ember's thinking was 6 ms before a fix in `9062f4a`).
+
+Pictures and videos (scratch dir, not in the repo): `gary-work/themes-voice/voice/shots/s1`
+(every visualizer, every state, three themes, with `sheet-*.png`), `s3`/`s4` (after tuning),
+`e2e/` (listening, hearing, speaking, again, approval, failures, no key, phone),
+`settings-voice.png`, `final/`, `final2/` (every screen, default theme) and `final-diff/`,
+`video/ember.webm`, `columns.webm`, `trace.webm` (listening, hearing, thinking, speaking, default
+theme) with `video/frames-sheet.png`, the offline lab in `lab/`. I looked at every sheet and
+fixed what I saw: the Ember too small and with "ears" from the spectrum's mapping, Columns too
+short and reading like glyphs, Trace a solid slab (the level was smoothed, and the fake voice had
+no pauses), the spectrum filling every band with a loud voice, the room's noise drawn as a line,
+the approval note repeating the state, the phone's composer wrapping to three rows.
+
+The default theme's other screens (`shoot-themes.mjs` against a copy of phase 2's home, diffed
+with phase 2's `final-new`): 0 on Chat, Artifacts, Computer, Connect, Jobs, Learning, Memory,
+Skills, Sign-in and Vault wide (Vault phone 12 pixels, delta 1; a first run had a 1 px shift that
+did not repeat). Expected: Home 853 (the mic in its composer), Sessions (the new chat: the mic
+with the pickers, 1775 wide; on the phone only the dimmed composer behind the list, delta 5),
+the session menu (the same composer behind it), Ctrl K (Talk with Gary is a new row, the rest
+moves down), every Settings page (Voice in the list; on the wide pages below it the list moves,
+3885 pixels, more where the selected row moved), Features (the Voice row), Keyboard shortcuts
+(two rows). Focus: the same ring, one rail button further along (Jobs instead of Chat): the
+script blurs and presses Tab four times, and Chromium starts from where focus was before; I did
+not find what moved it. Themes wide: the fake marketplace's list was in another state (other
+themes installed and ordered), not the UI. Settings > Voice is new (`settings-voice.*`).
+
+Tests: Vitest 51 files, 478 tests (new: `voiceLoop`, `voiceEnd`, `voiceSpeech`; features);
+`e2e/voice.spec.ts` 9 passed; `e2e/themes.spec.ts` 7 passed; pytest 1332 passed, 2 skipped; ruff
+check and format clean; `npm run build:web` with `check-web.mjs` ("web UI: 54 files, with chat");
+`check-demo.mjs` "no problems" (it now checks that the demo's mic button says voice is off). The
+iPhone's `memory-stage.html` was rebuilt: only its sources hash changed (`api.ts` is a source).
+
+Different from the brief, and why:
+- **Interrupt by talking** is there (Settings > Voice, off by default) but shown only in a
+  simulation: `TalkOver` learns how loud Gary's voice comes back into the microphone in the
+  first 0.9 s of each answer and stops him only on sound 9 dB above that echo for 320 ms in
+  600 ms (or speech in a real pause). Vitest feeds it echo 6 to 30 dB under the playing, the
+  volume turned up after learning (no trigger), talking over him and talking in his pause
+  (trigger within 0.5 s). Headless Chromium has no speakers to loop into its microphone, so it
+  was not shown on real speakers; the setting says headphones work best. Recording starts at the
+  trigger, so his first ~0.3 s are not in the recording.
+- **Insecure context** in the e2e is the page's `isSecureContext` forced false: the app checks
+  that before asking for the microphone. A real LAN address was not tried (vite preview and the
+  daemon only listen on 127.0.0.1).
+- **Microphone refused** in headless Chromium needs `--use-fake-ui-for-media-stream=deny`;
+  without a prompt it throws `NotSupportedError`, which the app now calls "this browser cannot
+  record sound" rather than "no microphone".
+- **The voice preview** in Settings speaks one line with that voice through `/v1/voice/speak`
+  (about 40 characters of credits) instead of playing `preview_url`: the web UI's CSP allows no
+  audio from another site, and this keeps it that way.
+- **The mic button** sits with the pickers (after the effort pill), not by Send: on a phone it
+  pushed the pickers onto a third row. While a turn runs it is hidden (Stop is shown).
+- **The demo** answers API 26 with voice off, so its mic button shows and says so.
+- Speech continues to be asked for while a turn streams in a hidden tab, but the microphone's
+  end-of-speech timer is throttled there by the browser (about once a second), so listening in a
+  hidden browser tab is slow to end. The desktop window in the background is not hidden.
+
+Not verified, for the owner's agent on real machines:
+- **Nothing real**: no real ElevenLabs call (the transcription, the voices' `category`, the
+  subscription fields and a real voice's mp3 stream are as documented), no real model call (the
+  `voice: true` turn's short spoken answers were not seen).
+- **Linux desktop app** (no Rust toolchain or WebKitGTK headers here, nothing was compiled):
+  `lib.rs` `allow_microphone` turns on `enable-media-stream` and allows a user-media request
+  unless it is for video, with `webkit2gtk = "2.0"` / `gtk = "0.18"` (the versions wry 0.57 in
+  the lockfile uses; `Cargo.lock` edited by hand to list them). Check: it compiles (`cargo
+  check`), `window.isSecureContext` is true at `tauri://localhost`, the mic opens, and the
+  WebKitGTK of Ubuntu 22.04 has MediaRecorder and Media Source for audio/mpeg (tauri issue 8346
+  reports WebKitGTK finding no devices in some setups).
+- **macOS**: `src-tauri/Info.plist` (NSMicrophoneUsageDescription, merged by the Tauri CLI) and
+  `Entitlements.plist` (`com.apple.security.device.audio-input`, `bundle.macOS.entitlements`).
+  The CI build is not signed with an Apple identity, so check in the built .dmg that the system
+  asks for the microphone and that WKWebView then grants it (wry grants by default), that
+  `isSecureContext` is true at `tauri://localhost`, and that ManagedMediaSource or MediaSource
+  plays `audio/mpeg`.
+- **Windows**: WebView2 shows its own permission prompt (nothing was added); check that it
+  appears once and is remembered, and that `http://tauri.localhost` is a secure context.
+- **iPhone Safari (web UI)**: sound unlocked by the first tap (a silent buffer and a muted
+  play in the gesture), recording as audio/mp4, playback through ManagedMediaSource (iOS 17.1+)
+  or the per-sentence fallback, the visualizer on a phone's GPU, and the panel with the keyboard.
+- Frame rate and CPU on a real GPU; the numbers above are headless Chromium on software canvas.
+
+Next: the owner's agent runs the real ElevenLabs and model checks above; phase 4 (the iPhone app)
+can reuse `voiceSpeech.ts`'s rules and the loop's states.

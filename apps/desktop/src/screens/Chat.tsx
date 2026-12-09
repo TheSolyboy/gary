@@ -1048,6 +1048,19 @@ export function Chat({
                   className="pill sm"
                   up
                 />
+                {/* voice mode: with the pickers, so on a phone it wraps with them */}
+                {voiceApi && !t.running && (
+                  <button
+                    className="pill sm mic"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={openVoice}
+                    aria-label="Talk with Gary"
+                    title="Talk with Gary (Ctrl Shift Space)"
+                    data-testid="voice-open"
+                  >
+                    <Icon name="mic" small />
+                  </button>
+                )}
               </div>
               {/* what Gary is doing shows by Quiff in the transcript; here only the hint */}
               <FitHint text={t.running ? "" : "Shift+Enter for a new line"} />
@@ -1063,19 +1076,6 @@ export function Chat({
                   Stop
                 </button>
               ) : (
-                <>
-                {voiceApi && (
-                  <button
-                    className="ab mic"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={openVoice}
-                    aria-label="Talk with Gary"
-                    title="Talk with Gary (Ctrl Shift Space)"
-                    data-testid="voice-open"
-                  >
-                    <Icon name="mic" small />
-                  </button>
-                )}
                 <button
                   className="gen"
                   onMouseDown={(e) => e.preventDefault()}
@@ -1086,7 +1086,6 @@ export function Chat({
                   <Icon name="send" small />
                   Send
                 </button>
-                </>
               )}
             </div>
           </div>

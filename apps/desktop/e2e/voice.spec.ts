@@ -178,16 +178,25 @@ test.afterAll(async () => {
 test("end of speech: a pause is not the end, the end comes about a second after, silence and a cough are never sent", async () => {
   await eleven({ reset: true, transcript: "What is in the backup folder?" });
   const page = await open(TALK());
+  // every phase the panel goes through, with the time, kept in the page (some last a moment)
+  await page.evaluate(() => {
+    const seen: [string, number][] = [];
+    (window as unknown as { phases: [string, number][] }).phases = seen;
+    new MutationObserver(() => {
+      const now = document.querySelector('[data-testid="voice-panel"]')?.getAttribute("data-phase") ?? "";
+      if (now && now !== seen[seen.length - 1]?.[0]) seen.push([now, performance.now()]);
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-phase"] });
+  });
   await page.getByTestId("voice-open").click();
-  const listening = await waitPhase(page, "listening");
-  await waitPhase(page, "hearing", 4000);
-  const sending = await waitPhase(page, "sending", 8000);
+  await waitPhase(page, "thinking", 12_000);
+  const phases = await page.evaluate(() => (window as unknown as { phases: [string, number][] }).phases);
+  const at = (name: string) => phases.find(([p]) => p === name)?.[1] ?? NaN;
+  expect(phases.map(([p]) => p).slice(-4)).toEqual(["listening", "hearing", "sending", "thinking"]);
   // the speech ends 4.0 s into the file (which starts with the microphone): sent a little over a
   // second later, and the 0.6 s pause inside it did not end it
-  const after = (sending - listening) / 1000;
+  const after = (at("sending") - at("listening")) / 1000;
   expect(after).toBeGreaterThan(4.6);
   expect(after).toBeLessThan(6.3);
-  await waitPhase(page, "thinking");
   const heard = await eleven();
   expect(heard.uploads).toHaveLength(1);
   await page.getByTestId("voice-end").click();
