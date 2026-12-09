@@ -196,7 +196,7 @@ const shot = async (page, name, size) => {
 /** The screens: name -> what to do on a signed-in page before the picture. */
 const SETTINGS = [
   "general", "features", "agents", "providers", "memory", "learning", "tools", "channels",
-  "security", "trust-log", "appearance", "keys", "connection", "updates", "about",
+  "security", "trust-log", "appearance", "keys", "connection", "updates", "about", "voice",
 ];
 const SCREENS = {
   home: async (page) => {

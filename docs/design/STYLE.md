@@ -115,6 +115,21 @@ the iPhone app (GaryKit `Pixel.swift`, `TextFlight.swift` and `VoiceWave.swift`;
    top of each column fades in over the dither thresholds, light orange in the middle row and
    deeper outward. Silent, it breathes as a low ripple. With motion reduced it is a still row of
    dots.
+9. **The voice visualizer** (voice mode in the desktop app and web UI, `lib/visualizers.ts`,
+   `components/VoiceVisualizer.tsx`). The hero of voice mode, where the composer was: one canvas
+   of 4px cells, each a dot filling 4/5 of its cell, lit through the Bayer thresholds so every
+   soft edge dithers away. It is driven by the sound only: the microphone's level and spectrum
+   while he talks, the playing answer's while Gary talks. The colour says who: his voice in the
+   text colour (`dim` to `txt`), Gary's in the accent (`glow` to `o2`), thinking in the deep glow
+   (`ramp1` to `glow`), so a light theme and `terminal` work as they are. Three to choose from in
+   Settings > Voice, each with its own shape for listening, thinking and speaking: **Ember** (the
+   default; a ring for his voice, a full orb for Gary's, a few embers drifting while he thinks),
+   **Columns** (the spectrum as mirrored pixel bars, low notes in the middle) and **Trace** (a
+   strip of the conversation: his voice comes in from the right, Gary's from the left, each moment
+   as tall as it was loud). Nothing pulses on a timer: a quiet room is a still, thin shape with a
+   slow drift; with motion reduced the time stands still and only the level moves it. About thirty
+   frames a second at most, nothing while the window is hidden. The captions (his last words, the
+   sentence Gary says) sit under it, never on it.
 
 The large set pieces have a switch of their own, Settings > Appearance > Big animations: the page
 wave, the text flight, Quiff's jump to a new message and the dots that fly between the memory

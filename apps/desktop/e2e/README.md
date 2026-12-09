@@ -117,3 +117,24 @@ differ per picture), and `GARY_SHOOT_THEME=<id>` shoots every screen in another 
 GARY_E2E_URL=... GARY_E2E_HOME=<throwaway> node e2e/shoot-themes.mjs <outdir> [screen ...]
 node e2e/diff-shots.mjs <before> <after> [diffdir]
 ```
+
+## Voice mode
+
+`voice.spec.ts` runs against a throwaway daemon whose model is `tests/fake_voice_model.py` and
+whose ElevenLabs is `tests/fake_elevenlabs.py --audio` (real mp3 made with ffmpeg, steered with
+`POST /_fake`). Chromium's fake microphone plays WAVs the spec writes (something like speech,
+then quiet). It checks end of speech on that microphone, one whole spoken exchange (the first
+sentence asked for before the answer is complete), an interrupt, an approval, a question answered
+by voice, each failure, voice off, no key, the microphone refused, an insecure page and the phone's
+width. No real model and no real ElevenLabs.
+
+```bash
+python -m tests.fake_voice_model --port 7528
+python -m tests.fake_elevenlabs --port 7529 --audio
+GARY_VOICE_ELEVENLABS_URL=http://127.0.0.1:7529 GARY_HOME=<throwaway> gary serve
+    # model = "lokal/voice-test", [providers.lokal] type = "openai",
+    # base_url = "http://127.0.0.1:7528/v1", [voice] enabled = true
+GARY_E2E_URL=... GARY_E2E_HOME=<throwaway> GARY_E2E_SCRATCH=<a folder> npx playwright test e2e/voice.spec.ts
+```
+
+Stop the fakes before `pytest`: `tests/test_voice.py` uses the same ports.

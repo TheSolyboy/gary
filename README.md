@@ -174,7 +174,11 @@ commands, a model picker, and the memory bank drawn right in the terminal with `
 </p>
 
 **The desktop app** (Tauri) runs on Linux, macOS and Windows and updates itself. **The web UI**
-is the same app served by `gary serve`, so it works on any machine and on your phone. **The
+is the same app served by `gary serve`, so it works on any machine and on your phone. In both you
+can **talk with Gary**: press the mic in a chat and speak; he answers out loud, hands free, turn
+after turn, with a pixel visualizer that follows your voice and his. ElevenLabs only listens and
+speaks (your key stays on the daemon); Gary's own model, memory and approvals do the rest, and an
+approval still waits for your hand on screen. **The
 iPhone app** is native SwiftUI, with push for finished jobs and questions, approve from the
 notification, and a share sheet to send photos and files into a new chat.
 

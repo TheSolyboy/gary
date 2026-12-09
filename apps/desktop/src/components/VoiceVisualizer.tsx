@@ -50,6 +50,7 @@ export function VoiceVisualizer({
     // a theme with pixels.glow 0 still shows the voice, a little less bright
     const strength = 0.75 + 0.25 * Math.min(1, glowStrength());
     const small = document.createElement("canvas");
+    small.dataset.vsmall = "1"; // the cells, one pixel each (measurements count its frames)
     const smallCtx = small.getContext("2d");
     if (!smallCtx) return;
     let field: Field | null = null;
@@ -127,7 +128,8 @@ export function VoiceVisualizer({
       timer = 0;
       if (document.hidden) return;
       const now = performance.now();
-      if (now - last >= FRAME_MS - 4) {
+      // about thirty a second: every other frame at 60 Hz, every frame when frames come slower
+      if (now - last >= FRAME_MS * 0.7) {
         const dt = Math.min(0.25, (now - last) / 1000);
         last = now;
         if (moving) t += dt;

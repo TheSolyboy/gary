@@ -105,7 +105,16 @@ export const ember: Visualizer = (field, m, memory) => {
   const cy = (h - 1) / 2;
   // round on screen: cells are square, the field is wide; 1 is half the field's height
   const scale = h / 2;
+  // thinking: where the embers are this frame
   const spin = m.t * 0.3;
+  const embers: [number, number][] = [];
+  if (side === "thinking") {
+    for (let k = 0; k < 6; k++) {
+      const a = spin + (k * Math.PI * 2) / 6 + 0.35 * Math.sin(m.t * 0.17 + k * 1.7);
+      const orbit = r * (0.9 + 0.12 * Math.sin(m.t * 0.13 + k));
+      embers.push([Math.cos(a) * orbit, Math.sin(a) * orbit]);
+    }
+  }
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const dx = (x - cx) / scale;
@@ -133,11 +142,9 @@ export const ember: Visualizer = (field, m, memory) => {
         } else {
           // thinking: the light gone out of the middle, a few embers drifting round it
           t = EMBER;
-          for (let k = 0; k < 6; k++) {
-            const a = spin + (k * Math.PI * 2) / 6 + 0.35 * Math.sin(m.t * 0.17 + k * 1.7);
-            const orbit = r * (0.9 + 0.12 * Math.sin(m.t * 0.13 + k));
-            const q = Math.hypot(dx - Math.cos(a) * orbit, dy - Math.sin(a) * orbit);
-            v = Math.max(v, Math.exp(-((q / 0.11) ** 2)) * 0.62);
+          for (const [ex, ey] of embers) {
+            const q2 = (dx - ex) ** 2 + (dy - ey) ** 2;
+            if (q2 < 0.09) v = Math.max(v, Math.exp(-q2 / 0.0121) * 0.62);
           }
         }
       }

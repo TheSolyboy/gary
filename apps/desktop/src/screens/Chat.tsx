@@ -82,6 +82,8 @@ import {
 } from "../lib/transcript";
 
 const SAVED_SECONDS = 6;
+/** Chats on screen (voice mode ends when the last one closes). */
+let chatsOpen = 0;
 
 type Link = "ok" | "reconnecting" | "lost";
 
@@ -630,7 +632,16 @@ export function Chat({
     voiceChat.current = id;
     if (before !== null && before !== id) voice.close();
   }, [id]);
-  useEffect(() => () => voice.close(), []);
+  // closing the chat ends it too (a tick later: StrictMode mounts a chat twice in development)
+  useEffect(() => {
+    chatsOpen++;
+    return () => {
+      chatsOpen--;
+      window.setTimeout(() => {
+        if (chatsOpen === 0) voice.close();
+      }, 0);
+    };
+  }, []);
   // the credits, when voice mode opens
   useEffect(() => {
     if (!voiceOn || (health.api ?? 1) < VOICE_USAGE_API) return;
