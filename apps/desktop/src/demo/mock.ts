@@ -460,6 +460,16 @@ function recorded(method: string, path: string, search: string): Response | unde
   return json(withRaw(fixture(key)), entry.status);
 }
 
+const VOICE_OFF = {
+  enabled: false,
+  ready: false,
+  provider: "elevenlabs",
+  voice: "",
+  tts_model: "eleven_flash_v2_5",
+  stt_model: "scribe_v3",
+  language: "",
+};
+
 async function answer(method: string, url: URL, init?: RequestInit): Promise<Response> {
   const path = url.pathname;
   const query = url.searchParams;
@@ -468,8 +478,16 @@ async function answer(method: string, url: URL, init?: RequestInit): Promise<Res
   seq += 1;
 
   if (path === "/v1/web/session") return json({ signed_in: true, csrf: "demo", expires: now() + 86400 });
-  // recorded at API 23: the demo has themes too (API 24), kept in this tab
-  if (path === "/v1/health") return json({ ...(fixture("GET /v1/health") as Json), api: 24 });
+  // recorded at API 23: the demo has themes too (API 24), kept in this tab; voice (25, 26) is off:
+  // there is no daemon to listen or speak, so the mic button says so
+  if (path === "/v1/health") return json({ ...(fixture("GET /v1/health") as Json), api: 26 });
+  if (parts[1] === "voice") {
+    if (parts.length === 2 && method === "GET") return json(VOICE_OFF);
+    return json({ error: "Voice is off in the demo." }, 409);
+  }
+  if (path === "/v1/config" && method === "GET") {
+    return json({ ...(withRaw(fixture("GET /v1/config")) as Json), voice: VOICE_OFF });
+  }
   if (parts[1] === "themes") {
     if (parts.length === 2 && method === "GET") return json(themes.themeList());
     if (parts[2] === "market") return json(themes.market(query.get("q") ?? "", query.get("sort") ?? "new"));

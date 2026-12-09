@@ -162,6 +162,7 @@ export class Mic {
       if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") {
         throw new MicError("mic-refused", (error as Error).message);
       }
+      if (name === "NotSupportedError") throw new MicError("unsupported", (error as Error).message);
       throw new MicError("no-mic", (error as Error)?.message ?? "");
     }
     const ctx = audioContext();

@@ -70,6 +70,15 @@ if (worn !== "#f4efe6") problems.push(`the demo did not wear Paper (--bg ${worn}
 await page.locator('[data-testid="theme-card"][data-id="gary"] [data-testid="theme-use"]').click();
 await page.waitForTimeout(800);
 
+// voice is off in the demo (no daemon to listen or speak): the mic button says so
+await page.evaluate(() => (window.location.hash = "#/chat"));
+await page.waitForTimeout(1200);
+await page.locator('[data-testid="voice-open"]').click();
+await page.waitForTimeout(400);
+const why = (await page.locator('[data-testid="voice-why"]').textContent().catch(() => "")) ?? "";
+if (!why.includes("Voice is off")) problems.push(`the demo's mic button did not say voice is off (${why})`);
+await page.screenshot({ path: `${out}/voice-off.png` });
+
 async function chat(text, file, approve) {
   await page.evaluate(() => (window.location.hash = "#/"));
   await page.waitForTimeout(800);

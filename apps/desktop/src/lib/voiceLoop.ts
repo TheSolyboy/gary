@@ -90,7 +90,7 @@ export const OFF: VoiceState = {
 export const VOICE_WORDS = {
   notUnderstood: "I did not catch that. Say it again.",
   speechFailed: "Gary could not be read aloud. The answer is on screen.",
-  approval: "Waiting for your approval on screen. Listening again after.",
+  approval: "Listening again after you answer it.",
   approvalLine: "I need your approval on screen.",
   insecure:
     "This page has no microphone: a browser only allows one on https or on this computer itself. Open Gary on https, or use the desktop app.",
