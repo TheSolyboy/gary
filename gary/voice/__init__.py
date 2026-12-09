@@ -45,6 +45,8 @@ class Voice:
     name: str
     labels: dict[str, str] = field(default_factory=dict)
     preview_url: str = ""
+    # the provider's kind of voice: "premade" is a stock voice, "cloned" one the owner made
+    category: str = ""
 
     def wire(self) -> dict[str, Any]:
         out: dict[str, Any] = {"id": self.id, "name": self.name}
@@ -52,7 +54,29 @@ class Voice:
             out["labels"] = self.labels
         if self.preview_url:
             out["preview_url"] = self.preview_url
+        if self.category:
+            out["category"] = self.category
         return out
+
+
+@dataclass(frozen=True)
+class Usage:
+    """What the account has spent in this period, in the provider's unit (characters)."""
+
+    used: int
+    limit: int
+    resets_at: int | None  # Unix seconds, when the provider says
+    tier: str
+
+    def wire(self) -> dict[str, Any]:
+        return {
+            "used": self.used,
+            "limit": self.limit,
+            "left": max(0, self.limit - self.used),
+            "resets_at": self.resets_at,
+            "tier": self.tier,
+            "unit": "characters",
+        }
 
 
 class Provider(Protocol):
@@ -67,6 +91,10 @@ class Provider(Protocol):
         """The key, or "" when none is set."""
 
     async def voices(self) -> list[Voice]: ...
+
+    async def usage(self) -> Usage:
+        """The characters used in this billing period and the period's limit."""
+        ...
 
     async def transcribe(
         self, audio: bytes, media_type: str, *, model: str, language: str

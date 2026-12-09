@@ -18,6 +18,7 @@ from gary.voice import (
     MAX_SPEAK_CHARS,
     VOICE_ID,
     Provider,
+    Usage,
     Voice,
     VoiceError,
     media_base,
@@ -67,15 +68,31 @@ class VoiceVoices:
         self._kept = (who, now, found)
         return found
 
-    async def list(self, provider: Provider) -> list[dict[str, Any]]:
-        return [voice.wire() for voice in await self._all(provider)]
+    async def list(self, provider: Provider) -> dict[str, Any]:
+        """{voices, default}: the account's voices and the one that speaks when none is chosen."""
+        found = await self._all(provider)
+        return {
+            "voices": [voice.wire() for voice in found],
+            "default": default_voice(found, provider) if found else "",
+        }
 
     async def default_id(self, provider: Provider) -> str:
-        """The first voice of the account's list, where the provider puts its default voices."""
-        found = await self._all(provider)
-        if not found:
-            raise VoiceError(409, t("voice.no_voices", provider=provider.label))
-        return found[0].id
+        """The voice used when none is chosen: the account's first stock ("premade") voice, else
+        its first voice. An account's own voices (a clone made for something else) can come
+        first in the list, and should not speak for Gary unless the owner picks one."""
+        return default_voice(await self._all(provider), provider)
+
+
+def default_voice(found: list[Voice], provider: Provider) -> str:
+    if not found:
+        raise VoiceError(409, t("voice.no_voices", provider=provider.label))
+    stock = [voice for voice in found if voice.category == "premade"]
+    return (stock or found)[0].id
+
+
+async def usage(provider: Provider) -> dict[str, Any]:
+    spent: Usage = await provider.usage()
+    return spent.wire()
 
 
 def _language(value: Any) -> str:

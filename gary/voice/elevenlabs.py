@@ -2,7 +2,10 @@
 
 Endpoints (https://elevenlabs.io/docs/api-reference, read 2026-12-09):
 
-    GET  /v2/voices?page_size=100[&next_page_token=]    the voices of the account (and defaults)
+    GET  /v2/voices?page_size=100[&next_page_token=]    the voices of the account (and defaults);
+                                       `category` "premade" marks a stock voice
+    GET  /v1/user/subscription         {character_count, character_limit,
+                                        next_character_count_reset_unix?, tier, ...}
     POST /v1/speech-to-text            multipart: model_id, file, language_code?  -> {text, ...}
     POST /v1/text-to-speech/{voice}/stream?output_format=mp3_44100_128   {text, model_id}
                                        -> the audio as it is made
@@ -24,7 +27,7 @@ import httpx2
 from gary import __version__
 from gary.net import tls_options
 from gary.strings import t
-from gary.voice import Transcript, Voice, VoiceError
+from gary.voice import Transcript, Usage, Voice, VoiceError
 
 BASE_URL = "https://api.elevenlabs.io"
 OUTPUT_FORMAT = "mp3_44100_128"
@@ -33,6 +36,7 @@ CONNECT = 6.0
 # a clip is short; a recording may be 25 MB over a slow link
 TIMEOUTS = {
     "voices": httpx2.Timeout(10.0),
+    "usage": httpx2.Timeout(10.0),
     "transcribe": httpx2.Timeout(60.0, connect=CONNECT),
     "speak": httpx2.Timeout(30.0, connect=CONNECT),  # per read: a silence this long is a failure
 }
@@ -130,6 +134,26 @@ class ElevenLabs:
             raise VoiceError(502, t("voice.unreachable", provider=self.label)) from exc
         return found
 
+    async def usage(self) -> Usage:
+        try:
+            async with self._client("usage") as client:
+                body = await self._json(await client.get("/v1/user/subscription"))
+        except httpx2.HTTPError as exc:
+            raise VoiceError(502, t("voice.unreachable", provider=self.label)) from exc
+        if not isinstance(body, dict):
+            raise VoiceError(502, t("voice.bad_answer", provider=self.label))
+        used, limit = body.get("character_count"), body.get("character_limit")
+        if not _count(used) or not _count(limit):
+            raise VoiceError(502, t("voice.bad_answer", provider=self.label))
+        resets = body.get("next_character_count_reset_unix")
+        tier = body.get("tier")
+        return Usage(
+            used=used,
+            limit=limit,
+            resets_at=resets if _count(resets) else None,
+            tier=tier[:40] if isinstance(tier, str) else "",
+        )
+
     async def transcribe(
         self, audio: bytes, media_type: str, *, model: str, language: str
     ) -> Transcript:
@@ -182,11 +206,16 @@ class ElevenLabs:
             raise VoiceError(502, t("voice.no_audio", provider=self.label))
 
 
+def _count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def _voice(item: Any) -> Voice | None:
     if not isinstance(item, dict) or not isinstance(item.get("voice_id"), str):
         return None
     labels = item.get("labels")
     preview = item.get("preview_url")
+    category = item.get("category")
     return Voice(
         id=item["voice_id"],
         name=str(item.get("name") or item["voice_id"])[:80],
@@ -194,4 +223,5 @@ def _voice(item: Any) -> Voice | None:
         if isinstance(labels, dict)
         else {},
         preview_url=preview if isinstance(preview, str) and preview.startswith(HTTP) else "",
+        category=category[:40] if isinstance(category, str) else "",
     )

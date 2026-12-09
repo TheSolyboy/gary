@@ -378,7 +378,7 @@ agent. One provider exists today, ElevenLabs. Off until you turn it on in Settin
 [voice]
 enabled = false
 provider = "elevenlabs"
-voice = ""                         # a voice id; empty: the first voice of your ElevenLabs account
+voice = ""                         # a voice id; empty: the first stock ("premade") voice of your ElevenLabs account
 tts_model = "eleven_flash_v2_5"    # text to speech
 stt_model = "scribe_v3"            # speech to text
 language = ""                      # a short code like en or no; empty: the provider detects it
@@ -396,6 +396,13 @@ voices (kept 10 minutes); `POST /v1/voice/transcribe` takes the recording as the
 makes it, so playing can start before the clip is done. All of them answer 409 with a plain
 sentence when voice is off or has no key, and an error from the provider is JSON before the first
 audio byte. Gary's own tools cannot use these routes.
+
+Since API level 26 the voice list also has each voice's `category` and `default`, the voice that
+speaks when none is chosen: the account's first stock ("premade") voice, so a voice you cloned
+for something else never speaks for Gary unless you pick it. `GET /v1/voice/usage` answers what
+the account has spent this period, `{used, limit, left, resets_at, tier, unit: "characters"}`
+(ElevenLabs bills text to speech by the character), which Settings > Voice shows and voice mode
+warns about when little is left.
 
 A spoken message goes to `POST /v1/sessions/{id}/turns` with `"voice": true`. For that turn the
 model's request has one more short instruction after your message: you are talking and the answer

@@ -175,9 +175,13 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   when there is one)
     GET  /v1/voice                                {enabled, ready (on and the key is set), provider,
                                                   voice, tts_model, stt_model, language}
-    GET  /v1/voice/voices                         {voices: [{id, name, labels?, preview_url?}]},
-                                                  kept 10 minutes; 409 when voice is off or has
-                                                  no key
+    GET  /v1/voice/voices                         {voices: [{id, name, labels?, preview_url?,
+                                                  category?}], default: the id used when none is
+                                                  chosen (the first stock voice)}, kept 10
+                                                  minutes; 409 when voice is off or has no key
+    GET  /v1/voice/usage                          {used, limit, left, resets_at (Unix s or null),
+                                                  tier, unit: "characters"}: this period's
+                                                  credits at the provider, asked each time
     POST /v1/voice/transcribe?language=xx         the audio itself as the body (audio/webm, ogg,
                                                   mp4, mpeg or wav, at most 25 MB; 415 and 413
                                                   otherwise) -> {text, language, ms}
@@ -394,7 +398,10 @@ USAGE_DAYS_MAX = 366
 # 25: voice (docs/config.md, gary/voice): /v1/voice (settings, voices, transcribe, speak),
 #     `voice` in /v1/config (PATCH voice: {...}) and the ELEVENLABS_API_KEY secret, and
 #     `voice: true` on POST /v1/sessions/{id}/turns for a spoken message.
-API_LEVEL = 25
+# 26: voice mode in the apps: GET /v1/voice/usage (the provider's characters used and the
+#     limit), `default` and each voice's `category` in /v1/voice/voices; with no voice chosen
+#     the first stock ("premade") voice speaks, not the account's first.
+API_LEVEL = 26
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -888,7 +895,10 @@ class App:
         try:
             if route == ["voices"] and method == "GET":
                 provider = voice_service.ready(config)
-                return Response(200, {"voices": await self.voices.list(provider)})
+                return Response(200, await self.voices.list(provider))
+            if route == ["usage"] and method == "GET":
+                provider = voice_service.ready(config)
+                return Response(200, await voice_service.usage(provider))
             if route == ["transcribe"] and method == "POST":
                 provider = voice_service.ready(config)
                 return Response(200, await voice_service.transcribe(provider, config, request))

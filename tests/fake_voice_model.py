@@ -1,0 +1,160 @@
+"""A scripted OpenAI-compatible model for the apps' voice mode end-to-end test (no real model):
+
+    python -m tests.fake_voice_model --port 7528
+
+Words in the newest user message pick what it does:
+
+- "delete <folder>": says one sentence, then a `terminal` call `rm -rf <folder>` (which waits for
+  an approval), then a short answer after the tool result.
+- "choose": a `clarify` question with two choices, then an answer naming the choice.
+- anything else: a long answer of several sentences, a code block and a list, streamed a word at
+  a time (`--pause` seconds apart), so the app can be seen speaking the start of it while the
+  rest is still on its way.
+
+`GET /_fake` answers what it was asked: each request's newest user text and whether the voice
+note was on it. A request without tools (a title) gets a short answer.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+LONG = (
+    "The backup folder holds three things. Most of it is photos, about four gigabytes. "
+    "Then there is an old build that nobody uses, 812 megabytes, version 3.5 of the app. "
+    "To see the sizes yourself, run this:\n\n"
+    "```bash\ndu -sh /srv/backup/*\n```\n\n"
+    "- photos, 4.1 GB\n- build-old, 812 MB\n- notes, 96 MB\n\n"
+    "I would delete the old build first. Shall I do that?"
+)
+VOICE_NOTE = "[Voice turn:"
+
+
+def last_user(messages: list[dict[str, Any]]) -> str:
+    for message in reversed(messages):
+        if message["role"] != "user":
+            continue
+        content = message["content"]
+        if isinstance(content, list):
+            return " ".join(p.get("text", "") for p in content if isinstance(p, dict))
+        return str(content)
+    return ""
+
+
+def after_user(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    last = max(i for i, m in enumerate(messages) if m["role"] == "user")
+    return messages[last + 1 :]
+
+
+class Model:
+    def __init__(self, pause: float) -> None:
+        self.pause = pause
+        self.asked: list[dict[str, Any]] = []
+
+    def reply(self, request: dict[str, Any]) -> tuple[str, dict[str, Any] | None, str]:
+        """(text before, a tool call or None, the text after it when there is one)."""
+        messages = request["messages"]
+        said = last_user(messages)
+        self.asked.append(
+            {"text": said.split("\n[")[0][:200], "voice": VOICE_NOTE in said, "at": time.time()}
+        )
+        if not request.get("tools"):
+            return "A spoken chat", None, ""
+        low = said.lower()
+        done = after_user(messages)
+        if "delete" in low and not any(m["role"] == "tool" for m in done):
+            folder = re.search(r"delete\s+(\S+)", low)
+            path = folder.group(1).strip(".,!?") if folder else "/tmp/gary-voice-nothing"
+            return (
+                "Deleting it now.",
+                {"name": "terminal", "arguments": {"command": f"rm -rf {path}"}},
+                "",
+            )
+        if "delete" in low:
+            return "Done. The folder is gone.", None, ""
+        if "choose" in low and not any(m["role"] == "tool" for m in done):
+            call = {
+                "name": "clarify",
+                "arguments": {"question": "Tea or coffee?", "choices": ["Tea", "Coffee"]},
+            }
+            return "", call, ""
+        if "choose" in low:
+            answer = next((str(m.get("content")) for m in done if m["role"] == "tool"), "")
+            return f"You chose {answer.strip()[:40] or 'nothing'}. Good choice.", None, ""
+        return LONG, None, ""
+
+
+def serve(port: int, pause: float) -> ThreadingHTTPServer:
+    model = Model(pause)
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+        def json(self, body: Any) -> None:
+            raw = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            if self.path == "/_fake":
+                self.json({"asked": model.asked})
+            else:
+                self.json({"data": [{"id": "voice-test"}]})
+
+        def send(self, chunk: dict[str, Any]) -> None:
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+            self.wfile.flush()
+
+        def do_POST(self) -> None:
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            text, call, _ = model.reply(request)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            usage = {"prompt_tokens": 1200, "completion_tokens": 80}
+            for i, word in enumerate(re.split(r"(?<= )", text) if text else []):
+                self.send({"choices": [{"delta": {"content": word}}]})
+                if request.get("tools") and i:
+                    time.sleep(model.pause)
+            if call:
+                tool = {
+                    "index": 0,
+                    "id": f"call_{time.time_ns()}",
+                    "function": {"name": call["name"], "arguments": json.dumps(call["arguments"])},
+                }
+                self.send({"choices": [{"delta": {"tool_calls": [tool]}}]})
+                self.send(
+                    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}], "usage": usage}
+                )
+            else:
+                self.send({"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": usage})
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+            self.close_connection = True
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=7528)
+    parser.add_argument("--pause", type=float, default=0.12, help="seconds between words")
+    args = parser.parse_args()
+    serve(args.port, args.pause)
+    print(f"fake voice model on http://127.0.0.1:{args.port}/v1", flush=True)
+    threading.Event().wait()

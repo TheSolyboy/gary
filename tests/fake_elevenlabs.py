@@ -3,16 +3,20 @@
     GARY_VOICE_ELEVENLABS_URL=http://127.0.0.1:7529 gary serve
     python -m tests.fake_elevenlabs --port 7529
 
-It answers the three endpoints Gary uses (`GET /v2/voices`, `POST /v1/speech-to-text`,
-`POST /v1/text-to-speech/{voice}/stream`), checks the `xi-api-key` header, and remembers every
-request. ``chunks`` and ``delay`` shape the audio it streams; ``status`` and ``detail`` make it
-fail the way ElevenLabs does (a JSON ``detail``).
+It answers the endpoints Gary uses (`GET /v2/voices`, `POST /v1/speech-to-text`,
+`POST /v1/text-to-speech/{voice}/stream`, `GET /v1/user/subscription`), checks the `xi-api-key`
+header, and remembers every request. ``chunks`` and ``delay`` shape the audio it streams;
+``status`` and ``detail`` make it fail the way ElevenLabs does (a JSON ``detail``).
+``--audio`` streams real mp3 (made with ffmpeg) and takes ``POST /_fake`` (see ``SpeakingFake``).
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import shutil
+import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -23,6 +27,7 @@ from gary.server.http import ByteStream, Request, Response
 from tests.fake_themes import Fake
 
 KEY = "test-key-not-a-secret"
+MP3_BYTES_PER_SECOND = 16_000  # 128 kbit/s
 
 
 class FakeElevenLabs(Fake):
@@ -41,12 +46,20 @@ class FakeElevenLabs(Fake):
         ]
         self.page_size = 100
         self.transcript = {"language_code": "nor", "language_probability": 0.98, "text": " hei "}
-        self.status: dict[str, tuple[int, Any]] = {}  # "voices" | "stt" | "tts" -> (status, body)
+        # "voices" | "stt" | "tts" | "usage" -> (status, body)
+        self.status: dict[str, tuple[int, Any]] = {}
         self.chunks = [b"ID3" + b"\x00" * 1000, b"a" * 1000, b"b" * 1000]
         self.delay = 0.0  # seconds between chunks
         self.fail_after: int | None = None  # chunks sent before the stream breaks
         self.sent_at: list[float] = []  # when each chunk was handed to the daemon
         self.uploads: list[dict[str, Any]] = []  # what the speech to text endpoint received
+        self.subscription: dict[str, Any] = {
+            "tier": "starter",
+            "character_count": 12_345,
+            "character_limit": 30_000,
+            "next_character_count_reset_unix": 1_767_225_600,
+            "status": "active",
+        }
 
     def failing(self, what: str, status: int, detail: Any) -> None:
         self.status[what] = (status, {"detail": detail})
@@ -58,6 +71,10 @@ class FakeElevenLabs(Fake):
             )
         if request.path == "/v2/voices" and request.method == "GET":
             return self._voices(request)
+        if request.path == "/v1/user/subscription" and request.method == "GET":
+            if "usage" in self.status:
+                return Response(*self.status["usage"])
+            return Response(200, self.subscription)
         if request.path == "/v1/speech-to-text" and request.method == "POST":
             return self._stt(request)
         parts = request.path.strip("/").split("/")
@@ -120,8 +137,92 @@ class FakeElevenLabs(Fake):
             yield chunk
 
 
-def main(port: int) -> None:
-    fake = FakeElevenLabs(port).start()
+# --- by hand and for the apps' end-to-end tests ------------------------------------------------
+
+# Something like a voice for the browser to play: a low tone with overtones whose loudness comes
+# and goes in syllables and phrases, so a visualizer fed from it has something to follow
+VOICE_LIKE = (
+    "(sin(2*PI*170*t)+0.6*sin(2*PI*340*t)+0.35*sin(2*PI*680*t+sin(2*PI*0.7*t))"
+    "+0.2*sin(2*PI*1360*t)+0.12*sin(2*PI*2720*t))*0.22"
+    "*pow(abs(sin(2*PI*2.6*t)),0.6)*(0.55+0.45*sin(2*PI*0.31*t))"
+)
+
+
+def make_mp3(seconds: float = 30.0) -> bytes:
+    """A voice-like mp3 made with ffmpeg (needed only for this mode)."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise SystemExit("ffmpeg is needed to make the fake's audio")
+    with tempfile.TemporaryDirectory() as folder:
+        out = f"{folder}/voice.mp3"
+        subprocess.run(
+            [ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i",
+             f"aevalsrc={VOICE_LIKE}:s=44100:d={seconds}", "-ac", "1", "-b:a", "128k",
+             "-write_xing", "0", "-id3v2_version", "0", out],
+            check=True,
+        )  # fmt: skip
+        with open(out, "rb") as fh:
+            return fh.read()
+
+
+class SpeakingFake(FakeElevenLabs):
+    """The fake with real audio: each clip is as long as the text would take to say (about 60 ms
+    a character), streamed in small chunks ``delay`` apart, and ``POST /_fake`` steers it."""
+
+    def __init__(self, port: int, mp3: bytes) -> None:
+        super().__init__(port)
+        self.mp3 = mp3
+        self.delay = 0.04
+        self.spoken: list[dict[str, Any]] = []  # each speak request: text, when, voice
+
+    def _tts(self, request: Request, voice: str) -> Response | ByteStream:
+        if "tts" not in self.status and voice != "nobody":
+            text = str(request.json().get("text", ""))
+            self.spoken.append({"text": text, "voice": voice, "at": time.time()})
+            seconds = min(12.0, max(0.8, len(text) * 0.06))
+            clip = self.mp3[: int(seconds * MP3_BYTES_PER_SECOND)]
+            self.chunks = [clip[i : i + 4096] for i in range(0, len(clip), 4096)]
+        return super()._tts(request, voice)
+
+    def control(self, request: Request) -> Response:
+        """``GET /_fake``: what was asked (``spoken``, ``uploads``). ``POST /_fake`` with any of
+        ``{"transcript": "words" (or "" for nothing understood), "language": "en",
+        "fail": {"stt"|"tts"|"voices"|"usage": [status, detail] or null}, "delay": seconds,
+        "fail_after": chunks or null, "usage": {...subscription fields}, "reset": true}``."""
+        if request.method == "GET":
+            return Response(200, {"spoken": self.spoken, "uploads": self.uploads})
+        body = request.json()
+        if body.get("reset"):
+            self.spoken.clear()
+            self.uploads.clear()
+            self.status.clear()
+            self.fail_after = None
+        if "transcript" in body:
+            self.transcript["text"] = str(body["transcript"])
+        if "language" in body:
+            self.transcript["language_code"] = str(body["language"])
+        for what, failure in (body.get("fail") or {}).items():
+            if failure is None:
+                self.status.pop(what, None)
+            else:
+                self.failing(what, int(failure[0]), failure[1])
+        if "delay" in body:
+            self.delay = float(body["delay"])
+        if "fail_after" in body:
+            self.fail_after = body["fail_after"]
+        if isinstance(body.get("usage"), dict):
+            self.subscription.update(body["usage"])
+        return Response(200, {"ok": True})
+
+
+def main(port: int, audio: bool = False) -> None:
+    if audio:
+        fake: FakeElevenLabs = SpeakingFake(port, make_mp3())
+        steer = fake.control  # type: ignore[attr-defined]
+        fake.handler = lambda r: steer(r) if r.path == "/_fake" else fake.answer(r)
+    else:
+        fake = FakeElevenLabs(port)
+    fake.start()
     print(f"fake ElevenLabs on {fake.url}, key {KEY}", flush=True)
     threading.Event().wait()
 
@@ -129,4 +230,6 @@ def main(port: int) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=7529)
-    main(parser.parse_args().port)
+    parser.add_argument("--audio", action="store_true", help="real mp3 audio and POST /_fake")
+    args = parser.parse_args()
+    main(args.port, args.audio)

@@ -228,10 +228,12 @@ def test_the_voices_come_in_pages_with_the_key_and_are_kept_ten_minutes(api, ele
             "name": "Voice 0",
             "labels": {"accent": "american"},
             "preview_url": "https://cdn.example/voice0.mp3",
+            "category": "premade",
         },
-        {"id": "voice01", "name": "Voice 1"},
-        {"id": "voice02", "name": "Voice 2"},
+        {"id": "voice01", "name": "Voice 1", "category": "premade"},
+        {"id": "voice02", "name": "Voice 2", "category": "premade"},
     ]
+    assert body["default"] == "voice00"
     asked = eleven.requests
     assert [r.query.get("next_page_token") for r in asked] == [None, "2"]
     assert all(r.headers["xi-api-key"] == KEY for r in asked)
@@ -417,6 +419,53 @@ def test_speak_without_a_voice_uses_the_first_voice_of_the_account(api, eleven):
     api.put("/v1/config/secrets/ELEVENLABS_API_KEY", json={"value": "k2"})
     empty = audio(api)
     assert empty.status_code == 409 and "no voices" in empty.json()["error"]
+
+
+def test_with_no_voice_chosen_a_stock_voice_speaks_not_the_account_own(api, eleven):
+    # the owner's account lists a voice he cloned for another project first
+    eleven.voices[0]["category"] = "cloned"
+    eleven.voices[1]["category"] = "professional"
+    switch_on(api)
+    listed = api.get("/v1/voice/voices").json()
+    assert listed["default"] == "voice02"
+    assert [v["category"] for v in listed["voices"]] == ["cloned", "professional", "premade"]
+    assert audio(api).status_code == 200
+    assert eleven.requests[-1].path == "/v1/text-to-speech/voice02/stream"
+    # an account with no stock voice at all: its first voice, as before
+    eleven.voices[2]["category"] = "generated"
+    eleven.key = "k3"
+    api.put("/v1/config/secrets/ELEVENLABS_API_KEY", json={"value": "k3"})
+    assert api.get("/v1/voice/voices").json()["default"] == "voice00"
+
+
+def test_usage_says_the_characters_used_and_the_limit_of_the_period(api, eleven):
+    assert api.get("/v1/voice/usage").status_code == 409  # off
+    switch_on(api)
+    used = api.get("/v1/voice/usage")
+    assert used.status_code == 200, used.text
+    assert used.json() == {
+        "used": 12_345,
+        "limit": 30_000,
+        "left": 17_655,
+        "resets_at": 1_767_225_600,
+        "tier": "starter",
+        "unit": "characters",
+    }
+    asked = eleven.requests[-1]
+    assert asked.path == "/v1/user/subscription" and asked.headers["xi-api-key"] == KEY
+    # over the limit (usage-based billing) never goes below zero; no reset date is null
+    eleven.subscription.update(character_count=31_000, next_character_count_reset_unix=None)
+    over = api.get("/v1/voice/usage").json()
+    assert over["left"] == 0 and over["resets_at"] is None
+    for broken in ({"character_count": "many", "character_limit": 1}, {"tier": "x"}, []):
+        eleven.subscription = broken  # type: ignore[assignment]
+        bad = api.get("/v1/voice/usage")
+        assert bad.status_code == 502 and "does not understand" in bad.json()["error"]
+    eleven.failing("usage", 401, {"code": "invalid_api_key", "message": "no"})
+    rejected = api.get("/v1/voice/usage")
+    assert rejected.status_code == 409 and "did not accept the API key" in rejected.json()["error"]
+    eleven.stop()
+    assert api.get("/v1/voice/usage").status_code == 502
 
 
 @pytest.mark.parametrize(
