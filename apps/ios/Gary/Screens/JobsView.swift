@@ -357,7 +357,7 @@ struct JobForm: View {
                         .font(Typeface.callout)
                         .accessibilityIdentifier("job-name")
                 }
-                .listRowBackground(Color.white.opacity(0.05))
+                .listRowBackground(Palette.hi.opacity(0.05))
                 Section {
                     TextField("0 7 * * *", text: $schedule)
                         .font(Typeface.mono(15, relativeTo: .body))
@@ -372,7 +372,7 @@ struct JobForm: View {
                                     .font(Typeface.small)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
-                                    .background(Capsule().fill(schedule == preset.cron ? Palette.orange.opacity(0.25) : Color.white.opacity(0.06)))
+                                    .background(Capsule().fill(schedule == preset.cron ? Palette.orange.opacity(0.25) : Palette.hi.opacity(0.06)))
                                     .buttonStyle(.plain)
                             }
                         }
@@ -382,7 +382,7 @@ struct JobForm: View {
                 } footer: {
                     Text(looksLikeCron(schedule) ? describeCron(schedule) : "Five cron fields: minute hour day month weekday.")
                 }
-                .listRowBackground(Color.white.opacity(0.05))
+                .listRowBackground(Palette.hi.opacity(0.05))
                 Section("What Gary should do each time") {
                     TextEditor(text: $prompt)
                         .font(Typeface.callout)
@@ -390,7 +390,7 @@ struct JobForm: View {
                         .scrollContentBackground(.hidden)
                         .accessibilityIdentifier("job-prompt")
                 }
-                .listRowBackground(Color.white.opacity(0.05))
+                .listRowBackground(Palette.hi.opacity(0.05))
                 Section {
                     ModelChoice(title: "Model", selection: model, allowDefault: "The default") { model = $0 }
                     TextField("Gary's home", text: $cwd)
@@ -402,7 +402,7 @@ struct JobForm: View {
                 } footer: {
                     Text("The folder is where the job's shell starts.")
                 }
-                .listRowBackground(Color.white.opacity(0.05))
+                .listRowBackground(Palette.hi.opacity(0.05))
             }
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)

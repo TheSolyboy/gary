@@ -89,7 +89,7 @@ struct ConnectView: View {
                         Task { await connect() }
                     } label: {
                         HStack {
-                            if checking { ProgressView().tint(Color(hex: 0x1a120c)) }
+                            if checking { ProgressView().tint(Palette.onButton) }
                             Text(checking ? "Checking" : "Connect")
                         }
                         .frame(maxWidth: .infinity)
@@ -169,8 +169,8 @@ struct ConnectView: View {
                 .font(Typeface.body)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 11)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.25)))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.line2, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: Corners.of(10)).fill(Palette.lo.opacity(0.25)))
+                .overlay(RoundedRectangle(cornerRadius: Corners.of(10)).strokeBorder(Palette.line2, lineWidth: 1))
         }
     }
 

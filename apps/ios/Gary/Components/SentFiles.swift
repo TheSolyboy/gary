@@ -129,8 +129,8 @@ struct SentVideo: View {
         .aspectRatio(aspect, contentMode: .fit)
         // a tall video is at most 420 points high
         .frame(maxWidth: aspect < 1 ? 420 * aspect : .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.line, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: Corners.of(14)))
+        .overlay(RoundedRectangle(cornerRadius: Corners.of(14)).strokeBorder(Palette.line, lineWidth: 1))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -235,7 +235,7 @@ struct SentAudio: View {
                         }
                     }
                     .frame(width: 34, height: 34)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
+                    .background(RoundedRectangle(cornerRadius: Corners.of(8)).fill(Palette.hi.opacity(0.06)))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -443,7 +443,7 @@ struct FileProblemLine: View {
         }
         .foregroundStyle(Palette.error)
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Palette.error.opacity(0.1)))
+        .background(RoundedRectangle(cornerRadius: Corners.of(9)).fill(Palette.error.opacity(0.1)))
         .contentShape(Rectangle())
         .onTapGesture { onClear() }
         .accessibilityAddTraits(.isButton)

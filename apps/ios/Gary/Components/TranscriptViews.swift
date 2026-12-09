@@ -407,7 +407,7 @@ struct StatusIcon: View {
         }
         .font(.system(size: 11, weight: .bold))
         .frame(width: 18, height: 18)
-        .background(Circle().fill(Color.white.opacity(0.05)))
+        .background(Circle().fill(Palette.hi.opacity(0.05)))
         .accessibilityHidden(true)
     }
 }

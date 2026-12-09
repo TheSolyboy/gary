@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// The share sheet's "Gary": share photos, a PDF, a link or text from another app into a new
 /// chat. It reads the connection the app saved in the shared Keychain group, uploads the files,
 /// starts the turn and closes; the turn runs in gary serve, and the chat is at the top of Chats.
+/// It wears the theme the app last wore (kept in the same Keychain group), or Gary's own.
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -41,6 +42,8 @@ final class ShareModel {
     var agents: [Agent] = []
     var agent = "gary"
     let connection: Connection?
+    /// The theme the app last wore: its ground, accent, error colour and light or dark.
+    let look: ShareLook
     private let items: [NSExtensionItem]
     private let close: () -> Void
 
@@ -49,6 +52,9 @@ final class ShareModel {
         self.close = close
         let group = Bundle.main.object(forInfoDictionaryKey: "GaryKeychainGroup") as? String
         connection = ConnectionStore(accessGroup: group).load()
+        var wear = ThemeWear()
+        wear.restore(ThemeKeep(accessGroup: group).load())
+        look = ShareLook(wear.theme)
     }
 
     func load() async {
@@ -145,13 +151,15 @@ struct ShareView: View {
                 if let problem = model.problem {
                     Section {
                         Label(problem, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(Color(red: 0.94, green: 0.42, blue: 0.31))
+                            .foregroundStyle(model.look.error)
                     }
+                    .listRowBackground(model.look.row)
                 }
                 Section("Message") {
                     TextField("What should Gary do with it?", text: $model.text, axis: .vertical)
                         .lineLimit(3...8)
                 }
+                .listRowBackground(model.look.row)
                 if !model.files.isEmpty {
                     Section("Files") {
                         ForEach(model.files) { shared in
@@ -169,6 +177,7 @@ struct ShareView: View {
                             }
                         }
                     }
+                    .listRowBackground(model.look.row)
                 }
                 if model.agents.count > 1 {
                     Section("Who answers") {
@@ -178,6 +187,7 @@ struct ShareView: View {
                             }
                         }
                     }
+                    .listRowBackground(model.look.row)
                 }
                 switch model.phase {
                 case .reading:
@@ -187,7 +197,7 @@ struct ShareView: View {
                 case .sent:
                     Section { Label("Sent. The chat is at the top of Chats in Gary.", systemImage: "checkmark") }
                 case .failed(let message):
-                    Section { Label(message, systemImage: "xmark").foregroundStyle(.red) }
+                    Section { Label(message, systemImage: "xmark").foregroundStyle(model.look.error) }
                 case .ready:
                     EmptyView()
                 }
@@ -204,12 +214,42 @@ struct ShareView: View {
                 }
             }
         }
-        .tint(Color(red: 0.95, green: 0.56, blue: 0.17))
-        .preferredColorScheme(.dark)
+        // Gary's own theme keeps the system's sheet as it always was
+        .scrollContentBackground(model.look.row == nil ? .automatic : .hidden)
+        .background((model.look.ground ?? .clear).ignoresSafeArea())
+        .tint(model.look.accent)
+        .preferredColorScheme(model.look.scheme)
     }
 
     private var isFailed: Bool {
         if case .failed = model.phase { return true }
         return false
+    }
+}
+
+/// The few colours the share sheet takes from a theme (GaryKit's palette). In Gary's own theme
+/// it is the sheet it always was: the system's dark form with his orange and his error red;
+/// another theme also brings its ground and rows tinted towards its text.
+struct ShareLook {
+    let ground: Color?
+    let accent: Color
+    let error: Color
+    /// The faint ground of a row: towards the text.
+    let row: Color?
+    let scheme: ColorScheme
+
+    init(_ theme: Theme) {
+        let colours = palette(theme)
+        func colour(_ token: String, _ opacity: Double = 1) -> Color {
+            let c = colours[token] ?? RGB(239, 233, 227)
+            return Color(.sRGB, red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255, opacity: opacity)
+        }
+        let own = theme.looksLikeGary
+        ground = own ? nil : colour("bg")
+        // the sheet's own two colours in Gary's theme, exactly as they were
+        accent = own ? Color(red: 0.95, green: 0.56, blue: 0.17) : colour("o")
+        error = own ? Color(red: 0.94, green: 0.42, blue: 0.31) : colour("err-ui")
+        row = own ? nil : colour("hi", 0.06)
+        scheme = theme.isLight ? .light : .dark
     }
 }

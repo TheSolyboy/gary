@@ -30,7 +30,7 @@ struct ScannerSheet: View {
                 } else {
                     ScannerView(onCode: onCode, onDenied: { denied = true })
                         .ignoresSafeArea()
-                    RoundedRectangle(cornerRadius: 22)
+                    RoundedRectangle(cornerRadius: Corners.of(22))
                         .strokeBorder(Palette.orangeLight, lineWidth: 3)
                         .frame(width: 240, height: 240)
                         .accessibilityHidden(true)

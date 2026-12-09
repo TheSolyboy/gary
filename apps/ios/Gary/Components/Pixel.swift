@@ -8,19 +8,19 @@ import SwiftUI
 // Pixel.swift, the same as the website's static/dither.js (the gary-site repo).
 
 extension Typeface {
-    /// Doto, the dot-matrix face: counts and stats only, never body text.
+    /// Doto, the dot-matrix face: counts and stats only, never body text. A theme may pick its
+    /// mono or its sans for them instead.
     static func dot(_ size: CGFloat, relativeTo style: Font.TextStyle = .body) -> Font {
-        .custom("Doto-Black", size: size, relativeTo: style)
+        switch Look.shared.paint.theme.display {
+        case "mono": mono(size, .medium, relativeTo: style)
+        case "sans": sans(size, .bold, relativeTo: style)
+        default: .custom("Doto-Black", size: size, relativeTo: style)
+        }
     }
 }
 
-/// The glow's colours from dark to light: the warm palette as pixels.
-private let glowRamp: [GlowColour] = [
-    GlowColour(red: 120 / 255, green: 52 / 255, blue: 14 / 255, alpha: 0.55),
-    GlowColour(red: 194 / 255, green: 98 / 255, blue: 28 / 255, alpha: 0.7),
-    GlowColour(red: 0xe2 / 255, green: 0x80 / 255, blue: 0x1f / 255),
-    GlowColour(red: 0xff / 255, green: 0xb3 / 255, blue: 0x5c / 255),
-]
+/// How many steps the glow's ramp has (GaryKit glowRamp: the theme's ramp, dark to light).
+private let glowLevels = 4
 
 /// A divider as a row of pixels: 3 on, 3 off.
 struct PixelRule: View {
@@ -75,6 +75,8 @@ struct DitherGlow: View {
         let lit = grid
         let step = pitch
         let moving = motion
+        // the theme's ramp, read here so a new theme draws the next frame in its colours
+        let ramp = Look.shared.paint.ramp
         let rate: Double = ProcessInfo.processInfo.isLowPowerModeEnabled ? 10 : 30
         Color.clear
             .overlay(alignment: .topLeading) {
@@ -85,7 +87,7 @@ struct DitherGlow: View {
                     // an hour of drift, then the same hour again: the wave never needs a large number
                     let time =
                         moving ? timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600) : 0
-                    if let lit, let picture = glowPicture(lit, time: time) {
+                    if let lit, let picture = glowPicture(lit, time: time, ramp: ramp) {
                         Image(decorative: picture, scale: 1)
                             .interpolation(.none)
                             .resizable()
@@ -141,14 +143,14 @@ struct DitherGlow: View {
                 calmFactor(x: (Double(x) + 0.5) * step, y: (Double(y) + 0.5) * step, calm: areas, feather: reach)
             }
         }
-        grid = GlowGrid(field: field, columns: columns, rows: rows, levels: glowRamp.count, keep: keep)
+        grid = GlowGrid(field: field, columns: columns, rows: rows, levels: glowLevels, keep: keep)
     }
 }
 
 /// The glow at `time` as an image with one pixel per cell.
-private func glowPicture(_ grid: GlowGrid, time: Double) -> CGImage? {
+private func glowPicture(_ grid: GlowGrid, time: Double, ramp: [GlowColour]) -> CGImage? {
     guard grid.columns > 0, grid.rows > 0 else { return nil }
-    let pixels = grid.pixels(time: time, ramp: glowRamp)
+    let pixels = grid.pixels(time: time, ramp: ramp)
     guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
     return CGImage(
         width: grid.columns, height: grid.rows, bitsPerComponent: 8, bitsPerPixel: 32,
@@ -293,6 +295,8 @@ private struct HoldBar: View {
 
     var body: some View {
         let filled = progress
+        let empty = Palette.hi.opacity(0.045)
+        let lit = Palette.orange
         Canvas { context, size in
             let inset: CGFloat = 5
             let gap: CGFloat = 3
@@ -301,7 +305,7 @@ private struct HoldBar: View {
             guard width > 0, height > 0 else { return }
             let count = max(6, Int(width / 11))
             let segment = (width - gap * CGFloat(count - 1)) / CGFloat(count)
-            var empty = Path()
+            var none = Path()
             var solid = Path()
             var dither = Path()
             for index in 0..<count {
@@ -315,12 +319,12 @@ private struct HoldBar: View {
                 case 1:
                     checker(&dither, in: box, cell: 4)
                 default:
-                    empty.addRect(box)
+                    none.addRect(box)
                 }
             }
-            context.fill(empty, with: .color(Color.white.opacity(0.045)))
-            context.fill(dither, with: .color(Palette.orange))
-            context.fill(solid, with: .color(Palette.orange))
+            context.fill(none, with: .color(empty))
+            context.fill(dither, with: .color(lit))
+            context.fill(solid, with: .color(lit))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -366,7 +370,7 @@ struct HoldToApprove: View {
     @State private var done = 0
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10)
+        let shape = RoundedRectangle(cornerRadius: Corners.of(10))
         TimelineView(.animation(paused: !animating)) { timeline in
             ZStack {
                 HoldBar(progress: max(shown ?? 0, hold.value(at: timeline.date.timeIntervalSinceReferenceDate)))
@@ -374,17 +378,17 @@ struct HoldToApprove: View {
                     .font(Typeface.sans(15, .semibold, relativeTo: .callout))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .foregroundStyle(hold.completed ? Color(hex: 0x1a120c) : Palette.text)
-                    .shadow(color: hold.completed ? .clear : .black.opacity(0.7), radius: 4, y: 1)
+                    .foregroundStyle(hold.completed ? Palette.onButton : Palette.text)
+                    .shadow(color: hold.completed ? .clear : Palette.shade.opacity(0.7), radius: 4, y: 1)
                     .padding(.horizontal, 12)
             }
         }
         .frame(maxWidth: .infinity)
         .frame(height: max(44, height))
-        .background(shape.fill(Color.white.opacity(0.06)))
+        .background(shape.fill(Palette.hi.opacity(0.06)))
         .clipShape(shape)
         .overlay(shape.strokeBorder(hold.completed ? Palette.orange : Palette.line2, lineWidth: 1))
-        .pixelSweep(trigger: done, color: Color(hex: 0xffe0a6, opacity: 0.6))
+        .pixelSweep(trigger: done, color: Palette.done.opacity(0.6))
         .clipShape(shape)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: seconds, maximumDistance: 44) {

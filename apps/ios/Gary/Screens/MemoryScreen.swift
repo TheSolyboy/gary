@@ -76,25 +76,35 @@ struct MemoryScreen: View {
         }
         .onAppear {
             if app.launch.page == "memory-list" { mode = .list }
-            if stage == nil {
-                let made = MemoryStage()
-                made.onSelect = { id in
-                    guard let id, let node = graph?.nodes.first(where: { $0.id == id }) else { return }
-                    searching = false
-                    open = node
-                }
-                made.onFail = { stageFailed = true }
-                made.onLegend = { legend = $0 }
-                stage = made
-            }
+            if stage == nil { makeStage() }
             stage?.setMotion(motion)
         }
         .onChange(of: motion) { _, value in stage?.setMotion(value) }
+        // another theme: the picture is made again in its colours (the desktop keys its stage
+        // on the theme the same way)
+        .onChange(of: Look.shared.stamp) { _, _ in
+            makeStage()
+            stage?.setMotion(motion)
+            if let graph { stage?.show(graph) }
+        }
         .task(id: bank ?? "") { await load() }
         .task(id: query) { await search() }
     }
 
     // --- the parts -----------------------------------------------------------------------------
+
+    /// A new picture in the theme the app wears now.
+    private func makeStage() {
+        let made = MemoryStage(theme: Look.shared.theme)
+        made.onSelect = { id in
+            guard let id, let node = graph?.nodes.first(where: { $0.id == id }) else { return }
+            searching = false
+            open = node
+        }
+        made.onFail = { stageFailed = true }
+        made.onLegend = { legend = $0 }
+        stage = made
+    }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -132,7 +142,7 @@ struct MemoryScreen: View {
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(0.06)))
+            .background(RoundedRectangle(cornerRadius: Corners.of(11)).fill(Palette.hi.opacity(0.06)))
             if let problem {
                 NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
             }
@@ -170,7 +180,7 @@ struct MemoryScreen: View {
             .foregroundStyle(Palette.text)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.07)))
+            .background(RoundedRectangle(cornerRadius: Corners.of(9)).fill(Palette.hi.opacity(0.07)))
         }
         .accessibilityLabel("Memory bank, \(currentBank)")
         .accessibilityIdentifier("memory-bank")
@@ -313,10 +323,23 @@ final class MemoryStage {
     private var motion = true
     private let messages: StageMessages
 
-    init() {
+    /// `theme`: the look the picture is drawn in. Gary's own adds nothing to the page, so his
+    /// picture is exactly the one it always was.
+    init(theme: Theme = .gary) {
         let handler = StageMessages()
         let config = WKWebViewConfiguration()
         config.userContentController.add(handler, name: "gary")
+        if !theme.looksLikeGary, let data = try? JSONEncoder().encode(theme.json),
+            let json = String(data: data, encoding: .utf8)
+        {
+            // JSON is a JavaScript value; the two line separators JSON allows in a string are
+            // escaped too. The page checks the theme again before it uses it.
+            let literal = json.replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+                .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+            config.userContentController.addUserScript(
+                WKUserScript(
+                    source: "window.garyTheme = \(literal);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         config.suppressesIncrementalRendering = true
         web = WKWebView(frame: .zero, configuration: config)
         web.isOpaque = false

@@ -409,7 +409,7 @@ struct ChoiceSheet: View {
         } footer: {
             Text(chat.isNew ? "Who answers this chat." : "A chat belongs to its agent: another agent starts a new chat.")
         }
-        .listRowBackground(Color.white.opacity(0.05))
+        .listRowBackground(Palette.hi.opacity(0.05))
     }
 
     @ViewBuilder
@@ -426,7 +426,7 @@ struct ChoiceSheet: View {
                         if let access = group.access { Chip(text: access) }
                     }
                 }
-                .listRowBackground(Color.white.opacity(0.05))
+                .listRowBackground(Palette.hi.opacity(0.05))
             }
         } else {
             Section("Model") {
@@ -442,7 +442,7 @@ struct ChoiceSheet: View {
                     Text("No provider is set up in this Gary.").font(Typeface.small).foregroundStyle(Palette.muted)
                 }
             }
-            .listRowBackground(Color.white.opacity(0.05))
+            .listRowBackground(Palette.hi.opacity(0.05))
         }
     }
 
@@ -482,7 +482,7 @@ struct ChoiceSheet: View {
         } footer: {
             Text("How hard the model thinks before it answers.")
         }
-        .listRowBackground(Color.white.opacity(0.05))
+        .listRowBackground(Palette.hi.opacity(0.05))
     }
 
     private func effortRow(_ effort: String?, label: String) -> some View {
@@ -526,7 +526,7 @@ struct ChoiceSheet: View {
             }
             .disabled(chat.transcript.running || chat.compacting)
         }
-        .listRowBackground(Color.white.opacity(0.05))
+        .listRowBackground(Palette.hi.opacity(0.05))
     }
 
     private var check: some View {
@@ -653,7 +653,7 @@ struct Composer: View {
                 }
                 .foregroundStyle(Palette.error)
                 .padding(8)
-                .background(RoundedRectangle(cornerRadius: 9).fill(Palette.error.opacity(0.1)))
+                .background(RoundedRectangle(cornerRadius: Corners.of(9)).fill(Palette.error.opacity(0.1)))
                 .contentShape(Rectangle())
                 .onTapGesture { chat.problem = nil }
                 .accessibilityIdentifier("chat-problem")
@@ -697,7 +697,7 @@ struct Composer: View {
                         Image(systemName: "stop.fill")
                             .font(.system(size: 15, weight: .bold))
                             .frame(width: 38, height: 38)
-                            .background(Circle().fill(Color.white.opacity(0.1)))
+                            .background(Circle().fill(Palette.hi.opacity(0.1)))
                             .overlay(Circle().strokeBorder(Palette.line2, lineWidth: 1))
                     }
                     .accessibilityLabel("Stop")
@@ -709,7 +709,7 @@ struct Composer: View {
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(Color(hex: 0x1a120c))
+                            .foregroundStyle(Palette.onWhite)
                             .frame(width: 38, height: 38)
                             .background(Circle().fill(Palette.whiteButton))
                             .opacity(chat.canSend ? 1 : 0.4)

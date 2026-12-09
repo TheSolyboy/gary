@@ -40,8 +40,8 @@ struct SlashMenu: View {
                     .frame(height: min(CGFloat(rows.count) * rowHeight, rowHeight * 5))
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line2, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: Corners.of(12)).fill(Palette.hi.opacity(0.05)))
+            .overlay(RoundedRectangle(cornerRadius: Corners.of(12)).strokeBorder(Palette.line2, lineWidth: 1))
             .accessibilityIdentifier("slash-menu")
             .task { await load() }
         }

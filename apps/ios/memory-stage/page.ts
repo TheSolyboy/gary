@@ -9,6 +9,11 @@
  *                  setMotion(bool), home()
  *   page -> Swift  webkit.messageHandlers.gary.postMessage({type: "ready" | "select" | "fail", id?})
  *                  "ready" carries the legend: each type's colour new and old, from graph.ts
+ *
+ * The theme the phone wears (docs/themes.md) comes as `window.garyTheme`, set by Swift in a user
+ * script before this one runs; it is checked again and put on with the desktop's own theme
+ * module before the Stage is made, so the picture is drawn in the theme's colours. None (Gary's
+ * own theme) leaves the picture exactly as it was. Another theme makes Swift load a new page.
  */
 
 import { Stage } from "../../desktop/src/components/memory3d/stage";
@@ -20,6 +25,7 @@ import {
   type Constellation,
 } from "../../desktop/src/lib/graph";
 import { expandGraph } from "../../desktop/src/lib/graphShape";
+import { applyTheme } from "../../desktop/src/lib/theme";
 
 interface Bridge {
   postMessage(message: unknown): void;
@@ -43,6 +49,10 @@ function fail() {
 }
 
 const wantsMotion = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// the phone's theme, before anything reads a colour (a preview: nothing is kept in the page)
+const worn = (window as unknown as { garyTheme?: unknown }).garyTheme;
+if (worn) applyTheme("phone", worn, { preview: true });
 
 try {
   stage = new Stage(

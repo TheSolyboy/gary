@@ -36,7 +36,7 @@ struct SkillsView: View {
                                 }
                                 .padding(.vertical, 2)
                             }
-                            .listRowBackground(Color.white.opacity(0.04))
+                            .listRowBackground(Palette.hi.opacity(0.04))
                             .accessibilityIdentifier("skill-\(skill.name)")
                         }
                     } header: {

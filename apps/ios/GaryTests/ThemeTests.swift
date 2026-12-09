@@ -73,7 +73,7 @@ struct ThemePaletteTests {
         let old: [(String, String)] = [
             ("bg", "#0d0a08"), ("o", "#f2902b"), ("o2", "#ffb35c"), ("txt", "#efe9e3"), ("mut", "#9a9089"),
             ("dim", "#6d655f"), ("ok", "#5bd68a"), ("wait", "#8f78f0"), ("err-ui", "#f06a4f"), ("link", "#6cb1ff"),
-            ("o-dot", "#b9671f"), ("o-end", "#ef8a24"), ("gen-end", "#d9d3cd"), ("on-btn", "#1a120c"),
+            ("o-dot", "#b9671f"), ("o-end", "#ef8a24"), ("gen-end", "#d9d3cd"), ("on-btn", "#1a120c"), ("on-white", "#1a120c"),
             ("tint", "#ffecdc"), ("panel", "#281e18"), ("glass2", "#18120e"), ("glow", "#c9701f"),
             ("voice-deep", "#8c4214"), ("o-done", "#ffe0a6"), ("art-bg", "#120d0a"), ("flight1", "#f0d3b5"),
             ("flight2", "#f1bd87"), ("flight3", "#f2a659"), ("ramp0", "#78340e"), ("ramp2", "#c2621c"),

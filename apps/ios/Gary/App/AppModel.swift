@@ -10,10 +10,10 @@ enum ChatRoute: Hashable {
 }
 
 /// What is pushed over the chat: Memory (the top-right button), and the side bar's pages (the
-/// same set as the desktop's icon rail: Home, Jobs, Skills, Learning, Memory, Artifacts,
+/// same set as the desktop's icon rail: Home, Jobs, Skills, Learning, Memory, Artifacts, Themes,
 /// Settings).
 enum AppPage: Hashable {
-    case home, jobs, skills, learning, memory, artifacts, settings
+    case home, jobs, skills, learning, memory, artifacts, themes, settings
     /// One Settings page (Settings > Features links straight to Memory, Learning, Channels).
     case setting(SettingsPage)
 }
@@ -124,6 +124,7 @@ final class AppModel {
             case "skills"?: show(.skills)
             case "learning"?: show(.learning)
             case "artifacts"?: show(.artifacts)
+            case "themes"?: show(.themes)
             case let page? where page.hasPrefix("artifact-"):
                 show(.artifacts)
                 path.append(ArtifactPageRoute(id: String(page.dropFirst("artifact-".count))))
@@ -153,8 +154,12 @@ final class AppModel {
         let client = try GaryClient(connection: connection)
         let (health, status) = try await client.check()
         if save, launch.connection == nil { try store.save(client.connection) }
-        // another Gary than the one kept: nothing of the last one may show
-        if let current = self.client?.connection, current != client.connection { forgetKept() }
+        // another Gary than the one kept: nothing of the last one may show, its theme neither
+        if let current = self.client?.connection, current != client.connection {
+            forgetKept()
+            themeList = nil
+            Look.shared.reset()
+        }
         use(client.connection)
         self.health = health
         self.status = status
@@ -165,6 +170,7 @@ final class AppModel {
         Task { await self.loadModels() }
         Task { await self.refreshPlan() }
         Task { await self.push?.sync() }
+        Task { await self.refreshThemes() }
     }
 
     /// Talk to `connection` through a client that keeps its answers (AnswerCache), with a second
@@ -212,6 +218,9 @@ final class AppModel {
         models = nil
         config = nil
         plan = []
+        // signed out: back to Gary's own look, and nothing of this Gary's theme is kept
+        themeList = nil
+        Look.shared.reset()
         path = NavigationPath()
         sidebarOpen = false
         route = .new(agent: nil)
@@ -266,6 +275,50 @@ final class AppModel {
         if let asked = planAskedAt, Date().timeIntervalSince(asked) < 60 { return }
         planAskedAt = Date()
         if let usage = try? await client.usage(days: 1) { plan = usage.plan?.windows ?? [] }
+    }
+
+    // --- themes (API 24, docs/themes.md) ---------------------------------------------------------
+
+    /// GET /v1/themes as last read (a kept copy first), for the Themes page and Settings >
+    /// Appearance. Nil below API 24.
+    var themeList: ThemeList? = nil
+    /// Why the themes could not be read, when there is no list to show.
+    var themesProblem: String? = nil
+    /// The commit of the marketplace theme being previewed, so Keep installs what was seen.
+    var previewSha: String? = nil
+
+    /// Whether this Gary has themes (API 24). Below that the app wears Gary's own look (or the
+    /// one it kept) and the Themes page is not offered.
+    var canTheme: Bool { hasThemes(health?.api) }
+
+    /// Read the themes and wear the active one: at connect, when the app comes to the front
+    /// (another device may have chosen another theme), and when the Themes page opens. A
+    /// preview in progress is left alone.
+    func refreshThemes() async {
+        guard canTheme else { return }
+        if themeList == nil, let kept = try? await kept?.themes() {
+            themeList = kept
+            Look.shared.follow(kept)
+        }
+        guard let client else { return }
+        do {
+            let list = try await client.themes()
+            themeList = list
+            themesProblem = nil
+            Look.shared.follow(list)
+        } catch {
+            if themeList == nil { themesProblem = ThemeProblem.of(error).message }
+            noteFailure(error)
+        }
+    }
+
+    /// A list Gary answered with after a change made here (Use, Keep, Remove): wear it (a
+    /// preview ends) and keep it.
+    func tookThemes(_ list: ThemeList) {
+        themeList = list
+        themesProblem = nil
+        forget("/v1/themes")
+        Look.shared.follow(list, ending: true)
     }
 
     // --- settings (gary serve's config.toml, shared by every Settings page) -------------------

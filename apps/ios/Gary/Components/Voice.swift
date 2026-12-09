@@ -534,6 +534,4 @@ struct VoiceWave: View {
 }
 
 /// The wave's colours from its middle row outward: light, then deeper.
-private let voiceRamp: [Color] = [
-    Palette.orangeLight, Palette.orange, Color(hex: 0xc9701f), Color(hex: 0x8c4214),
-]
+private var voiceRamp: [Color] { [Palette.orangeLight, Palette.orange, Palette.glow, Palette.voiceDeep] }

@@ -57,7 +57,7 @@ struct SettingsPageView: View {
                 }
                 Button("Try again") { Task { await app.loadConfig() } }
             }
-            .listRowBackground(Color.white.opacity(0.05))
+            .listRowBackground(Palette.hi.opacity(0.05))
         } else {
             switch page {
             case .general: GeneralPage(config: app.config!)
@@ -260,7 +260,8 @@ struct TextSetting: View {
     }
 }
 
-private let dim = Color.white.opacity(0.05)
+/// The faint ground of a settings row (a computed value: it follows the theme).
+private var dim: Color { Palette.hi.opacity(0.05) }
 
 // --- Gary --------------------------------------------------------------------------------------
 
@@ -563,7 +564,7 @@ struct AgentForm: View {
                     Circle()
                         .fill(Color(hexString: swatch) ?? Palette.orange)
                         .frame(width: 26, height: 26)
-                        .overlay(Circle().strokeBorder(.white, lineWidth: swatch == colour.lowercased() ? 2 : 0))
+                        .overlay(Circle().strokeBorder(Palette.hi, lineWidth: swatch == colour.lowercased() ? 2 : 0))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(swatch)
@@ -1063,6 +1064,36 @@ struct AppearancePage: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
+        Section {
+            if app.canTheme {
+                let theme = Look.shared.theme
+                VStack(alignment: .leading, spacing: 10) {
+                    ThemePreviewView(theme: theme, name: theme.name, height: 132)
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(theme.name).font(Typeface.headline)
+                            Text("by \(theme.author)").font(Typeface.small).foregroundStyle(Palette.muted)
+                        }
+                        Spacer()
+                        NavigationLink(value: AppPage.themes) {
+                            Text("Themes").font(Typeface.callout).foregroundStyle(Palette.orange)
+                        }
+                        .fixedSize()
+                        .accessibilityIdentifier("appearance-themes")
+                    }
+                }
+                .padding(.vertical, 4)
+            } else {
+                Text("This Gary is too old for themes. Update gary serve to use them.")
+                    .font(Typeface.small).foregroundStyle(Palette.muted)
+            }
+        } header: {
+            Text("Theme")
+        } footer: {
+            Text("The theme comes from your Gary, so the desktop app, the web UI and this iPhone wear the same one.")
+        }
+        .listRowBackground(dim)
+
         Section {
             Picker("Motion", selection: Binding(get: { app.motion }, set: { app.setMotion($0) })) {
                 ForEach(MotionSetting.allCases, id: \.self) { setting in

@@ -4,8 +4,9 @@ import UIKit
 
 // Gary's look on the phone (docs/design/STYLE.md): warm dark ground with orange light behind the
 // content, glass tinted warm, Plus Jakarta Sans for words, Geist Mono for times and commands and
-// the dot-matrix face for counts. Every colour and font the screens use comes from here; the
-// pixel layer (dithered glows, dot-matrix numbers, the hold) is Components/Pixel.swift.
+// the dot-matrix face for counts. Every colour and font the screens use comes from here, made
+// from the theme the app wears (App/Look.swift, docs/themes.md); the pixel layer (dithered
+// glows, dot-matrix numbers, the hold) is Components/Pixel.swift.
 
 extension Color {
     init(hex: UInt32, opacity: Double = 1) {
@@ -26,32 +27,60 @@ extension Color {
     }
 }
 
+/// The colours the screens draw with, from the theme the app wears (Look). In Gary's own theme
+/// each is the exact colour it always was. Read them in a view's body (not once into a constant),
+/// so the view redraws when the theme changes.
 enum Palette {
-    static let ground = Color(hex: 0x0d0a08)
-    static let orange = Color(hex: 0xf2902b)
-    static let orangeLight = Color(hex: 0xffb35c)
-    static let text = Color(hex: 0xefe9e3)
-    static let muted = Color(hex: 0x9a9089)
-    static let dim = Color(hex: 0x6d655f)
-    static let line = Color(red: 1, green: 236 / 255, blue: 220 / 255, opacity: 0.08)
-    static let line2 = Color(red: 1, green: 236 / 255, blue: 220 / 255, opacity: 0.13)
-    static let ok = Color(hex: 0x5bd68a)
-    static let planned = Color(hex: 0x8f78f0)
-    static let error = Color(hex: 0xf06a4f)
+    private static var paint: Paint { Look.shared.paint }
+
+    static var ground: Color { paint.ground }
+    static var orange: Color { paint.orange }
+    static var orangeLight: Color { paint.orangeLight }
+    static var text: Color { paint.text }
+    static var muted: Color { paint.muted }
+    static var dim: Color { paint.dim }
+    static var line: Color { paint.tint.opacity(0.08) }
+    static var line2: Color { paint.tint.opacity(0.13) }
+    static var ok: Color { paint.ok }
+    static var planned: Color { paint.planned }
+    static var error: Color { paint.error }
     /// A link in a composer: blue, the one place the eye expects it.
-    static let link = Color(hex: 0x6cb1ff)
-    static let dotEmpty = Color(white: 1, opacity: 0.06)
-    static let dotFull = Color(hex: 0xb9671f)
+    static var link: Color { paint.link }
+    static var dotEmpty: Color { paint.hi.opacity(0.06) }
+    static var dotFull: Color { paint.dotFull }
+    /// Towards the text: white in a dark theme, the text colour in a light one (overlays,
+    /// hovers, the faint grounds of rows). Use it where the app had white at a low opacity.
+    static var hi: Color { paint.hi }
+    /// Towards the ground: black in a dark theme, white in a light one.
+    static var lo: Color { paint.lo }
+    /// Shadows (softer in a light theme).
+    static var shade: Color { paint.shade }
+    /// Text on the orange and the white buttons.
+    static var onButton: Color { paint.onButton }
+    static var onWhite: Color { paint.onWhite }
+    /// The glow's brightest step and the deepest step of the voice wave.
+    static var glow: Color { paint.glow }
+    static var voiceDeep: Color { paint.voiceDeep }
+    /// The pale gold of a completed hold's sweep.
+    static var done: Color { paint.done }
+    /// The ground behind an artifact's page while it loads.
+    static var artGround: Color { paint.artGround }
 
     /// The orange button: "New chat", the main action on a screen.
     static var orangeButton: LinearGradient {
-        LinearGradient(colors: [Color(hex: 0xffb35c), Color(hex: 0xef8a24)], startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: [paint.orangeLight, paint.buttonEnd], startPoint: .top, endPoint: .bottom)
     }
     /// The white button: Send.
     static var whiteButton: LinearGradient {
-        LinearGradient(colors: [.white, Color(hex: 0xd9d3cd)], startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: [paint.hi, paint.whiteEnd], startPoint: .top, endPoint: .bottom)
     }
 
+    /// Any token of the theme's palette (GaryKit palette(): `mem-exp`, `o-ember`, ...).
+    static func token(_ name: String) -> Color {
+        paint.colour(name)
+    }
+
+    /// An agent keeps the colour its owner gave it, in every theme.
     static func agent(_ agent: Agent) -> Color {
         Color(hexString: agent.colour) ?? orange
     }
@@ -59,43 +88,112 @@ enum Palette {
 
 enum Weight {
     case regular, medium, semibold, bold
+
+    var system: Font.Weight {
+        switch self {
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        }
+    }
+
+    var systemUI: UIFont.Weight {
+        switch self {
+        case .regular: .regular
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        }
+    }
 }
 
+/// The fonts, as the theme picks them from the fixed list (schema.py FONTS): the words in Plus
+/// Jakarta Sans, the system face, a serif or the mono; times and commands in Geist Mono or the
+/// system's mono; counts in Doto, the mono or the sans. Nothing is downloaded. The bundled faces
+/// scale with Dynamic Type like `relativeTo`; a system face is sized for the text size the
+/// phone had when the view was drawn.
 enum Typeface {
-    /// Plus Jakarta Sans, scaled with Dynamic Type like `style`.
+    private static var theme: Theme { Look.shared.paint.theme }
+
+    /// The words: Plus Jakarta Sans in Gary's theme, scaled with Dynamic Type like `style`.
     static func sans(_ size: CGFloat, _ weight: Weight = .regular, relativeTo style: Font.TextStyle = .body)
         -> Font
     {
-        let name =
-            switch weight {
-            case .regular: "PlusJakartaSans-Regular"
-            case .medium: "PlusJakartaSans-Medium"
-            case .semibold: "PlusJakartaSans-SemiBold"
-            case .bold: "PlusJakartaSans-Bold"
-            }
-        return .custom(name, size: size, relativeTo: style)
+        switch theme.sans {
+        case "system": return .system(size: scaled(size, style), weight: weight.system)
+        case "serif": return .system(size: scaled(size, style), weight: weight.system, design: .serif)
+        case "mono": return mono(size, weight, relativeTo: style)
+        default:
+            let name =
+                switch weight {
+                case .regular: "PlusJakartaSans-Regular"
+                case .medium: "PlusJakartaSans-Medium"
+                case .semibold: "PlusJakartaSans-SemiBold"
+                case .bold: "PlusJakartaSans-Bold"
+                }
+            return .custom(name, size: size, relativeTo: style)
+        }
     }
 
-    /// Geist Mono, for numbers, times, commands and status chips.
+    /// Geist Mono (or the system's mono), for numbers, times, commands and status chips.
     static func mono(_ size: CGFloat, _ weight: Weight = .regular, relativeTo style: Font.TextStyle = .body)
         -> Font
     {
-        .custom(weight == .regular ? "GeistMono-Regular" : "GeistMono-Medium", size: size, relativeTo: style)
+        if theme.mono == "system" {
+            return .system(size: scaled(size, style), weight: weight.system, design: .monospaced)
+        }
+        return .custom(weight == .regular ? "GeistMono-Regular" : "GeistMono-Medium", size: size, relativeTo: style)
     }
 
-    static let title = sans(30, .regular, relativeTo: .largeTitle)
-    static let headline = sans(17, .semibold, relativeTo: .headline)
-    static let body = sans(16, .regular, relativeTo: .body)
-    static let callout = sans(15, .regular, relativeTo: .callout)
-    static let small = sans(13, .regular, relativeTo: .footnote)
-    static let label = sans(12, .medium, relativeTo: .caption)
-    static let chip = mono(11.5, .medium, relativeTo: .caption2)
-    static let code = mono(13.5, .regular, relativeTo: .footnote)
+    static var title: Font { sans(30, .regular, relativeTo: .largeTitle) }
+    static var headline: Font { sans(17, .semibold, relativeTo: .headline) }
+    static var body: Font { sans(16, .regular, relativeTo: .body) }
+    static var callout: Font { sans(15, .regular, relativeTo: .callout) }
+    static var small: Font { sans(13, .regular, relativeTo: .footnote) }
+    static var label: Font { sans(12, .medium, relativeTo: .caption) }
+    static var chip: Font { mono(11.5, .medium, relativeTo: .caption2) }
+    static var code: Font { mono(13.5, .regular, relativeTo: .footnote) }
 
     /// `body` for UIKit (the composer's text view), scaled with Dynamic Type the same way.
     static var bodyUI: UIFont {
-        let base = UIFont(name: "PlusJakartaSans-Regular", size: 16) ?? .systemFont(ofSize: 16)
+        let base: UIFont
+        switch theme.sans {
+        case "system":
+            base = .systemFont(ofSize: 16)
+        case "serif":
+            let plain = UIFont.systemFont(ofSize: 16)
+            base = plain.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 16) } ?? plain
+        case "mono":
+            base =
+                theme.mono == "system"
+                ? .monospacedSystemFont(ofSize: 16, weight: .regular)
+                : UIFont(name: "GeistMono-Regular", size: 16) ?? .monospacedSystemFont(ofSize: 16, weight: .regular)
+        default:
+            base = UIFont(name: "PlusJakartaSans-Regular", size: 16) ?? .systemFont(ofSize: 16)
+        }
         return UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
+    }
+
+    /// `size` at the phone's text size now, the way a bundled face scales `relativeTo` style.
+    private static func scaled(_ size: CGFloat, _ style: Font.TextStyle) -> CGFloat {
+        UIFontMetrics(forTextStyle: uiStyle(style)).scaledValue(for: size)
+    }
+
+    private static func uiStyle(_ style: Font.TextStyle) -> UIFont.TextStyle {
+        switch style {
+        case .largeTitle: .largeTitle
+        case .title: .title1
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption1
+        case .caption2: .caption2
+        default: .body
+        }
     }
 }
 
@@ -150,16 +248,29 @@ struct CalmKey: PreferenceKey {
 }
 
 extension View {
-    /// Warm glass: iOS 26 Liquid Glass tinted with Gary's orange, with a hairline edge.
+    /// Warm glass: iOS 26 Liquid Glass tinted with the accent, with a hairline edge. The theme's
+    /// glass opacity scales the tint (Gary's own is .55); a theme with no blur gets a flat panel
+    /// of its panel colour instead of glass.
+    @ViewBuilder
     func garyGlass(_ radius: CGFloat = 16, tint: Color = Palette.orange, strength: Double = 0.08) -> some View {
-        self
-            .glassEffect(.regular.tint(tint.opacity(strength)), in: .rect(cornerRadius: radius))
-            .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(Palette.line, lineWidth: 1))
+        let paint = Look.shared.paint
+        let corner = Corners.of(radius)
+        if paint.flatGlass {
+            self
+                .background(RoundedRectangle(cornerRadius: corner).fill(paint.panel.opacity(paint.theme.glassOpacity)))
+                .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(Palette.line, lineWidth: 1))
+        } else {
+            self
+                .glassEffect(.regular.tint(tint.opacity(min(0.3, strength * paint.glassScale))), in: .rect(cornerRadius: corner))
+                .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(Palette.line, lineWidth: 1))
+        }
     }
 
     /// A flat card for long lists, where glass on every row would be too much.
     func garyCard(_ radius: CGFloat = 14, selected: Bool = false) -> some View {
-        self
+        let paint = Look.shared.paint
+        let radius = Corners.of(radius)
+        return self
             .background(
                 RoundedRectangle(cornerRadius: radius)
                     .fill(
@@ -171,8 +282,8 @@ extension View {
                             : AnyShapeStyle(
                                 LinearGradient(
                                     colors: [
-                                        Color(red: 40 / 255, green: 30 / 255, blue: 24 / 255, opacity: 0.55),
-                                        Color(red: 24 / 255, green: 18 / 255, blue: 14 / 255, opacity: 0.5),
+                                        paint.panel.opacity(paint.theme.glassOpacity),
+                                        paint.glass2.opacity(paint.glassLow),
                                     ], startPoint: .top, endPoint: .bottom)))
             )
             .overlay(
@@ -253,7 +364,7 @@ struct Chip: View {
             .foregroundStyle(tone == .plain ? Palette.muted : colour)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 6).fill(colour.opacity(tone == .plain ? 0.1 : 0.16)))
+            .background(RoundedRectangle(cornerRadius: Corners.of(6)).fill(colour.opacity(tone == .plain ? 0.1 : 0.16)))
     }
 }
 
@@ -266,10 +377,10 @@ struct GaryButtonStyle: ButtonStyle {
     var kind: Kind = .orange
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10)
+        let shape = RoundedRectangle(cornerRadius: Corners.of(10))
         return configuration.label
             .font(Typeface.sans(15, .semibold, relativeTo: .callout))
-            .foregroundStyle(kind == .quiet ? Palette.text : Color(hex: 0x1a120c))
+            .foregroundStyle(kind == .quiet ? Palette.text : kind == .white ? Palette.onWhite : Palette.onButton)
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
             .background {
@@ -277,7 +388,7 @@ struct GaryButtonStyle: ButtonStyle {
                 case .orange: shape.fill(Palette.orangeButton)
                 case .white: shape.fill(Palette.whiteButton)
                 case .quiet:
-                    shape.fill(Color.white.opacity(0.06))
+                    shape.fill(Palette.hi.opacity(0.06))
                         .overlay(shape.strokeBorder(Palette.line2, lineWidth: 1))
                 }
             }

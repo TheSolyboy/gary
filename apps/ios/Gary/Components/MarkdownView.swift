@@ -108,9 +108,9 @@ struct QuoteBlock: View {
                         .foregroundStyle(Palette.muted)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line2, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: Corners.of(8)).strokeBorder(Palette.line2, lineWidth: 1))
                         .pixelSweep(trigger: copied, color: Palette.ok.opacity(0.4))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: Corners.of(8)))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Copy quote")
@@ -154,9 +154,9 @@ struct CodeBlock: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.35)))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Corners.of(12)).fill(Palette.lo.opacity(0.35)))
+        .clipShape(RoundedRectangle(cornerRadius: Corners.of(12)))
+        .overlay(RoundedRectangle(cornerRadius: Corners.of(12)).strokeBorder(Palette.line, lineWidth: 1))
         .sensoryFeedback(.success, trigger: copied)
     }
 }

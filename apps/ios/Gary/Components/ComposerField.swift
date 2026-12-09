@@ -13,6 +13,8 @@ struct ComposerField: UIViewRepresentable {
     @Binding var focused: Bool
     var maxLines = 6
     var identifier: String
+    /// The theme's paint, read where the composer is made, so a new theme reaches the text view.
+    var look = Look.shared.stamp
     let onImages: ([UIImage]) -> Void
 
     func makeUIView(context: Context) -> PasteTextView {
@@ -33,6 +35,7 @@ struct ComposerField: UIViewRepresentable {
         view.text = text
         view.refreshPlaceholder()
         view.paintLinks()
+        context.coordinator.look = look
         return view
     }
 
@@ -41,6 +44,13 @@ struct ComposerField: UIViewRepresentable {
         view.onImages = onImages
         view.placeholder = placeholder
         view.accessibilityIdentifier = identifier
+        // another theme: its font and colours
+        if context.coordinator.look != look {
+            context.coordinator.look = look
+            view.font = Typeface.bodyUI
+            view.tintColor = UIColor(Palette.orange)
+            view.repaint()
+        }
         // the voice button, a draft or a send changed the text from outside
         if view.text != text, view.markedTextRange == nil {
             view.text = text
@@ -70,6 +80,8 @@ struct ComposerField: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ComposerField
+        /// The theme stamp the text view was last painted for.
+        var look = 0
 
         init(parent: ComposerField) {
             self.parent = parent
@@ -120,6 +132,15 @@ final class PasteTextView: UITextView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not used")
+    }
+
+    /// The theme changed: the placeholder's and the text's colours and font again.
+    func repaint() {
+        placeholderLabel.font = Typeface.bodyUI
+        placeholderLabel.textColor = UIColor(Palette.dim)
+        textColor = UIColor(Palette.text)
+        paintLinks()
+        setNeedsLayout()
     }
 
     func refreshPlaceholder() {

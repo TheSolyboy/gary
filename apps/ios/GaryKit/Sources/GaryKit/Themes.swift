@@ -359,11 +359,12 @@ public let derivedTokens: [String: DerivedToken] = [
 ]
 
 /// Colours only the phone has had, in the same form (shares fitted to Gary's own colours like the
-/// desktop's): the phone's error red, the text on its orange buttons, the brightest step of its
+/// desktop's): the phone's error red, the text on its orange and white buttons, the brightest step of its
 /// glow, the voice wave's deepest step and the text flight's warm steps.
 public let phoneTokens: [String: DerivedToken] = [
     "err-ui": d("#f06a4f", "err", "lo", 0.103),
     "on-btn": d("#1a120c", "o", "ink", 0.866),
+    "on-white": d("#1a120c", "bg", "dim", 0.089),
     "glow-hot": d("#e2801f", "glow", "o", 0.452),
     "voice-deep": d("#8c4214", "glow", "lo", 0.335),
     "flight1": d("#f0d3b5", "txt", "o", 0.25),

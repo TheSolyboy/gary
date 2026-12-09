@@ -106,7 +106,7 @@ struct HomeView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(Palette.orange)
                     .frame(width: 32, height: 32)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Palette.orange.opacity(0.14)))
+                    .background(RoundedRectangle(cornerRadius: Corners.of(8)).fill(Palette.orange.opacity(0.14)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(Typeface.sans(15, .semibold, relativeTo: .body))
                     Text(line).font(Typeface.small).foregroundStyle(Palette.muted).lineLimit(1)
@@ -290,7 +290,7 @@ struct HomeComposerBox: View {
                 }
                 .foregroundStyle(Palette.error)
                 .padding(8)
-                .background(RoundedRectangle(cornerRadius: 9).fill(Palette.error.opacity(0.1)))
+                .background(RoundedRectangle(cornerRadius: Corners.of(9)).fill(Palette.error.opacity(0.1)))
                 .contentShape(Rectangle())
                 .onTapGesture { composer.problem = nil }
             }
@@ -310,7 +310,7 @@ struct HomeComposerBox: View {
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(Color(hex: 0x1a120c))
+                        .foregroundStyle(Palette.onWhite)
                         .frame(width: 38, height: 38)
                         .background(Circle().fill(Palette.whiteButton))
                         .opacity(composer.canSend ? 1 : 0.4)
@@ -481,7 +481,7 @@ struct HalfGridView: View {
             .fill(fill(day))
             .overlay {
                 if picked?.id == day.id {
-                    RoundedRectangle(cornerRadius: 2).strokeBorder(Color.white, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 2).strokeBorder(Palette.hi, lineWidth: 1)
                 } else if day.future {
                     RoundedRectangle(cornerRadius: 2).strokeBorder(Palette.line2, lineWidth: 1)
                 } else if day.today {

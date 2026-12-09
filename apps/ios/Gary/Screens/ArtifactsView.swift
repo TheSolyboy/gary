@@ -242,7 +242,7 @@ struct ArtifactViewer: View {
         }
         .font(.system(size: 13, weight: .semibold))
         .padding(.horizontal, 4)
-        .background(Capsule().fill(Color.white.opacity(0.06)))
+        .background(Capsule().fill(Palette.hi.opacity(0.06)))
     }
 
     @ViewBuilder
@@ -306,7 +306,7 @@ struct ArtifactViewer: View {
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(Color.black.opacity(0.3))
+            .background(Palette.lo.opacity(0.3))
             .accessibilityIdentifier("artifact-code")
         }
     }
@@ -462,7 +462,7 @@ struct ArtifactWebView: UIViewRepresentable {
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let web = WKWebView(frame: .zero, configuration: config)
-        let ground = UIColor(red: 18 / 255, green: 13 / 255, blue: 10 / 255, alpha: 1)
+        let ground = UIColor(Palette.artGround)
         web.isOpaque = false
         web.backgroundColor = ground
         web.scrollView.backgroundColor = ground
@@ -720,7 +720,7 @@ struct ArtifactsView: View {
             }
             .padding(.vertical, 4)
         }
-        .listRowBackground(Color.white.opacity(0.04))
+        .listRowBackground(Palette.hi.opacity(0.04))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
                 deleting = artifact

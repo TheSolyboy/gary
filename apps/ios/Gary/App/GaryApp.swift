@@ -10,7 +10,6 @@ struct GaryApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
-                .preferredColorScheme(.dark)
                 .onOpenURL { model.handle(url: $0) }
                 .task {
                     delegate.attach(model)
@@ -39,6 +38,8 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.phase)
+        // the theme's light or dark, so the status bar, the keyboard and sheets follow it
+        .preferredColorScheme(Look.shared.paint.scheme)
         .environment(\.garyMotion, model.motion.allows(systemReduced: reduceMotion))
         .environment(\.garyBigMotion, model.bigMotion && model.motion.allows(systemReduced: reduceMotion))
     }
@@ -76,6 +77,7 @@ struct MainShell: View {
                             case .learning: LearningView()
                             case .memory: MemoryScreen()
                             case .artifacts: ArtifactsView()
+                            case .themes: ThemesView()
                             case .settings: SettingsView()
                             case .setting(let section): SettingsPageView(page: section)
                             }
@@ -86,12 +88,18 @@ struct MainShell: View {
                         }
                 }
                 .tint(Palette.orange)
+                // a theme being previewed: the whole app wears it, with Keep and Back
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if Look.shared.previewing != nil {
+                        PreviewBar()
+                    }
+                }
                 .overlay {
                     // the chat dims while the side bar is out; a tap on it closes the bar. Only
                     // there while the bar shows: a clear layer left over the chat made the
                     // composer and every button under it unreachable for VoiceOver and tests.
                     if shown > 0 {
-                        Color.black
+                        Palette.shade
                             .opacity(0.5 * shown / width)
                             .ignoresSafeArea()
                             .allowsHitTesting(app.sidebarOpen)
@@ -146,7 +154,11 @@ struct MainShell: View {
                 }
             }
             .onChange(of: app.path) { _, _ in app.dismissKeyboard() }
-            .onChange(of: scenePhase) { _, phase in if phase == .background { app.dismissKeyboard() } }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { app.dismissKeyboard() }
+                // back to the front: another device may have chosen another theme
+                if phase == .active { Task { await app.refreshThemes() } }
+            }
             .animation(motion ? .spring(duration: 0.32, bounce: 0.08) : nil, value: app.sidebarOpen)
             .animation(motion ? .interactiveSpring() : nil, value: drag)
             .animation(motion ? .interactiveSpring() : nil, value: pull)

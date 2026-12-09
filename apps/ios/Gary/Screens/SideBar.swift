@@ -37,7 +37,12 @@ struct SideBar: View {
                         note: app.status?.memory == false ? "off" : nil)
                 pageRow(.artifacts, "Artifacts", icon: "square.on.square", id: "sidebar-artifacts",
                         count: app.status?.artifacts)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, app.canTheme ? 0 : 6)
+                // a Gary below API 24 has no themes: the row is left out, as on the desktop
+                if app.canTheme {
+                    pageRow(.themes, "Themes", icon: "paintpalette", id: "sidebar-themes")
+                        .padding(.bottom, 6)
+                }
                 if let problem {
                     NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
                         .listRowBackground(Color.clear)
@@ -140,8 +145,8 @@ struct SideBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Corners.of(12)).fill(Palette.hi.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: Corners.of(12)).strokeBorder(Palette.line, lineWidth: 1))
         .padding(.horizontal, 14)
         .padding(.top, 10)
         .padding(.bottom, 6)
@@ -158,10 +163,10 @@ struct SideBar: View {
                 Text("New chat").font(Typeface.sans(15, .semibold, relativeTo: .body))
                 Spacer()
             }
-            .foregroundStyle(Color(hex: 0x1a120c))
+            .foregroundStyle(Palette.onButton)
             .padding(.vertical, 10)
             .padding(.horizontal, 12)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.orangeButton))
+            .background(RoundedRectangle(cornerRadius: Corners.of(12)).fill(Palette.orangeButton))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -243,8 +248,8 @@ struct SideBar: View {
             .padding(.horizontal, 10)
             .background {
                 if current {
-                    RoundedRectangle(cornerRadius: 10).fill(Palette.orange.opacity(0.16))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.orange.opacity(0.3), lineWidth: 1))
+                    RoundedRectangle(cornerRadius: Corners.of(10)).fill(Palette.orange.opacity(0.16))
+                        .overlay(RoundedRectangle(cornerRadius: Corners.of(10)).strokeBorder(Palette.orange.opacity(0.3), lineWidth: 1))
                 }
             }
             .contentShape(Rectangle())

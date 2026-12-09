@@ -91,7 +91,7 @@ struct LearningView: View {
                 }
             }
         }
-        .listRowBackground(Color.white.opacity(0.05))
+        .listRowBackground(Palette.hi.opacity(0.05))
     }
 
     @ViewBuilder
@@ -134,7 +134,7 @@ struct LearningView: View {
         } footer: {
             Text("New sessions start with these (\(data.capLine)). A rule you edit, retire or bring back is yours: dreaming leaves it alone. Swipe to edit or retire.")
         }
-        .listRowBackground(Color.white.opacity(0.05))
+        .listRowBackground(Palette.hi.opacity(0.05))
 
         if !retired.isEmpty {
             Section {
@@ -154,7 +154,7 @@ struct LearningView: View {
                 }
                 .accessibilityIdentifier("learning-retired")
             }
-            .listRowBackground(Color.white.opacity(0.05))
+            .listRowBackground(Palette.hi.opacity(0.05))
         }
     }
 
@@ -199,7 +199,7 @@ struct LearningView: View {
                     .font(Typeface.chip)
             }
         }
-        .listRowBackground(Color.white.opacity(0.05))
+        .listRowBackground(Palette.hi.opacity(0.05))
     }
 
     private func log(_ data: LearningState) -> some View {
@@ -228,7 +228,7 @@ struct LearningView: View {
         } footer: {
             Text("Every change live learning and dreaming made, newest first.")
         }
-        .listRowBackground(Color.white.opacity(0.05))
+        .listRowBackground(Palette.hi.opacity(0.05))
     }
 
     // --- calls ---------------------------------------------------------------------------------
@@ -350,7 +350,7 @@ struct EntryRow: View {
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.2)))
+                .background(RoundedRectangle(cornerRadius: Corners.of(8)).fill(Palette.lo.opacity(0.2)))
             }
             if !entry.note.isEmpty, entry.action != "undo" {
                 Text(entry.note).font(Typeface.small).foregroundStyle(Palette.muted)
@@ -389,7 +389,7 @@ struct LessonEditor: View {
                 } footer: {
                     Text("\(text.count) of 300. An edited rule is yours: dreaming leaves it alone.")
                 }
-                .listRowBackground(Color.white.opacity(0.05))
+                .listRowBackground(Palette.hi.opacity(0.05))
             }
             .scrollContentBackground(.hidden)
             .garyScreen()

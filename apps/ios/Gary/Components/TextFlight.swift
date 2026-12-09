@@ -121,9 +121,7 @@ private final class FlightPlan {
 }
 
 /// A pixel's colours on its way: the text's own, warmer, orange in the middle of the flight.
-private let flightColours: [Color] = [
-    Palette.text, Color(hex: 0xf0d3b5), Color(hex: 0xf1bd87), Color(hex: 0xf2a659), Palette.orange,
-]
+private var flightColours: [Color] { Look.shared.paint.flight }
 
 /// `text` as it is set in a chat (the body face) in a column `width` points wide, as lit cells
 /// `cell` points square, in reading order, from the text's top left.

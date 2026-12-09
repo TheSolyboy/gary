@@ -223,7 +223,7 @@ struct PendingFilesRow: View {
                     .padding(8)
                     .garyCard(11)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 11)
+                        RoundedRectangle(cornerRadius: Corners.of(11))
                             .strokeBorder(file.state == .failed ? Palette.error.opacity(0.6) : .clear, lineWidth: 1))
                 }
             }
@@ -281,7 +281,7 @@ struct Thumbnail: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06))
+            RoundedRectangle(cornerRadius: Corners.of(12)).fill(Palette.hi.opacity(0.06))
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
@@ -289,8 +289,8 @@ struct Thumbnail: View {
             }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.line, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: Corners.of(12)))
+        .overlay(RoundedRectangle(cornerRadius: Corners.of(12)).strokeBorder(Palette.line, lineWidth: 1))
         .task(id: file.id) { await load() }
     }
 
@@ -319,7 +319,7 @@ struct ImageSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color.black.ignoresSafeArea()  // fixed: pictures sit on black
                 if let animated {
                     AnimatedImageView(image: animated)
                         .aspectRatio(animated.size, contentMode: .fit)
@@ -344,8 +344,8 @@ struct ImageSheet: View {
                     }
                     .foregroundStyle(Palette.error)
                     .padding(8)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Palette.error.opacity(0.1)))
-                    .background(RoundedRectangle(cornerRadius: 9).fill(Color.black.opacity(0.6)))
+                    .background(RoundedRectangle(cornerRadius: Corners.of(9)).fill(Palette.error.opacity(0.1)))
+                    .background(RoundedRectangle(cornerRadius: Corners.of(9)).fill(Color.black.opacity(0.6)))
                     .contentShape(Rectangle())
                     .onTapGesture { self.problem = nil }
                     .padding(12)
@@ -392,8 +392,8 @@ struct FileIcon: View {
             }
         }
         .frame(width: 34, height: 34)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(RoundedRectangle(cornerRadius: Corners.of(8)).fill(Palette.hi.opacity(0.06)))
+        .clipShape(RoundedRectangle(cornerRadius: Corners.of(8)))
         .accessibilityHidden(true)
     }
 
@@ -488,14 +488,14 @@ struct SentImage: View {
             } else if let image {
                 Image(uiImage: image).resizable().scaledToFit()
             } else {
-                RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06))
+                RoundedRectangle(cornerRadius: Corners.of(14)).fill(Palette.hi.opacity(0.06))
                     .frame(height: 180)
                     .overlay(ProgressView().tint(Palette.orange))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: 420, alignment: .leading)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.line, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: Corners.of(14)))
+        .overlay(RoundedRectangle(cornerRadius: Corners.of(14)).strokeBorder(Palette.line, lineWidth: 1))
         .task(id: file.id) { await load() }
     }
 

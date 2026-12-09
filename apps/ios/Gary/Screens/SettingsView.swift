@@ -29,7 +29,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-\(page.rawValue)")
                     }
                 }
-                .listRowBackground(Color.white.opacity(0.05))
+                .listRowBackground(Palette.hi.opacity(0.05))
             }
         }
         .listStyle(.insetGrouped)
@@ -92,7 +92,7 @@ struct SettingsView: View {
             let on = channels.filter(\.enabled).map { $0.name.capitalized }
             return on.isEmpty ? "off" : on.joined(separator: ", ")
         case .appearance:
-            return app.motion.label
+            return app.canTheme ? Look.shared.theme.name + " · " + app.motion.label : app.motion.label
         case .voice:
             return VoiceInput.choices.first { $0.id == app.speechLanguage }?.name ?? "Automatic"
         case .notifications:
@@ -116,7 +116,7 @@ struct SettingsPageRow: View {
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(Palette.orange)
                 .frame(width: 28, height: 28)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Palette.orange.opacity(0.14)))
+                .background(RoundedRectangle(cornerRadius: Corners.of(7)).fill(Palette.orange.opacity(0.14)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(page.title).font(Typeface.callout)
                 Text(page.line).font(Typeface.small).foregroundStyle(Palette.dim).lineLimit(1)
