@@ -218,6 +218,7 @@
   --blur: 22px;
   --rk: 1;
   --rk-card: 1;
+  --pill-max: 110px;
 }
 
 * {
@@ -5235,6 +5236,10 @@ textarea.ta:focus {
 .seg button:hover {
   color: var(--txt);
 }
+/* the chosen segment keeps its dark label under the pointer (the hover above made it light on light) */
+.seg button.on:hover {
+  color: var(--on-hi);
+}
 .seg button[aria-checked="true"] {
   color: var(--o2);
   background: linear-gradient(180deg, rgba(var(--o-rgb), 0.28), rgba(var(--o-rgb), 0.12));
@@ -5455,7 +5460,8 @@ textarea.ta:focus {
 }
 @media (max-width: 760px) {
   .ctools .pill.sm {
-    max-width: 110px;
+    /* wider in a theme that sets everything in monospace, so a label is not cut mid-letter */
+    max-width: var(--pill-max);
     overflow: hidden;
   }
   /* a phone: the composer's pickers wrap onto a second line, so Send stays on screen */
@@ -8131,6 +8137,8 @@ canvas.sweep {
   border-radius: calc(13px * var(--rk-card));
   font-size: 12.5px;
   color: var(--txt-soft);
+  /* the cards scroll under it: as solid as a menu, not see-through glass */
+  background: linear-gradient(180deg, rgba(var(--panel-rgb), 0.96), rgba(var(--glass2-rgb), 0.97));
   box-shadow:
     inset 0 0 0 1px rgba(var(--o-rgb), 0.35),
     0 10px 30px -12px rgba(var(--shade-rgb), 0.6);

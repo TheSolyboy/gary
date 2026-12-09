@@ -421,6 +421,8 @@ export function cssVariables(theme: Theme): Record<string, string> {
   vars["--blur"] = `${num(theme.glass.blur)}px`;
   vars["--rk"] = num(theme.radius.control / d.radius.control);
   vars["--rk-card"] = num(theme.radius.card / d.radius.card);
+  // the composer's pickers on a phone: room for a label in a monospace font
+  vars["--pill-max"] = theme.fonts.sans === "mono" ? "150px" : "110px";
   return vars;
 }
 
@@ -592,9 +594,11 @@ restoreTheme();
 
 /**
  * The theme a list says to wear: its `active` entry when that can be applied, else Gary's own.
- * A preview in progress is left alone.
+ * A preview in progress is left alone (a revalidation must not end it), unless `ending`: a
+ * change the person made (Use, Keep, Remove) ends it.
  */
-export function followList(list: ThemeList | null | undefined): void {
+export function followList(list: ThemeList | null | undefined, ending = false): void {
+  if (ending) previewing = null;
   if (!list || previewing) return;
   const entry = list.themes.find((t) => t.id === list.active);
   const theme = usable(entry);

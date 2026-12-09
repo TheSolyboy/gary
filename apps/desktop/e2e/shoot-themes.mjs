@@ -117,15 +117,18 @@ const browser = await chromium.launch({
   args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--font-render-hinting=none"],
 });
 
-/** A page of the app (or the web UI), standing still, signed in unless `signedIn` is false. */
-async function open(size, { signedIn = true, base = APP } = {}) {
+/** A page of the app (or the web UI), standing still, signed in unless `signedIn` is false.
+ * `stored`: the theme the app kept last time (localStorage "gary.theme"), for the signed-out
+ * screens. */
+async function open(size, { signedIn = true, base = APP, stored = null } = {}) {
   const context = await browser.newContext({ colorScheme: "dark", timezoneId: "Europe/Oslo", locale: "en-GB", ...SIZES[size] });
   const page = await context.newPage();
   page.on("pageerror", (e) => console.log("pageerror:", e.message));
   await page.clock.setFixedTime(NOW);
   await page.addInitScript(
-    ([url, token, signedIn, chat, events]) => {
+    ([url, token, signedIn, chat, events, stored]) => {
       if (window !== window.top) return; // an artifact's frame
+      if (stored) localStorage.setItem("gary.theme", stored);
       localStorage.setItem("gary.motion", "reduced");
       localStorage.setItem("gary.memoryView", "flat");
       if (signedIn) {
@@ -146,11 +149,18 @@ async function open(size, { signedIn = true, base = APP } = {}) {
         return Promise.resolve(new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
       };
     },
-    [URL, TOKEN, signedIn, CHAT, CHAT_EVENTS],
+    [URL, TOKEN, signedIn, CHAT, CHAT_EVENTS, stored],
   );
   await page.route(`${URL}/v1/**`, async (route) => {
     const request = route.request();
     const where = new globalThis.URL(request.url());
+    // an artifact's own page, from the demo's recording
+    const raw = /^\/v1\/artifacts\/([^/]+)\/raw$/.exec(where.pathname);
+    if (raw) {
+      const file = demo.raws[raw[1]] ?? Object.values(demo.raws)[0];
+      const body = readFileSync(join(import.meta.dirname, "../demo/public", file), "utf8");
+      return route.fulfill({ status: 200, contentType: "text/html", body });
+    }
     const key = `${request.method()} ${where.pathname}${where.search}`;
     if (request.method() === "GET" && RECORDED.test(where.pathname)) {
       const hit = fixtures[key];
@@ -251,6 +261,14 @@ const SCREENS = {
     await page.goto(`${APP}#/computer`);
     await settle(page, 1500);
   },
+  // the keyboard's focus ring, on Home's first buttons
+  focus: async (page) => {
+    await page.goto(`${APP}#/`);
+    await page.getByTestId("sessions-table").first().waitFor();
+    await page.evaluate(() => document.activeElement?.blur?.());
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+    await page.waitForTimeout(300);
+  },
   // new with themes (not in the baseline from before them)
   themes: async (page) => {
     await page.goto(`${APP}#/themes`);
@@ -287,6 +305,20 @@ try {
     }
     const { page, context } = await open(size);
     await page.getByTestId("sessions-table").first().waitFor({ timeout: 20000 });
+    if (THEME && (!only.size || only.has("stored"))) {
+      // the signed-out screens wear the theme the app kept from last time
+      await settle(page, 800);
+      const stored = await page.evaluate(() => localStorage.getItem("gary.theme"));
+      for (const [name, base, ready] of [
+        ["connect-stored", APP, "#url"],
+        ["signin-stored", `${URL}/`, 'input[type="password"], #token'],
+      ]) {
+        const other = await open(size, { signedIn: false, base, stored });
+        await other.page.locator(ready).first().waitFor();
+        await shot(other.page, name, size);
+        await other.context.close();
+      }
+    }
     for (const [name, go] of Object.entries(SCREENS)) {
       if (only.size && !only.has(name)) continue;
       try {

@@ -90,3 +90,30 @@ a minute, so wait before running it again. The chat tests cost about seven short
 `shoot-readme.mjs` takes the README's screenshots against a demo daemon with made-up data
 (`scripts/readme_demo/`), and `shoot-readme-art.mjs` draws the banner and the hero picture from
 `docs/readme/src/`.
+
+## Themes
+
+`themes.spec.ts` runs against a throwaway daemon and the fakes of `tests/fake_themes.py` (a fake
+GitHub and a fake website, stocked with the website's example themes, steered with `POST
+/_fake`): install from the marketplace, use, the theme painted before the first frame after a
+reload, preview and back, preview and keep, a newer commit and Update, removing the active
+theme, the marketplace off, the website down, the list from before, no results, an install that
+fails the checks and a stored file with a problem. It writes a file into the home's `themes/`.
+
+```bash
+python -m tests.fake_themes --github 7528 --site 7529 --examples <gary-site>/examples
+GARY_THEMES_GITHUB_API=http://127.0.0.1:7528/api GARY_THEMES_GITHUB_RAW=http://127.0.0.1:7528/raw \
+  GARY_HOME=<throwaway> gary serve          # with [themes] market = "http://127.0.0.1:7529"
+GARY_E2E_URL=... GARY_E2E_HOME=<throwaway> npx playwright test e2e/themes.spec.ts
+```
+
+`shoot-themes.mjs` takes every screen standing still (Motion Reduced, a frozen clock) at
+1440x900 and 390x844: chats seeded into the daemon's database, one waiting at an approval, and
+what needs a model or a memory engine from the demo's recording. Two runs give the same
+pictures, so `diff-shots.mjs` proves a change kept the default look (it counts the pixels that
+differ per picture), and `GARY_SHOOT_THEME=<id>` shoots every screen in another theme to look at.
+
+```bash
+GARY_E2E_URL=... GARY_E2E_HOME=<throwaway> node e2e/shoot-themes.mjs <outdir> [screen ...]
+node e2e/diff-shots.mjs <before> <after> [diffdir]
+```

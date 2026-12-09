@@ -50,6 +50,7 @@ for (const [name, hash, wait] of [
   ["computer", "#/computer", 2000],
   ["settings", "#/settings", 1500],
   ["chat-old", "#/chat/20261201-141929-2a47", 2500],
+  ["themes", "#/themes", 2000],
 ]) {
   await page.evaluate((h) => (window.location.hash = h), hash);
   await page.waitForTimeout(wait);
@@ -58,6 +59,16 @@ for (const [name, hash, wait] of [
   const heap = await page.evaluate(() => Math.round((performance.memory?.usedJSHeapSize ?? 0) / 1e6));
   console.log("shot", name, heap, "MB |", text.slice(0, 600));
 }
+
+// a theme from the demo's marketplace, installed and worn, then Gary's own again
+await page.locator('[data-testid="market-card"][data-id="gary-themes/paper"] [data-testid="theme-install"]').click();
+await page.locator('[data-testid="theme-card"][data-id="gary-themes/paper"] [data-testid="theme-use"]').click();
+await page.waitForTimeout(1200);
+await page.screenshot({ path: `${out}/themes-paper.png` });
+const worn = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
+if (worn !== "#f4efe6") problems.push(`the demo did not wear Paper (--bg ${worn})`);
+await page.locator('[data-testid="theme-card"][data-id="gary"] [data-testid="theme-use"]').click();
+await page.waitForTimeout(800);
 
 async function chat(text, file, approve) {
   await page.evaluate(() => (window.location.hash = "#/"));

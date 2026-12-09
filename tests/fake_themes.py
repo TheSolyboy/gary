@@ -208,10 +208,25 @@ def control(hub: FakeGitHub, web: FakeSite, request: Request) -> Response:
     return Response(200, {"ok": True})
 
 
+def searched(web: FakeSite, request: Request) -> Response:
+    """The list as the website answers a search: words in the name, author or description,
+    newest first or the most installed first."""
+    if request.path != "/api/themes" or request.method != "GET" or web.status or web.body:
+        return web.answer(request)
+    q = request.query.get("q", "").lower()
+    found = [
+        e
+        for e in web.listing
+        if not q or q in f"{e['name']} {e['author']} {e['description']}".lower()
+    ]
+    if request.query.get("sort") == "top":
+        found = sorted(found, key=lambda e: -e["installs"])
+    return Response(200, {"themes": found, "total": len(found)})
+
+
 def main(github: int, site: int, examples: Path | None = None) -> None:
     hub, web = FakeGitHub(github), FakeSite(site)
-    plain = web.answer
-    web.handler = lambda r: control(hub, web, r) if r.path == "/_fake" else plain(r)
+    web.handler = lambda r: control(hub, web, r) if r.path == "/_fake" else searched(web, r)
     hub.start()
     web.start()
     if examples:

@@ -7,6 +7,8 @@
  * this tab only and is gone on reload. Nothing reaches a server, so there is nothing to break.
  */
 
+import * as themes from "./themes";
+
 interface Entry {
   status: number;
   type: string;
@@ -466,6 +468,24 @@ async function answer(method: string, url: URL, init?: RequestInit): Promise<Res
   seq += 1;
 
   if (path === "/v1/web/session") return json({ signed_in: true, csrf: "demo", expires: now() + 86400 });
+  // recorded at API 23: the demo has themes too (API 24), kept in this tab
+  if (path === "/v1/health") return json({ ...(fixture("GET /v1/health") as Json), api: 24 });
+  if (parts[1] === "themes") {
+    if (parts.length === 2 && method === "GET") return json(themes.themeList());
+    if (parts[2] === "market") return json(themes.market(query.get("q") ?? "", query.get("sort") ?? "new"));
+    if (parts[2] === "active" && method === "PUT") {
+      const list = themes.chooseTheme(String((await body(init)).id ?? ""));
+      return list ? json(list) : json({ error: "That theme is not installed." }, 404);
+    }
+    if (parts[2] === "install" && method === "POST") {
+      const done = themes.installTheme(String((await body(init)).id ?? ""));
+      return done ? json(done) : json({ error: "No such theme in the marketplace." }, 404);
+    }
+    if (parts.length >= 3 && method === "DELETE") {
+      const gone = themes.removeTheme(parts.slice(2).join("/"));
+      return gone ? json(gone) : json({ error: "Gary's own theme can't be removed." }, 409);
+    }
+  }
   if (path === "/v1/web/logout" || path === "/v1/web/login") return json({ csrf: "demo", expires: now() + 86400 });
 
   // sessions

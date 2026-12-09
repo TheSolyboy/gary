@@ -62,6 +62,25 @@ Installing a theme again updates it to the new commit. The list on the Marketpla
 as an update when its commit is not the one that is installed. Every theme the website lists is
 checked again by the daemon, and one that fails is left out.
 
+## In the desktop app and the web UI
+
+The **Themes** screen (in the rail, the bottom bar on a phone, and Ctrl K) lists the installed
+themes, Gary's own first, and the marketplace with search and New / Most installed. Every card
+has a live preview drawn from that theme's own values. **Use** applies a theme at once;
+**Preview** dresses the whole app in it with a bar to **Keep** or go **Back** (leaving the screen or
+reloading goes back too); **Install**, **Update** (when the marketplace has a newer commit) and
+**Remove** (asked in the card). Settings > Appearance shows the theme Gary wears, and
+Settings > Features has the marketplace switch. A Gary below API 24 has no Themes screen.
+
+How the app wears a theme (`apps/desktop/src/lib/theme.ts`): it reads `GET /v1/themes` through
+its cache, checks the active theme's shape again (hex colours, numbers in range, fonts from the
+list), and sets CSS variables on the root element with `style.setProperty`, nothing else. A
+theme with a `problem` is never worn. The last theme worn is kept in localStorage and put on
+before the first paint by `public/theme-boot.js`, so the Connect screen and the web sign-in wear
+it too; disconnecting or signing out forgets it. Another window or device choosing a theme shows
+up when the app comes back to the front. See [design/STYLE.md](design/STYLE.md#themes) for what a
+theme can change and what stays fixed.
+
 ## Config
 
 ```toml

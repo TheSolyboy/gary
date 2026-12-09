@@ -8,6 +8,12 @@ don't invent new colours or shapes.
 
 ## Tokens
 
+These are Gary's own theme, the default (`gary` in `gary/themes/schema.py`). In the apps every
+colour is a token: `apps/desktop/src/styles.css` declares them on `:root` and `lib/theme.ts`
+sets them for another theme (see [Themes](#themes) below). Each colour token has a hex form
+(`--o`) and an `r, g, b` form for alpha (`rgba(var(--o-rgb), 0.3)`). Use a token, never a
+literal: `lib/theme.test.ts` fails on a colour literal in `styles.css`.
+
 | Token | Value | Use |
 |---|---|---|
 | `--bg` | `#0d0a08` | window ground |
@@ -23,6 +29,10 @@ don't invent new colours or shapes.
 | ok | `#5bd68a` | done, online |
 | waiting | `#8f78f0` | scheduled |
 | `--link` | `#6cb1ff` | a web address typed or pasted in the message box, nothing else |
+| `--panel` | `#281e18` | the tint of the glass |
+| `--glow` | `#c9701f` | the brightest step of the dithered light |
+| `--hi` / `--lo` | `#fff` / `#000` | overlays "towards the text" and "towards the ground" (`rgba(var(--hi-rgb), .05)` for a hover). In a light theme `--hi` is its text colour and `--lo` white |
+| `--shade` | `#000` | shadows (softer in a light theme) |
 
 **Glass:** `linear-gradient(180deg, rgba(40,30,24,.55), rgba(24,18,14,.5))` with
 `backdrop-filter: blur(22px) saturate(140%)`, `inset 0 1px 0 rgba(255,240,225,.07)` and a 1px
@@ -112,6 +122,33 @@ cloud and Quiff. Off, they are left out and everything small still moves (the gl
 hold bar, sweeps). They never play while Motion is still. A new animation of that size goes
 behind the same switch (`bigMotionOn()` in the apps' `lib/motion.ts`, `garyBigMotion` on the
 phone).
+
+## Themes
+
+A theme ([docs/themes.md](../themes.md)) is data: twelve colours, fonts from a fixed list, the
+glass's opacity and blur, two radii and how strong the dithered light is. The apps build the
+rest of the look from it.
+
+- **What a theme changes:** the twelve colours (`--bg`, `--o`, `--o2`, `--txt`, `--mut`, `--dim`,
+  `--ok`, `--wait`, `--err`, `--link`, `--panel`, `--glow`); everything derived from them (about
+  ninety tokens in `lib/theme.ts` DERIVED: the soft text tones, the glass tints, the light error
+  and success text, text on the accent, the glow's ramp, the usage cells, the memory pictures'
+  haze and links). In Gary's theme a derived token is exactly the colour in its table; in
+  another it is a mix of two anchors whose share was fitted to Gary's own colours. The fonts
+  (`--sans`, `--mono`, `--dot`), the glass (`--glass-a`, `--blur`), the radii (`--rk` for
+  controls, `--rk-card` for cards, multiplying every radius of 4px and more), `color-scheme`
+  and the theme-color, and the dithered light (`pixels.glow` scales the ramp, 0 draws none).
+- **What stays fixed:** Quiff keeps his own colours; an agent keeps the colour its owner gave it;
+  the memory types (experience orange, world sand, observation teal) and the code highlighting
+  keep their hues (`KEPT`), only made darker on a light ground until they read. The 3D memory
+  picture adds light, so it keeps a dark ground of its own in a light theme (`night` in
+  `lib/theme.ts`). A few
+  things are fixed on purpose and marked `/* fixed: ... */` in `styles.css`: an artifact's page
+  is white like a page in a browser, video and pictures sit on black, a white highlight on a
+  button's top edge.
+- **New UI:** write it with tokens and look at it in a light theme too (`e2e/shoot-themes.mjs`
+  with `GARY_SHOOT_THEME`). A canvas reads colours with `colour()` / `rgba()` from `lib/theme.ts`
+  and draws again when `useThemeStamp()` (`lib/hooks.ts`) changes.
 
 ## Don't
 

@@ -50,10 +50,11 @@ export function useThemeSync(): void {
   }, [reload]);
 }
 
-/** A list Gary answered with after a change: wear it, keep it, and tell the other readers. */
+/** A list Gary answered with after a change: wear it (a preview ends), keep it, and tell the
+ * other readers. */
 export function tookList(client: GaryClient, list: ThemeList): void {
   put(themesKey(client), list, { persist: true });
-  followList(list);
+  followList(list, true);
   invalidate(themesKey(client));
 }
 

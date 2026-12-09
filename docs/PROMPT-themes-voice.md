@@ -401,3 +401,182 @@ Safari and Chrome produce) are for phase 3. Idle RAM was measured once, 42 MB RS
 with memory off after a few theme and voice requests; growth over a day was not measured.
 
 Next: phase 2 (themes in the desktop app and web UI) can use the routes above as they are.
+
+### Phase 2: themes in the desktop app and the web UI
+
+Done: 2a, 2b, 2c and 2d as the brief lists them. Commits: `1d3c58b` (the shoot and diff scripts,
+before any colour changed), `71aa70c` (2a, every colour a token), `5f30c86` (2b and 2c, applying
+the theme and the Themes screen), and the last one (2d: tests, the e2e spec, the demo's themes,
+docs, `gary/web/static`, this note).
+
+How it is built:
+- **Tokens.** Every colour in `styles.css` (about 500) and in the canvases (about 80) is a token.
+  The twelve theme colours keep the old names (`--bg`, `--o`, `--o2`, `--txt`, `--mut`, `--dim`,
+  `--ok`, `--wait`, `--err`, `--link`) plus `--panel`, `--glow`, `--hi` (towards the text), `--lo`
+  (towards the ground), `--shade`. The rest of the look is `DERIVED` in `lib/theme.ts`: about 90
+  tokens, each the exact old colour in Gary's theme and `share` of anchor b into anchor a in any
+  other (the shares were fitted to Gary's colours; `theme.test.ts` checks the fit and that the
+  `:root` block equals the table). `KEPT`: memory types and code highlighting keep their hues,
+  darkened on a light ground until contrast 3. Radii are `calc(Npx * var(--rk))` (controls) and
+  `--rk-card` (cards), glass is `--glass-a`/`--glass-a2`/`--blur`, fonts are `--sans`, `--mono`,
+  `--dot` picking from `--font-*` stacks declared in CSS.
+- **Alpha: rgb-triplet custom properties** (`--o-rgb: 242, 144, 43` used as
+  `rgba(var(--o-rgb), .3)`). Custom properties work in every webview the app ships in, WebKitGTK
+  on Ubuntu 22.04 included, and the computed colour is the very same as the old literal, which
+  the pixel proof needs. `color-mix()` and relative colours were not used for the theme (the
+  app already had seven `color-mix` uses for agent colours; they are unchanged).
+- **Applying.** `lib/theme.ts` (no React, so the iPhone's memory stage can bundle it) checks a
+  theme's shape again, sets only known `--` variables and `color-scheme` on the root with
+  `style.setProperty`, sets the `color-scheme` and `theme-color` metas, and stores the variables
+  in localStorage (`gary.theme`). `public/theme-boot.js` is a plain script in `index.html` that
+  puts them on before the first paint (the web UI's CSP allows no inline script; Tauri's allows
+  `'self'`), with the same name and value checks. `lib/themes.ts` reads `GET /v1/themes` through
+  the cache when the Shell mounts, when the Themes screen opens and when the window comes back to
+  the front (`visibilitychange`/`focus`; no interval). `onCacheClear(resetTheme)` in `main.tsx`.
+- **For phase 3: how a canvas reads theme colours.** `import { colour, rgba } from "lib/theme"`:
+  `colour("o")` is `[r, g, b]`, `rgba("o2", .3)` a CSS string, any token name from the palette
+  (`o`, `o2`, `glow`, `bg`, `ok`, `mem-exp`, `ramp0`, ...). Read them when you draw, not at import,
+  and redraw when `useThemeStamp()` (`lib/hooks.ts`) changes (put it in the effect's deps, or key
+  the component on it as `MemoryView`, `HomeMemory` and `MemoryFlowCard` do for the 3D stage).
+  `glowStrength()` is the theme's `pixels.glow` (0 means draw no dither). The voice visualizer
+  should use `glowRamp()` from `lib/pixel.ts` or `colour()` the same way.
+
+Proof that the default theme looks as before (`e2e/shoot-themes.mjs`, 30 screens x 2 sizes,
+Motion Reduced, a frozen clock, chats seeded into the throwaway database, one waiting at an
+approval, the rest from the demo's recording). The final comparison is the app built from
+`0215d27` (before themes, exported with `git archive` into the scratch dir) against this branch,
+both shot with the same final script; the sign-in page compares the first baseline (taken from
+the old `gary/web/static`) with the new build. Two runs of the old app differ in 0 to 17 pixels
+(antialiasing, delta up to 12), except Settings > Security, whose computer line loads with a race
+(2546 pixels between two runs of the same build). Columns: all differing pixels; those outside
+the new Themes icon in the rail (x < 64, y 490-525) and the phone's bottom bar (y >= 740); the
+largest channel difference there.
+
+| picture | differ | outside the new icon / bar | largest |
+|---|---:|---:|---:|
+| artifacts.phone | 817 | 14 | 1 |
+| artifacts.wide | 96 | 0 | 0 |
+| chat.phone | 803 | 0 | 0 |
+| chat.wide | 96 | 0 | 0 |
+| computer.phone | 803 | 0 | 0 |
+| computer.wide | 96 | 0 | 0 |
+| connect.phone | 0 | 0 | 0 |
+| connect.wide | 0 | 0 | 0 |
+| focus.phone | 803 | 0 | 0 |
+| focus.wide | 96 | 0 | 0 |
+| home.phone | 803 | 0 | 0 |
+| home.wide | 96 | 0 | 0 |
+| jobs.phone | 803 | 0 | 0 |
+| jobs.wide | 96 | 0 | 0 |
+| learning.phone | 803 | 0 | 0 |
+| learning.wide | 96 | 0 | 0 |
+| memory.phone | 803 | 0 | 0 |
+| memory.wide | 96 | 0 | 0 |
+| menu.phone | 803 | 0 | 0 |
+| menu.wide | 96 | 0 | 0 |
+| palette.phone | 23980 | 23179 | 229 |
+| palette.wide | 32820 | 32724 | 226 |
+| sessions.phone | 817 | 14 | 5 |
+| sessions.wide | 96 | 0 | 0 |
+| settings-about.phone | 5021 | 0 | 0 |
+| settings-about.wide | 104 | 8 | 6 |
+| settings-agents.phone | 5021 | 0 | 0 |
+| settings-agents.wide | 96 | 0 | 0 |
+| settings-appearance.phone | 158587 | 153566 | 243 |
+| settings-appearance.wide | 337464 | 337368 | 243 |
+| settings-channels.phone | 5021 | 0 | 0 |
+| settings-channels.wide | 96 | 0 | 0 |
+| settings-connection.phone | 5021 | 0 | 0 |
+| settings-connection.wide | 103 | 7 | 7 |
+| settings-features.phone | 45887 | 40866 | 1 |
+| settings-features.wide | 295783 | 295687 | 1 |
+| settings-general.phone | 5021 | 0 | 0 |
+| settings-general.wide | 96 | 0 | 0 |
+| settings-keys.phone | 5021 | 0 | 0 |
+| settings-keys.wide | 107 | 11 | 7 |
+| settings-learning.phone | 5021 | 0 | 0 |
+| settings-learning.wide | 96 | 0 | 0 |
+| settings-memory.phone | 5021 | 0 | 0 |
+| settings-memory.wide | 96 | 0 | 0 |
+| settings-providers.phone | 5021 | 0 | 0 |
+| settings-providers.wide | 96 | 0 | 0 |
+| settings-security.phone | 5021 | 0 | 0 |
+| settings-security.wide | 2642 | 2546 | 129 |
+| settings-tools.phone | 5021 | 0 | 0 |
+| settings-tools.wide | 96 | 0 | 0 |
+| settings-trust-log.phone | 5021 | 0 | 0 |
+| settings-trust-log.wide | 96 | 0 | 0 |
+| settings-updates.phone | 5021 | 0 | 0 |
+| settings-updates.wide | 104 | 8 | 6 |
+| signin.phone | 0 | 0 | 0 |
+| signin.wide | 0 | 0 | 0 |
+| skills.phone | 803 | 0 | 0 |
+| skills.wide | 96 | 0 | 0 |
+| vault.phone | 803 | 0 | 0 |
+| vault.wide | 96 | 0 | 0 |
+
+Every 96 on the wide pictures is the new Themes icon in the rail; every 803/817 on the phone is the
+bottom bar's new Themes button, and 5021 on Settings pages the bar with Settings (highlighted)
+moved one place. Outside them: 0 everywhere except antialiasing (7 to 14 pixels, delta 1 to 7:
+Artifacts and Sessions on the phone, About, Connection, Keys and Updates wide), Settings >
+Security wide (the known race, 2546 pixels, the same count as between two old runs), the palette
+(it lists Themes, so the rows below move), Settings > Appearance (it shows the worn theme instead of
+six swatches, by design) and Settings > Features (a new row for the marketplace; above the fold
+only the glass gradient of the taller card moves, delta 1). During 2a alone (tokenising, before
+any new UI) the same comparison was 0 apart from antialiasing in an artifact thumbnail (Chrome's
+own "pretty-print" bar in a frame at a third of its size, 49 to 66 pixels) and the Security race.
+The iPhone's `memory-stage.html` was rebuilt three times (its sources include `graph.ts`,
+`stage.ts`, `api.ts` and now `theme.ts`); rendered in Chromium with a seeded `Math.random` and a
+fake clock, old and new bundle give the same picture (0 pixels).
+
+Tests: Vitest 48 files, 431 tests (new: `theme.test.ts`, `themeApply.test.ts`,
+`screens/Themes.test.ts`); `e2e/themes.spec.ts` 7 passed against a daemon on 7517 with the fakes on
+7528/7529; `e2e/round3.spec.ts` 4 passed, 1 failed and `e2e/settings.spec.ts` 1 failed, both the
+same on the old build (round3 looks for a `usage-card` Home no longer has; settings creates a
+session that my throwaway config's model refuses: "unknown provider 'claude'"); `check-demo.mjs`
+"no problems" (it now installs and wears Paper in the demo); `npm run build:web` and
+`scripts/check-web.mjs` pass; pytest 1330 passed, 2 skipped; ruff check and format clean. Specs that
+run real model turns (`app`, `web`, `agents`, `motion`) were not run.
+
+Screenshots (scratch dir, not in the repo): `gary-work/themes-voice/app/shots/`: `final-old` and
+`final-new` (the proof), `final-paper`, `final-terminal`, `final-violet-hour` (every screen in each,
+both sizes, with `connect-stored`/`signin-stored` and a keyboard `focus` shot), `e2e/` (the
+Themes screen's states), and contact sheets in `app/sheets/`. I looked at every picture of the
+three themes. Fixed from looking: the small preview squeezed its text lines away; the preview bar
+let the cards show through; the composer's effort pill was cut mid-letter in a monospace theme
+(the pill's max width is now `--pill-max`, wider only for `sans: mono`); the chosen segment of a
+`.seg` lost its label under the pointer (an old bug in the default theme too). Paper (light) reads
+well on every screen; the 3D memory picture keeps a dark ground there (see below).
+
+Different from the brief, and why:
+- The narrow layout has no screens outside the bottom bar: all ten were already in it (a grid of
+  seven, two rows). Themes is in it too, as the eleventh, and in Ctrl K.
+- There is no read-only connection mode in the app, so there is no read-only state to design.
+- The marketplace row on Settings > Features turns `themes.market` on as
+  `https://gary-agent.space`; another address set in config.toml is lost when it is switched off
+  and on again (the detail line says so).
+- The memory types keep their hues in every theme as the brief says, so experience dots stay
+  orange in a green theme; the map's haze, links, rings and the flat map's lit lines follow the
+  theme. The 3D picture adds light and washes out on a light ground, so in a light theme it keeps a
+  dark ground made from the theme's text colour (`night`) with the raw hues on it.
+- Old memories fade towards the ground on a light theme (darker would make them stand out).
+- The "website down with the list from before" state is shown in the e2e by routing the daemon's
+  own 502-with-`stale` answer in the page: the daemon only serves its older list after its 5
+  minute cache runs out, which an e2e run cannot wait for (phase 1's pytest covers that path).
+- `tests/fake_themes.py` gained `--examples` (stocks the fakes from a folder), `POST /_fake`
+  (site down, a newer commit, a theme whose file fails the checks) and a search that filters by
+  `q` and orders by installs, all in its command-line mode only; the pytest fakes are unchanged.
+- The demo's recorded health says API 23; the mock now answers 24 and keeps themes in the tab
+  (three example themes, `src/demo/themes.ts`).
+
+Surprises: the daemon keeps each marketplace answer for 5 minutes per query, so restarting the
+fake site while a daemon runs can leave the daemon pointing at a commit the new fake doesn't have
+(restart the daemon too); the e2e spec uses search words unique to the run for the same reason.
+Phase 1's tests use ports 7528/7529, so the fakes must be stopped while pytest runs.
+
+Not verified: the three real webviews (WebView2, WKWebView, WebKitGTK on Ubuntu 22.04) are built in
+CI and were not run here; everything above ran in headless Chromium. The Tauri app itself (its
+CSP with `theme-boot.js`, the store) was not started. The iPhone's memory stage was rendered in
+Chromium, not in a WKWebView. No real model call, no real GitHub or website.
+
+Next: phase 3 (voice mode) can read the theme's colours as above.
