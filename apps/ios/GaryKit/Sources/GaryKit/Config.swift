@@ -188,6 +188,17 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         public var enabled: Bool
     }
 
+    /// `[appearance]` (API 24): the active theme's id as config.toml has it (it may name a theme
+    /// that is gone; GET /v1/themes `active` is what to wear).
+    public struct Appearance: Decodable, Sendable, Equatable {
+        public var theme: String
+    }
+
+    /// `[themes]` (API 24): the marketplace's address, "" when it is switched off.
+    public struct Themes: Decodable, Sendable, Equatable {
+        public var market: String
+    }
+
     public struct Providers: Decodable, Sendable, Equatable {
         public struct Provider: Decodable, Sendable, Equatable, Identifiable {
             public var name: String
@@ -233,6 +244,8 @@ public struct ConfigState: Decodable, Sendable, Equatable {
     public var review: Review?
     public var titles: Titles?
     public var suggestions: Suggestions?
+    public var appearance: Appearance?
+    public var themes: Themes?
     public var secrets: [String: Bool]
     public var providers: Providers?
     /// Changes written to config.toml that wait for gary serve to restart.
@@ -241,7 +254,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case model, effort, fallback, efforts, approval, memory, learning, agents, channels, serve, ui
-        case artifacts, review, titles, suggestions
+        case artifacts, review, titles, suggestions, appearance, themes
         case secrets, providers, restart, path
         case mcpServers = "mcp_servers"
     }
@@ -264,6 +277,8 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         review = try? c.decodeIfPresent(Review.self, forKey: .review)
         titles = try? c.decodeIfPresent(Titles.self, forKey: .titles)
         suggestions = try? c.decodeIfPresent(Suggestions.self, forKey: .suggestions)
+        appearance = try? c.decodeIfPresent(Appearance.self, forKey: .appearance)
+        themes = try? c.decodeIfPresent(Themes.self, forKey: .themes)
         secrets = (try? c.decodeIfPresent([String: Bool].self, forKey: .secrets)) ?? [:]
         providers = try? c.decodeIfPresent(Providers.self, forKey: .providers)
         restart = (try? c.decodeIfPresent([String].self, forKey: .restart)) ?? []

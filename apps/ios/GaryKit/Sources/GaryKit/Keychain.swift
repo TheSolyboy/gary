@@ -103,4 +103,27 @@ import Foundation
             try item.delete()
         }
     }
+
+    /// The theme the phone last wore (ThemeWear.keptData), in the same shared Keychain group as
+    /// the connection: the app puts it on at launch before Gary answers, and the share extension
+    /// wears it too. It is not a secret; the Keychain is only the one place both can read.
+    public struct ThemeKeep: Sendable {
+        public let item: KeychainItem
+
+        public init(accessGroup: String? = nil, account: String = "theme") {
+            item = KeychainItem(service: "com.example.gary", account: account, accessGroup: accessGroup)
+        }
+
+        public func load() -> Data? {
+            try? item.load()
+        }
+
+        public func save(_ data: Data?) {
+            if let data {
+                try? item.save(data)
+            } else {
+                try? item.delete()
+            }
+        }
+    }
 #endif

@@ -12,7 +12,7 @@ public final class AnswerCache: @unchecked Sendable {
     /// Paths whose answers may go to disk.
     public static let kept = [
         "/v1/config", "/v1/usage", "/v1/sessions", "/v1/jobs", "/v1/agents", "/v1/memory/banks",
-        "/v1/memory/stats", "/v1/artifacts",
+        "/v1/memory/stats", "/v1/artifacts", "/v1/themes", "/v1/themes/market",
     ]
     /// Bump when an answer's shape changes: the folder of another version is never read.
     public static let version = 1

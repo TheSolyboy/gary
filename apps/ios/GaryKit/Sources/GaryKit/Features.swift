@@ -52,6 +52,9 @@ private func nested(_ key: String, _ field: String, _ on: Bool) -> [String: JSON
     [key: .object([field: .bool(on)])]
 }
 
+/// The theme marketplace Gary asks when it is on (`[themes] market`).
+public let themeMarket = "https://gary-agent.space"
+
 public let features: [Feature] = [
     Feature(
         id: "memory", name: "Memory",
@@ -99,6 +102,12 @@ public let features: [Feature] = [
         read: { $0.channel("discord")?.enabled },
         patch: { ["channels": .object(["discord": .object(["enabled": .bool($0)])])] },
         section: .channels),
+    Feature(
+        id: "themes_market", name: "Theme marketplace",
+        description: "Themes other people made, listed on the Themes screen from gary-agent.space.",
+        detail: "Off: the Marketplace is hidden and Gary asks the website nothing. Installed themes keep working. On uses gary-agent.space; another address is set in config.toml.",
+        read: { $0.themes.map { !$0.market.isEmpty } },
+        patch: { ["themes": .object(["market": .string($0 ? themeMarket : "")])] }),
     Feature(
         id: "web", name: "Web UI",
         description: "The desktop app in a browser, served by gary serve, with the same token.",
@@ -155,7 +164,7 @@ public enum SettingsPage: String, Sendable, CaseIterable, Identifiable, Hashable
         case .learning: "Corrections and nightly dreaming"
         case .tools: "Dangerous actions and MCP servers"
         case .channels: "Telegram and Discord"
-        case .appearance: "Motion"
+        case .appearance: "Theme and motion"
         case .voice: "Speech language for the mic"
         case .notifications: "Jobs, approvals and finished turns"
         case .connection: "The server, its token and status"

@@ -86,7 +86,7 @@ struct PagesTests {
         #expect(
             features.map(\.id) == [
                 "memory", "auto_retain", "learning", "dreaming", "artifacts", "review", "suggestions", "telegram",
-                "discord", "web", "mascot",
+                "discord", "themes_market", "web", "mascot",
             ])
         let memory = features[0]
         #expect(memory.patch(false) == ["memory": .object(["enabled": .bool(false)])])

@@ -552,6 +552,76 @@ public final class GaryClient: Sendable {
         try await call("PATCH", "/v1/config", changes)
     }
 
+    // themes (API 24, docs/themes.md)
+
+    /// The installed themes and the one Gary wears.
+    public func themes() async throws -> ThemeList { try await get("/v1/themes") }
+
+    /// Make an installed theme the active one; answers the list as it is then.
+    public func useTheme(_ id: String) async throws -> ThemeList {
+        try await themeCall("PUT", "/v1/themes/active", ["id": .string(id)])
+    }
+
+    /// Install (or update) a theme from GitHub; Gary checks it itself. A theme that fails the
+    /// checks throws a ThemeProblem with the checker's list.
+    public func installTheme(_ id: String, sha: String? = nil) async throws -> ThemeEntry {
+        var body: [String: JSONValue] = ["id": .string(id)]
+        if let sha, !sha.isEmpty { body["sha"] = .string(sha) }
+        struct Answer: Decodable { var theme: ThemeEntry }
+        let answer: Answer = try await themeCall("POST", "/v1/themes/install", body)
+        return answer.theme
+    }
+
+    /// Remove a marketplace or file theme (the active one makes Gary's own active again).
+    public func removeTheme(_ id: String) async throws -> ThemeList {
+        try await themeCall("DELETE", "/v1/themes/\(percentEncode(id))")
+    }
+
+    /// The marketplace through Gary. The website down with a list from before answers that list
+    /// with `stale` and the `error`, instead of throwing.
+    public func themeMarket(query: String = "", sort: String = "new") async throws -> MarketList {
+        var path = "/v1/themes/market?sort=\(sort == "top" ? "top" : "new")"
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty { path += "&q=" + percentEncode(q) }
+        let request = try makeRequest("GET", path)
+        let data: Data
+        let status: Int
+        do {
+            (data, status) = try await transport.data(for: request)
+        } catch {
+            throw ApiError.wrap(error, base: baseText)
+        }
+        if (200..<300).contains(status) { return try decode(MarketList.self, data) }
+        if status == 502, var list = try? JSONDecoder().decode(MarketList.self, from: data),
+            (try? JSONDecoder().decode(JSONValue.self, from: data))?["themes"]?.arrayValue != nil
+        {
+            list.stale = true
+            return list
+        }
+        throw GaryClient.failure(status: status, body: data, method: "GET", path: path)
+    }
+
+    /// A theme route whose error may carry the checker's list (`errors`).
+    private func themeCall<T: Decodable>(_ method: String, _ path: String, _ body: [String: JSONValue]? = nil)
+        async throws -> T
+    {
+        let payload = try body.map { try JSONEncoder().encode(JSONValue.object($0)) }
+        let request = try makeRequest(
+            method, path, body: payload, contentType: payload == nil ? nil : "application/json")
+        let data: Data
+        let status: Int
+        do {
+            (data, status) = try await transport.data(for: request)
+        } catch {
+            throw ThemeProblem.of(ApiError.wrap(error, base: baseText))
+        }
+        guard (200..<300).contains(status) else {
+            let failure = GaryClient.failure(status: status, body: data, method: method, path: path)
+            throw ThemeProblem(failure.message, errors: ThemeProblem.errors(in: data), status: status)
+        }
+        return try decode(T.self, data)
+    }
+
     /// Upload a file for the next message; send its id with the turn.
     public func upload(_ data: Data, name: String, mediaType: String) async throws -> AttachmentRef {
         let answer = try await send(
