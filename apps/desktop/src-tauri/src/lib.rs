@@ -159,9 +159,45 @@ fn save_download(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Res
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// Voice mode needs the microphone. WebKitGTK has media streams off by default and denies a
+/// request nobody answers, so on Linux both are turned on here: media streams on, and a
+/// request for the microphone allowed (a camera is never asked for, and is refused). WebView2
+/// (Windows) asks with its own prompt; WKWebView (macOS) is granted by wry, after the system's
+/// own prompt, which needs NSMicrophoneUsageDescription (Info.plist) and the audio-input
+/// entitlement (Entitlements.plist).
+#[cfg(target_os = "linux")]
+fn allow_microphone(window: &tauri::WebviewWindow) {
+    use gtk::glib::prelude::*;
+    use webkit2gtk::{PermissionRequestExt, SettingsExt, UserMediaPermissionRequest, WebViewExt};
+    let _ = window.with_webview(|webview| {
+        let view = webview.inner();
+        if let Some(settings) = WebViewExt::settings(&view) {
+            settings.set_enable_media_stream(true);
+        }
+        view.connect_permission_request(|_, request| {
+            let Some(media) = request.downcast_ref::<UserMediaPermissionRequest>() else {
+                return false; // anything else: WebKit's own default
+            };
+            if media.property::<bool>("is-for-video-device") {
+                request.deny();
+            } else {
+                request.allow();
+            }
+            true
+        });
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|_app| {
+            #[cfg(target_os = "linux")]
+            if let Some(window) = _app.get_webview_window("main") {
+                allow_microphone(&window);
+            }
+            Ok(())
+        })
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

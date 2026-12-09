@@ -22,6 +22,11 @@ tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# voice mode's microphone on Linux (lib.rs allow_microphone): the same versions wry 0.57 uses
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "2.0"
+gtk = "0.18"
+
 [profile.release]
 codegen-units = 1
 lto = true

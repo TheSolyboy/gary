@@ -1278,6 +1278,7 @@ dependencies = [
 name = "gary-desktop"
 version = "0.1.0"
 dependencies = [
+ "gtk",
  "serde",
  "serde_json",
  "tauri",
@@ -1287,6 +1288,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-store",
  "tauri-plugin-updater",
+ "webkit2gtk",
 ]
 
 [[package]]
