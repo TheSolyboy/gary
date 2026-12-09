@@ -298,14 +298,140 @@ file and run that.
 
 ## Phase 3: voice mode in the desktop app and web UI
 
-(Detailed after phase 2.) Outline: a mic button by the composer opens voice mode: a
-pixel-style visualizer (ordered dither, Gary's pixel layer, the theme's colours) that reacts to
-the microphone while listening and to the playing audio while Gary speaks, with a distinct
-thinking state; hands-free turns (end of speech detected, the answer spoken sentence by
-sentence as it streams, speak or tap to interrupt); the turn is an ordinary message in the
-open chat; approvals stay on screen as hold-to-approve, never by voice; Settings > Voice (key,
-voice picker with preview, language) and a row on Settings > Features; microphone permission in
-the Tauri app on all three systems.
+End state: in the desktop app and the web UI, the owner presses one button in a chat, talks,
+and Gary answers out loud, hands free, turn after turn, with a pixel-style visualizer that
+follows his voice while he talks and Gary's voice while Gary talks. Everything said is an
+ordinary message in that chat. Read both handoff notes at the bottom first: phase 1 has the
+voice routes and their errors, phase 2 has how a canvas reads theme colours.
+
+The owner's words: "you press a button and talk with Gary and it answers [...] I want a cool
+visualizer in pixel style while it talks and listens." The visualizer is the part he will judge
+first. He has rejected whole style rounds before, he dislikes anything that pulses or breathes
+on a timer (motion must come from the real sound, or be a calm drift), and he has complained
+about more than one Quiff on a screen.
+
+Ports: 7517 (a test daemon from this worktree, throwaway home), 1420 (the app preview), 7529
+(`tests/fake_elevenlabs.py`), 7528 (a fake model server if you need one; `tests/pty_gary.py`
+has one). No real ElevenLabs calls and no real model calls: the owner's agent runs the real
+ones afterwards. Chromium can be given a fake microphone that plays a WAV file
+(`--use-fake-device-for-media-stream --use-file-for-fake-audio-capture=<file>`, with
+`--use-fake-ui-for-media-stream` to answer the permission prompt); make the WAVs yourself
+(a tone or noise burst followed by silence is enough to drive end-of-speech).
+
+### 3a. Voice mode
+
+- **Entry:** a mic button in the composer of Chat (and Home's composer, which starts a chat),
+  a shortcut, and an entry in the command palette. Shown when the daemon is API 25 or newer.
+  When voice is off or has no key, the button still shows and explains in one line with a link
+  to Settings > Voice (the house rule: a feature that is off says so, it does not hide). In a
+  page that is not a secure context (plain http on a LAN address) the browser has no
+  microphone: say exactly that instead of failing.
+- **The loop:** listening (the mic is open; when he stops talking the recording ends by
+  itself and is sent to `POST /v1/voice/transcribe`) -> his words appear as his message, sent
+  with `voice: true` -> thinking (the turn runs like any other; tool rows, the status word)
+  -> speaking (the answer is read aloud through `POST /v1/voice/speak` **as it streams**,
+  sentence by sentence, so he hears the start of a long answer before the model has finished
+  it) -> listening again. Leaving voice mode is one tap, Esc, or closing the chat; the chat
+  and everything in it stay.
+- **Interrupting:** tap the visualizer, Space or Esc stops Gary talking at once and listens
+  (Esc a second time leaves). Interrupting by simply talking over Gary is an option in
+  Settings > Voice, off by default, and only if you can show it does not trigger on Gary's
+  own voice coming out of the speakers.
+- **Ending a recording** must be tunable in one place and tested with the fake microphone:
+  it should not cut a speaker off at a short pause, and not wait long after he is done. A
+  recording with no speech in it is dropped, not sent. Push-to-talk (hold Space, or press and
+  hold the visualizer) works as well, for a noisy room.
+- **What is spoken:** the answer's text only. Not tool output, not code blocks, tables or
+  links (say that there is code or a table on screen instead, briefly), no markdown symbols
+  read out. The transcript shows the full answer as usual.
+- **Approvals and questions stay on screen.** A command waiting for approval is never
+  approved by voice: the hold-to-approve card shows over or beside the visualizer, Gary says
+  one short line that he needs an approval on screen, and listening pauses until it is
+  answered. A `clarify` question with choices is read out and can be answered by voice (the
+  spoken answer is sent as the typed answer would be).
+- **Failures** each have a plain state he can read: microphone refused, no microphone, the
+  key rejected or out of credits (phase 1 answers 409 with the words), speech not understood
+  (empty transcription), the provider down mid-sentence (the text is on screen; say nothing
+  more, keep listening), the connection lost.
+- **Sound:** playback must start within the tap that opens voice mode on browsers that block
+  sound until a gesture (phones). Streamed MP3 through whatever the three webviews and Safari
+  support; where streaming playback is not possible, fall back to playing each sentence when
+  it has arrived. Recording uses what the browser offers (webm/opus in Chromium, mp4 in
+  WebKit); the daemon takes both. The Tauri app needs the microphone on all three systems
+  (the macOS usage description and entitlement, WebView2's permission, WebKitGTK's media
+  stream setting) and a CSP that lets it play the audio (`tauri.conf.json` has no `media-src`
+  today; check the web UI's headers too). Windows and macOS cannot be run here: write those
+  parts from the documentation, say so, and list exactly what the owner's agent should check
+  on a real machine.
+- Voice mode works at phone width in the web UI.
+
+### 3b. The visualizer
+
+- Pixel style, in Gary's pixel layer (`docs/design/STYLE.md`: ordered dither, Bayer 4 x 4,
+  4px cells) and in the active theme's colours (see the phase 2 handoff). It must look right
+  in Gary's own theme, in a light theme (`paper`) and in `terminal`.
+- It is driven by the sound: the microphone's level and spectrum while he talks, the
+  playing audio's while Gary talks. Listening, thinking and speaking are three clearly
+  different pictures a person can tell apart at a glance without reading a label, and silence
+  while listening is calm, not dead. Nothing pulses on a timer.
+- **Build three different visualizers** he can choose between in Settings > Voice (each a
+  small function from time, sound and state to a grid of cells, sharing one canvas component),
+  and pick the default yourself. They should be three real directions, not three colourings
+  of one idea.
+- It is the hero of voice mode: large, with the last thing he said and what Gary is saying
+  as captions near it. Decide the layout (over the transcript, beside it, or taking the
+  composer's place and growing) by trying it; the transcript must remain reachable and an
+  approval must be impossible to miss. No extra Quiff: the composer's Quiff is the only one
+  on the screen.
+- The Motion setting applies: with Reduced, the picture still shows the level (it is
+  information) but without drift or sweeps. Drawing stops when the window is hidden. Measure
+  what it costs: frames per second and CPU on this machine in Chromium while speaking, and
+  say the numbers.
+
+### 3c. Settings
+
+- **Settings > Voice** (a page in the Capabilities group): on/off, the ElevenLabs key
+  (through the existing secrets route, shown as set or not, never read back), the voice
+  (a picker with a preview of each; the list is `GET /v1/voice/voices`), the language
+  (Automatic first), the visualizer, "interrupt by talking". With no voice chosen the daemon
+  uses the first voice of the account, which for this owner is a custom narrator voice from
+  another project: make the default a stock ("premade") voice when the account has one, and
+  show which voice is in use.
+- **Credits:** ElevenLabs bills by the character and the owner's plan is small. Add what the
+  daemon needs (in `gary/voice/`, with tests against the fake) to show the characters used
+  and the limit for the period on Settings > Voice, and a quiet warning in voice mode when
+  little is left. Read the provider's reference for the right endpoint.
+- A row on **Settings > Features** through the `FEATURES` list.
+- The website demo (`src/demo/`) has no daemon: voice is simply off there, and
+  `e2e/check-demo.mjs` still passes.
+
+### 3d. Proof
+
+- Vitest for the pieces that can be wrong quietly: the loop's states and every transition
+  (including interrupt, approval pause, each failure), end-of-speech detection on sample
+  level sequences, splitting a streaming answer into sentences to speak (abbreviations,
+  numbers like 3.5, code blocks, lists, a sentence that never ends), and what is left out of
+  speech.
+- An e2e spec with the fake microphone, the fake ElevenLabs and a fake model: one whole
+  spoken exchange (speech in -> his message appears -> the answer streams -> audio is
+  requested sentence by sentence, the first request leaving before the answer is complete
+  -> listening again), an interrupt, an approval during voice mode, voice off, no key, the
+  microphone refused, an insecure context.
+- For each of the three visualizers, in each state, in the three themes: a screenshot, a
+  frame-difference measurement over a few seconds showing that it moves with sound and is
+  calm in silence (with Motion at Full and at Reduced), and a short video (Playwright can
+  record one) of listening -> thinking -> speaking in the default theme, saved in your
+  scratch dir. **Look at the pictures yourself** and iterate on the look: this is judged by
+  eye. If you cannot view images, stop and say so.
+- The default theme's other screens must not have changed: rerun `e2e/shoot-themes.mjs` and
+  `e2e/diff-shots.mjs` against the phase 2 pictures and explain every difference (the new
+  mic button is expected).
+- `npm run build:web` and commit `gary/web/static`; `check-web.mjs`, `check-demo.mjs`, the
+  full Vitest suite, `e2e/themes.spec.ts`, `pytest` and `ruff` pass. Update `docs/config.md`
+  if the daemon changed, `docs/design/STYLE.md` (the visualizer belongs to the pixel layer)
+  and the README's feature list if it has one for the app.
+- Handoff: the commits, the measured numbers, where the pictures and videos are, the list of
+  things to check on real Windows, macOS and iPhone-Safari, and what you could not verify.
 
 ## Handoff notes
 
