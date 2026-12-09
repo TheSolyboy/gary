@@ -332,7 +332,8 @@ final class PhoneSpeaker: VoiceSpeaker {
                     let data = try await clip.fetch()
                     guard mine == self.round else { return }
                     let decoded = try decodeClip(data, to: self.engine.playFormat)
-                    guard self.engine.running else { return }
+                    // the engine stopped meanwhile: the clip is skipped (it counts as played)
+                    guard self.engine.running else { continue }
                     self.engine.player.scheduleBuffer(decoded.buffer, at: nil, options: [], completionHandler: nil)
                     self.timeline.add(text: clip.text, samples: decoded.samples, now: self.engine.playerSample())
                 } catch {
