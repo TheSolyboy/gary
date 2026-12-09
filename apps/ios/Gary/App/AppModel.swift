@@ -74,6 +74,10 @@ final class AppModel {
     let chatFiles = ChatFiles()
     /// Home's composer: its text and files stay while other pages are open.
     let homeComposer = HomeComposer()
+    /// Voice mode (API 25): talking with Gary hands free in the chat on screen.
+    let voice = VoiceModeModel()
+    /// Home's talk button opened a new chat: it opens voice mode when it appears. Taken once.
+    @ObservationIgnored private var voiceAsked = false
     /// Goes up when a picture in a chat has loaded (and grown): the chat keeps the newest in view.
     private(set) var picturesLoaded = 0
 
@@ -171,6 +175,7 @@ final class AppModel {
         Task { await self.refreshPlan() }
         Task { await self.push?.sync() }
         Task { await self.refreshThemes() }
+        Task { await self.voice.refresh(self.client, api: health.api) }
     }
 
     /// Talk to `connection` through a client that keeps its answers (AnswerCache), with a second
@@ -209,6 +214,8 @@ final class AppModel {
     }
 
     func disconnect() {
+        voice.close()
+        voice.settings = nil
         try? store.clear()
         forgetKept()
         client = nil
@@ -416,6 +423,20 @@ final class AppModel {
         defer { start = nil }
         return start
     }
+
+    /// Home's talk button: a new chat that opens in voice mode (or says why it cannot).
+    func startVoiceChat() {
+        newChat()
+        voiceAsked = true
+    }
+
+    func takeVoiceRequest() -> Bool {
+        defer { voiceAsked = false }
+        return voiceAsked
+    }
+
+    /// Whether this Gary has voice mode (API 25). Below that the composer keeps Send as it was.
+    var canVoice: Bool { hasVoiceMode(health?.api) }
 
     func agent(_ id: String?) -> Agent {
         Agent.of(agents, id: id)

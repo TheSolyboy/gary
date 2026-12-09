@@ -565,3 +565,15 @@ public struct VisualizerFrames: Sendable {
             field, into: &pixels, ramps: ramps, strength: strength, before: blend < 1 ? before : nil, blend: blend)
     }
 }
+
+/// A voice that is not there, for a picture (the simulator has no microphone, and Settings shows
+/// the chosen visualizer moving): phrases with breaths between them, the low notes louder.
+public func voiceDemoSound(at time: Double) -> VoiceSound {
+    let level = voiceDemoLevel(at: time)
+    var sound = VoiceSound(level: level, instant: level)
+    for band in 0..<voiceBands {
+        let tilt = max(0, 1 - Double(band) / 28)
+        sound.bands[band] = level * tilt * (0.6 + 0.4 * sin(time * 3 + Double(band)))
+    }
+    return sound
+}

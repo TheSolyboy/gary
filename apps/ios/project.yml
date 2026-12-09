@@ -67,7 +67,7 @@ targets:
           - GeistMono-Medium.ttf
           - Doto-Black.ttf
         NSCameraUsageDescription: Gary uses the camera to scan the pairing code from the desktop app and to take photos you send in a chat.
-        NSMicrophoneUsageDescription: Gary listens while you hold the mic button, to type what you say into the message.
+        NSMicrophoneUsageDescription: Gary listens while the mic is on, to type what you say into the message, and in voice mode, to hear what you say to him.
         NSSpeechRecognitionUsageDescription: Gary turns what you say into text on this iPhone before you send it.
         NSPhotoLibraryAddUsageDescription: Gary saves images from a chat to your photos when you ask it to.
         NSLocalNetworkUsageDescription: Gary connects to gary serve on your own network when you give it a local address.

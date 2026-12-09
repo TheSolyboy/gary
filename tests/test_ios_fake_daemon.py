@@ -16,18 +16,22 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import httpx2
 import pytest
 
 from gary.agent.events import from_wire, to_wire
 from gary.providers.base import ToolUseStarted
+from gary.server.info import TOKEN_FILE
 from tests import test_review as reviewing
 from tests import test_serve as base
+from tests import test_voice as voicing
 from tests.conftest import text_turn, tool_turn
 from tests.test_serve import new_session, run_turn
 
 provider = base.provider
 daemon = base.daemon
 api = base.api
+eleven = voicing.eleven
 
 REPO = Path(__file__).resolve().parents[1]
 TOKEN = "ci-fake-token"
@@ -629,3 +633,90 @@ def test_the_marketplace_and_installs_answer_like_the_daemon(fake):
     status, stale = call(fake, "GET", "/v1/themes/market?sort=new")
     call(fake, "POST", "/v1/_fake", {"market": "up"})
     assert status == 502 and stale["stale"] is True and stale["error"] and stale["themes"]
+
+
+@pytest.fixture
+def voice_api(provider, home, eleven):
+    """A real gary serve with the fake ElevenLabs behind it (tests/test_voice.py's)."""
+    running = base.Daemon().start()
+    token = (home / TOKEN_FILE).read_text(encoding="ascii").strip()
+    with httpx2.Client(
+        base_url=f"http://127.0.0.1:{running.port}",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=20,
+    ) as client:
+        yield client
+    running.close()
+
+
+def raw(base: str, path: str, body: bytes, content_type: str) -> tuple[int, str, bytes]:
+    """POST bytes to the fake; the status, the content type and the body as they come."""
+    request = urllib.request.Request(base + path, data=body, method="POST")
+    request.add_header("Authorization", f"Bearer {TOKEN}")
+    request.add_header("Content-Type", content_type)
+    try:
+        with urllib.request.urlopen(request, timeout=5) as answer:
+            return answer.status, answer.headers.get("content-type", ""), answer.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers.get("content-type", ""), error.read()
+
+
+def test_voice_is_the_real_daemons(fake, voice_api):
+    """Voice mode on the phone reads what a real gary serve answers with ElevenLabs behind it:
+    switched off, on without a key, on; the voices, the credits, a recording, a clip, and the
+    refusals in the same words."""
+    api = voice_api
+    try:
+        # off, as a fresh gary serve has it
+        assert call(fake, "GET", "/v1/voice") == (200, api.get("/v1/voice").json())
+        for path in ("/v1/voice/voices", "/v1/voice/usage"):
+            real = api.get(path)
+            assert call(fake, "GET", path) == (real.status_code, real.json()), path
+        # on, without a key
+        assert api.patch("/v1/config", json={"voice": {"enabled": True}}).status_code == 200
+        call(fake, "POST", "/v1/_fake", {"voice": "nokey"})
+        assert call(fake, "GET", "/v1/voice") == (200, api.get("/v1/voice").json())
+        real = api.get("/v1/voice/voices")
+        assert call(fake, "GET", "/v1/voice/voices") == (real.status_code, real.json())
+        # on, with a key
+        voicing.switch_on(api)
+        call(fake, "POST", "/v1/_fake", {"voice": "on"})
+        assert call(fake, "GET", "/v1/voice") == (200, api.get("/v1/voice").json())
+        for path in ("/v1/voice/voices", "/v1/voice/usage"):
+            assert call(fake, "GET", path) == (200, api.get(path).json()), path
+        _, fake_config = call(fake, "GET", "/v1/config")
+        real_config = api.get("/v1/config").json()
+        assert fake_config["voice"] == real_config["voice"]
+        assert fake_config["secrets"]["ELEVENLABS_API_KEY"] is True
+        assert real_config["secrets"]["ELEVENLABS_API_KEY"] is True
+        # what Settings > Voice changes
+        for body in ({"voice": {"language": "no"}}, {"voice": {"voice": "voice01"}}):
+            _, faked = call(fake, "PATCH", "/v1/config", body)
+            assert faked["voice"] == api.patch("/v1/config", json=body).json()["voice"]
+        # a recording, and one in a format the daemon does not read
+        clip = b"RIFF....WAVEfmt " + bytes(4000)
+        status, _, heard = raw(fake, "/v1/voice/transcribe", clip, "audio/wav")
+        real = api.post("/v1/voice/transcribe", content=clip, headers={"Content-Type": "audio/wav"})
+        assert status == real.status_code == 200
+        assert set(json.loads(heard)) == set(real.json()) == {"text", "language", "ms"}
+        status, _, refused = raw(fake, "/v1/voice/transcribe", clip, "audio/flac")
+        real = api.post(
+            "/v1/voice/transcribe", content=clip, headers={"Content-Type": "audio/flac"}
+        )
+        assert (status, json.loads(refused)) == (real.status_code, real.json())
+        # a clip of speech, and text that is empty or too long
+        said = json.dumps({"text": "Hello there."}).encode()
+        status, kind, audio = raw(fake, "/v1/voice/speak", said, "application/json")
+        real = api.post("/v1/voice/speak", json={"text": "Hello there."})
+        assert status == real.status_code == 200
+        assert kind == real.headers["content-type"] == "audio/mpeg"
+        assert audio[:3] == real.content[:3] == b"ID3"
+        for body in ({"text": ""}, {"text": "x" * 3001}):
+            status, _, refused = raw(
+                fake, "/v1/voice/speak", json.dumps(body).encode(), "application/json"
+            )
+            real = api.post("/v1/voice/speak", json=body)
+            assert (status, json.loads(refused)) == (real.status_code, real.json()), body
+    finally:
+        call(fake, "PATCH", "/v1/config", {"voice": {"language": "", "voice": ""}})
+        call(fake, "POST", "/v1/_fake", {"voice": "off"})

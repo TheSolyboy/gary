@@ -642,6 +642,17 @@ struct VisualizerTests {
         #expect(voiceStrength(glow: 0) == 0.75 && voiceStrength(glow: 1) == 1)
     }
 
+    @Test func aPretendVoiceForPicturesIsAVoice() {
+        for time in stride(from: 0.0, to: 6, by: 0.37) {
+            let sound = voiceDemoSound(at: time)
+            #expect(sound.level == voiceDemoLevel(at: time))
+            #expect(sound.bands.count == voiceBands)
+            #expect(sound.bands.allSatisfy { $0 >= 0 && $0 <= 1 })
+            // the low notes are the loudest
+            #expect(sound.bands[0] >= sound.bands[30])
+        }
+    }
+
     @Test func theNoiseIsTheDesktopsOwn() {
         // values from apps/desktop/src/lib/visualizers.ts `noise` (Node 24)
         #expect(abs(voiceNoise(1.3, 2.7) - 0.5536946258470785) < 1e-12)

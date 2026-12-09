@@ -147,6 +147,8 @@ final class ChatModel: FileTray {
     /// What the microphone hears, for the wave over the composer. Not observed: the wave reads
     /// it once a frame.
     let meter = VoiceMeter()
+    /// Why voice mode did not open, shown over the composer with the way to Settings > Voice.
+    var voiceBlocked: String? = nil
     /// Counts recordings, and goes up when a message is sent: words that arrive late from an
     /// older recording are dropped instead of landing in an emptied composer.
     @ObservationIgnored private var voiceTake = 0
@@ -398,6 +400,37 @@ final class ChatModel: FileTray {
         Task { await app?.push?.askIfNeeded() }
     }
 
+    /// What he said in voice mode, sent as his message with `voice: true` (API 25): for this turn
+    /// the model answers in short spoken sentences. The composer's text stays as it is. False
+    /// when it could not be sent (the problem line says why).
+    func sendSpoken(_ words: String) async -> Bool {
+        let prompt = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, !transcript.running, let client else { return false }
+        if id == nil {
+            do {
+                let created = try await client.startSession(
+                    ChatChoice(agent: draftAgent, model: draftModel, effort: draftEffort))
+                // the same chat goes on with the new session
+                id = created.id
+                session = created
+            } catch {
+                problem = message(error)
+                errors += 1
+                return false
+            }
+        }
+        guard let id else { return false }
+        sentRect = nil
+        sentFlight = nil
+        show(prompt, attachments: [])
+        follow(client.turn(id, text: prompt, voice: true), after: 0)
+        Task {
+            try? await Task.sleep(for: .milliseconds(900))
+            await refreshSession()
+        }
+        return true
+    }
+
     /// A next-step button under the last answer: the label is the owner's message in the chat,
     /// the prompt (the daemon expands a quality gate) is what the model gets. The composer's
     /// text stays as it is.
@@ -574,6 +607,15 @@ final class ChatModel: FileTray {
             problem =
                 (error as? ApiError)?.status == 404 ? "That question is no longer waiting." : message(error)
             errors += 1
+        }
+    }
+
+    /// The answer to the question with this id, as the question card would send it (voice mode).
+    func reply(question id: String, answer: String) async {
+        for item in transcript.items {
+            guard case .tools(_, let rows) = item, let row = rows.first(where: { $0.id == id }) else { continue }
+            await reply(row, answer: answer)
+            return
         }
     }
 

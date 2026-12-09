@@ -36,8 +36,8 @@ final class ApprovalTests: XCTestCase {
         while approve.exists && Date() < until { usleep(200_000) }
         keep(app, "approval-held")
         XCTAssertFalse(approve.exists, "the hold did not approve")
-        // the turn goes on and ends: Send is back
-        XCTAssertTrue(app.buttons["send"].waitForExistence(timeout: 15))
+        // the turn goes on and ends: Stop is gone (the empty composer shows Talk where Send is)
+        XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 15))
     }
 
     @MainActor

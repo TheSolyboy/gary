@@ -1,0 +1,627 @@
+import AVFoundation
+import GaryKit
+import Observation
+import SwiftUI
+import UIKit
+
+// Voice mode on the phone: talk with Gary hands free, turn after turn, in the open chat. The loop
+// is GaryKit's VoiceDriver (the desktop's lib/voice.ts, tested on its own); this file gives it a
+// microphone and a speaker made of AVAudioEngine, and the chat as its host.
+//
+// The sound: one AVAudioEngine with Apple's voice processing on the microphone (echo
+// cancellation, so Gary's voice from the speaker is taken out of what the microphone hears), the
+// audio session in playAndRecord / voiceChat, out of the loudspeaker unless headphones or a
+// Bluetooth headset are there. The silent switch does not mute it: voice mode is a conversation
+// he started, like a call. Other apps' music stops while it is open and may go on when it closes.
+// His words are recorded as AAC (audio/mp4, which gary serve takes); Gary's are played one clip a
+// sentence on a player node as each clip has arrived (the first sentence alone, so it starts
+// while the answer is still being written).
+//
+// The phone's own rules: the screen stays awake while voice mode is open; a call, Siri or another
+// app taking the sound pauses it (and it goes on by itself when iOS says it may); the app going to
+// the background pauses it too (no listening in the background: the app has no background audio
+// mode, and an open microphone nobody sees is not what he asked for). He goes on with a tap.
+
+/// The sound to draw now, written by voice mode about thirty times a second and read by the
+/// visualizer's canvas (which may draw off the main actor).
+final class VoiceSoundTap: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sound = VoiceSound()
+
+    var current: VoiceSound {
+        get { lock.withLock { sound } }
+        set { lock.withLock { sound = newValue } }
+    }
+}
+
+/// One recording at a time, written by the microphone's tap on the audio thread.
+final class VoiceRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var file: AVAudioFile?
+    private var url: URL?
+    private var frames: Int64 = 0
+
+    var recording: Bool { lock.withLock { file != nil } }
+
+    /// Start a new recording in the microphone's format (any recording before it is thrown away).
+    func start(format: AVAudioFormat) {
+        drop()
+        let target = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gary-voice-\(UUID().uuidString).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: format.channelCount,
+        ]
+        let made = try? AVAudioFile(
+            forWriting: target, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        lock.withLock {
+            file = made
+            url = made == nil ? nil : target
+            frames = 0
+        }
+    }
+
+    func write(_ buffer: AVAudioPCMBuffer) {
+        lock.withLock {
+            guard let file else { return }
+            do {
+                try file.write(from: buffer)
+                frames += Int64(buffer.frameLength)
+            } catch {
+                // a piece that could not be written is left out; the rest is still sent
+            }
+        }
+    }
+
+    /// End the recording and hand it over. Letting go of the file finishes it.
+    func finish() -> VoiceRecording? {
+        let (done, heard): (URL?, Int64) = lock.withLock {
+            let was = (url, frames)
+            file = nil
+            url = nil
+            frames = 0
+            return was
+        }
+        guard let done else { return nil }
+        defer { try? FileManager.default.removeItem(at: done) }
+        guard heard > 0, let data = try? Data(contentsOf: done), !data.isEmpty else { return nil }
+        return VoiceRecording(data: data, type: "audio/mp4")
+    }
+
+    /// End the recording and throw it away.
+    func drop() {
+        let done: URL? = lock.withLock {
+            let was = url
+            file = nil
+            url = nil
+            frames = 0
+            return was
+        }
+        if let done { try? FileManager.default.removeItem(at: done) }
+    }
+}
+
+/// The microphone's tap, made outside the main actor: it runs on the audio thread.
+func installVoiceTap(on input: AVAudioInputNode, format: AVAudioFormat, ring: SampleRing, recorder: VoiceRecorder) {
+    input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        guard let channel = buffer.floatChannelData?[0] else { return }
+        ring.write(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        recorder.write(buffer)
+    }
+}
+
+/// One clip of Gary's voice (mp3 bytes) as samples in the player's format.
+func decodeClip(_ data: Data, to format: AVAudioFormat) throws -> (buffer: AVAudioPCMBuffer, samples: [Float]) {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("gary-say-\(UUID().uuidString).mp3")
+    try data.write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let file = try AVAudioFile(forReading: url)
+    let length = AVAudioFrameCount(max(0, file.length))
+    guard length > 0, let read = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: length) else {
+        throw NSError(domain: "Gary", code: 5, userInfo: [NSLocalizedDescriptionKey: "The audio was empty."])
+    }
+    try file.read(into: read)
+    var buffer = read
+    if !read.format.isEqual(format) {
+        buffer = try convertClip(read, to: format)
+    }
+    guard let channel = buffer.floatChannelData?[0] else {
+        throw NSError(domain: "Gary", code: 6, userInfo: [NSLocalizedDescriptionKey: "The audio could not be read."])
+    }
+    let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+    return (buffer, samples)
+}
+
+/// A clip in another sample rate or channel count than the player's, converted.
+func convertClip(_ source: AVAudioPCMBuffer, to format: AVAudioFormat) throws -> AVAudioPCMBuffer {
+    guard let converter = AVAudioConverter(from: source.format, to: format) else {
+        throw NSError(domain: "Gary", code: 7, userInfo: [NSLocalizedDescriptionKey: "The audio could not be converted."])
+    }
+    let ratio = format.sampleRate / source.format.sampleRate
+    let capacity = AVAudioFrameCount((Double(source.frameLength) * ratio).rounded(.up)) + 1024
+    guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
+        throw NSError(domain: "Gary", code: 7, userInfo: [NSLocalizedDescriptionKey: "The audio could not be converted."])
+    }
+    // the converter asks for its input: the clip once, then the end
+    nonisolated(unsafe) var supplied = false
+    nonisolated(unsafe) let input = source
+    var failure: NSError?
+    let status = converter.convert(to: out, error: &failure) { _, state in
+        if supplied {
+            state.pointee = .endOfStream
+            return nil
+        }
+        supplied = true
+        state.pointee = .haveData
+        return input
+    }
+    if let failure { throw failure }
+    guard status != .error else {
+        throw NSError(domain: "Gary", code: 7, userInfo: [NSLocalizedDescriptionKey: "The audio could not be converted."])
+    }
+    return out
+}
+
+/// The audio engine voice mode runs on: the microphone in, Gary's voice out.
+@MainActor
+final class VoiceEngine {
+    let engine = AVAudioEngine()
+    let player = AVAudioPlayerNode()
+    /// What ElevenLabs sends (mp3_44100_128): every clip is played in this format.
+    let playFormat = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+    private(set) var running = false
+    private var attached = false
+
+    /// Start the session and the engine with the microphone's tap. Answers the microphone's format.
+    func start(ring: SampleRing, recorder: VoiceRecorder) throws -> AVAudioFormat {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(
+            .playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+        try session.setActive(true)
+        let input = engine.inputNode
+        // echo cancellation: Gary's voice from the speaker is taken out of what the microphone hears
+        try? input.setVoiceProcessingEnabled(true)
+        if !attached {
+            engine.attach(player)
+            attached = true
+        }
+        engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw VoiceMicError(.noMic) }
+        installVoiceTap(on: input, format: format, ring: ring, recorder: recorder)
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            throw error
+        }
+        player.play()
+        running = true
+        return format
+    }
+
+    /// Stop everything and give the sound back to other apps.
+    func stop() {
+        guard running else { return }
+        running = false
+        player.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        try? engine.inputNode.setVoiceProcessingEnabled(false)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// Where the player is, in samples of playFormat since it last started.
+    func playerSample() -> Double {
+        guard running, let node = player.lastRenderTime, let time = player.playerTime(forNodeTime: node) else {
+            return 0
+        }
+        return Double(time.sampleTime)
+    }
+
+    /// Drop what is scheduled and be ready for more.
+    func resetPlayer() {
+        player.stop()
+        if running { player.play() }
+    }
+}
+
+/// The FFT size for a microphone's rate: about 21 ms of sound, as on the desktop (1024 at 48 kHz).
+func voiceWindow(_ rate: Double) -> Int {
+    rate >= 32000 ? 1024 : 512
+}
+
+/// The microphone: its level and spectrum from the newest samples, and recordings.
+@MainActor
+final class PhoneMic: VoiceMicrophone {
+    private let engine: VoiceEngine
+    private let ring = SampleRing(capacity: 8192)
+    private let recorder = VoiceRecorder()
+    /// Set once the engine runs and the microphone's format is known.
+    private var format: AVAudioFormat?
+    private var window = 1024
+    private var reader = SoundReader(sampleRate: 48000)
+
+    private init(engine: VoiceEngine) {
+        self.engine = engine
+    }
+
+    /// Ask for the microphone (the first time iOS asks him) and open it.
+    static func open(_ engine: VoiceEngine) async throws -> PhoneMic {
+        guard await AVAudioApplication.requestRecordPermission() else { throw VoiceMicError(.micRefused) }
+        let mic = PhoneMic(engine: engine)
+        do {
+            let format = try engine.start(ring: mic.ring, recorder: mic.recorder)
+            mic.format = format
+            mic.window = voiceWindow(format.sampleRate)
+            mic.reader = SoundReader(sampleRate: format.sampleRate, size: mic.window)
+        } catch {
+            engine.stop()
+            throw (error as? VoiceMicError) ?? VoiceMicError(.noMic)
+        }
+        return mic
+    }
+
+    func db() -> Double { SoundReader.db(ring.newest(window)) }
+
+    func read() -> VoiceSound { reader.read(ring.newest(window)) }
+
+    func record() {
+        guard let format else { return }
+        recorder.start(format: format)
+    }
+
+    var recording: Bool { recorder.recording }
+
+    func finish() async -> VoiceRecording? { recorder.finish() }
+
+    func drop() { recorder.drop() }
+
+    func close() {
+        recorder.drop()
+        engine.stop()
+    }
+}
+
+/// Gary's voice: each clip played after the one before, on the engine's player.
+@MainActor
+final class PhoneSpeaker: VoiceSpeaker {
+    private struct Clip {
+        var text: String
+        var fetch: @Sendable () async throws -> Data
+    }
+
+    private let engine: VoiceEngine
+    private let events: VoiceSpeakerEvents
+    private var queue: [Clip] = []
+    private var busy = false
+    /// Something was given since the last time everything had been played.
+    private var watching = false
+    private var given = 0
+    private var started = 0
+    /// Goes up at every hush: a clip on its way from before is dropped.
+    private var round = 0
+    private var timeline: ClipTimeline
+    private var reader = SoundReader(sampleRate: 44100)
+
+    init(engine: VoiceEngine, events: VoiceSpeakerEvents) {
+        self.engine = engine
+        self.events = events
+        timeline = ClipTimeline(rate: engine.playFormat.sampleRate)
+    }
+
+    func say(_ text: String, fetch: @escaping @Sendable () async throws -> Data) {
+        given += 1
+        watching = true
+        queue.append(Clip(text: text, fetch: fetch))
+        if !busy { pump() }
+    }
+
+    var pending: Int { given - started }
+
+    private func pump() {
+        busy = true
+        let mine = round
+        Task { [weak self] in
+            while true {
+                guard let self, mine == self.round, !self.queue.isEmpty else { break }
+                let clip = self.queue.removeFirst()
+                do {
+                    let data = try await clip.fetch()
+                    guard mine == self.round else { return }
+                    let decoded = try decodeClip(data, to: self.engine.playFormat)
+                    guard self.engine.running else { return }
+                    self.engine.player.scheduleBuffer(decoded.buffer, at: nil, options: [], completionHandler: nil)
+                    self.timeline.add(text: clip.text, samples: decoded.samples, now: self.engine.playerSample())
+                } catch {
+                    guard mine == self.round else { return }
+                    self.hush()
+                    self.events.onFailed(error.localizedDescription)
+                    return
+                }
+            }
+            if let self, mine == self.round { self.busy = false }
+        }
+    }
+
+    func tick() {
+        guard watching else { return }
+        let now = engine.playerSample()
+        let sounding = timeline.sounding(now: now)
+        if sounding {
+            for text in timeline.begun(now: now) {
+                started += 1
+                events.onClip(text)
+            }
+        }
+        if !busy && queue.isEmpty && !sounding {
+            // what was fetched is all played (a clip too short to be seen playing counts as played)
+            started = given
+            watching = false
+            timeline.clear()
+            events.onIdle()
+        }
+    }
+
+    func sound() -> VoiceSound {
+        let now = engine.playerSample()
+        guard timeline.sounding(now: now) else { return reader.fade() }
+        return reader.read(timeline.window(now: now, count: 1024))
+    }
+
+    func db() -> Double {
+        let now = engine.playerSample()
+        guard timeline.sounding(now: now) else { return -100 }
+        return SoundReader.db(timeline.window(now: now, count: 1024))
+    }
+
+    func hush() {
+        round += 1
+        queue = []
+        busy = false
+        watching = false
+        given = 0
+        started = 0
+        timeline.clear()
+        engine.resetPlayer()
+    }
+
+    func close() {
+        hush()
+    }
+}
+
+/// The chat voice mode is open in, as the driver's host.
+@MainActor
+final class ChatVoiceHost: VoiceHost {
+    private weak var chat: ChatModel?
+    private let client: GaryClient
+
+    init(chat: ChatModel, client: GaryClient) {
+        self.chat = chat
+        self.client = client
+    }
+
+    func send(_ text: String) async -> Bool {
+        await chat?.sendSpoken(text) ?? false
+    }
+
+    func answer(question: String, text: String) async {
+        await chat?.reply(question: question, answer: text)
+    }
+
+    func interruptTurn() async {
+        await chat?.interrupt()
+    }
+
+    func transcribe(_ recording: VoiceRecording) async throws -> String {
+        try await client.transcribe(recording).text
+    }
+
+    func speech(for text: String) -> @Sendable () async throws -> Data {
+        let client = self.client
+        return { try await client.speak(text) }
+    }
+}
+
+/// Voice mode for the whole app: one at a time, in the chat on screen.
+@MainActor
+@Observable
+final class VoiceModeModel {
+    /// The loop's state (or a still one for a screenshot).
+    private(set) var state = VoiceState.off
+    /// GET /v1/voice as last read: whether voice mode can open.
+    var settings: VoiceSettings? = nil
+    /// The provider's credits this period, read when voice mode opens (API 26).
+    private(set) var usage: VoiceUsage? = nil
+    /// Settings > Voice > Visualizer (this iPhone's own choice).
+    private(set) var kind: VisualizerKind
+    /// Settings > Voice > Interrupt by talking (off by default).
+    private(set) var bargeIn: Bool
+    /// The sound to draw, for the visualizer.
+    let tap = VoiceSoundTap()
+
+    @ObservationIgnored private let engine = VoiceEngine()
+    @ObservationIgnored private var driver: VoiceDriver!
+    @ObservationIgnored private weak var chat: ChatModel?
+    @ObservationIgnored private var ticking: Task<Void, Never>?
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    /// A screenshot's state: no microphone, a voice that is not there.
+    @ObservationIgnored private var demo = false
+
+    static let visualizerKey = "gary.voice.visualizer"
+    static let bargeInKey = "gary.voice.bargeIn"
+
+    init() {
+        kind = VisualizerKind.of(UserDefaults.standard.string(forKey: VoiceModeModel.visualizerKey))
+        bargeIn = UserDefaults.standard.bool(forKey: VoiceModeModel.bargeInKey)
+        let engine = self.engine
+        driver = VoiceDriver(
+            openMic: { try await PhoneMic.open(engine) },
+            makeSpeaker: { events in PhoneSpeaker(engine: engine, events: events) })
+        driver.onChange = { [weak self] in self?.changed() }
+        driver.bargeIn = { [weak self] in self?.bargeIn ?? false }
+        watchTheSession()
+    }
+
+    var on: Bool { state.phase != .off }
+
+    /// Voice mode is open in this chat.
+    func isOpen(in chat: ChatModel) -> Bool {
+        on && self.chat === chat
+    }
+
+    func setKind(_ next: VisualizerKind) {
+        kind = next
+        UserDefaults.standard.set(next.rawValue, forKey: VoiceModeModel.visualizerKey)
+    }
+
+    func setBargeIn(_ on: Bool) {
+        bargeIn = on
+        UserDefaults.standard.set(on, forKey: VoiceModeModel.bargeInKey)
+    }
+
+    /// Read whether voice can be used (at connect, when a chat opens, after Settings > Voice).
+    func refresh(_ client: GaryClient?, api: Int?) async {
+        guard hasVoiceMode(api), let client else {
+            settings = nil
+            return
+        }
+        if let fresh = try? await client.voice() { settings = fresh }
+    }
+
+    /// Open voice mode in `chat`, or say in the chat why it cannot.
+    func open(in chat: ChatModel, app: AppModel) {
+        if let why = voiceBlocked(app.config?.voice ?? settings, api: app.health?.api) {
+            chat.voiceBlocked = why
+            return
+        }
+        guard let client = app.client else { return }
+        chat.voiceBlocked = nil
+        chat.quiffRect = nil
+        app.dismissKeyboard()
+        self.chat = chat
+        demo = false
+        driver.open(ChatVoiceHost(chat: chat, client: client))
+        if (app.health?.api ?? 1) >= voiceUsageAPI {
+            Task { self.usage = try? await client.voiceUsage() }
+        }
+    }
+
+    /// A still voice mode for a screenshot (the simulator has no microphone): `phase` with a
+    /// voice that is not there.
+    func showDemo(_ phase: VoicePhase, in chat: ChatModel) {
+        self.chat = chat
+        demo = true
+        var next = VoiceState.off
+        next.phase = phase
+        next.turnDone = false
+        next.heard = "What is in the backup folder?"
+        switch phase {
+        case .speaking: next.saying = "Three things. Most of it is photos, about 4.1 GB."
+        case .waiting: next.note = VoiceNote(kind: .approval, message: VoiceWords.approval)
+        case .failed: next.failure = VoiceFailure(kind: .micRefused, message: VoiceWords.micRefused)
+        default: break
+        }
+        state = next
+        startTicking()
+    }
+
+    func close() {
+        demo = false
+        driver.close()
+        state = driver.state
+        chat = nil
+    }
+
+    func interrupt() { driver.interrupt() }
+    func hold() { driver.hold() }
+    func release() { driver.release() }
+    func retry() { driver.retry() }
+
+    /// The chat's transcript changed.
+    func follow(_ transcript: Transcript) {
+        guard !demo else { return }
+        driver.follow(transcript)
+    }
+
+    /// The connection to Gary is gone.
+    func lost() { driver.lost() }
+
+    /// The app went to the background: no listening there.
+    func pauseForBackground() {
+        guard !demo else { return }
+        driver.pause(VoiceWords.background)
+    }
+
+    // --- inside ------------------------------------------------------------------------------
+
+    private func changed() {
+        state = driver.state
+        if driver.on {
+            startTicking()
+        } else {
+            ticking?.cancel()
+            ticking = nil
+            tap.current = VoiceSound()
+        }
+        // the screen stays awake while voice mode is open
+        UIApplication.shared.isIdleTimerDisabled = driver.on && state.phase != .failed
+    }
+
+    private func startTicking() {
+        guard ticking == nil else { return }
+        ticking = Task { [weak self] in
+            var t = 0.0
+            while !Task.isCancelled {
+                guard let self else { return }
+                if self.demo {
+                    t += 0.03
+                    self.tap.current = voiceDemoSound(at: t)
+                } else {
+                    self.driver.tick()
+                    self.tap.current = self.driver.sample()
+                }
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+        }
+    }
+
+    /// A call, Siri, another app taking the sound, or the headphones pulled out.
+    private func watchTheSession() {
+        let center = NotificationCenter.default
+        observers.append(
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) {
+                [weak self] note in
+                let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                let began = type == AVAudioSession.InterruptionType.began.rawValue
+                let resume = options & AVAudioSession.InterruptionOptions.shouldResume.rawValue != 0
+                MainActor.assumeIsolated { self?.interrupted(began: began, resume: resume) }
+            })
+        observers.append(
+            center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) {
+                [weak self] note in
+                let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                let gone = reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+                // the headphones came out: Gary stops rather than go on out loud
+                if gone { MainActor.assumeIsolated { self?.driver.interrupt() } }
+            })
+        observers.append(
+            center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.driver.pause(VoiceWords.paused) }
+            })
+    }
+
+    private func interrupted(began: Bool, resume: Bool) {
+        guard driver.on, !demo else { return }
+        if began {
+            driver.pause(VoiceWords.paused)
+        } else if resume, state.failure?.kind == .paused {
+            driver.retry()
+        }
+    }
+}

@@ -132,9 +132,14 @@ struct ChatScreen: View {
             let geometry = context.geometry
             stick = geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
         }
-        .onChange(of: chat.transcript) { _, _ in
+        .onChange(of: chat.transcript) { _, transcript in
             // keep the newest text in view, unless the user scrolled up to read
             if atBottom { position.scrollTo(edge: .bottom) }
+            // voice mode speaks the answer as it streams, and stops for an approval
+            if app.voice.isOpen(in: chat) { app.voice.follow(transcript) }
+        }
+        .onChange(of: chat.link) { _, link in
+            if link == .lost, app.voice.isOpen(in: chat) { app.voice.lost() }
         }
         // the messages were read (opened, or again after the app was away): show the newest;
         // a chat sometimes opened empty until it was scrolled
@@ -168,9 +173,15 @@ struct ChatScreen: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            // the scroll view runs under the composer: the calm area ends at its top
-            Composer(chat: chat)
-                .garyCalmFloor()
+            // the scroll view runs under the composer: the calm area ends at its top. Voice mode
+            // takes the composer's place.
+            if app.voice.isOpen(in: chat) {
+                VoicePanel(chat: chat)
+                    .garyCalmFloor()
+            } else {
+                Composer(chat: chat)
+                    .garyCalmFloor()
+            }
         }
         // Quiff in flight from the composer (or from under the last answer) to the new message
         .overlay {
@@ -245,6 +256,10 @@ struct ChatScreen: View {
             if appeared { chat.resume() }
             appeared = true
             if app.launch.demo == "picker" { choosing = true }
+            // Home's talk button opened this chat for voice mode
+            if app.takeVoiceRequest() { app.voice.open(in: chat, app: app) }
+            voiceDemo()
+            Task { await app.voice.refresh(app.client, api: app.health?.api) }
         }
         .task(id: chat.transcript.items.count) {
             // the artifact screenshot: the first card's artifact opens by itself
@@ -256,7 +271,11 @@ struct ChatScreen: View {
                 }
             }
         }
-        .onDisappear { chat.leave() }
+        .onDisappear {
+            chat.leave()
+            // leaving the chat ends voice mode; the chat stays as it is
+            if app.voice.isOpen(in: chat) { app.voice.close() }
+        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
@@ -275,12 +294,28 @@ struct ChatScreen: View {
             case .background:
                 wasAway = true
                 app.dismissKeyboard()
+                // no listening in the background: voice mode waits for him to go on
+                if app.voice.isOpen(in: chat) { app.voice.pauseForBackground() }
                 // a turn that ends while the app is away sends a notification (gary serve, API 10)
                 app.push?.setWatch(chat.transcript.running ? chat.session?.id : nil)
             default:
                 break
             }
         }
+    }
+
+    /// Voice mode's states for the screenshots (apps/ios/ci/screenshots.sh): the simulator has no
+    /// microphone, so a still state with a voice that is not there.
+    private func voiceDemo() {
+        let phases: [String: VoicePhase] = [
+            "voice-listening": .listening, "voice-hearing": .hearing, "voice-thinking": .thinking,
+            "voice-speaking": .speaking, "voice-waiting": .waiting, "voice-failed": .failed,
+        ]
+        guard let demo = app.launch.demo, let phase = phases[demo] else {
+            if app.launch.demo == "voice-open" { app.voice.open(in: chat, app: app) }
+            return
+        }
+        app.voice.showDemo(phase, in: chat)
     }
 
     /// Scroll to the newest: now, and once more when the lazy rows have their real heights.
@@ -608,6 +643,11 @@ struct Composer: View {
 
     /// Something to say about the connection.
     private var linkNote: Bool { chat.link != .ok || !app.online }
+    /// The composer is empty on a Gary with voice mode: Talk instead of Send.
+    private var talks: Bool {
+        app.canVoice && chat.files.isEmpty && !chat.listening
+            && chat.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     /// Quiff jumped out of here and is still in the air: keep its place so nothing moves under
     /// the jump.
     private var leaving: Bool { chat.flight?.fromComposer == true }
@@ -658,6 +698,15 @@ struct Composer: View {
                 .onTapGesture { chat.problem = nil }
                 .accessibilityIdentifier("chat-problem")
             }
+            if let why = chat.voiceBlocked {
+                VoiceBlockedNote(
+                    text: why,
+                    settings: {
+                        chat.voiceBlocked = nil
+                        app.show(.setting(.voice))
+                    },
+                    dismiss: { chat.voiceBlocked = nil })
+            }
             if chat.listening {
                 // the mic is on: a wave of pixels that rises with the voice
                 Group {
@@ -702,6 +751,12 @@ struct Composer: View {
                     }
                     .accessibilityLabel("Stop")
                     .accessibilityIdentifier("stop")
+                } else if talks {
+                    // nothing typed: voice mode is where Send will be
+                    TalkButton {
+                        chat.listening = false
+                        app.voice.open(in: chat, app: app)
+                    }
                 } else {
                     Button {
                         let fly = big

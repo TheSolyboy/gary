@@ -274,6 +274,12 @@ struct HomeComposerBox: View {
     @Environment(AppModel.self) private var app
     @State private var focused = false
 
+    /// Nothing typed on a Gary with voice mode: Talk instead of Send.
+    private var talks: Bool {
+        app.canVoice && composer.files.isEmpty
+            && composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !composer.files.isEmpty {
@@ -304,20 +310,28 @@ struct HomeComposerBox: View {
                     composer.addPasted(images)
                 }
                 .padding(.vertical, 8)
-                Button {
-                    focused = false
-                    composer.send()
-                } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(Palette.onWhite)
-                        .frame(width: 38, height: 38)
-                        .background(Circle().fill(Palette.whiteButton))
-                        .opacity(composer.canSend ? 1 : 0.4)
+                if talks {
+                    // nothing typed: a new chat in voice mode, where Send will be
+                    TalkButton(identifier: "home-talk") {
+                        focused = false
+                        app.startVoiceChat()
+                    }
+                } else {
+                    Button {
+                        focused = false
+                        composer.send()
+                    } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Palette.onWhite)
+                            .frame(width: 38, height: 38)
+                            .background(Circle().fill(Palette.whiteButton))
+                            .opacity(composer.canSend ? 1 : 0.4)
+                    }
+                    .disabled(!composer.canSend)
+                    .accessibilityLabel("Send")
+                    .accessibilityIdentifier("home-send")
                 }
-                .disabled(!composer.canSend)
-                .accessibilityLabel("Send")
-                .accessibilityIdentifier("home-send")
             }
         }
         .padding(12)

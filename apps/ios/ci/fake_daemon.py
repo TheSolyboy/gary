@@ -23,8 +23,12 @@ captured from a throwaway gary serve in fake_themes.json. Installed: Gary's own,
 marketplace has a newer commit, so it offers Update), a file theme and a broken file theme.
 `someone/low-ink` fails the checks on install (422 with the checker's list), like the real one.
 `POST /v1/_fake {"market": "down" | "up"}` makes the website unreachable (502 with the list from
-before) or answer again; the screenshot script uses it. Voice (API 25, 26) answers its settings
-as switched off.
+before) or answer again; the screenshot script uses it.
+
+Voice (API 25, 26): switched off, as a fresh gary serve has it. `POST /v1/_fake {"voice": "on" |
+"off" | "nokey"}` switches it on with a key, off, or on without a key. On, the voices, the credits,
+a transcription and a short clip of audio answer in the real daemon's JSON (captured from a gary
+serve with tests/fake_elevenlabs.py behind it), and the refusals are the daemon's words.
 """
 
 from __future__ import annotations
@@ -229,7 +233,7 @@ CONFIG = {
     "review": {"enabled": True, "max_rounds": 2, "model": ""}, "titles": {"model": ""},
     "suggestions": {"enabled": True},
     "secrets": {"ANTHROPIC_API_KEY": False, "OPENAI_API_KEY": True, "OPENROUTER_API_KEY": False,
-                "GARY_TELEGRAM_TOKEN": True, "GARY_DISCORD_TOKEN": False},
+                "GARY_TELEGRAM_TOKEN": True, "GARY_DISCORD_TOKEN": False, "ELEVENLABS_API_KEY": False},
     "providers": {"list": [{"name": "claude", "type": "anthropic", "access": "subscription"},
                            {"name": "openai", "type": "openai", "access": "key"}],
                   "subscription": "claude", "claude_code_login": True},
@@ -240,6 +244,31 @@ CONFIG = {
               "stt_model": "scribe_v3", "language": ""},
 }
 RESTART_KEYS = {"memory", "mcp_servers", "serve"}
+
+# Voice (API 25, 26), as a real gary serve answers with tests/fake_elevenlabs.py behind it
+VOICES = {
+    "voices": [
+        {"id": "voice00", "name": "Voice 0", "labels": {"accent": "american"},
+         "preview_url": "https://cdn.example/voice0.mp3", "category": "premade"},
+        {"id": "voice01", "name": "Voice 1", "category": "premade"},
+        {"id": "voice02", "name": "Voice 2", "category": "premade"},
+    ],
+    "default": "voice00",
+}
+VOICE_USAGE = {"used": 12345, "limit": 30000, "left": 17655, "resets_at": 1767225600, "tier": "starter",
+               "unit": "characters"}
+VOICE_OFF = "Voice is off. Turn it on in Settings > Voice."
+VOICE_NO_KEY = "Voice needs an API key. Add your ElevenLabs key in Settings > Voice."
+VOICE_TYPES = {"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav"}
+# a soft 220 Hz tone, 0.6 s, mp3 (44.1 kHz mono, made with ffmpeg): what /v1/voice/speak plays
+VOICE_CLIP = base64.b64decode(
+    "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"
+)
+
+
+def voice_ready():
+    """`ready` is on and the key set, as the daemon works it out."""
+    CONFIG["voice"]["ready"] = CONFIG["voice"]["enabled"] and CONFIG["secrets"].get("ELEVENLABS_API_KEY", False)
 
 
 def merge(into, changes):
@@ -279,6 +308,8 @@ def merge(into, changes):
             into[key] = value
         if key in RESTART_KEYS and key not in into["restart"]:
             into["restart"].append(key)
+    if into is CONFIG:
+        voice_ready()
     return None
 
 
@@ -793,6 +824,38 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.verbose:
             super().log_message(fmt, *args)
 
+    # voice ------------------------------------------------------------------------------------
+
+    def voice(self, method, rest, query, body):
+        """The voice routes, in the real daemon's words (gary/voice/service.py)."""
+        if rest == [] and method == "GET":
+            return self.send_json(CONFIG["voice"])
+        if not CONFIG["voice"]["enabled"]:
+            return self.send_json({"error": VOICE_OFF}, 409)
+        if not CONFIG["secrets"].get("ELEVENLABS_API_KEY"):
+            return self.send_json({"error": VOICE_NO_KEY}, 409)
+        if rest == ["voices"] and method == "GET":
+            return self.send_json(VOICES)
+        if rest == ["usage"] and method == "GET":
+            return self.send_json(VOICE_USAGE)
+        if rest == ["transcribe"] and method == "POST":
+            kind = (self.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if kind not in VOICE_TYPES:
+                return self.send_json(
+                    {"error": "That audio is not a format Gary reads. Send webm, ogg, mp4, mpeg or wav."}, 415)
+            return self.send_json({"text": "What is in the backup folder?", "language": "eng", "ms": 412})
+        if rest == ["speak"] and method == "POST":
+            text = json.loads(body or b"{}").get("text")
+            if not isinstance(text, str) or not 1 <= len(text) <= 3000:
+                return self.send_json({"error": "text must be 1 to 3000 characters."}, 400)
+            self.send_response(200)
+            self.send_header("content-type", "audio/mpeg")
+            self.send_header("content-length", str(len(VOICE_CLIP)))
+            self.end_headers()
+            self.wfile.write(VOICE_CLIP)
+            return None
+        return self.send_json({"error": "not found"}, 404)
+
     # plumbing ---------------------------------------------------------------------------------
 
     def send_json(self, data, status=200):
@@ -1046,9 +1109,13 @@ class Handler(BaseHTTPRequestHandler):
             ask = json.loads(body or b"{}")
             if "market" in ask:
                 THEME_STATE["market_down"] = ask["market"] == "down"
+            if "voice" in ask:
+                CONFIG["voice"]["enabled"] = ask["voice"] != "off"
+                CONFIG["secrets"]["ELEVENLABS_API_KEY"] = ask["voice"] == "on"
+                voice_ready()
             return self.send_json({"ok": True})
-        if rest == ["voice"]:
-            return self.send_json(CONFIG["voice"])
+        if rest and rest[0] == "voice":
+            return self.voice(method, rest[1:], query, body)
         if rest == ["status"]:
             return self.send_json({"version": "0.9.0-ci", "pid": 1, "python": "3.12",
                                    "uptime_seconds": 86400 * 2 + 3700, "rss_bytes": 98_000_000,
@@ -1274,6 +1341,7 @@ class Handler(BaseHTTPRequestHandler):
                 CONFIG["secrets"][rest[2]] = True
             elif method == "DELETE":
                 CONFIG["secrets"][rest[2]] = False
+            voice_ready()
             for channel in CONFIG["channels"]:
                 channel["token"] = CONFIG["secrets"].get(f"GARY_{channel['name'].upper()}_TOKEN", False)
             return self.send_json(CONFIG)

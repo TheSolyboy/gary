@@ -1,3 +1,4 @@
+import AVFoundation
 import GaryKit
 import SwiftUI
 
@@ -1124,7 +1125,9 @@ struct AppearancePage: View {
     }
 }
 
-/// Settings > Voice: the language the mic listens in.
+/// Settings > Voice: voice mode (API 25: on or off, the ElevenLabs key, the voice with a preview,
+/// the language, the visualizer, talking over Gary, the credits), then the language the mic in
+/// the composer types in.
 struct VoicePage: View {
     @Environment(AppModel.self) private var app
     @State private var query = ""
@@ -1133,6 +1136,19 @@ struct VoicePage: View {
 
     var body: some View {
         let chosen = app.speechLanguage
+        if app.canVoice {
+            VoiceModeSettings()
+        } else if app.health != nil {
+            Section {
+                Text("This Gary is too old for voice mode. Update gary serve to use it.")
+                    .font(Typeface.small)
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityIdentifier("voice-too-old")
+            } header: {
+                Text("Voice mode")
+            }
+            .listRowBackground(dim)
+        }
         Section {
             HStack {
                 Text("Speech language").font(Typeface.callout)
@@ -1144,8 +1160,10 @@ struct VoicePage: View {
                 .foregroundStyle(Palette.muted)
                 .accessibilityIdentifier("speech-on-device")
                 .task(id: chosen) { engine = await VoiceInput.engine(for: chosen) }
+        } header: {
+            Text("Dictation")
         } footer: {
-            Text("Every recording uses it. Touch and hold the mic in a chat to switch quickly.")
+            Text("The mic in the composer types what you say into the message, recognised on this iPhone or by Apple. Every recording uses this language. Touch and hold the mic in a chat to switch quickly.")
         }
         .listRowBackground(dim)
 
@@ -1198,6 +1216,317 @@ struct VoicePage: View {
             "Recognised by Apple's servers: this iPhone has no newer speech model for this language."
         case nil:
             "Checking how this iPhone recognises this language."
+        }
+    }
+}
+
+/// Voice mode's part of Settings > Voice, as the desktop's page has it.
+struct VoiceModeSettings: View {
+    @Environment(AppModel.self) private var app
+    @State private var voices: VoiceList?
+    @State private var voicesProblem: String?
+    @State private var usage: VoiceUsage?
+    @State private var usageProblem: String?
+    /// The voice whose preview is being fetched or played.
+    @State private var previewing: String?
+    @State private var previewProblem: String?
+    @State private var player: AVAudioPlayer?
+
+    var body: some View {
+        Group {
+            if let config = app.config, let voice = config.voice {
+                switches(config, voice)
+                if voice.ready { picker(voice) }
+                listening(voice)
+                thisPhone
+                if voice.ready, (app.health?.api ?? 1) >= voiceUsageAPI { credits }
+            } else if let config = app.config, config.voice == nil {
+                Section {
+                    Text("This Gary is too old for voice mode. Update gary serve to use it.")
+                        .font(Typeface.small).foregroundStyle(Palette.muted)
+                } header: {
+                    Text("Voice mode")
+                }
+                .listRowBackground(dim)
+            } else {
+                Section {
+                    if let problem = app.configProblem {
+                        NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
+                        Button("Try again") { Task { await app.loadConfig() } }
+                    } else {
+                        HStack(spacing: 8) {
+                            ProgressView().tint(Palette.orange)
+                            Text("Reading gary serve's settings…").font(Typeface.small).foregroundStyle(Palette.muted)
+                        }
+                    }
+                } header: {
+                    Text("Voice mode")
+                }
+                .listRowBackground(dim)
+            }
+        }
+        .task { await app.loadConfig() }
+        .task(id: app.config?.voice?.ready ?? false) { await load() }
+        .onChange(of: app.config?.voice) { _, voice in
+            // voice mode reads these as they were last seen: keep them in step with this page
+            if let voice { app.voice.settings = voice }
+        }
+        .onDisappear { player?.stop() }
+    }
+
+    private func switches(_ config: ConfigState, _ voice: VoiceSettings) -> some View {
+        Section {
+            SettingToggle(
+                title: "Voice mode",
+                hint: voice.enabled
+                    ? "On. In a chat, the waveform where Send is (when nothing is typed) starts it."
+                    : "Off. The waveform in a chat says so and leads here.",
+                on: voice.enabled, disabled: app.savingConfig
+            ) { on in
+                Task { await app.changeConfig(["voice": .object(["enabled": .bool(on)])]) }
+            }
+            .accessibilityIdentifier("voice-switch")
+            SecretRow(name: voiceKeyName, label: "ElevenLabs API key", set: config.secrets[voiceKeyName] ?? false)
+            if let problem = app.configProblem {
+                NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
+                    .onTapGesture { app.configProblem = nil }
+            }
+        } header: {
+            Text("Voice mode")
+        } footer: {
+            Text("Talk with Gary in a chat. ElevenLabs turns your voice into text and the answer into speech; Gary's own model, memory and approvals do the rest. Your recording and the text to read aloud go to ElevenLabs through gary serve, which keeps the key. This app never sees it.")
+        }
+        .listRowBackground(dim)
+    }
+
+    private func picker(_ voice: VoiceSettings) -> some View {
+        Section {
+            HStack {
+                Text("Speaking now").font(Typeface.callout)
+                Spacer()
+                Text(inUse(voice))
+                    .font(Typeface.callout)
+                    .foregroundStyle(Palette.orange)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("voice-in-use")
+            if let list = voices {
+                voiceRow(id: "", info: list.fallback, chosen: voice.voice)
+                ForEach(list.voices) { info in
+                    voiceRow(id: info.id, info: info, chosen: voice.voice)
+                }
+            }
+            if let problem = previewProblem ?? voicesProblem {
+                NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
+            }
+        } header: {
+            Text("Voice")
+        } footer: {
+            Text("Hear plays one short line in that voice, about 40 characters of your ElevenLabs credits.")
+        }
+        .listRowBackground(dim)
+    }
+
+    private func voiceRow(id: String, info: VoiceInfo?, chosen: String) -> some View {
+        let picked = chosen == id
+        return HStack(spacing: 10) {
+            Button {
+                Task { await app.changeConfig(["voice": .object(["voice": .string(id)])]) }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: picked ? "largecircle.fill.circle" : "circle")
+                        .foregroundStyle(picked ? Palette.orange : Palette.dim)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(id.isEmpty ? "Automatic" : (info?.name ?? id)).font(Typeface.callout)
+                        Text(line(id: id, info: info))
+                            .font(Typeface.small)
+                            .foregroundStyle(Palette.muted)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(Palette.text)
+            .disabled(app.savingConfig)
+            .accessibilityAddTraits(picked ? .isSelected : [])
+            if let info {
+                Button {
+                    Task { await hear(info) }
+                } label: {
+                    Label(previewing == info.id ? "Playing" : "Hear", systemImage: previewing == info.id ? "speaker.wave.2" : "play")
+                        .font(Typeface.sans(13, .semibold, relativeTo: .footnote))
+                }
+                .buttonStyle(.borderless)
+                .tint(Palette.orange)
+                .disabled(previewing != nil)
+                .accessibilityLabel("Hear \(info.name)")
+                .accessibilityIdentifier("voice-preview")
+            }
+        }
+    }
+
+    private func line(id: String, info: VoiceInfo?) -> String {
+        if !id.isEmpty { return info?.line ?? "" }
+        if let info { return "A stock voice: \(info.name)" }
+        return "The account's first stock voice"
+    }
+
+    private func listening(_ voice: VoiceSettings) -> some View {
+        Section {
+            Picker(
+                "Language",
+                selection: Binding(
+                    get: { voice.language },
+                    set: { code in Task { await app.changeConfig(["voice": .object(["language": .string(code)])]) } })
+            ) {
+                ForEach(voiceLanguages, id: \.code) { language in
+                    Text(language.name).tag(language.code)
+                }
+                if !voice.language.isEmpty, !voiceLanguages.contains(where: { $0.code == voice.language }) {
+                    Text(voice.language).tag(voice.language)
+                }
+            }
+            .font(Typeface.callout)
+            .tint(Palette.orange)
+            .disabled(app.savingConfig)
+            .accessibilityIdentifier("voice-language")
+        } header: {
+            Text("Listening")
+        } footer: {
+            Text("What you speak. Automatic lets ElevenLabs tell; Gary answers in the language you used.")
+        }
+        .listRowBackground(dim)
+    }
+
+    private var thisPhone: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Visualizer").font(Typeface.callout)
+                Picker(
+                    "Visualizer",
+                    selection: Binding(get: { app.voice.kind }, set: { app.voice.setKind($0) })
+                ) {
+                    ForEach(VisualizerKind.allCases) { kind in
+                        Text(kind.label).tag(kind)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("voice-visualizer-setting")
+                VoiceVisualizerView(kind: app.voice.kind, phase: .speaking, tap: app.voice.tap, pretend: true)
+                    .frame(height: 72)
+                    .frame(maxWidth: .infinity)
+                Text(app.voice.kind.about).font(Typeface.small).foregroundStyle(Palette.muted)
+            }
+            .padding(.vertical, 4)
+            SettingToggle(
+                title: "Interrupt by talking",
+                hint: "Talk over Gary to stop him. Off: a tap on the light stops him. It learns how loud his voice comes back into the microphone; with the loudspeaker loud, headphones work best.",
+                on: app.voice.bargeIn
+            ) { on in
+                app.voice.setBargeIn(on)
+            }
+            .accessibilityIdentifier("voice-barge-in")
+        } header: {
+            Text("This iPhone")
+        }
+        .listRowBackground(dim)
+    }
+
+    private var credits: some View {
+        Section {
+            if let usage {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(groupedNumber(usage.used))
+                            .font(Typeface.dot(22, relativeTo: .title3))
+                            .foregroundStyle(Palette.orangeLight)
+                        Text(creditsLine(usage))
+                            .font(Typeface.small)
+                            .foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Palette.hi.opacity(0.08))
+                            Capsule()
+                                .fill(usage.low ? Palette.error : Palette.orange)
+                                .frame(width: proxy.size.width * usage.share)
+                        }
+                    }
+                    .frame(height: 6)
+                    .accessibilityHidden(true)
+                }
+                .padding(.vertical, 4)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("voice-credits")
+            } else {
+                Text(usageProblem ?? "Asking ElevenLabs…").font(Typeface.small).foregroundStyle(Palette.muted)
+            }
+        } header: {
+            Text("Credits")
+        } footer: {
+            Text("Speaking an answer costs one character a letter. Voice mode says so quietly when little is left.")
+        }
+        .listRowBackground(dim)
+    }
+
+    private func creditsLine(_ usage: VoiceUsage) -> String {
+        var words = "of \(groupedNumber(usage.limit)) characters used"
+        if !usage.tier.isEmpty { words += " on \(usage.tier)" }
+        if let resets = usage.resetsAt {
+            words += ", resets " + Date(timeIntervalSince1970: resets).formatted(.dateTime.day().month(.abbreviated))
+        }
+        return words + "."
+    }
+
+    private func inUse(_ voice: VoiceSettings) -> String {
+        guard let voices else { return voicesProblem == nil ? "Reading the voices…" : "–" }
+        let name = voices.inUse(voice.voice)
+        return name.isEmpty ? "–" : name
+    }
+
+    /// The voices and the credits, when voice is ready.
+    private func load() async {
+        guard let client = app.client, app.config?.voice?.ready == true else {
+            voices = nil
+            usage = nil
+            return
+        }
+        do {
+            voices = try await client.voices()
+            voicesProblem = nil
+        } catch {
+            voicesProblem = ApiError.wrap(error).message
+        }
+        guard (app.health?.api ?? 1) >= voiceUsageAPI else { return }
+        do {
+            usage = try await client.voiceUsage()
+            usageProblem = nil
+        } catch {
+            usageProblem = ApiError.wrap(error).message
+        }
+    }
+
+    /// One short line in this voice, through gary serve (its key stays there).
+    private func hear(_ info: VoiceInfo) async {
+        guard let client = app.client else { return }
+        previewing = info.id
+        previewProblem = nil
+        defer { if previewing == info.id { previewing = nil } }
+        do {
+            let audio = try await client.speak(voicePreviewLine(info.name), voice: info.id)
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .spokenAudio)
+            try? session.setActive(true)
+            let made = try AVAudioPlayer(data: audio)
+            player = made
+            made.play()
+            try? await Task.sleep(for: .seconds(made.duration))
+        } catch {
+            previewProblem = ApiError.wrap(error).message
         }
     }
 }
