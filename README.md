@@ -180,7 +180,8 @@ after turn, with a pixel visualizer that follows your voice and his. ElevenLabs 
 speaks (your key stays on the daemon); Gary's own model, memory and approvals do the rest, and an
 approval still waits for your hand on screen. **The
 iPhone app** is native SwiftUI, with push for finished jobs and questions, approve from the
-notification, and a share sheet to send photos and files into a new chat.
+notification, a share sheet to send photos and files into a new chat, and the same voice mode:
+tap the waveform in an empty message box and talk.
 
 <p align="center">
   <img src="docs/readme/phone.webp" alt="Gary in a phone browser: a chat and the memory" width="60%">

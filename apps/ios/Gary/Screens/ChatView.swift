@@ -312,6 +312,7 @@ struct ChatScreen: View {
             "voice-speaking": .speaking, "voice-waiting": .waiting, "voice-failed": .failed,
         ]
         guard let demo = app.launch.demo, let phase = phases[demo] else {
+            // the Talk button tapped: voice mode, or the line saying why not
             if app.launch.demo == "voice-open" { app.voice.open(in: chat, app: app) }
             return
         }

@@ -494,6 +494,18 @@ final class VoiceModeModel {
 
     /// Open voice mode in `chat`, or say in the chat why it cannot.
     func open(in chat: ChatModel, app: AppModel) {
+        // not read yet (just connected, or never asked): ask, then open
+        if app.config?.voice == nil, settings == nil, hasVoiceMode(app.health?.api), let client = app.client {
+            Task {
+                await refresh(client, api: app.health?.api)
+                if settings != nil {
+                    open(in: chat, app: app)
+                } else {
+                    chat.voiceBlocked = voiceBlocked(nil, api: app.health?.api)
+                }
+            }
+            return
+        }
         if let why = voiceBlocked(app.config?.voice ?? settings, api: app.health?.api) {
             chat.voiceBlocked = why
             return

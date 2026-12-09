@@ -67,7 +67,8 @@ A connection given this way is never saved.
 | `-garyPage memory` | open over the chat: `sidebar`, `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `themes`, `settings-<page>` (`settings-features`, `settings-voice`, `settings-appearance`, ...) |
 | `-garySpeech nb-NO` | start with this speech language for voice input |
 | `-garySession s-live` | open this session instead of a new chat |
-| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice`, `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), and on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks) |
+| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not) |
+| `-gary.voice.visualizer columns` | voice mode's visualizer: `ember`, `columns`, `trace` |
 | `-garyMotion reduced` | full, system, reduced |
 
 ## Themes
@@ -138,7 +139,46 @@ layer"; the website's version is `static/dither.js` in the gary-site repo). On t
 Settings > Appearance > Big animations switches Quiff's jump and the text flight off on their
 own (`garyBigMotion` in the environment); everything small still moves.
 
-## Voice
+## Voice mode
+
+Talking with Gary hands free (API 25, as on the desktop: docs/config.md, "Voice"). The daemon
+keeps the ElevenLabs key; the phone sends a recording and gets text back, sends text and gets
+audio back. Everything said is an ordinary message in the open chat, sent with `voice: true`.
+
+- **The way in:** the waveform where Send is, in an empty composer (Send comes back as soon as
+  something is typed), in a chat and on Home (Home's opens a new chat in voice mode). Below API
+  25 Send stays as it was. With voice off or without a key the waveform says so in one line with
+  the way to Settings > Voice.
+- **The loop** is GaryKit's `VoiceDriver`, the desktop's `lib/voice.ts` behind small protocols
+  (microphone, speaker, chat), with the desktop's `voiceLoop.ts`, `voiceEnd.ts` and
+  `voiceSpeech.ts` ported case for case (`VoiceLoop.swift`, `VoiceEnd.swift`, `VoiceSpeech.swift`
+  and their tests): listening, hearing, sending, thinking, speaking, listening again; an approval
+  stops it until it is answered on screen (never by voice); a question is read out and his next
+  words answer it; what is spoken is the answer's text only, sentence by sentence as it streams.
+- **The sound** (`Components/VoiceMode.swift`): one AVAudioEngine with Apple's voice processing on
+  the microphone (echo cancellation), the session in playAndRecord / voiceChat, out of the
+  loudspeaker unless headphones or a Bluetooth headset are there. His words are recorded as AAC
+  (audio/mp4). Gary's are played one clip a sentence on a player node as each clip arrives; the
+  first sentence goes alone, so it is heard while the answer is still being written. The level
+  and spectrum are read with the desktop's numbers (GaryKit `VoiceAudio.swift` writes out the
+  browser's AnalyserNode).
+- **The phone's rules:** the screen stays awake while voice mode is open; the silent switch does
+  not mute it (he started a conversation, like a call); other apps' music stops while it is open.
+  A call, Siri or another app taking the sound pauses it, and it goes on by itself when iOS says
+  it may. The app going to the background pauses it too (no listening in the background); "Go
+  on" listens again. Headphones pulled out stop Gary talking. Leaving the chat (another chat, a
+  page pushed over it) ends voice mode; the chat stays.
+- **The panel** (`Components/VoicePanel.swift`) takes the composer's place: the visualizer
+  (Ember, Columns or Trace, GaryKit's `Visualizers.swift`, the desktop's pictures cell for cell)
+  with his last words and the sentence Gary says under it, the state, notes (not understood,
+  little credit left) and End. Tap the light to stop Gary; hold it to talk in a noisy room.
+  Haptics mark heard, sent, an approval, a failure and his turn again. VoiceOver reads the state
+  and both captions; its actions stop Gary, and start and send a recording.
+- **Settings > Voice:** voice mode on or off, the ElevenLabs key, the voice (with Hear, which
+  speaks one short line through gary serve), the language, the visualizer (with a live preview),
+  interrupt by talking (off by default), and the credits used this period (API 26).
+
+## Dictation
 
 The mic turns speech into text in the composer; nothing is sent until Send. Recognition is
 Apple's: the speech model of iOS 26 (`SpeechAnalyzer` with a `SpeechTranscriber`, on the iPhone

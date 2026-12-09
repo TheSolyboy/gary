@@ -92,6 +92,23 @@ fake PATCH /v1/config '{"themes": {"market": ""}}'
 shot 45-themes-market-off 6 "${GARY[@]}" -garyPage themes
 fake PATCH /v1/config '{"themes": {"market": "https://gary-agent.space"}}'
 shot 46-settings-appearance 5 "${GARY[@]}" -garyPage settings-appearance
+
+# Voice mode (API 25, 26). The simulator has no microphone: each state is shown still, with a
+# voice that is not there (-garyDemo voice-<state>). voice-open taps Talk: with voice off it says so.
+shot 64-voice-off-note 6 "${GARY[@]}" -garyDemo voice-open
+shot 65-voice-listening 5 "${GARY[@]}" -garyDemo voice-listening
+shot 66-voice-hearing 5 "${GARY[@]}" -garyDemo voice-hearing
+shot 67-voice-thinking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-thinking
+shot 68-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
+shot 69-voice-approval 10 "${GARY[@]}" -garySession s-live -garyDemo voice-waiting
+shot 70-voice-failed 5 "${GARY[@]}" -garyDemo voice-failed
+shot 71-voice-columns 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking -gary.voice.visualizer columns
+shot 72-voice-trace 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-hearing -gary.voice.visualizer trace
+fake POST /v1/_fake '{"voice": "nokey"}'
+shot 73-settings-voice-no-key 5 "${GARY[@]}" -garyPage settings-voice
+fake POST /v1/_fake '{"voice": "on"}'
+shot 74-settings-voice-on 6 "${GARY[@]}" -garyPage settings-voice
+fake POST /v1/_fake '{"voice": "off"}'
 fake PUT /v1/themes/active '{"id": "gary-themes/paper"}'
 shot 50-paper-new-chat 6 "${GARY[@]}"
 shot 51-paper-chat-approval 9 "${GARY[@]}" -garySession s-live
@@ -102,11 +119,14 @@ shot 55-paper-settings 5 "${GARY[@]}" -garyPage settings
 shot 56-paper-memory 9 "${GARY[@]}" -garyPage memory
 shot 57-paper-themes 6 "${GARY[@]}" -garyPage themes
 shot 58-paper-artifacts 5 "${GARY[@]}" -garyPage artifacts
+shot 75-paper-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
+shot 76-paper-voice-listening 5 "${GARY[@]}" -garyDemo voice-listening
 fake POST /v1/themes/install '{"id": "gary-themes/terminal"}'
 fake PUT /v1/themes/active '{"id": "gary-themes/terminal"}'
 shot 59-terminal-chat 6 "${GARY[@]}" -garySession s-tools
 shot 60-terminal-home 6 "${GARY[@]}" -garyPage home
 shot 61-terminal-settings-appearance 5 "${GARY[@]}" -garyPage settings-appearance
+shot 77-terminal-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 fake PUT /v1/themes/active '{"id": "gary"}'
 fake DELETE /v1/themes/gary-themes%2Fterminal
 
@@ -118,6 +138,10 @@ shot 19-large-type-sidebar 5 "${GARY[@]}" -garyPage sidebar
 shot 39-large-type-approval 9 "${GARY[@]}" -garySession s-live
 shot 62-large-type-themes 6 "${GARY[@]}" -garyPage themes
 shot 63-large-type-settings-appearance 5 "${GARY[@]}" -garyPage settings-appearance
+shot 78-large-type-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
+fake POST /v1/_fake '{"voice": "on"}'
+shot 79-large-type-settings-voice 6 "${GARY[@]}" -garyPage settings-voice
+fake POST /v1/_fake '{"voice": "off"}'
 xcrun simctl ui "$UDID" content_size large
 
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
