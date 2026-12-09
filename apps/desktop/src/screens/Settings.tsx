@@ -2606,12 +2606,12 @@ function AppearanceSection() {
       info="Gary's own theme: warm glass over a dark background, orange accent."
     >
       <div className="swatches" aria-hidden>
-        <i style={{ background: "#0d0a08" }} />
-        <i style={{ background: "#f2902b" }} />
-        <i style={{ background: "#ffb35c" }} />
-        <i style={{ background: "#efe9e3" }} />
-        <i style={{ background: "#5bd68a" }} />
-        <i style={{ background: "#8f78f0" }} />
+        <i style={{ background: "var(--bg)" }} />
+        <i style={{ background: "var(--o)" }} />
+        <i style={{ background: "var(--o2)" }} />
+        <i style={{ background: "var(--txt)" }} />
+        <i style={{ background: "var(--ok)" }} />
+        <i style={{ background: "var(--wait)" }} />
       </div>
       <MotionChoice />
       <BigMotionChoice />

@@ -8,6 +8,7 @@ import { Component, forwardRef, lazy, Suspense, useCallback, useState } from "re
 import type { ReactNode } from "react";
 import type { Constellation as Scene } from "../lib/graph";
 import { hasWebGL, type ViewKind } from "../lib/graph3d";
+import { useThemeStamp } from "../lib/hooks";
 import { Constellation, type ConstellationHandle } from "./Constellation";
 import { Spinner } from "./Icons";
 
@@ -78,6 +79,8 @@ export const MemoryView = forwardRef<ConstellationHandle, MemoryViewProps>(funct
   { kind, motion, onFail, ...view },
   ref,
 ) {
+  // the 3D picture is built in the theme's colours: a new theme builds it again
+  const stamp = useThemeStamp();
   if (kind === "flat") return <Constellation ref={ref} {...view} />;
   return (
     <Boundary onError={onFail}>
@@ -88,7 +91,7 @@ export const MemoryView = forwardRef<ConstellationHandle, MemoryViewProps>(funct
           </div>
         }
       >
-        <Memory3D ref={ref} {...view} motion={motion} onFail={onFail} />
+        <Memory3D key={stamp} ref={ref} {...view} motion={motion} onFail={onFail} />
       </Suspense>
     </Boundary>
   );

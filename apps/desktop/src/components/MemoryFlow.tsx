@@ -47,6 +47,8 @@ import {
   type XY,
 } from "../lib/memoryFlow";
 import { useBigMotion, useMotion } from "../lib/motion";
+import { useThemeStamp } from "../lib/hooks";
+import { colour, rgba } from "../lib/theme";
 import { Constellation } from "./Constellation";
 import { Icon } from "./Icons";
 import { webglWorks } from "./MemoryView";
@@ -61,8 +63,10 @@ const HOLD_MS = 4500;
 const NO_HIDDEN = new Set<number>();
 
 type RGB = [number, number, number];
-const ORANGE: RGB = [255, 179, 92];
-const GREEN: RGB = [120, 240, 165];
+// the theme's colours, read when a dot or a ring starts: recalled memories fly in the light
+// accent, saved ones in a light green
+const ORANGE = (): RGB => colour("o2");
+const GREEN = (): RGB => colour("ok-flow");
 
 /** What the flow needs of the 3D engine. */
 interface StageLike {
@@ -200,7 +204,7 @@ export class FlowFx {
     const now = performance.now();
     indexes.slice(0, HITS_WITH_DOTS).forEach((index, k) => {
       const at = now + 140 + k * 220;
-      this.rings.push({ index, start: at, duration: 900, colour: [255, 200, 140], dot: false });
+      this.rings.push({ index, start: at, duration: 900, colour: colour("o-ring"), dot: false });
       for (let j = 0; j < DOTS_PER_HIT; j++) {
         this.add({
           from: () => this.nodeAt(index),
@@ -210,7 +214,7 @@ export class FlowFx {
           bend: (Math.random() - 0.5) * 180,
           lift: -80 - Math.random() * 120,
           size: 2.2,
-          colour: ORANGE,
+          colour: ORANGE(),
           trail: [],
           land: onLand,
         });
@@ -234,7 +238,7 @@ export class FlowFx {
         bend: (Math.random() - 0.5) * 160,
         lift: -90 - Math.random() * 110,
         size: 2.6,
-        colour: GREEN,
+        colour: GREEN(),
         trail: [],
       });
     }
@@ -246,7 +250,7 @@ export class FlowFx {
     if (!indexes.length) return;
     const now = performance.now();
     indexes.forEach((index, k) =>
-      this.rings.push({ index, start: now + 150 + k * 160, duration: 2600, colour: GREEN, dot: true }),
+      this.rings.push({ index, start: now + 150 + k * 160, duration: 2600, colour: GREEN(), dot: true }),
     );
     if (this.motion) {
       this.wake();
@@ -317,7 +321,7 @@ export class FlowFx {
       ctx.clip();
       for (let k = 0; k < 3; k++) {
         const r = (elapsed * 90 + k * (reach / 3)) % reach;
-        ctx.strokeStyle = `rgba(255,179,92,${0.32 * (1 - r / reach)})`;
+        ctx.strokeStyle = rgba("o2", 0.32 * (1 - r / reach));
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -385,7 +389,7 @@ export class FlowFx {
         ctx.beginPath();
         ctx.arc(p.x, p.y, 10, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = "#fff3e4";
+        ctx.fillStyle = rgba("o-spark");
         ctx.beginPath();
         ctx.arc(p.x, p.y, dot.size * 0.8, 0, Math.PI * 2);
         ctx.fill();
@@ -808,6 +812,7 @@ export function MemoryFlowCard({
 }) {
   const { scene, loaded, bank, phase, lines, matched, count, motion, onStage } = flow;
   const [failed, setFailed] = useState(false);
+  const stamp = useThemeStamp();
   const webgl = useMemo(() => webglWorks(), []);
   const flatNow = !(webgl && !failed);
   const flatPick = flow.flat;
@@ -818,6 +823,7 @@ export function MemoryFlowCard({
     picture = (
       <Suspense fallback={null}>
         <MemoryPreview
+          key={stamp}
           scene={scene}
           motion={motion}
           onFail={() => setFailed(true)}

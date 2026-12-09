@@ -10,13 +10,13 @@
  */
 
 import { useEffect, useRef } from "react";
+import { useThemeStamp } from "../lib/hooks";
 import { useMotion } from "../lib/motion";
 import {
-  GLOW_RAMP,
   WINDOW_GLOW,
   calmFactor,
-  colourBytes,
   glowGrid,
+  glowRamp,
   paintGlow,
   type Blob,
   type Calm,
@@ -29,7 +29,6 @@ const FRAME_MS = 1000 / 30;
 const MAX_CELLS = 90_000;
 /** How far from a calm area the glow is back to full, in px. */
 const FEATHER = 110;
-const RAMP = GLOW_RAMP.map(colourBytes);
 
 export function DitherGlow({
   blobs = WINDOW_GLOW,
@@ -44,11 +43,16 @@ export function DitherGlow({
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const moving = useMotion();
+  // the theme's glow and ground, drawn again when the theme changes
+  const stamp = useThemeStamp();
 
   useEffect(() => {
     const canvas = ref.current;
     const ctx = canvas?.getContext?.("2d");
     if (!canvas || !ctx) return;
+    const ramp = glowRamp();
+    // a theme without the dithered light (pixels.glow 0): nothing to draw or to keep moving
+    const lit = ramp.some((step) => step[3] > 0);
     // the cells are drawn one pixel each on a small canvas, then scaled up with hard edges;
     // the gap between two dots is cut out with a pattern
     const small = document.createElement("canvas");
@@ -120,7 +124,7 @@ export function DitherGlow({
       const calm = calmNow();
       if ((!grid || keyOf(calm) !== calmKey) && !lay(calm)) return;
       if (!grid || !image) return;
-      paintGlow(grid, image.data, t, RAMP, seed);
+      paintGlow(grid, image.data, t, ramp, seed);
       smallCtx.putImageData(image, 0, 0);
       ctx.globalCompositeOperation = "copy";
       ctx.imageSmoothingEnabled = false;
@@ -136,7 +140,7 @@ export function DitherGlow({
       if (lay(calmNow())) draw();
     };
 
-    const awake = () => moving && onScreen && !document.hidden;
+    const awake = () => lit && moving && onScreen && !document.hidden;
     const tick = () => {
       timer = 0;
       if (!awake()) return;
@@ -182,7 +186,7 @@ export function DitherGlow({
       seen?.disconnect();
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [moving, blobs, gain, cell, seed]);
+  }, [moving, blobs, gain, cell, seed, stamp]);
 
   return <canvas ref={ref} className="dith" aria-hidden="true" data-testid="dither" data-moving={moving ? "1" : "0"} />;
 }

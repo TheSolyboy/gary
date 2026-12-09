@@ -4,6 +4,8 @@
  * is in components/Dither.tsx, lib/sweep.ts and components/HoldButton.tsx.
  */
 
+import { colour, glowStrength } from "./theme";
+
 /** Bayer 4 x 4, as thresholds in 0..1. The same matrix the website and the iPhone app use. */
 export const BAYER: readonly number[] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(
   (v) => (v + 0.5) / 16,
@@ -37,7 +39,8 @@ export const WINDOW_GLOW: readonly Blob[] = [
 /**
  * From dark to light, picked by how strong the field is in a cell. A working tool has text
  * straight on its ground, so the window's ramp stays in the browns; the bright one is for a
- * contained picture (the website's plates).
+ * contained picture (the website's plates). These are Gary's own colours; the app draws the
+ * theme's (`glowRamp()`).
  */
 export const GLOW_RAMP: readonly string[] = [
   "rgba(120,52,14,.4)",
@@ -51,6 +54,23 @@ export const GLOW_RAMP_BRIGHT: readonly string[] = [
   "#e2801f",
   "#ffb35c",
 ];
+
+/**
+ * The window's ramp in the active theme, as bytes for image data: built from the theme's glow
+ * and ground (lib/theme.ts ramp0..2, glow), each step as strong as the theme's `pixels.glow`
+ * says (1 is Gary's own, 0 draws nothing).
+ */
+export function glowRamp(): [number, number, number, number][] {
+  const k = glowStrength();
+  return (
+    [
+      ["ramp0", 0.4],
+      ["ramp1", 0.5],
+      ["ramp2", 0.6],
+      ["glow", 1],
+    ] as const
+  ).map(([token, alpha]) => [...colour(token), Math.round(alpha * k * 255)] as [number, number, number, number]);
+}
 
 /** A rectangle the glow keeps out of (the chat's transcript), in the same units as the point. */
 export type Calm = { left: number; top: number; right: number; bottom: number };

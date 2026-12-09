@@ -1,5 +1,12 @@
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { peek, put, watch, type PutOptions } from "./cache";
+import { onThemeChange, themeStamp } from "./theme";
+
+/** A number that changes whenever the theme does: put it in a canvas effect's dependencies so
+ * the canvas draws again in the new colours (lib/theme.ts). */
+export function useThemeStamp(): number {
+  return useSyncExternalStore(onThemeChange, themeStamp, () => 0);
+}
 
 /** Load something from Gary, again when `deps` change, and every `every` ms if given. */
 export function useLoad<T>(

@@ -12,9 +12,9 @@ import { handOff, openSettings, useGary, type Route } from "../lib/context";
 import { centreOf, pageWave } from "../lib/wave";
 import { GARY, useAgents } from "../lib/agents";
 import type { Agent } from "../lib/api";
-import { useCached } from "../lib/hooks";
+import { useCached, useThemeStamp } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
-import { LEVEL_COLOURS, cellDate } from "../lib/usageMonth";
+import { cellDate, levelColours } from "../lib/usageMonth";
 import { halfGrid, type YearCell } from "../lib/usageHalf";
 import { PLAN_LABEL, PLAN_REFRESH_MS, PLAN_USAGE_DAYS, PLAN_USAGE_KEY } from "../lib/plan";
 import {
@@ -393,6 +393,9 @@ function PlanCard({ windows }: { windows: PlanWindow[] }) {
 function HalfCard({ daily }: { daily: { day: string; total_tokens: number }[] | null }) {
   const grid = useMemo(() => halfGrid(daily), [daily]);
   const [picked, setPicked] = useState<YearCell | null>(null);
+  const stamp = useThemeStamp();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const levels = useMemo(levelColours, [stamp]);
   const words = (cell: YearCell) =>
     `${cellDate(cell)} · ${cell.future ? "to come" : `${compactNumber(cell.tokens)} tokens`}`;
   return (
@@ -427,7 +430,7 @@ function HalfCard({ daily }: { daily: { day: string; total_tokens: number }[] | 
                 style={{
                   gridColumn: w + 2,
                   gridRow: d + 2,
-                  ...(cell.future ? {} : { background: LEVEL_COLOURS[cell.level] }),
+                  ...(cell.future ? {} : { background: levels[cell.level] }),
                 }}
                 tabIndex={0}
                 role="img"
@@ -469,7 +472,7 @@ function HalfCard({ daily }: { daily: { day: string; total_tokens: number }[] | 
         </dl>
         <span className="ulegend" aria-label="Fewer tokens to more">
           Less
-          {LEVEL_COLOURS.map((colour, level) => (
+          {levels.map((colour, level) => (
             <i key={level} style={{ background: colour }} />
           ))}
           More

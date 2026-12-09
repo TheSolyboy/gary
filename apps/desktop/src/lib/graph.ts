@@ -8,6 +8,7 @@ import type { GraphEdge, LinkType, Memory, MemoryGraph } from "./api";
 import { LINK_TYPES } from "./api";
 import { backbone, clusterLayout } from "./clusters";
 import { layout3d } from "./graph3d";
+import { DEFAULT_THEME, activeTheme, colour, keptColour, mixRgb, rgbOf } from "./theme";
 
 export type Point = [number, number];
 
@@ -86,10 +87,6 @@ export function normalise(points: Point[]): Point[] {
 // --- looks: the same scale as gary/cli/memdraw.py ---------------------------------------------
 
 export type RGB = [number, number, number];
-export const BG: RGB = [13, 10, 8];
-export const ORANGE: RGB = [242, 144, 43];
-export const ORANGE2: RGB = [255, 179, 92];
-export const DOT: RGB = [185, 103, 31];
 
 export function mix(a: RGB, b: RGB, t: number): RGB {
   const k = Math.min(Math.max(t, 0), 1);
@@ -100,27 +97,36 @@ export function mix(a: RGB, b: RGB, t: number): RGB {
   ];
 }
 
-/** Dimmed dot orange, then --o, then --o2, as a memory gets more linked. */
+/** The dimmed dot colour, then --o, then --o2, as a memory gets more linked (the theme's). */
 export function dotColour(share: number): RGB {
   const s = Math.min(Math.max(share, 0), 1);
-  if (s < 0.6) return mix(mix(DOT, BG, 0.3), ORANGE, s / 0.6);
-  return mix(ORANGE, ORANGE2, (s - 0.6) / 0.4);
+  if (s < 0.6) return mix(mix(colour("o-dot"), colour("bg"), 0.3), colour("o"), s / 0.6);
+  return mix(colour("o"), colour("o2"), (s - 0.6) / 0.4);
 }
 
 // --- colour by type, faded by age ----------------------------------------------------------------
 
 /** The hue of each kind of memory. Gary's orange is his own experience; the rest step away
- * from it. Anything else the engine returns is drawn in the muted text colour. */
-export const TYPE_COLOURS: Record<string, RGB> = {
-  experience: [242, 144, 43], // --o, #f2902b
-  world: [232, 207, 160], // warm sand, #e8cfa0
-  observation: [95, 191, 174], // soft teal, #5fbfae
-};
-export const UNKNOWN_COLOUR: RGB = [154, 144, 137]; // --mut, #9a9089
+ * from it. The hues are the same in every theme (lib/theme.ts KEPT: on a light ground they are
+ * only made darker until they read). Anything else the engine returns is drawn in the theme's
+ * muted text colour. */
+export function typeColours(night = false): Record<string, RGB> {
+  const of = night ? keptColour : colour;
+  return {
+    experience: of("mem-exp"), // #f2902b, Gary's own orange
+    world: of("mem-world"), // warm sand, #e8cfa0
+    observation: of("mem-obs"), // soft teal, #5fbfae
+  };
+}
+export function unknownColour(): RGB {
+  return colour("mut");
+}
 export const TYPE_ORDER = ["experience", "world", "observation"] as const;
 
-export function typeColour(type: string | null | undefined): RGB {
-  return (type && TYPE_COLOURS[type]) || UNKNOWN_COLOUR;
+/** `night`: for the 3D picture, which has a dark ground of its own in every theme. */
+export function typeColour(type: string | null | undefined, night = false): RGB {
+  if (type === "experience" || type === "world" || type === "observation") return typeColours(night)[type];
+  return night && activeTheme().theme.scheme === "light" ? rgbOf(DEFAULT_THEME.colors.muted) : unknownColour();
 }
 
 // How recall weighs a memory's age: the same curve as the reranker's default in
@@ -171,13 +177,18 @@ function fromHsv(h: number, s: number, v: number): RGB {
 /**
  * A memory's colour: the hue says its type, how much colour it has left says its age. Fresh
  * (1.0) is the type's full colour; at the reranker's floor (0.1) it keeps OLD_SATURATION of
- * its saturation and OLD_BRIGHTNESS of its brightness.
+ * its saturation and OLD_BRIGHTNESS of its brightness. On a light ground an old memory fades
+ * towards the ground instead (darker would make it stand out more). `night`: for the 3D
+ * picture, which has a dark ground of its own.
  */
-export function memoryColour(type: string | null | undefined, fresh: number): RGB {
+export function memoryColour(type: string | null | undefined, fresh: number, night = false): RGB {
   const t = Math.min(Math.max((fresh - RECENCY_FLOOR) / (1 - RECENCY_FLOOR), 0), 1);
-  const [h, s, v] = toHsv(typeColour(type));
+  const [h, s, v] = toHsv(typeColour(type, night));
   const keepS = OLD_SATURATION + (1 - OLD_SATURATION) * t;
   const keepV = OLD_BRIGHTNESS + (1 - OLD_BRIGHTNESS) * t;
+  if (!night && activeTheme().theme.scheme === "light") {
+    return mixRgb(fromHsv(h, s * keepS, v), colour("bg"), (1 - t) * 0.5);
+  }
   return fromHsv(h, s * keepS, v * keepV);
 }
 

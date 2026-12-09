@@ -10,9 +10,9 @@
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
 import type { Memory } from "../lib/api";
+import { useThemeStamp } from "../lib/hooks";
+import { colour as token } from "../lib/theme";
 import {
-  BG,
-  ORANGE2,
   between,
   closest,
   dotRadius,
@@ -42,7 +42,6 @@ export interface ConstellationHandle {
 }
 
 const HOME: Camera = { x: 0, y: 0, zoom: 1 };
-const LINE: RGB = [242, 160, 90];
 
 function rgba([r, g, b]: RGB, alpha: number): string {
   return `rgba(${r},${g},${b},${alpha})`;
@@ -123,9 +122,9 @@ export const Constellation = forwardRef<
     const radiusX = Math.min(Math.max(toScreen(camera, [1, 0], w, h)[0] - middle[0], 120), w * 1.4);
     const radiusY = Math.min(Math.max(toScreen(camera, [0, 1], w, h)[1] - middle[1], 100), h * 1.4);
     for (const [scale, offset, colour, alpha] of [
-      [1.3, [0, 0.05], [90, 42, 16], 0.62],
-      [0.75, [-0.12, -0.08], [194, 98, 28], 0.34],
-      [0.36, [-0.1, -0.12], [255, 154, 61], 0.13],
+      [1.3, [0, 0.05], token("haze-flat"), 0.62],
+      [0.75, [-0.12, -0.08], token("o-ember"), 0.34],
+      [0.36, [-0.1, -0.12], token("o-nebula"), 0.13],
     ] as [number, Point, RGB, number][]) {
       ctx.save();
       ctx.translate(middle[0] + offset[0] * radiusX, middle[1] + offset[1] * radiusY);
@@ -156,7 +155,7 @@ export const Constellation = forwardRef<
     if (searching) alpha *= 0.55;
     ctx.globalCompositeOperation = "lighter";
     ctx.lineWidth = 1;
-    ctx.strokeStyle = rgba(LINE, alpha);
+    ctx.strokeStyle = rgba(token("o-line"), alpha);
     ctx.beginPath();
     for (const [a, b] of picked.current.lines) {
       if (hidden.has(a) || hidden.has(b)) continue;
@@ -168,7 +167,7 @@ export const Constellation = forwardRef<
     // the selected memory's links light up
     const lit = selected >= 0 ? (scene.neighbours[selected] ?? []) : [];
     if (lit.length && !hidden.has(selected)) {
-      ctx.strokeStyle = rgba(ORANGE2, 0.42);
+      ctx.strokeStyle = rgba(token("o2"), 0.42);
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       for (const { other } of lit) {
@@ -223,9 +222,9 @@ export const Constellation = forwardRef<
       if (searching) {
         if (matched.has(i)) {
           r *= 1.3;
-          colour = mix(colour, ORANGE2, 0.6);
+          colour = mix(colour, token("o2"), 0.6);
         } else {
-          colour = mix(BG, colour, 0.4);
+          colour = mix(token("bg"), colour, 0.4);
           r *= 0.8;
         }
       }
@@ -244,7 +243,7 @@ export const Constellation = forwardRef<
     ] as [number, number, number][]) {
       if (i < 0 || i >= count || hidden.has(i) || (i === s.hover && i === selected)) continue;
       const r = dotRadius(scene.share[i], scene.density, camera.zoom) + gap;
-      ctx.strokeStyle = rgba(ORANGE2, ringAlpha);
+      ctx.strokeStyle = rgba(token("o2"), ringAlpha);
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(points[i][0], points[i][1], r, 0, Math.PI * 2);
@@ -344,11 +343,17 @@ export const Constellation = forwardRef<
     schedule();
   }, [resetKey, schedule]);
 
-  // redraw on anything that changes the picture
+  // redraw on anything that changes the picture, the theme's colours too
+  const stamp = useThemeStamp();
   useEffect(() => {
     picked.current = null;
     schedule();
   }, [scene, selected, matched, hidden, schedule]);
+  useEffect(() => {
+    colours.current = { scene: null, list: [] };
+    sprites.current.clear();
+    schedule();
+  }, [stamp, schedule]);
 
   // the canvas follows the size of its box
   useEffect(() => {

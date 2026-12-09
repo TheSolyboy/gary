@@ -20,7 +20,7 @@ import { useAgents } from "../lib/agents";
 import { useBanks } from "../lib/memoryBank";
 import { flowScene } from "../lib/memoryFlow";
 import { PREVIEW_MAX, hotGraph, loadGraph, type GraphAsk } from "../lib/graphStore";
-import { useCached } from "../lib/hooks";
+import { useCached, useThemeStamp } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
 import {
   KIND_ORDER,
@@ -204,6 +204,8 @@ function CloudCard({
 }) {
   const { client, health } = useGary();
   const motion = useMotion();
+  // the 3D picture is built in the theme's colours: a new theme builds it again
+  const stamp = useThemeStamp();
   const api = health.api ?? 1;
   // every memory of the bank, the same picture the Memory page opens with (lib/graphStore.ts:
   // kept in memory and IndexedDB with Gary's ETag), so each warms the other
@@ -244,7 +246,7 @@ function CloudCard({
   if (scene && webgl && !failed) {
     picture = (
       <Suspense fallback={null}>
-        <MemoryPreview scene={scene} motion={motion} onFail={() => setFailed(true)} />
+        <MemoryPreview key={stamp} scene={scene} motion={motion} onFail={() => setFailed(true)} />
       </Suspense>
     );
   } else if (scene) {

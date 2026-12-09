@@ -6,6 +6,8 @@
  * even rows (`stripLayout`). Nothing here touches the DOM, so it is tested with Vitest.
  */
 
+import { colour, hexOf } from "./theme";
+
 export interface DayTokens {
   /** YYYY-MM-DD, local. */
   day: string;
@@ -130,11 +132,8 @@ export function cellDate(cell: Pick<MonthCell, "day">): string {
   return `${weekday} ${d} ${month}`;
 }
 
-/** The five steps' colours, from an empty cell to Gary's light orange (--o2). */
-export const LEVEL_COLOURS = [
-  "rgba(255, 255, 255, 0.06)",
-  "#5c3216",
-  "#94501d",
-  "#d27424",
-  "#ffb35c",
-] as const;
+/** The five steps' colours, from an empty cell to the theme's light accent (--o2). */
+export function levelColours(): string[] {
+  const [r, g, b] = colour("hi");
+  return [`rgba(${r}, ${g}, ${b}, 0.06)`, ...(["use1", "use2", "use3", "o2"] as const).map((token) => hexOf(colour(token)))];
+}

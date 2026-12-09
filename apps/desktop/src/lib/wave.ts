@@ -10,6 +10,7 @@
 
 import { bigMotionOn } from "./motion";
 import { threshold, waveCell, WAVE_BAND } from "./pixel";
+import { colour } from "./theme";
 
 const CELL = 6;
 const WAVE_MS = 900;
@@ -17,12 +18,7 @@ const WAVE_MS = 900;
 const STUCK_MS = 4000;
 
 /** From the wave's bright leading edge to its dark trailing one. */
-const RAMP: readonly (readonly [number, number, number])[] = [
-  [255, 179, 92],
-  [242, 144, 43],
-  [201, 112, 31],
-  [110, 52, 16],
-];
+const RAMP = ["o2", "o", "glow", "wave3"] as const;
 
 /** A wave rolls: it starts and ends gently, and moves evenly in between. */
 const roll = (p: number) => 0.5 - 0.5 * Math.cos(Math.PI * p);
@@ -155,7 +151,8 @@ export function pageWave(origin: { x: number; y: number }, page: HTMLElement | n
     old.style.webkitMaskImage = cut;
     const ripple = now / 240;
     const data = image.data;
-    const last = RAMP.length - 1;
+    const ramp = RAMP.map((token) => colour(token));
+    const last = ramp.length - 1;
     for (let i = 0; i < distance.length; i++) {
       const d = distance[i] * (1 + 0.02 * Math.sin(angle[i] * 5 + ripple));
       const cell = waveCell(d, front, cellThreshold[i]);
@@ -168,9 +165,9 @@ export function pageWave(origin: { x: number; y: number }, page: HTMLElement | n
       const lo = Math.floor(at);
       const hi = Math.min(last, lo + 1);
       const f = at - lo;
-      data[o] = RAMP[lo][0] + (RAMP[hi][0] - RAMP[lo][0]) * f;
-      data[o + 1] = RAMP[lo][1] + (RAMP[hi][1] - RAMP[lo][1]) * f;
-      data[o + 2] = RAMP[lo][2] + (RAMP[hi][2] - RAMP[lo][2]) * f;
+      data[o] = ramp[lo][0] + (ramp[hi][0] - ramp[lo][0]) * f;
+      data[o + 1] = ramp[lo][1] + (ramp[hi][1] - ramp[lo][1]) * f;
+      data[o + 2] = ramp[lo][2] + (ramp[hi][2] - ramp[lo][2]) * f;
       data[o + 3] = 255 * cell.alpha;
     }
     ctx.putImageData(image, 0, 0);

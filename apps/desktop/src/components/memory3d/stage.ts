@@ -32,6 +32,7 @@ import {
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { strongest, strength, type Constellation } from "../../lib/graph";
+import { colour as token, hexOf, isDefaultLook } from "../../lib/theme";
 import {
   DIMMED,
   FOV,
@@ -207,7 +208,7 @@ void main() {
   float d = length(gl_PointCoord * 2.0 - 1.0);
   if (d > 1.0) discard;
   float a = (exp(-d * d * 10.0) + (1.0 - smoothstep(0.1, 0.22, d))) * vAlpha;
-  gl_FragColor = vec4(vec3(1.0, 0.78, 0.46) * a, 1.0);
+  gl_FragColor = vec4(vec3(/*SPARK*/) * a, 1.0);
 }`;
 
 const MARK_VERTEX = /* glsl */ `
@@ -244,7 +245,7 @@ void main() {
   } else {
     a = ring * 0.4;
   }
-  gl_FragColor = vec4(vec3(1.0, 0.72, 0.38) * a, 1.0);
+  gl_FragColor = vec4(vec3(/*MARK*/) * a, 1.0);
 }`;
 
 const DUST_VERTEX = /* glsl */ `
@@ -268,7 +269,7 @@ void main() {
   float d = length(gl_PointCoord * 2.0 - 1.0);
   if (d > 1.0) discard;
   float a = (1.0 - d * d) * vAlpha;
-  gl_FragColor = vec4(vec3(0.95, 0.62, 0.34) * a, 1.0);
+  gl_FragColor = vec4(vec3(/*DUST*/) * a, 1.0);
 }`;
 
 const ADD = {
@@ -281,8 +282,23 @@ const ADD = {
   blendDst: OneFactor,
 };
 
-const LINE_COLOUR = new Color(242 / 255, 160 / 255, 90 / 255);
-const LIT_COLOUR = new Color(1, 179 / 255, 92 / 255);
+/**
+ * The shaders' colours in the active theme: Gary's own numbers exactly in his theme, else the
+ * theme's (the sparks and rings in its light accent, the dust in its link colour).
+ */
+function shaderColours(source: string): string {
+  const own = isDefaultLook();
+  const of = (name: string, exact: string) =>
+    own ? exact : token(name).map((c) => (c / 255).toFixed(3)).join(", ");
+  return source
+    .replace("/*SPARK*/", of("o-text", "1.0, 0.78, 0.46"))
+    .replace("/*MARK*/", of("o2", "1.0, 0.72, 0.38"))
+    .replace("/*DUST*/", of("o-line", "0.95, 0.62, 0.34"));
+}
+const rgbColour = (name: string) => {
+  const [r, g, b] = token(name);
+  return new Color(r / 255, g / 255, b / 255);
+};
 
 // --- textures ------------------------------------------------------------------------------------
 
@@ -306,12 +322,12 @@ function backdrop(): CanvasTexture {
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#0d0a08";
+  ctx.fillStyle = hexOf(token("night"));
   ctx.fillRect(0, 0, w, h);
   const gradient = ctx.createRadialGradient(w * 0.5, h * 0.46, 0, w * 0.5, h * 0.5, w * 0.62);
-  gradient.addColorStop(0, "rgba(58, 30, 15, 1)");
-  gradient.addColorStop(0.45, "rgba(30, 18, 11, 1)");
-  gradient.addColorStop(1, "rgba(13, 10, 8, 1)");
+  gradient.addColorStop(0, hexOf(token("haze1")));
+  gradient.addColorStop(0.45, hexOf(token("haze2")));
+  gradient.addColorStop(1, hexOf(token("night")));
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, w, h);
   const texture = new CanvasTexture(canvas);
@@ -444,7 +460,7 @@ export class Stage {
     this.canvas = this.renderer.domElement;
     this.canvas.setAttribute("data-testid", "memory-3d-canvas");
     this.renderer.setPixelRatio(this.bestRatio());
-    this.renderer.setClearColor(0x0d0a08, 1);
+    this.renderer.setClearColor(new Color(hexOf(token("night"))), 1);
     box.prepend(this.canvas);
 
     const back = backdrop();
@@ -460,9 +476,9 @@ export class Stage {
     ]);
     this.textures.push(hazeTexture);
     for (const [colour, opacity, scale, offset] of [
-      ["#5a2a10", 0.42, 4.6, [0, -0.1, -0.4]],
-      ["#c2621c", 0.17, 2.9, [-0.25, 0.12, -0.1]],
-      ["#ff9a3d", 0.045, 1.6, [0.1, 0.05, 0.1]],
+      [hexOf(token("haze0")), 0.42, 4.6, [0, -0.1, -0.4]],
+      [hexOf(token("o-ember")), 0.17, 2.9, [-0.25, 0.12, -0.1]],
+      [hexOf(token("o-nebula")), 0.045, 1.6, [0.1, 0.05, 0.1]],
     ] as [string, number, number, [number, number, number]][]) {
       const sprite = new Sprite(
         new SpriteMaterial({
@@ -503,7 +519,7 @@ export class Stage {
     dustGeometry.setAttribute("aSeed", new BufferAttribute(dustSeed, 1));
     this.dustMaterial = new ShaderMaterial({
       vertexShader: DUST_VERTEX,
-      fragmentShader: DUST_FRAGMENT,
+      fragmentShader: shaderColours(DUST_FRAGMENT),
       uniforms: { uTime: { value: 0 }, uMotion: { value: 1 }, uPixel: { value: 1 }, uDrift: { value: 0.01 } },
       ...ADD,
     });
@@ -516,7 +532,7 @@ export class Stage {
       vertexShader: LINE_VERTEX,
       fragmentShader: LINE_FRAGMENT,
       uniforms: {
-        uColor: { value: LINE_COLOUR },
+        uColor: { value: rgbColour("o-line") },
         uTint: { value: 0.92 },
         uDim: { value: 1 },
         uFogNear: { value: 1 },
@@ -538,7 +554,7 @@ export class Stage {
       vertexShader: LINE_VERTEX,
       fragmentShader: LINE_FRAGMENT,
       uniforms: {
-        uColor: { value: LIT_COLOUR },
+        uColor: { value: rgbColour("o2") },
         uTint: { value: 0 },
         uDim: { value: 1 },
         uFogNear: { value: 1 },
@@ -584,7 +600,7 @@ export class Stage {
 
     this.sparkMaterial = new ShaderMaterial({
       vertexShader: SPARK_VERTEX,
-      fragmentShader: SPARK_FRAGMENT,
+      fragmentShader: shaderColours(SPARK_FRAGMENT),
       uniforms: { uScale: { value: 1 }, uSize: { value: 0.03 } },
       ...ADD,
     });
@@ -594,7 +610,7 @@ export class Stage {
 
     this.markMaterial = new ShaderMaterial({
       vertexShader: MARK_VERTEX,
-      fragmentShader: MARK_FRAGMENT,
+      fragmentShader: shaderColours(MARK_FRAGMENT),
       uniforms: { uScale: { value: 1 }, uTime: { value: 0 }, uMotion: { value: 1 }, uDrift: { value: 0 } },
       ...ADD,
     });

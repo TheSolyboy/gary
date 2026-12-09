@@ -6,6 +6,7 @@
 
 import { motionOn } from "./motion";
 import { sweepLit } from "./pixel";
+import { rgba } from "./theme";
 
 const CELL = 3;
 const running = new WeakSet<HTMLCanvasElement>();
@@ -50,13 +51,22 @@ export function pixelSweep(el: HTMLElement, color: string, ms = 520): void {
   requestAnimationFrame(step);
 }
 
-/** The colours a sweep is drawn in: over a dark button, over the light one, on success. */
+/** The colours a sweep is drawn in, from the theme: over a dark button, over the light one, on
+ * success. */
 export const SWEEP = {
-  dark: "rgba(255,179,92,.3)",
-  light: "rgba(242,144,43,.3)",
-  done: "rgba(255,224,166,.6)",
-  ok: "rgba(91,214,138,.35)",
-} as const;
+  get dark() {
+    return rgba("o2", 0.3);
+  },
+  get light() {
+    return rgba("o", 0.3);
+  },
+  get done() {
+    return rgba("o-done", 0.6);
+  },
+  get ok() {
+    return rgba("ok", 0.35);
+  },
+};
 
 /**
  * Hover sweeps for the main buttons, one listener for the whole window. A mouse only: a finger

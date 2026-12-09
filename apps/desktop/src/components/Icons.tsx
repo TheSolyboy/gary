@@ -343,7 +343,7 @@ export function DottedG({ size = 11 }: { size?: number }) {
           width={dot}
           height={dot}
           rx={dot / 4}
-          fill="#1a1006"
+          style={{ fill: "var(--on-logo)" }}
         />
       ))}
     </svg>

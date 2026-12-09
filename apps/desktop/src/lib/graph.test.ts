@@ -3,8 +3,8 @@ import type { GraphEdge, Memory, MemoryGraph } from "./api";
 import {
   RECENCY_FLOOR,
   RECENCY_WINDOW_DAYS,
-  TYPE_COLOURS,
-  UNKNOWN_COLOUR,
+  typeColours,
+  unknownColour,
   freshness,
   memoryColour,
   between,
@@ -215,11 +215,11 @@ describe("memory colours: hue by type, colour lost with age", () => {
   });
 
   it("a new memory has its type's full colour; types differ", () => {
-    for (const [type, rgb] of Object.entries(TYPE_COLOURS)) {
+    for (const [type, rgb] of Object.entries(typeColours())) {
       expect(memoryColour(type, 1)).toEqual(rgb);
     }
-    expect(memoryColour("opinion", 1)).toEqual(UNKNOWN_COLOUR);
-    expect(memoryColour(null, 1)).toEqual(UNKNOWN_COLOUR);
+    expect(memoryColour("opinion", 1)).toEqual(unknownColour());
+    expect(memoryColour(null, 1)).toEqual(unknownColour());
     const [o, w, t] = ["experience", "world", "observation"].map((k) => memoryColour(k, 1));
     expect(o).not.toEqual(w);
     expect(w).not.toEqual(t);

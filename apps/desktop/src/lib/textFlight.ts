@@ -14,6 +14,7 @@
 
 import { bigMotionOn } from "./motion";
 import { hash } from "./pixel";
+import { colour } from "./theme";
 
 /** How long the pixels are in the air, first to leave until last to land. */
 export const FLIGHT_MS = 680;
@@ -190,7 +191,6 @@ function mirrorOf(box: HTMLTextAreaElement): HTMLElement {
   return copy;
 }
 
-const WARM: [number, number, number] = [242, 144, 43];
 /** Until the new message is in the chat. After this the pixels just fade where they stand. */
 const WAIT_MS = 700;
 /** Whatever happens, the layer is never left lying longer than this. */
@@ -289,6 +289,8 @@ export function textFlight(box: HTMLElement | null, text: string, feed: () => Pa
     const progress = bubble ? Math.min(1, Math.max(0, (now - start) / FLIGHT_MS)) : 0;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    // in the air the pixels are the theme's accent
+    const WARM = colour("o");
     let last = "";
     for (let i = 0; i < from.length; i++) {
       const to = bubble ? landing[targetOf(i, from.length, landing.length)] : null;
