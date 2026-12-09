@@ -1,4 +1,4 @@
-# Codemagic: build the iPhone app and upload it to TestFlight (internal testers only).
+# Codemagic: build the iPhone app and upload it to TestFlight.
 #
 # Nothing private is in this file. The repo has a placeholder bundle id (com.example.gary) and
 # no team; the build swaps in your own from an app-level variable group named `gary_ios`:
@@ -60,8 +60,7 @@ workflows:
       - name: Use the App Store profiles for the app and the share extension
         script: |
           set -euo pipefail
-          xcode-project use-profiles --project "$XCODE_PROJECT" \
-            --custom-export-options='{"testFlightInternalTestingOnly": true}'
+          xcode-project use-profiles --project "$XCODE_PROJECT"
       - name: Archive and export the signed IPA
         script: |
           set -euo pipefail
