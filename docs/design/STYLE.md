@@ -22,6 +22,7 @@ don't invent new colours or shapes.
 | `--line2` | `rgba(255,236,220,.13)` | edges of controls |
 | ok | `#5bd68a` | done, online |
 | waiting | `#8f78f0` | scheduled |
+| `--link` | `#6cb1ff` | a web address typed or pasted in the message box, nothing else |
 
 **Glass:** `linear-gradient(180deg, rgba(40,30,24,.55), rgba(24,18,14,.5))` with
 `backdrop-filter: blur(22px) saturate(140%)`, `inset 0 1px 0 rgba(255,240,225,.07)` and a 1px
