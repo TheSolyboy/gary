@@ -246,6 +246,8 @@ public struct ConfigState: Decodable, Sendable, Equatable {
     public var suggestions: Suggestions?
     public var appearance: Appearance?
     public var themes: Themes?
+    /// `[voice]` (API 25): the same object as GET /v1/voice. The key is `secrets.ELEVENLABS_API_KEY`.
+    public var voice: VoiceSettings?
     public var secrets: [String: Bool]
     public var providers: Providers?
     /// Changes written to config.toml that wait for gary serve to restart.
@@ -254,7 +256,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case model, effort, fallback, efforts, approval, memory, learning, agents, channels, serve, ui
-        case artifacts, review, titles, suggestions, appearance, themes
+        case artifacts, review, titles, suggestions, appearance, themes, voice
         case secrets, providers, restart, path
         case mcpServers = "mcp_servers"
     }
@@ -279,6 +281,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         suggestions = try? c.decodeIfPresent(Suggestions.self, forKey: .suggestions)
         appearance = try? c.decodeIfPresent(Appearance.self, forKey: .appearance)
         themes = try? c.decodeIfPresent(Themes.self, forKey: .themes)
+        voice = try? c.decodeIfPresent(VoiceSettings.self, forKey: .voice)
         secrets = (try? c.decodeIfPresent([String: Bool].self, forKey: .secrets)) ?? [:]
         providers = try? c.decodeIfPresent(Providers.self, forKey: .providers)
         restart = (try? c.decodeIfPresent([String].self, forKey: .restart)) ?? []
@@ -296,6 +299,9 @@ public let providerKeys: [(name: String, label: String)] = [
     ("OPENAI_API_KEY", "OpenAI API key"),
     ("OPENROUTER_API_KEY", "OpenRouter API key"),
 ]
+
+/// The secret that holds the ElevenLabs key voice mode uses (Settings > Voice).
+public let voiceKeyName = "ELEVENLABS_API_KEY"
 
 /// The secret that holds a channel's bot token.
 public func channelTokenName(_ channel: String) -> String {

@@ -109,6 +109,11 @@ public let features: [Feature] = [
         read: { $0.themes.map { !$0.market.isEmpty } },
         patch: { ["themes": .object(["market": .string($0 ? themeMarket : "")])] }),
     Feature(
+        id: "voice", name: "Voice",
+        description: "Talk with Gary in a chat: ElevenLabs listens and speaks, Gary answers.",
+        detail: "Needs an ElevenLabs API key (Settings > Voice). Speaking an answer uses ElevenLabs credits, one character a letter.",
+        read: { $0.voice?.enabled }, patch: { nested("voice", "enabled", $0) }, section: .voice),
+    Feature(
         id: "web", name: "Web UI",
         description: "The desktop app in a browser, served by gary serve, with the same token.",
         detail: "Turning it off signs every browser out after the restart.",
@@ -165,7 +170,7 @@ public enum SettingsPage: String, Sendable, CaseIterable, Identifiable, Hashable
         case .tools: "Dangerous actions and MCP servers"
         case .channels: "Telegram and Discord"
         case .appearance: "Theme and motion"
-        case .voice: "Speech language for the mic"
+        case .voice: "Voice mode, and the mic's speech language"
         case .notifications: "Jobs, approvals and finished turns"
         case .connection: "The server, its token and status"
         case .about: "Versions"
