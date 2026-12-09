@@ -157,7 +157,7 @@ def make_mp3(seconds: float = 30.0) -> bytes:
         out = f"{folder}/voice.mp3"
         subprocess.run(
             [ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i",
-             f"aevalsrc={VOICE_LIKE}:s=44100:d={seconds}", "-ac", "1", "-b:a", "128k",
+             f"aevalsrc=exprs='{VOICE_LIKE}':s=44100:d={seconds}", "-ac", "1", "-b:a", "128k",
              "-write_xing", "0", "-id3v2_version", "0", out],
             check=True,
         )  # fmt: skip

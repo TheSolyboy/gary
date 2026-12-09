@@ -905,7 +905,7 @@ function ToolGroup({
 }
 
 /** The rule's reason, and the trust check's when it says something more. */
-function approvalWhy(approval: { reason: string; trustReason?: string }): string {
+export function approvalWhy(approval: { reason: string; trustReason?: string }): string {
   const trust = approval.trustReason;
   if (!trust || trust === approval.reason) return approval.reason;
   return approval.reason ? `${approval.reason}. ${trust}` : trust;

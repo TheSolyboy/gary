@@ -1,0 +1,442 @@
+/**
+ * Voice mode: talk with Gary hands free, turn after turn, in the open chat.
+ *
+ * The loop's states are lib/voiceLoop.ts; this module does what they ask. While listening the
+ * microphone is open and lib/voiceEnd.ts says when he has finished; the recording goes to
+ * POST /v1/voice/transcribe and his words are sent as his message with `voice: true`. While the
+ * turn streams, lib/voiceSpeech.ts hands out each finished sentence and it is read aloud through
+ * POST /v1/voice/speak, so speech starts long before the answer is complete. An approval stops
+ * everything until it is answered on screen; a question is read out and his next words answer it.
+ *
+ * One voice mode for the whole app (`voice`), so Home can start it and the chat it opens carries
+ * on. The chat attaches itself (`attach`) and tells it what the transcript looks like (`follow`).
+ */
+
+import { useSyncExternalStore } from "react";
+import { ApiError, type GaryClient, type VoiceSettings } from "./api";
+import { cacheKey, peek } from "./cache";
+import { EndOfSpeech, ENDING } from "./voiceEnd";
+import { Mic, MicError, Speaker, silence, type Sound } from "./voiceAudio";
+import { OFF, VOICE_WORDS, listens, step, type Failure, type VoiceEvent, type VoiceState } from "./voiceLoop";
+import { Sentences, answerSoFar, nextChunk, speakable } from "./voiceSpeech";
+import { pendingApprovals, type Transcript } from "./transcript";
+
+/** What the chat lets voice mode do. */
+export interface VoiceHost {
+  client: GaryClient;
+  /** Send his words as his message, spoken (`voice: true`). False when it could not be sent. */
+  send: (text: string) => Promise<boolean>;
+  /** Answer a question (clarify) with his words, as a typed answer would be. */
+  answer: (questionId: string, text: string) => Promise<void> | void;
+  /** Stop the running turn. */
+  interrupt: () => Promise<void> | void;
+}
+
+/** How often the microphone's level is read for end of speech. */
+const FRAME_MS = 30;
+/** A recording with nothing said in it is started again after this long, so it stays small. */
+const FRESH_MS = 30_000;
+/** Below this share of the period's characters left, voice mode says so quietly. */
+export const LOW_CREDITS = 0.1;
+
+const MIC_WORDS: Record<Failure, string> = {
+  insecure: VOICE_WORDS.insecure,
+  unsupported: VOICE_WORDS.unsupported,
+  "mic-refused": VOICE_WORDS.micRefused,
+  "no-mic": VOICE_WORDS.noMic,
+  voice: "",
+  connection: VOICE_WORDS.lost,
+};
+
+export class VoiceMode {
+  state: VoiceState = OFF;
+  private readonly listeners = new Set<() => void>();
+  private host: VoiceHost | null = null;
+  private mic: Mic | null = null;
+  private speaker: Speaker | null = null;
+  private ending = new EndOfSpeech();
+  private timer = 0;
+  private lastFrame = 0;
+  private recordingSince = 0;
+  private heldVoicedMs = 0;
+  // the answer being spoken
+  private sentences = new Sentences();
+  private waiting: string[] = [];
+  private spokeFirst = false;
+  private running = false;
+  /** His message was sent and its turn has not shown up in the transcript yet. */
+  private awaitingTurn = false;
+  private approvalSaid = false;
+  private asked = new Set<string>();
+  private sound: Sound = silence();
+  private sending: AbortController | null = null;
+
+  /** Open voice mode, inside the tap that asked for it (sound and the microphone need it). */
+  open(host: VoiceHost): void {
+    this.close();
+    this.host = host;
+    this.dispatch({ type: "open" });
+    this.speaker = new Speaker({
+      onClip: (text) => {
+        this.dispatch({ type: "say", text });
+        this.feed();
+      },
+      onIdle: () => this.idle(),
+      // the provider failed mid-answer: the text is on screen, nothing more is said
+      onFailed: () => this.dispatch({ type: "speech-failed", message: "" }),
+    });
+    this.speaker.unlock();
+    Mic.open().then(
+      (mic) => {
+        if (this.state.phase !== "opening") {
+          mic.close();
+          return;
+        }
+        this.mic = mic;
+        this.ending = new EndOfSpeech();
+        this.dispatch({ type: "mic-ready" });
+      },
+      (error: unknown) => {
+        const kind: Failure = error instanceof MicError ? error.kind : "no-mic";
+        this.dispatch({ type: "mic-failed", kind, message: MIC_WORDS[kind] });
+      },
+    );
+  }
+
+  /** Leave voice mode: the microphone closes, speech stops; the chat stays as it is. */
+  close(): void {
+    window.clearInterval(this.timer);
+    this.timer = 0;
+    this.sending?.abort();
+    this.mic?.close();
+    this.mic = null;
+    this.speaker?.close();
+    this.speaker = null;
+    this.waiting = [];
+    if (this.state.phase !== "off") this.dispatch({ type: "close" });
+  }
+
+  get on(): boolean {
+    return this.state.phase !== "off";
+  }
+
+  /** The chat on screen now (it changes when a new chat gets its session). */
+  attach(host: VoiceHost | null): void {
+    if (host) this.host = host;
+  }
+
+  /** The connection to the daemon is gone. */
+  lost(): void {
+    if (!this.on || this.state.phase === "failed") return;
+    this.speaker?.hush();
+    this.waiting = [];
+    this.dispatch({ type: "lost", message: VOICE_WORDS.lost });
+  }
+
+  /** Try again after a failure (inside a tap). */
+  retry(): void {
+    const host = this.host;
+    if (host) this.open(host);
+  }
+
+  /** Stop Gary talking at once (and the turn, if it still runs) and listen. */
+  interrupt(): void {
+    const { phase } = this.state;
+    if (phase !== "speaking" && phase !== "thinking") return;
+    this.speaker?.hush();
+    this.waiting = [];
+    if (this.running) void this.host?.interrupt();
+    this.dispatch({ type: "interrupt" });
+  }
+
+  /** Push to talk: held (Space, or a long press on the visualizer). */
+  hold(): void {
+    if (this.state.phase === "speaking" || this.state.phase === "thinking") this.interrupt();
+    if (!listens(this.state.phase)) return;
+    this.heldVoicedMs = 0;
+    if (!this.mic?.recording) this.startRecording();
+    this.dispatch({ type: "hold" });
+  }
+
+  release(): void {
+    if (!this.state.holding) return;
+    const enough = this.heldVoicedMs >= ENDING.leastSpeechMs;
+    this.dispatch({ type: "release", enough });
+    if (enough) void this.sendRecording();
+    else this.startRecording();
+  }
+
+  /** The sound to draw now: his voice while listening, Gary's while speaking. */
+  sample(): Sound {
+    const { phase } = this.state;
+    if (listens(phase) && this.mic) {
+      this.sound = this.mic.read();
+    } else if (this.speaker && (phase === "speaking" || phase === "waiting")) {
+      this.sound = this.speaker.sound();
+    } else {
+      const s = this.sound;
+      s.level *= 0.85;
+      for (let i = 0; i < s.bands.length; i++) s.bands[i] *= 0.85;
+    }
+    return this.sound;
+  }
+
+  /** What the chat's transcript is now: the answer to speak, approvals, questions, the end. */
+  follow(t: Transcript): void {
+    const { phase } = this.state;
+    const wasRunning = this.running;
+    this.running = t.running;
+    if (phase === "off" || phase === "failed" || phase === "opening") return;
+    // his message is on its way: until its turn shows, the transcript is the one before it
+    if (this.awaitingTurn) {
+      if (!t.running) return;
+      this.awaitingTurn = false;
+      this.dispatch({ type: "turn-started" });
+    } else if (!wasRunning && t.running) {
+      this.dispatch({ type: "turn-started" });
+    }
+    // an approval: stop, say one line, and wait for it on screen
+    if (t.running && pendingApprovals(t).length + childApprovals(t) > 0) {
+      if (this.state.phase !== "waiting") {
+        this.speaker?.hush();
+        this.waiting = [];
+        this.stopListening();
+        this.dispatch({ type: "approval" });
+      }
+      if (!this.approvalSaid) {
+        this.approvalSaid = true;
+        this.queue([VOICE_WORDS.approvalLine], true);
+      }
+      return;
+    }
+    if (this.state.phase === "waiting") {
+      this.approvalSaid = false;
+      this.dispatch({ type: "approved" });
+    }
+    const now = this.state.phase;
+    if (now === "thinking" || now === "speaking") {
+      // what is new of the answer
+      const text = answerSoFar(t.items);
+      if (!this.state.muted) this.queue(t.running ? this.sentences.push(text) : this.sentences.end(text));
+      // a question, with or without choices: read it out, his next words answer it
+      const question = openQuestion(t);
+      if (question && !this.asked.has(question.id)) {
+        this.asked.add(question.id);
+        this.dispatch({ type: "question", id: question.id });
+        this.queue([questionLine(question.question, question.choices)], true);
+      }
+    }
+    if (wasRunning && !t.running) this.dispatch({ type: "turn-ended" });
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  get = (): VoiceState => this.state;
+
+  // --- inside ---------------------------------------------------------------------------------
+
+  private dispatch(event: VoiceEvent): void {
+    const before = this.state;
+    const after = step(before, event);
+    if (after === before) return;
+    this.state = after;
+    if (listens(after.phase) && !listens(before.phase)) this.startListening();
+    if (!listens(after.phase) && listens(before.phase)) this.stopListening(after.phase !== "sending");
+    if (event.type === "heard" && after.phase === "thinking" && !before.question) {
+      // a new message: its answer begins (an answer to a question goes on in the same turn)
+      this.sentences = new Sentences();
+      this.waiting = [];
+      this.spokeFirst = false;
+      this.approvalSaid = false;
+      this.awaitingTurn = true;
+    }
+    for (const listener of this.listeners) listener();
+  }
+
+  /** Pieces to say, sent to the speaker as requests: the first alone, then what piled up. */
+  private queue(pieces: string[], always = false): void {
+    const words = pieces.map((p) => p.trim()).filter(Boolean);
+    if (!words.length || !this.speaker || !this.host) return;
+    if (this.state.muted && !always) return;
+    this.waiting.push(...words);
+    this.dispatch({ type: "say", text: this.state.saying || this.waiting[0] });
+    this.feed();
+  }
+
+  /** One request ahead of what plays: what piles up meanwhile goes in the next one, together. */
+  private feed(): boolean {
+    const speaker = this.speaker;
+    const host = this.host;
+    if (!speaker || !host || speaker.pending > 0) return false;
+    const chunk = nextChunk(this.waiting, !this.spokeFirst);
+    if (!chunk) return false;
+    this.waiting.splice(0, chunk.used);
+    this.spokeFirst = true;
+    const client = host.client;
+    speaker.say({ text: chunk.text, fetch: (signal) => client.speak(chunk.text, signal) });
+    return true;
+  }
+
+  private idle(): void {
+    if (this.feed()) return;
+    this.dispatch({ type: "said" });
+  }
+
+  private startListening(): void {
+    if (!this.mic) return;
+    this.speaker?.hush();
+    this.ending.reset();
+    this.startRecording();
+    window.clearInterval(this.timer);
+    this.lastFrame = performance.now();
+    this.timer = window.setInterval(() => this.frame(), FRAME_MS);
+  }
+
+  private stopListening(drop = true): void {
+    window.clearInterval(this.timer);
+    this.timer = 0;
+    if (drop) this.mic?.drop();
+  }
+
+  private startRecording(): void {
+    this.mic?.record();
+    this.recordingSince = performance.now();
+  }
+
+  private frame(): void {
+    const mic = this.mic;
+    if (!mic || !listens(this.state.phase)) return;
+    const now = performance.now();
+    const ms = Math.min(200, now - this.lastFrame);
+    this.lastFrame = now;
+    const db = mic.db();
+    if (this.state.holding) {
+      if (db > ENDING.quietestDb && db > this.ending.floor + ENDING.overFloorDb - ENDING.holdDb) this.heldVoicedMs += ms;
+      return;
+    }
+    const event = this.ending.feed(db, ms);
+    if (event === "start") this.dispatch({ type: "speech-start" });
+    else if (event === "drop") {
+      this.dispatch({ type: "speech-dropped" });
+      this.startRecording();
+    } else if (event === "end") {
+      this.dispatch({ type: "speech-end" });
+      void this.sendRecording();
+    } else if (this.state.phase === "listening" && now - this.recordingSince > FRESH_MS) {
+      this.startRecording();
+    }
+  }
+
+  /** The recording, as text, sent as his message (or his answer to the question). */
+  private async sendRecording(): Promise<void> {
+    const mic = this.mic;
+    const host = this.host;
+    if (!mic || !host) return;
+    const audio = await mic.finish();
+    if (this.state.phase !== "sending") return;
+    if (!audio) {
+      this.dispatch({ type: "heard", text: "" });
+      return;
+    }
+    const question = this.state.question;
+    this.sending = new AbortController();
+    let text: string;
+    try {
+      text = (await host.client.transcribe(audio, this.sending.signal)).text;
+    } catch (error) {
+      if (this.state.phase !== "sending") return;
+      const api = error instanceof ApiError ? error : null;
+      if (api?.kind === "aborted") return;
+      const status = api?.kind === "down" ? null : (api?.status ?? 0);
+      this.dispatch({ type: "hearing-failed", status, message: (error as Error).message });
+      return;
+    }
+    if (this.state.phase !== "sending") return;
+    const said = speakable(text) ? text.trim() : "";
+    this.dispatch({ type: "heard", text: said });
+    if (!said) return;
+    if (question) {
+      await host.answer(question, said);
+    } else if (!(await host.send(said))) {
+      // it could not be sent (the chat shows why): listen again
+      this.awaitingTurn = false;
+      this.dispatch({ type: "turn-ended" });
+    }
+  }
+}
+
+function childApprovals(t: Transcript): number {
+  let n = 0;
+  for (const item of t.items) {
+    if (item.kind !== "tools") continue;
+    for (const row of item.tools) n += row.children?.filter((c) => c.approval?.state === "pending").length ?? 0;
+  }
+  return n;
+}
+
+function openQuestion(t: Transcript): { id: string; question: string; choices: string[] } | null {
+  for (let i = t.items.length - 1; i >= 0; i--) {
+    const item = t.items[i];
+    if (item.kind === "user") return null;
+    if (item.kind === "question" && item.state === "pending") return item;
+  }
+  return null;
+}
+
+/** A question read out: "Tea or coffee? Tea, or Coffee." */
+export function questionLine(question: string, choices: string[]): string {
+  const q = speakable(question);
+  if (!choices.length) return q;
+  const said = choices.map(speakable).filter(Boolean);
+  if (said.length < 2) return `${q} ${said.join("")}`.trim();
+  return `${q} ${said.slice(0, -1).join(", ")}, or ${said[said.length - 1]}.`;
+}
+
+export const voice = new VoiceMode();
+
+/** The voice settings as last read (Chat and Settings keep them fresh). */
+export function voiceKey(client: GaryClient): string {
+  return cacheKey(client, "voice");
+}
+
+/**
+ * Why voice mode cannot open right now, in one line, or null when it can. A feature that is
+ * off says so; it does not hide.
+ */
+export function voiceBlocked(settings: VoiceSettings | null | undefined): string | null {
+  if (typeof window !== "undefined" && !window.isSecureContext) return VOICE_WORDS.insecure;
+  if (!settings) return "Gary has not said yet whether voice is on. Try again in a moment.";
+  if (!settings.enabled) return "Voice is off. Turn it on in Settings > Voice.";
+  if (!settings.ready) return "Voice needs an ElevenLabs key. Add it in Settings > Voice.";
+  return null;
+}
+
+let asked = false;
+export const VOICE_EVENT = "gary:voice";
+
+/**
+ * Voice mode asked for from outside a chat's mic button (Home, the command palette): opened at
+ * once inside the tap when the settings say it can, and the chat that opens next takes over
+ * (`takeVoiceRequest`), or explains why not.
+ */
+export function requestVoice(client: GaryClient): void {
+  asked = true;
+  if (!voice.on && !voiceBlocked(peek<VoiceSettings>(voiceKey(client)))) {
+    voice.open({ client, send: async () => false, answer: () => undefined, interrupt: () => undefined });
+  }
+  window.dispatchEvent(new Event(VOICE_EVENT));
+}
+
+export function takeVoiceRequest(): boolean {
+  const was = asked;
+  asked = false;
+  return was;
+}
+
+/** Voice mode's state, for React. */
+export function useVoice(): VoiceState {
+  return useSyncExternalStore(voice.subscribe, voice.get, () => OFF);
+}

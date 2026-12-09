@@ -33,6 +33,44 @@ export const RENAME_API = 21;
 export const SENT_FILES_API = 22;
 /** Themes: /v1/themes (installed, active, install from GitHub, the marketplace). */
 export const THEMES_API = 24;
+/** Voice: /v1/voice (settings, voices, transcribe, speak) and `voice: true` on a turn. */
+export const VOICE_API = 25;
+/** Voice mode in the apps: /v1/voice/usage, each voice's category and the default voice. */
+export const VOICE_USAGE_API = 26;
+
+/** GET /v1/voice and `voice` in /v1/config (API 25). */
+export interface VoiceSettings {
+  enabled: boolean;
+  /** On, and the provider's key is set. */
+  ready: boolean;
+  provider: string;
+  /** A voice id; "" means the provider's default (the first stock voice, API 26). */
+  voice: string;
+  tts_model: string;
+  stt_model: string;
+  /** A short language code; "" means the provider detects it. */
+  language: string;
+}
+
+export interface VoiceInfo {
+  id: string;
+  name: string;
+  labels?: Record<string, string>;
+  preview_url?: string;
+  /** "premade" for a stock voice (API 26). */
+  category?: string;
+}
+
+/** The provider's credits this period (GET /v1/voice/usage, API 26). */
+export interface VoiceUsage {
+  used: number;
+  limit: number;
+  left: number;
+  /** Unix seconds, or null when the provider does not say. */
+  resets_at: number | null;
+  tier: string;
+  unit: string;
+}
 
 /** The recall gate's settings (`memory.gate` in GET /v1/config, API 16). */
 export interface GateSettings {
@@ -341,6 +379,8 @@ export interface ConfigState {
   serve?: { web: boolean; web_running: boolean };
   /** The active theme as written in config.toml (API 24); /v1/themes says what to wear. */
   appearance?: { theme: string };
+  /** Voice (API 25): the same object as GET /v1/voice. The key is `secrets.ELEVENLABS_API_KEY`. */
+  voice?: VoiceSettings;
   /** The marketplace's address; empty turns it off (API 24). */
   themes?: { market: string };
   /** The terminal's look (API 12): Quiff over the status line. */
@@ -1340,11 +1380,14 @@ export class GaryClient {
     signal?: AbortSignal,
     attachments: string[] = [],
     step?: NextStep,
+    voice = false,
   ): AsyncGenerator<WireEvent> {
     const body = {
       text,
       ...(attachments.length ? { attachments } : {}),
       ...(step ? { label: step.label, ...(step.action ? { action: step.action } : {}) } : {}),
+      // spoken (API 25): the answer is read aloud, so the model answers in short sentences
+      ...(voice ? { voice: true } : {}),
     };
     const response = await this.send(
       "POST",
@@ -1428,6 +1471,29 @@ export class GaryClient {
   themeMarket(q = "", sort: "new" | "top" = "new") {
     const query = new URLSearchParams({ q, sort });
     return this.get<MarketList>(`/v1/themes/market?${query}`);
+  }
+  /** Voice (API 25): the settings, whether it is ready, the voices, the credits. */
+  voice() {
+    return this.get<VoiceSettings>("/v1/voice");
+  }
+  voices() {
+    return this.get<{ voices: VoiceInfo[]; default?: string }>("/v1/voice/voices");
+  }
+  voiceUsage() {
+    return this.get<VoiceUsage>("/v1/voice/usage");
+  }
+  /** A recording as text. `type` is the recording's media type (audio/webm, audio/mp4...). */
+  async transcribe(audio: Blob, signal?: AbortSignal): Promise<{ text: string; language: string; ms: number }> {
+    const type = (audio.type || "audio/webm").split(";")[0].trim();
+    const response = await this.send("POST", "/v1/voice/transcribe", undefined, signal, true, {
+      data: await audio.arrayBuffer(),
+      headers: { "Content-Type": type },
+    });
+    return (await response.json()) as { text: string; language: string; ms: number };
+  }
+  /** Text read aloud: the response streams audio/mpeg as the provider makes it. */
+  speak(text: string, signal?: AbortSignal): Promise<Response> {
+    return this.send("POST", "/v1/voice/speak", { text }, signal);
   }
   channels() {
     return this.get<{ channels: ChannelState[] }>("/v1/channels");

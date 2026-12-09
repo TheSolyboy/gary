@@ -1,0 +1,485 @@
+/**
+ * Voice mode's sound: the microphone (its level, its spectrum, and recordings) and the speaker
+ * (Gary's answer played as it streams, with its level and spectrum too, for the visualizer).
+ *
+ * Playing: where the webview has Media Source for audio/mpeg (Chromium, WebView2, WKWebView on
+ * macOS, WebKitGTK), the bytes of each sentence go into one audio element as they arrive, so a
+ * sentence starts before its clip is complete. Elsewhere (Safari on an iPhone before Managed
+ * Media Source) each sentence is played when its clip has arrived, decoded by Web Audio. Both go
+ * through one analyser. Everything starts inside the tap that opened voice mode (`unlock`), so
+ * browsers that block sound until a gesture let it play.
+ */
+
+import { dbOf, rmsOf } from "./voiceEnd";
+
+/** The visualizer's view of a sound: its level and its spectrum, each 0..1. */
+export interface Sound {
+  level: number;
+  bands: Float32Array;
+}
+
+export const BANDS = 24;
+/** The voice's range, for the bands (log spaced). */
+const LOW_HZ = 90;
+const HIGH_HZ = 7000;
+
+export function silence(): Sound {
+  return { level: 0, bands: new Float32Array(BANDS) };
+}
+
+/** 0..1 for a level in dB: -60 dB and below is 0, -12 dB and above 1. */
+export function levelOf(db: number): number {
+  return Math.max(0, Math.min(1, (db + 60) / 48));
+}
+
+type Ctx = AudioContext;
+let shared: Ctx | null = null;
+
+function audioContext(): Ctx {
+  if (!shared || shared.state === "closed") {
+    const Make = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    shared = new Make();
+  }
+  return shared;
+}
+
+/** Reads an analyser into a Sound, smoothed so it moves like a voice, not like noise. */
+class Listener {
+  readonly sound = silence();
+  private readonly time: Float32Array<ArrayBuffer>;
+  private readonly freq: Uint8Array<ArrayBuffer>;
+  private readonly edges: number[];
+
+  constructor(readonly analyser: AnalyserNode) {
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.55;
+    this.time = new Float32Array(analyser.fftSize);
+    this.freq = new Uint8Array(analyser.frequencyBinCount);
+    const hzPerBin = analyser.context.sampleRate / analyser.fftSize;
+    this.edges = Array.from({ length: BANDS + 1 }, (_, i) =>
+      Math.max(1, Math.round((LOW_HZ * (HIGH_HZ / LOW_HZ) ** (i / BANDS)) / hzPerBin)),
+    );
+  }
+
+  /** The level in dB right now (for end of speech). */
+  db(): number {
+    this.analyser.getFloatTimeDomainData(this.time);
+    return dbOf(rmsOf(this.time));
+  }
+
+  /** Update `sound` from the analyser: the level rises at once and falls over about 150 ms. */
+  read(db = this.db()): Sound {
+    const level = levelOf(db);
+    const s = this.sound;
+    s.level = level > s.level ? level : s.level * 0.82 + level * 0.18;
+    this.analyser.getByteFrequencyData(this.freq);
+    for (let b = 0; b < BANDS; b++) {
+      let peak = 0;
+      for (let i = this.edges[b]; i < Math.max(this.edges[b + 1], this.edges[b] + 1); i++) peak = Math.max(peak, this.freq[i] ?? 0);
+      // the analyser's bytes span -100..-30 dB; a voice sits in the upper half
+      const v = Math.max(0, Math.min(1, (peak / 255 - 0.25) / 0.65));
+      s.bands[b] = v > s.bands[b] ? v : s.bands[b] * 0.8 + v * 0.2;
+    }
+    return s;
+  }
+
+  fade(): Sound {
+    const s = this.sound;
+    s.level *= 0.85;
+    for (let b = 0; b < BANDS; b++) s.bands[b] *= 0.85;
+    return s;
+  }
+}
+
+export type MicProblem = "insecure" | "unsupported" | "mic-refused" | "no-mic";
+
+export class MicError extends Error {
+  constructor(
+    readonly kind: MicProblem,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** The recording format this browser makes: webm/opus in Chromium, mp4 in WebKit. */
+export function recordingType(): string {
+  const can = (type: string) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported?.(type);
+  for (const type of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/ogg"]) {
+    if (can(type)) return type;
+  }
+  return "";
+}
+
+/** The open microphone. One per voice mode; recordings come and go. */
+export class Mic {
+  private recorder: MediaRecorder | null = null;
+  private chunks: Blob[] = [];
+  private readonly listener: Listener;
+
+  private constructor(
+    readonly stream: MediaStream,
+    private readonly source: MediaStreamAudioSourceNode,
+    private readonly type: string,
+  ) {
+    this.listener = new Listener(source.context.createAnalyser());
+    source.connect(this.listener.analyser);
+  }
+
+  /** Open the microphone, inside the tap that asked for it. */
+  static async open(): Promise<Mic> {
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      throw new MicError("insecure", "");
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" || !recordingType()) {
+      throw new MicError("unsupported", "");
+    }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (error) {
+      const name = (error as Error)?.name ?? "";
+      if (name === "NotAllowedError" || name === "SecurityError" || name === "PermissionDeniedError") {
+        throw new MicError("mic-refused", (error as Error).message);
+      }
+      throw new MicError("no-mic", (error as Error)?.message ?? "");
+    }
+    const ctx = audioContext();
+    if (ctx.state === "suspended") void ctx.resume();
+    return new Mic(stream, ctx.createMediaStreamSource(stream), recordingType());
+  }
+
+  db(): number {
+    return this.listener.db();
+  }
+
+  read(db?: number): Sound {
+    return this.listener.read(db);
+  }
+
+  fade(): Sound {
+    return this.listener.fade();
+  }
+
+  /** Start a new recording (any recording before it is thrown away). */
+  record(): void {
+    this.drop();
+    this.chunks = [];
+    const recorder = new MediaRecorder(this.stream, { mimeType: this.type });
+    recorder.ondataavailable = (event) => {
+      if (event.data.size) this.chunks.push(event.data);
+    };
+    recorder.start(250);
+    this.recorder = recorder;
+  }
+
+  get recording(): boolean {
+    return this.recorder?.state === "recording";
+  }
+
+  /** End the recording and hand it over. */
+  finish(): Promise<Blob | null> {
+    const recorder = this.recorder;
+    this.recorder = null;
+    if (!recorder || recorder.state === "inactive") return Promise.resolve(null);
+    return new Promise((resolve) => {
+      recorder.onstop = () => {
+        const type = (recorder.mimeType || this.type).split(";")[0];
+        resolve(this.chunks.length ? new Blob(this.chunks, { type }) : null);
+        this.chunks = [];
+      };
+      recorder.stop();
+    });
+  }
+
+  /** End the recording and throw it away. */
+  drop(): void {
+    const recorder = this.recorder;
+    this.recorder = null;
+    this.chunks = [];
+    if (recorder && recorder.state !== "inactive") {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      recorder.stop();
+    }
+  }
+
+  close(): void {
+    this.drop();
+    this.source.disconnect();
+    for (const track of this.stream.getTracks()) track.stop();
+  }
+}
+
+/** Something to say: the text, and how to get its audio (a streamed response). */
+export interface Clip {
+  text: string;
+  fetch: (signal: AbortSignal) => Promise<Response>;
+}
+
+export interface SpeakerEvents {
+  /** A clip started playing (its text is what is heard now). */
+  onClip: (text: string) => void;
+  /** Everything queued has been played. */
+  onIdle: () => void;
+  /** A clip could not be had or played. The rest of the queue is dropped. */
+  onFailed: (message: string) => void;
+}
+
+/** Whether this webview can play a growing mp3 stream (Media Source). */
+export function canStream(): boolean {
+  const MS = (window as unknown as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource ?? window.MediaSource;
+  return Boolean(MS?.isTypeSupported?.("audio/mpeg"));
+}
+
+/**
+ * Plays clips one after another. `say` queues a clip; its audio is fetched at once (one fetch at
+ * a time, ahead of the playing), and played as soon as the one before it has ended.
+ */
+export class Speaker {
+  private readonly ctx: Ctx;
+  private readonly listener: Listener;
+  private readonly audio: HTMLAudioElement;
+  private readonly streaming: boolean;
+  private queue: Clip[] = [];
+  private stop = new AbortController();
+  private busy = false;
+  /** Media Source: the clips' start times in the element, for the captions. */
+  private marks: { at: number; text: string }[] = [];
+  private media: MediaSource | null = null;
+  private buffer: SourceBuffer | null = null;
+  /** Web Audio fallback: when the last scheduled clip ends, in the context's time. */
+  private until = 0;
+  private playing: AudioBufferSourceNode[] = [];
+  private watch = 0;
+  /** Clips handed to `say`, and how many of them have started playing. */
+  private given = 0;
+  private started = 0;
+
+  constructor(private readonly events: SpeakerEvents) {
+    this.ctx = audioContext();
+    this.listener = new Listener(this.ctx.createAnalyser());
+    this.listener.analyser.connect(this.ctx.destination);
+    this.audio = new Audio();
+    this.audio.preload = "auto";
+    this.streaming = canStream();
+    if (this.streaming) {
+      // the element plays through the analyser, so the visualizer follows Gary's voice
+      this.ctx.createMediaElementSource(this.audio).connect(this.listener.analyser);
+    }
+  }
+
+  /** Inside the tap that opened voice mode: let sound play from now on. */
+  unlock(): void {
+    if (this.ctx.state === "suspended") void this.ctx.resume();
+    // a tiny silent clip played inside the gesture lets the element play later (iPhone Safari)
+    const buffer = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.ctx.destination);
+    source.start();
+    if (this.streaming) {
+      this.audio.muted = true;
+      this.audio.play().catch(() => undefined);
+      this.audio.pause();
+      this.audio.muted = false;
+    }
+  }
+
+  say(clip: Clip): void {
+    this.given++;
+    this.queue.push(clip);
+    if (!this.busy) void this.pump();
+  }
+
+  /** Clips given that have not started playing yet. */
+  get pending(): number {
+    return this.given - this.started;
+  }
+
+  /** Whether anything is queued or playing. */
+  get active(): boolean {
+    return this.busy || this.queue.length > 0 || this.sounding();
+  }
+
+  sound(): Sound {
+    return this.sounding() ? this.listener.read() : this.listener.fade();
+  }
+
+  /** Stop at once: what plays and what is queued. */
+  hush(): void {
+    this.stop.abort();
+    this.stop = new AbortController();
+    this.queue = [];
+    this.busy = false;
+    this.marks = [];
+    this.given = this.started = 0;
+    window.clearInterval(this.watch);
+    this.watch = 0;
+    if (this.streaming) {
+      this.audio.pause();
+      this.audio.removeAttribute("src");
+      this.audio.load();
+      if (this.media?.readyState === "open") {
+        try {
+          this.media.endOfStream();
+        } catch {
+          /* already ended */
+        }
+      }
+      this.media = null;
+      this.buffer = null;
+    }
+    for (const node of this.playing) {
+      try {
+        node.stop();
+      } catch {
+        /* not started */
+      }
+    }
+    this.playing = [];
+    this.until = 0;
+  }
+
+  close(): void {
+    this.hush();
+    this.listener.analyser.disconnect();
+  }
+
+  private sounding(): boolean {
+    if (this.streaming) return !this.audio.paused && !this.audio.ended && this.ahead() > 0.02;
+    return this.ctx.currentTime < this.until;
+  }
+
+  /** Seconds of audio buffered ahead of where the element plays. */
+  private ahead(): number {
+    const b = this.audio.buffered;
+    return b.length ? b.end(b.length - 1) - this.audio.currentTime : 0;
+  }
+
+  private async pump(): Promise<void> {
+    this.busy = true;
+    const signal = this.stop.signal;
+    this.keepWatch();
+    while (this.queue.length && !signal.aborted) {
+      const clip = this.queue.shift()!;
+      try {
+        if (this.streaming) await this.stream(clip, signal);
+        else await this.decode(clip, signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        this.hush();
+        this.events.onFailed((error as Error)?.message ?? "");
+        return;
+      }
+    }
+    if (!signal.aborted) this.busy = false;
+  }
+
+  /** Media Source: append the clip's bytes to the element's buffer as they come. */
+  private async stream(clip: Clip, signal: AbortSignal): Promise<void> {
+    const buffer = await this.sourceBuffer();
+    const response = await clip.fetch(signal);
+    if (!response.body) throw new Error("no audio");
+    const at = buffer.buffered.length ? buffer.buffered.end(buffer.buffered.length - 1) : 0;
+    this.marks.push({ at, text: clip.text });
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal.aborted) {
+        void reader.cancel();
+        return;
+      }
+      if (done) break;
+      if (value?.length) {
+        await append(buffer, value);
+        if (this.audio.paused && !signal.aborted) {
+          this.audio.play().catch((error: Error) => this.events.onFailed(error.message));
+        }
+      }
+    }
+  }
+
+  private async sourceBuffer(): Promise<SourceBuffer> {
+    if (this.buffer && this.media?.readyState === "open") return this.buffer;
+    const MS = (window as unknown as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource ?? window.MediaSource;
+    const media = new MS();
+    this.media = media;
+    // Managed Media Source plays only with remote playback off
+    (this.audio as HTMLAudioElement & { disableRemotePlayback?: boolean }).disableRemotePlayback = true;
+    this.audio.src = URL.createObjectURL(media);
+    await new Promise<void>((resolve) => media.addEventListener("sourceopen", () => resolve(), { once: true }));
+    URL.revokeObjectURL(this.audio.src);
+    const buffer = media.addSourceBuffer("audio/mpeg");
+    buffer.mode = "sequence";
+    this.buffer = buffer;
+    return buffer;
+  }
+
+  /** Web Audio: the whole clip, decoded, played after the one before it. */
+  private async decode(clip: Clip, signal: AbortSignal): Promise<void> {
+    const response = await clip.fetch(signal);
+    const data = await response.arrayBuffer();
+    if (signal.aborted) return;
+    const audio = await this.ctx.decodeAudioData(data);
+    if (signal.aborted) return;
+    const node = this.ctx.createBufferSource();
+    node.buffer = audio;
+    node.connect(this.listener.analyser);
+    const start = Math.max(this.ctx.currentTime + 0.02, this.until);
+    node.start(start);
+    this.until = start + audio.duration;
+    this.playing.push(node);
+    node.onended = () => {
+      this.playing = this.playing.filter((n) => n !== node);
+    };
+    this.marks.push({ at: start, text: clip.text });
+  }
+
+  /** Tell which clip is heard now, and when everything has been played. */
+  private keepWatch(): void {
+    if (this.watch) return;
+    this.watch = window.setInterval(() => {
+      const now = this.streaming ? this.audio.currentTime : this.ctx.currentTime;
+      // a clip has started when the playing reaches its mark
+      while (this.marks.length && this.marks[0].at <= now + 0.05 && this.sounding()) {
+        const mark = this.marks.shift()!;
+        this.started++;
+        this.events.onClip(mark.text);
+      }
+      if (!this.busy && !this.queue.length && !this.sounding()) {
+        // what was fetched is all played (a clip too short to be seen playing counts as played)
+        this.started = this.given;
+        this.marks = [];
+        window.clearInterval(this.watch);
+        this.watch = 0;
+        if (this.streaming) this.audio.pause();
+        this.events.onIdle();
+      }
+    }, 60);
+  }
+}
+
+function append(buffer: SourceBuffer, bytes: Uint8Array): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const done = () => {
+      buffer.removeEventListener("updateend", done);
+      buffer.removeEventListener("error", failed);
+      resolve();
+    };
+    const failed = () => {
+      buffer.removeEventListener("updateend", done);
+      buffer.removeEventListener("error", failed);
+      reject(new Error("the audio could not be played"));
+    };
+    const go = () => {
+      buffer.addEventListener("updateend", done);
+      buffer.addEventListener("error", failed);
+      buffer.appendBuffer(bytes as BufferSource);
+    };
+    if (buffer.updating) buffer.addEventListener("updateend", go, { once: true });
+    else go();
+  });
+}

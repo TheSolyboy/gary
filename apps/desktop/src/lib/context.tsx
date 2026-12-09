@@ -195,6 +195,8 @@ export interface Handoff {
   text: string;
   /** Uploaded files that go with the first message. */
   attachments?: AttachmentRef[];
+  /** The message was spoken in voice mode (sent with `voice: true`). */
+  voice?: boolean;
 }
 
 let handoff: ({ sessionId: string } & Handoff) | null = null;
@@ -205,9 +207,9 @@ export function handOff(sessionId: string, message: Handoff): void {
 
 export function takeHandoff(sessionId: string): Handoff | null {
   if (handoff?.sessionId !== sessionId) return null;
-  const { text, attachments } = handoff;
+  const { text, attachments, voice } = handoff;
   handoff = null;
-  return { text, attachments };
+  return { text, attachments, voice };
 }
 
 /** The chat session opened last, for the Memory screen's "this session" filter. */

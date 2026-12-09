@@ -8583,3 +8583,181 @@ button.ab.use:hover:not(:disabled) {
   margin-top: 4px;
   text-decoration: none;
 }
+
+/* Voice mode (components/VoicePanel.tsx): it takes the composer's place and grows */
+.voice {
+  border-radius: calc(16px * var(--rk-card));
+  padding: 12px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+}
+.vm-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  outline: none;
+}
+.vviz {
+  display: block;
+  width: 100%;
+  height: clamp(150px, 24vh, 240px);
+  image-rendering: pixelated;
+}
+.voice.with-approval .vviz {
+  height: clamp(90px, 14vh, 140px);
+}
+.vcap {
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  text-align: center;
+  padding: 0 12px;
+}
+.vcap p {
+  margin: 0;
+  max-width: 62ch;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+}
+.vheard {
+  font-size: 12.5px;
+  color: var(--mut);
+  -webkit-line-clamp: 1;
+}
+.vheard::before {
+  content: "You: ";
+  color: var(--dim);
+}
+.vsay {
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--txt);
+  -webkit-line-clamp: 2;
+}
+.vm-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+}
+.vstate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--txt-soft);
+  white-space: nowrap;
+}
+.vstate i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--txt);
+}
+.voice[data-phase="speaking"] .vstate i {
+  background: var(--o);
+}
+.voice[data-phase="thinking"] .vstate i,
+.voice[data-phase="sending"] .vstate i,
+.voice[data-phase="opening"] .vstate i {
+  background: var(--glow);
+}
+.voice[data-phase="waiting"] .vstate i {
+  background: var(--wait);
+}
+.vnote {
+  font-size: 12px;
+  color: var(--mut);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vnote.err {
+  color: var(--err-text);
+}
+.vhint {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 12px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vappr {
+  margin: 0;
+}
+.vappr .vcmd {
+  color: var(--txt-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vfail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 22px 12px 14px;
+  text-align: center;
+  color: var(--txt-soft);
+}
+.vfail > .ic {
+  color: var(--err);
+}
+.vfail p {
+  margin: 0;
+  max-width: 52ch;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.vacts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.vwhy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--txt-soft);
+  padding: 7px 8px 7px 10px;
+  border-radius: calc(10px * var(--rk));
+  background: rgba(var(--hi-rgb), 0.04);
+  box-shadow: inset 0 0 0 1px var(--line2);
+}
+.vwhy .grow {
+  flex: 1;
+  min-width: 0;
+}
+.ab.mic {
+  padding: 6px 9px;
+}
+@media (max-width: 760px) {
+  .vviz {
+    height: 150px;
+  }
+  .vhint {
+    display: none;
+  }
+  .vnote {
+    flex: 1;
+  }
+}

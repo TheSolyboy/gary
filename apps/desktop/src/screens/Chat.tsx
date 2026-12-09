@@ -1,6 +1,6 @@
 /** Chat: one session, streaming over SSE, with tool rows, approvals, interrupt and compaction. */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon, Spinner } from "../components/Icons";
 import { AgentPicker, EffortPicker, ModelPicker } from "../components/Pickers";
 import { SessionPlan } from "../components/PlanUsage";
@@ -23,6 +23,7 @@ import {
 import { QuiffFlight, type Flight } from "../components/QuiffFlight";
 import { AttachButtons, PendingFiles, usePendingFiles } from "../components/Attachments";
 import { MessageInput } from "../components/MessageInput";
+import { VoicePanel } from "../components/VoicePanel";
 import type { SlashRow } from "../lib/compose";
 import { textFlight } from "../lib/textFlight";
 import { MemoryFlowCard, MemoryFlowLayer, useMemoryFlow } from "../components/MemoryFlow";
@@ -35,7 +36,11 @@ import {
   type NextStep,
   type ProcessInfo,
   type SessionDetail,
+  type VoiceSettings,
+  type VoiceUsage,
   type WireEvent,
+  VOICE_API,
+  VOICE_USAGE_API,
 } from "../lib/api";
 import { agentOf, useAgents } from "../lib/agents";
 import { setMemoryBank } from "../lib/memoryBank";
@@ -46,7 +51,16 @@ import { ArtifactViewer } from "../components/Artifact";
 import { ARTIFACTS_KEY, clampShare, shareAt } from "../lib/artifacts";
 import { cacheKey, invalidate } from "../lib/cache";
 import { usePref } from "../lib/prefs";
-import { autoGrow } from "../lib/hooks";
+import { autoGrow, useCached } from "../lib/hooks";
+import {
+  VOICE_EVENT,
+  takeVoiceRequest,
+  useVoice,
+  voice,
+  voiceBlocked,
+  voiceKey,
+  type VoiceHost,
+} from "../lib/voice";
 import { QUIFF_LABEL, quiffBox, type QuiffSize } from "../lib/quiff";
 import { feetOf, type FlightKind, type Point } from "../lib/quiffJump";
 import { useBigMotion } from "../lib/motion";
@@ -57,6 +71,7 @@ import {
   answerQuestion,
   giveSecret,
   applyEvent,
+  pendingApprovals,
   approvalFailed,
   beforeRunningTurn,
   emptyTranscript,
@@ -276,22 +291,22 @@ export function Chat({
   // "/compress" in the box runs the same compaction as the button (set below, where it is)
   const compactNow = useRef<() => Promise<void>>(async () => {});
   const send = useCallback(
-    async (raw: string, given?: AttachmentRef[]) => {
+    async (raw: string, given?: AttachmentRef[], spoken = false): Promise<boolean> => {
       const prompt = raw.trim();
       const attachments = given ?? ready;
-      if (!prompt && !attachments.length) return;
-      if (!given && uploading) return;
+      if (!prompt && !attachments.length) return false;
+      if (!given && uploading) return false;
       // the app's own commands (the menu under "/" lists them); "/skill" goes to the daemon
       const command = given ? "" : prompt.toLowerCase();
       if (command === "/new") {
         type("");
         go({ name: "chat", id: null });
-        return;
+        return false;
       }
       if (command === "/compress" && id) {
         type("");
         void compactNow.current();
-        return;
+        return false;
       }
       if (!id) {
         try {
@@ -300,19 +315,22 @@ export function Chat({
             ...(draftEffort ? { effort: draftEffort } : {}),
             ...(draftAgent !== "gary" ? { agent: draftAgent } : {}),
           });
-          handOff(created.id, { text: prompt, attachments });
+          handOff(created.id, { text: prompt, attachments, ...(spoken ? { voice: true } : {}) });
           newChat.current = created.id;
-          textFlight(typedIn(box.current), prompt);
-          type("");
-          clearFiles();
+          if (!spoken) {
+            textFlight(typedIn(box.current), prompt);
+            type("");
+            clearFiles();
+          }
           touch();
           go({ name: "chat", id: created.id });
+          return true;
         } catch (error) {
           setProblem((error as Error).message);
         }
-        return;
+        return false;
       }
-      if (!given) {
+      if (!given && !spoken) {
         // what was typed turns into pixels and flies up to the new message
         textFlight(typedIn(box.current), prompt);
         type("");
@@ -324,9 +342,10 @@ export function Chat({
       setT((prev) => startTurn(prev, prompt, attachments));
       touch();
       const ids = attachments.map((a) => a.id);
-      void run(id, (signal) => client.turn(id, prompt, signal, ids));
+      void run(id, (signal) => client.turn(id, prompt, signal, ids, undefined, spoken));
       // The first message names the session; show the title while the turn runs.
       window.setTimeout(() => void refreshSession(), 800);
+      return true;
     },
     [id, client, draftModel, draftEffort, draftAgent, go, run, touch, refreshSession, ready, uploading, jumping, type, clearFiles],
   );
@@ -426,7 +445,7 @@ export function Chat({
       } else {
         setT(fromMessages(messages, detail.children));
         watchMemory(id, false);
-        if (handed) void send(handed.text, handed.attachments ?? []);
+        if (handed) void send(handed.text, handed.attachments ?? [], handed.voice);
       }
     })();
     return () => {
@@ -520,7 +539,7 @@ export function Chat({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && t.running && !document.querySelector(".pop")) void interrupt();
+      if (event.key === "Escape" && t.running && !voice.on && !document.querySelector(".pop")) void interrupt();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -565,6 +584,107 @@ export function Chat({
 
   const openSession = (sessionId: string) => go({ name: "chat", id: sessionId });
   const child = Boolean(session?.parent_id);
+
+  // --- voice mode (lib/voice.ts): it takes the composer's place --------------------------------
+  const voiceApi = (health.api ?? 1) >= VOICE_API;
+  const voiceState = useVoice();
+  const voiceOn = voiceState.phase !== "off";
+  const voiceSettings = useCached<VoiceSettings>(
+    voiceApi ? voiceKey(client) : null,
+    () => client.voice(),
+    [client],
+    undefined,
+    { persist: true },
+  );
+  const [voiceUsage, setVoiceUsage] = useState<VoiceUsage | null>(null);
+  /** Why the mic button could not open voice mode, in one line. */
+  const [voiceWhy, setVoiceWhy] = useState<string | null>(null);
+  const voiceLive = useRef({ send, reply, interrupt, running: t.running, client });
+  voiceLive.current = { send, reply, interrupt, running: t.running, client };
+  const voiceHost = useMemo<VoiceHost>(
+    () => ({
+      get client() {
+        return voiceLive.current.client;
+      },
+      send: async (text: string) => {
+        // a turn he interrupted may take a moment to end
+        for (let i = 0; i < 50 && voiceLive.current.running; i++) {
+          await new Promise((resolve) => window.setTimeout(resolve, 100));
+        }
+        return voiceLive.current.send(text, [], true);
+      },
+      answer: (questionId: string, text: string) => voiceLive.current.reply(questionId, text),
+      interrupt: () => voiceLive.current.interrupt(),
+    }),
+    [],
+  );
+  useEffect(() => voice.attach(voiceHost), [voiceHost]);
+  useEffect(() => voice.follow(t), [t]);
+  useEffect(() => {
+    if (link === "lost" || !online) voice.lost();
+  }, [link, online]);
+  // leaving the chat ends voice mode; a new chat getting its session does not
+  const voiceChat = useRef(id);
+  useEffect(() => {
+    const before = voiceChat.current;
+    voiceChat.current = id;
+    if (before !== null && before !== id) voice.close();
+  }, [id]);
+  useEffect(() => () => voice.close(), []);
+  // the credits, when voice mode opens
+  useEffect(() => {
+    if (!voiceOn || (health.api ?? 1) < VOICE_USAGE_API) return;
+    let alive = true;
+    client.voiceUsage().then(
+      (usage) => alive && setVoiceUsage(usage),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [voiceOn, client, health.api]);
+  /** The mic button, the shortcut, Home and the palette: open voice mode, or say why not. */
+  const waitingForSettings = useRef(false);
+  const openVoice = useCallback(() => {
+    if (voice.on) return;
+    if (!voiceSettings.data && window.isSecureContext) {
+      waitingForSettings.current = true;
+      return;
+    }
+    const why = voiceBlocked(voiceSettings.data);
+    setVoiceWhy(why);
+    if (!why) voice.open(voiceHost);
+  }, [voiceSettings.data, voiceHost]);
+  const openVoiceNow = useRef(openVoice);
+  openVoiceNow.current = openVoice;
+  useEffect(() => {
+    if (voiceSettings.data && waitingForSettings.current) {
+      waitingForSettings.current = false;
+      openVoiceNow.current();
+    }
+  }, [voiceSettings.data]);
+  useEffect(() => {
+    if (voiceOn) setVoiceWhy(null);
+  }, [voiceOn]);
+  useEffect(() => {
+    if (!voiceApi || child) return;
+    const asked = () => {
+      if (takeVoiceRequest() && !voice.on) openVoiceNow.current();
+    };
+    asked();
+    const key = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || !event.shiftKey || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      if (voice.on) voice.close();
+      else openVoiceNow.current();
+    };
+    window.addEventListener(VOICE_EVENT, asked);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener(VOICE_EVENT, asked);
+      window.removeEventListener("keydown", key);
+    };
+  }, [voiceApi, child]);
 
   const compact = async () => {
     if (!id || compacting) return;
@@ -829,8 +949,29 @@ export function Chat({
                 </button>
               )}
             </div>
+          ) : voiceOn ? (
+            <VoicePanel
+              approval={pendingApprovals(t)[0] ?? null}
+              onAnswer={(approvalId, approved) => void answer(approvalId, approved)}
+              onSettings={() => openSettings(go, "voice")}
+              usage={voiceUsage}
+            />
           ) : (
           <div className="composer glass">
+            {voiceWhy && (
+              <div className="vwhy" role="status" data-testid="voice-why">
+                <Icon name="mic" small />
+                <span className="grow">{voiceWhy}</span>
+                {window.isSecureContext && (
+                  <button className="ab" onClick={() => openSettings(go, "voice")} data-testid="voice-why-settings">
+                    Settings &gt; Voice
+                  </button>
+                )}
+                <button className="tb sm" aria-label="Dismiss" onClick={() => setVoiceWhy(null)}>
+                  <Icon name="x" small />
+                </button>
+              </div>
+            )}
             <PendingFiles files={files} onRemove={removeFile} />
             <MessageInput
               boxRef={box}
@@ -907,6 +1048,19 @@ export function Chat({
                   Stop
                 </button>
               ) : (
+                <>
+                {voiceApi && (
+                  <button
+                    className="ab mic"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={openVoice}
+                    aria-label="Talk with Gary"
+                    title="Talk with Gary (Ctrl Shift Space)"
+                    data-testid="voice-open"
+                  >
+                    <Icon name="mic" small />
+                  </button>
+                )}
                 <button
                   className="gen"
                   onMouseDown={(e) => e.preventDefault()}
@@ -917,6 +1071,7 @@ export function Chat({
                   <Icon name="send" small />
                   Send
                 </button>
+                </>
               )}
             </div>
           </div>

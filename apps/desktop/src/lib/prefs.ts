@@ -12,9 +12,13 @@ export interface Prefs {
   railOpen: boolean;
   /** The artifact panel's share of the chat's width (lib/artifacts.ts PANEL). */
   artifactShare: number;
+  /** Voice mode's visualizer (lib/visualizers.ts). */
+  visualizer: string;
+  /** Voice mode: talking over Gary stops him (off: only a tap, Space or Esc do). */
+  bargeIn: boolean;
 }
 
-const DEFAULTS: Prefs = { toolsOpen: false, railOpen: false, artifactShare: 0.45 };
+const DEFAULTS: Prefs = { toolsOpen: false, railOpen: false, artifactShare: 0.45, visualizer: "ember", bargeIn: false };
 const KEY = "gary.prefs";
 
 let cached: Prefs | null = null;

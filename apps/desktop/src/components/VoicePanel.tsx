@@ -1,0 +1,207 @@
+/**
+ * Voice mode in a chat: it takes the composer's place and grows. The visualizer is the hero,
+ * with the last thing he said and what Gary is saying as captions over it; the transcript stays
+ * above, scrollable as always. An approval shows here, over the visualizer, and is answered here
+ * by hand (never by voice).
+ *
+ * Tap the visualizer (or Space, or Esc) to stop Gary talking; press and hold it (or hold Space)
+ * to talk in a noisy room; Esc while listening, or End, leaves voice mode. The chat stays.
+ */
+
+import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
+import type { ToolRow } from "../lib/transcript";
+import { visualizerId } from "../lib/visualizers";
+import { LOW_CREDITS, voice, useVoice } from "../lib/voice";
+import { phaseLabel } from "../lib/voiceLoop";
+import { usePref } from "../lib/prefs";
+import type { VoiceUsage } from "../lib/api";
+import { HoldButton } from "./HoldButton";
+import { Icon } from "./Icons";
+import { approvalWhy } from "./Transcript";
+import { VoiceVisualizer } from "./VoiceVisualizer";
+
+/** A press on the visualizer longer than this is push to talk; shorter is a tap. */
+const HOLD_MS = 280;
+
+const sample = () => voice.sample();
+
+export function VoicePanel({
+  approval,
+  onAnswer,
+  onSettings,
+  usage,
+}: {
+  /** A command waiting for approval in this chat. */
+  approval: ToolRow | null;
+  onAnswer: (id: string, approved: boolean) => void;
+  /** Open Settings > Voice. */
+  onSettings: () => void;
+  /** The provider's credits this period, when known. */
+  usage: VoiceUsage | null;
+}) {
+  const state = useVoice();
+  const [kind] = usePref("visualizer");
+  const viz = visualizerId(kind);
+  const pressed = useRef<number | null>(null);
+  const holding = useRef(false);
+
+  // the keyboard: Space stops him and, held, records; Esc stops him, or leaves when he is quiet
+  useEffect(() => {
+    const typing = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      return Boolean(el?.closest?.("input, textarea, select, button, [contenteditable=''], [contenteditable='true'], .pop"));
+    };
+    let spaceTimer = 0;
+    const down = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (document.querySelector(".pop, .palette-wrap")) return;
+        event.preventDefault();
+        const { phase } = voice.state;
+        if (phase === "speaking" || phase === "thinking") voice.interrupt();
+        else voice.close();
+        return;
+      }
+      if (event.key !== " " || event.repeat || typing(event.target)) return;
+      event.preventDefault();
+      voice.interrupt();
+      window.clearTimeout(spaceTimer);
+      spaceTimer = window.setTimeout(() => {
+        holding.current = true;
+        voice.hold();
+      }, HOLD_MS);
+    };
+    const up = (event: KeyboardEvent) => {
+      if (event.key !== " ") return;
+      window.clearTimeout(spaceTimer);
+      if (holding.current) {
+        holding.current = false;
+        voice.release();
+      }
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.clearTimeout(spaceTimer);
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, []);
+
+  const press = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    pressed.current = window.setTimeout(() => {
+      pressed.current = null;
+      holding.current = true;
+      voice.hold();
+    }, HOLD_MS);
+  }, []);
+  const lift = useCallback(() => {
+    if (pressed.current !== null) {
+      // a tap: stop him talking
+      window.clearTimeout(pressed.current);
+      pressed.current = null;
+      voice.interrupt();
+      return;
+    }
+    if (holding.current) {
+      holding.current = false;
+      voice.release();
+    }
+  }, []);
+
+  const { phase, failure, note } = state;
+  const low = usage && usage.limit > 0 && usage.left / usage.limit < LOW_CREDITS;
+  const hint =
+    phase === "speaking" || phase === "thinking"
+      ? "Tap, Space or Esc to stop him"
+      : phase === "listening" || phase === "hearing"
+        ? "Hold to talk in a noisy room. Esc leaves"
+        : "";
+
+  return (
+    <div className={`voice glass${approval ? " with-approval" : ""}`} data-testid="voice-panel" data-phase={phase}>
+      {approval && (
+        <div className="approval vappr" data-testid="voice-approval">
+          <div className="why">
+            <b>
+              <Icon name="shield" small />
+              Approve this {approval.name === "terminal" ? "command" : "action"}?
+            </b>
+            <span className="mono vcmd">{approval.summary}</span>
+            <span>{approval.approval ? approvalWhy(approval.approval) : ""}</span>
+          </div>
+          <button className="ab danger" onClick={() => onAnswer(approval.id, false)} data-testid="voice-deny">
+            Deny
+          </button>
+          <HoldButton onDone={() => onAnswer(approval.id, true)} testId="voice-approve" />
+        </div>
+      )}
+      {failure ? (
+        <div className="vfail" role="alert" data-testid="voice-failure" data-kind={failure.kind}>
+          <Icon name="mic" />
+          <p>{failure.message}</p>
+          <div className="vacts">
+            {failure.kind === "voice" && (
+              <button className="ab" onClick={onSettings} data-testid="voice-settings">
+                Settings &gt; Voice
+              </button>
+            )}
+            {failure.kind !== "insecure" && failure.kind !== "unsupported" && (
+              <button className="ab" onClick={() => voice.retry()} data-testid="voice-retry">
+                Try again
+              </button>
+            )}
+            <button className="ab" onClick={() => voice.close()} data-testid="voice-end">
+              End voice
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div
+            className="vm-stage"
+            role="button"
+            tabIndex={-1}
+            aria-label={phase === "speaking" ? "Stop Gary talking" : "Hold to talk"}
+            onPointerDown={press}
+            onPointerUp={lift}
+            onPointerCancel={lift}
+            onContextMenu={(e) => e.preventDefault()}
+            data-testid="voice-stage"
+          >
+            <VoiceVisualizer kind={viz} phase={phase} sample={sample} />
+            <div className="vcap" aria-live="polite">
+              {state.heard && (
+                <p className="vheard" data-testid="voice-heard">
+                  {state.heard}
+                </p>
+              )}
+              {state.saying && (
+                <p className="vsay" data-testid="voice-saying">
+                  {state.saying}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="vm-bar">
+            <span className="vstate" data-testid="voice-state">
+              <i />
+              {phaseLabel(state)}
+            </span>
+            {(note || low) && (
+              <span className={`vnote${note?.kind === "speech-failed" || note?.kind === "hearing-failed" ? " err" : ""}`} data-testid="voice-note">
+                {note?.message ?? `${usage!.left.toLocaleString("en-US")} of ${usage!.limit.toLocaleString("en-US")} characters left this period.`}
+              </span>
+            )}
+            <span className="vhint">{hint}</span>
+            <button className="ab" onClick={() => voice.close()} data-testid="voice-end" title="End voice mode (Esc)">
+              <Icon name="x" small />
+              End
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
