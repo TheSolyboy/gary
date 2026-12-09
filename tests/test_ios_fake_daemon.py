@@ -146,10 +146,13 @@ def test_serves_a_memory_graph_and_banks(fake):
     assert status == 404
 
 
-# The keys a real gary serve (API 13, `artifacts` from 15, `review` and `suggestions` from 20)
-# sends, read once from GET /v1/config, /v1/learning and /v1/skills/{name}: the iPhone's Settings,
-# Learning and Skills pages decode these.
+# The keys a real gary serve (API 13, `artifacts` from 15, `review` and `suggestions` from 20,
+# `appearance` and `themes` from 24, `voice` from 25) sends, read once from GET /v1/config,
+# /v1/learning and /v1/skills/{name}: the iPhone's Settings, Learning and Skills pages decode these.
 REAL_CONFIG_KEYS = {
+    "appearance",
+    "themes",
+    "voice",
     "artifacts",
     "review",
     "titles",
@@ -335,10 +338,8 @@ def test_artifacts_are_in_the_real_daemons_shape(fake, api, provider, daemon):
     _, status = call(fake, "GET", "/v1/status")
     assert "artifacts" in status and "artifacts" in api.get("/v1/status").json()
     _, health = call(fake, "GET", "/v1/health")
-    # The fake speaks the API level its shapes were copied at, so it may trail the daemon:
-    # API 24 (themes) and later add routes the iPhone app does not use yet. The phase that
-    # teaches the app a new level raises the fake's level and makes this an equality again.
-    assert health["api"] <= api.get("/v1/health").json()["api"]
+    # the fake speaks the real daemon's level (the phase that teaches the app a new level raises it)
+    assert health["api"] == api.get("/v1/health").json()["api"]
 
 
 def test_the_artifact_chat_is_stored_like_the_daemon_stores_it(fake):
@@ -480,3 +481,151 @@ def test_a_tapped_step_is_taken_and_stored_like_the_daemon(fake, api, provider):
         real_status = api.post(f"/v1/sessions/{session_id}/turns", json=body).status_code
         assert status == 400 == real_status, body
         assert answer["error"]
+
+
+# --- themes (API 24) ------------------------------------------------------------------------------
+
+# An installed marketplace theme and a marketplace entry, as a real gary serve answers them
+# (captured with tests/fake_themes.py standing in for GitHub and the website: see fake_themes.json).
+REAL_INSTALLED_KEYS = {"id", "source", "theme", "repo", "path", "sha", "installed_at"}
+REAL_MARKET_KEYS = {
+    "id",
+    "repo",
+    "path",
+    "sha",
+    "url",
+    "name",
+    "author",
+    "description",
+    "version",
+    "theme",
+    "installs",
+    "created_at",
+    "updated_at",
+    "installed",
+    "update",
+}
+
+
+def test_themes_are_the_real_daemons(fake, api, home):
+    """The iPhone's Themes page reads what a real gary serve answers: the list, its errors, a file
+    theme and a broken one, the settings, and the marketplace switched off."""
+    themes = home / "themes"
+    themes.mkdir(exist_ok=True)
+    (themes / "mine.json").write_text(
+        json.dumps(
+            {
+                "gary_theme": 1,
+                "name": "Mine",
+                "author": "me",
+                "colors": {"bg": "#101820", "accent": "#4fd1c5", "text": "#e8f0f2"},
+            }
+        )
+    )
+    (themes / "broken.json").write_text(
+        json.dumps(
+            {
+                "gary_theme": 1,
+                "name": "Broken",
+                "author": "me",
+                "colors": {"bg": "#000000", "accent": "#f2902b", "text": "#050505"},
+            }
+        )
+    )
+    real = api.get("/v1/themes").json()
+    _, faked = call(fake, "GET", "/v1/themes")
+    assert set(faked) == set(real) == {"active", "schema", "themes"}
+    assert faked["schema"] == real["schema"] and faked["active"] == real["active"] == "gary"
+    by_id = {e["id"]: e for e in real["themes"]}
+    fake_by_id = {e["id"]: e for e in faked["themes"]}
+    # Gary's own, exactly
+    assert fake_by_id["gary"] == by_id["gary"]
+    assert faked["themes"][0]["id"] == real["themes"][0]["id"] == "gary"
+    # a file theme, and a stored one that no longer passes (no theme, the first problem)
+    assert set(fake_by_id["file/mine"]) == set(by_id["file/mine"]) == {"id", "source", "theme"}
+    assert fake_by_id["file/mine"]["theme"] == by_id["file/mine"]["theme"]
+    assert fake_by_id["file/broken"] == by_id["file/broken"]
+    assert set(fake_by_id["gary-themes/paper"]) == REAL_INSTALLED_KEYS
+    # the same refusals, in the same words
+    for method, path, body in (
+        ("PUT", "/v1/themes/active", {"id": "nope/nope"}),
+        ("PUT", "/v1/themes/active", {"id": "file/broken"}),
+        ("POST", "/v1/themes/install", {"id": "bad id"}),
+        ("POST", "/v1/themes/install", {"id": "gary-themes/paper", "sha": "xyz"}),
+        ("DELETE", "/v1/themes/gary", None),
+        ("DELETE", "/v1/themes/nope%2Fnope", None),
+    ):
+        status, answer = call(fake, method, path, body)
+        real_answer = api.request(method, path, json=body)
+        assert (status, answer) == (real_answer.status_code, real_answer.json()), (method, path)
+    # a file theme is used and removed like the real one
+    real_used = api.put("/v1/themes/active", json={"id": "file/mine"}).json()
+    status, fake_used = call(fake, "PUT", "/v1/themes/active", {"id": "file/mine"})
+    assert status == 200 and fake_used["active"] == real_used["active"] == "file/mine"
+    real_gone = api.delete("/v1/themes/file%2Fmine").json()
+    _, fake_gone = call(fake, "DELETE", "/v1/themes/file%2Fmine")
+    assert set(fake_gone) == set(real_gone) == {"active", "schema", "themes", "deleted"}
+    assert fake_gone["active"] == real_gone["active"] == "gary"
+    assert fake_gone["deleted"] == real_gone["deleted"] == "file/mine"
+    # the settings: what the theme is and whether the marketplace is on
+    real_config = api.get("/v1/config").json()
+    _, fake_config = call(fake, "GET", "/v1/config")
+    for key in ("appearance", "themes", "voice"):
+        assert set(fake_config[key]) == set(real_config[key]), key
+    assert fake_config["voice"] == real_config["voice"]
+    # the marketplace switched off answers the same, without asking the website
+    assert api.patch("/v1/config", json={"themes": {"market": ""}}).status_code == 200
+    _, off = call(fake, "PATCH", "/v1/config", {"themes": {"market": ""}})
+    assert off["themes"] == {"market": ""}
+    _, fake_off = call(fake, "GET", "/v1/themes/market?sort=new")
+    assert (
+        fake_off
+        == api.get("/v1/themes/market", params={"sort": "new"}).json()
+        == {"themes": [], "off": True}
+    )
+    call(fake, "PATCH", "/v1/config", {"themes": {"market": "https://gary-agent.space"}})
+    assert call(fake, "GET", "/v1/voice") == (200, api.get("/v1/voice").json())
+
+
+def test_the_marketplace_and_installs_answer_like_the_daemon(fake):
+    _, market = call(fake, "GET", "/v1/themes/market?sort=new")
+    assert set(market) == {"themes", "total"}
+    assert market["total"] == len(market["themes"]) >= 6
+    assert all(set(t) == REAL_MARKET_KEYS for t in market["themes"])
+    paper = next(t for t in market["themes"] if t["id"] == "gary-themes/paper")
+    # installed at another commit than the website lists now: an update
+    assert paper["installed"] and paper["update"]
+    _, top = call(fake, "GET", "/v1/themes/market?sort=top")
+    assert [t["installs"] for t in top["themes"]] == sorted(
+        (t["installs"] for t in top["themes"]), reverse=True
+    )
+    _, found = call(fake, "GET", "/v1/themes/market?sort=new&q=violet")
+    assert [t["id"] for t in found["themes"]] == ["gary-themes/violet-hour"]
+    # an install that fails the checks carries the checker's list
+    status, refused = call(fake, "POST", "/v1/themes/install", {"id": "someone/low-ink"})
+    assert status == 422 and set(refused) == {"error", "errors"} and len(refused["errors"]) == 2
+    status, missing = call(fake, "POST", "/v1/themes/install", {"id": "someone/nothing"})
+    assert status == 404 and set(missing) == {"error"}
+    # install, use, update to the listed commit, remove
+    status, made = call(fake, "POST", "/v1/themes/install", {"id": "gary-themes/ink"})
+    assert status == 200 and set(made) == {"theme"} and set(made["theme"]) == REAL_INSTALLED_KEYS
+    _, listed = call(fake, "GET", "/v1/themes")
+    assert [e["source"] for e in listed["themes"]] == sorted(
+        (e["source"] for e in listed["themes"]), key=["builtin", "market", "file"].index
+    )
+    _, used = call(fake, "PUT", "/v1/themes/active", {"id": "gary-themes/ink"})
+    assert used["active"] == "gary-themes/ink"
+    _, config = call(fake, "GET", "/v1/config")
+    assert config["appearance"] == {"theme": "gary-themes/ink"}
+    status, _ = call(
+        fake, "POST", "/v1/themes/install", {"id": "gary-themes/paper", "sha": paper["sha"]}
+    )
+    _, after = call(fake, "GET", "/v1/themes/market?sort=new")
+    assert not next(t for t in after["themes"] if t["id"] == "gary-themes/paper")["update"]
+    _, gone = call(fake, "DELETE", "/v1/themes/gary-themes%2Fink")
+    assert gone["active"] == "gary" and gone["deleted"] == "gary-themes/ink"
+    # the website down: 502 with the list from before, as the daemon answers it
+    call(fake, "POST", "/v1/_fake", {"market": "down"})
+    status, stale = call(fake, "GET", "/v1/themes/market?sort=new")
+    call(fake, "POST", "/v1/_fake", {"market": "up"})
+    assert status == 502 and stale["stale"] is True and stale["error"] and stale["themes"]

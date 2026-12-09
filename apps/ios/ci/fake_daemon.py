@@ -17,6 +17,14 @@ Review after build and next steps (API 20, shapes from gary/agent/loop.py and ga
 `s-review` is a chat whose code change was reviewed twice, with its automatic fix message and
 next-step buttons under the last answer; a message with "coupon" in it runs a review live, and a
 tapped step (POST /turns with `label`, and `action` for the quality gate) is stored with its label.
+
+Themes (API 24): the installed themes and the marketplace answer with the real daemon's JSON,
+captured from a throwaway gary serve in fake_themes.json. Installed: Gary's own, Paper (the
+marketplace has a newer commit, so it offers Update), a file theme and a broken file theme.
+`someone/low-ink` fails the checks on install (422 with the checker's list), like the real one.
+`POST /v1/_fake {"market": "down" | "up"}` makes the website unreachable (502 with the list from
+before) or answer again; the screenshot script uses it. Voice (API 25, 26) answers its settings
+as switched off.
 """
 
 from __future__ import annotations
@@ -30,10 +38,12 @@ import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
+API = 26
 
 # A 1x1 orange PNG, for attachment thumbnails.
 PNG = base64.b64decode(
@@ -224,6 +234,10 @@ CONFIG = {
                            {"name": "openai", "type": "openai", "access": "key"}],
                   "subscription": "claude", "claude_code_login": True},
     "restart": [], "path": "/home/alex/.gary/config.toml",
+    # API 24 and 25, as a real gary serve answers them
+    "appearance": {"theme": "gary"}, "themes": {"market": "https://gary-agent.space"},
+    "voice": {"enabled": False, "ready": False, "provider": "elevenlabs", "voice": "", "tts_model": "eleven_flash_v2_5",
+              "stt_model": "scribe_v3", "language": ""},
 }
 RESTART_KEYS = {"memory", "mcp_servers", "serve"}
 
@@ -404,6 +418,51 @@ def make_graph(count=90):
 
 
 GRAPH = make_graph()
+
+
+# --- themes (API 24), in gary serve's shape -------------------------------------------------------
+
+with open(Path(__file__).with_name("fake_themes.json")) as _file:
+    _THEMES = json.load(_file)
+GARY_THEME = {
+    "gary_theme": 1, "name": "Gary", "author": "Gary", "description": "Warm glass over a dark ground, orange accent.",
+    "version": "1.0", "scheme": "dark",
+    "colors": {"bg": "#0d0a08", "accent": "#f2902b", "accent2": "#ffb35c", "text": "#efe9e3", "muted": "#9a9089",
+               "dim": "#6d655f", "ok": "#5bd68a", "wait": "#8f78f0", "err": "#ff7a66", "link": "#6cb1ff",
+               "panel": "#281e18", "glow": "#c9701f"},
+    "fonts": {"sans": "jakarta", "mono": "geist", "display": "doto"},
+    "glass": {"opacity": 0.55, "blur": 22}, "radius": {"control": 10, "card": 14}, "pixels": {"glow": 1.0},
+}
+# installed, in the order gary serve lists them: its own, the marketplace's, the files
+INSTALLED = [{"id": "gary", "source": "builtin", "theme": GARY_THEME}, *_THEMES["installed"]]
+MARKET = _THEMES["market"]
+FAILS_CHECKS = {
+    "someone/low-ink": [
+        "colors.text: too close to colors.bg to read (contrast 1.0, needs 4.5)",
+        "colors.muted: too close to colors.bg to read (contrast 1.0, needs 3.0)",
+    ]
+}
+THEME_STATE = {"market_down": False}
+THEME_ID = re.compile(r"^(file/[A-Za-z0-9._-]{1,60}|[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,60}){0,4})$")
+
+
+def theme_list():
+    active = CONFIG["appearance"]["theme"]
+    entry = next((e for e in INSTALLED if e["id"] == active), None)
+    if entry is None or entry.get("problem"):
+        active = "gary"
+    return {"active": active, "schema": 1, "themes": INSTALLED}
+
+
+def market_answer(query):
+    have = {e["id"]: e for e in INSTALLED if e["source"] == "market"}
+    q = " ".join(query.get("q", "").split()).lower()
+    found = [t for t in MARKET if not q or q in f"{t['name']} {t['author']} {t['description']}".lower()]
+    if query.get("sort") == "top":
+        found = sorted(found, key=lambda t: -t["installs"])
+    themes = [{**t, "installed": t["id"] in have, "update": t["id"] in have and have[t["id"]].get("sha") != t["sha"]}
+              for t in found]
+    return {"themes": themes, "total": len(themes)}
 
 
 # --- artifacts (API 15), in gary serve's shape ------------------------------------------------------
@@ -786,6 +845,66 @@ class Handler(BaseHTTPRequestHandler):
 
     # artifacts --------------------------------------------------------------------------------
 
+    def themes(self, method, route, query, body):
+        """GET /v1/themes, PUT /v1/themes/active, POST /v1/themes/install, DELETE /v1/themes/{id}
+        and GET /v1/themes/market, with gary serve's answers and errors."""
+        if method == "GET" and route == []:
+            return self.send_json(theme_list())
+        if method == "PUT" and route == ["active"]:
+            entry = next((e for e in INSTALLED if e["id"] == body.get("id")), None)
+            if entry is None:
+                return self.send_json({"error": "No theme with that id is installed."}, 404)
+            if entry.get("problem"):
+                return self.send_json({"error": "That theme no longer passes the checks, so it cannot be used: "
+                                                + entry["problem"]}, 409)
+            CONFIG["appearance"]["theme"] = entry["id"]
+            return self.send_json(theme_list())
+        if method == "POST" and route == ["install"]:
+            theme_id = str(body.get("id") or "").lower()
+            sha = body.get("sha")
+            if not THEME_ID.match(theme_id) or theme_id.startswith("file/"):
+                return self.send_json(
+                    {"error": "That is not a theme id. Use owner/repo, owner/repo/folder or file/name."}, 400)
+            if sha is not None and not re.fullmatch(r"[0-9a-f]{40}", str(sha)):
+                return self.send_json({"error": "sha must be the 40 character commit id, in hex."}, 400)
+            if theme_id in FAILS_CHECKS:
+                return self.send_json({"error": "That theme does not pass Gary's checks.",
+                                       "errors": FAILS_CHECKS[theme_id]}, 422)
+            listed = next((t for t in MARKET if t["id"] == theme_id), None)
+            if listed is None:
+                return self.send_json({"error": "GitHub has no such repository, or no gary-theme.json in it."}, 404)
+            entry = {"id": theme_id, "source": "market", "theme": listed["theme"], "repo": listed["repo"],
+                     "path": listed["path"], "sha": sha or listed["sha"],
+                     "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            at = next((i for i, e in enumerate(INSTALLED) if e["id"] == theme_id), None)
+            if at is None:
+                files = next((i for i, e in enumerate(INSTALLED) if e["source"] == "file"), len(INSTALLED))
+                INSTALLED.insert(files, entry)
+            else:
+                INSTALLED[at] = entry
+            return self.send_json({"theme": entry})
+        if method == "GET" and route == ["market"]:
+            if not CONFIG["themes"]["market"]:
+                return self.send_json({"themes": [], "off": True})
+            if query.get("sort", "new") not in ("new", "top"):
+                return self.send_json({"error": "sort is new or top."}, 400)
+            answer = market_answer(query)
+            if THEME_STATE["market_down"]:
+                return self.send_json({"error": "The marketplace answered with error 503.", **answer, "stale": True}, 502)
+            return self.send_json(answer)
+        if method == "DELETE" and route:
+            theme_id = "/".join(route)
+            if theme_id == "gary":
+                return self.send_json({"error": "Gary's own theme is built in and cannot be removed."}, 409)
+            entry = next((e for e in INSTALLED if e["id"] == theme_id), None)
+            if entry is None:
+                return self.send_json({"error": "No theme with that id is installed."}, 404)
+            INSTALLED.remove(entry)
+            if CONFIG["appearance"]["theme"] == theme_id:
+                CONFIG["appearance"]["theme"] = "gary"
+            return self.send_json({**theme_list(), "deleted": theme_id})
+        return self.send_json({"error": f"{method} /v1/themes/{'/'.join(route)} is not in the fake daemon"}, 404)
+
     def artifacts(self, method, route, query, body):
         """GET /v1/artifacts and /v1/artifacts/{id}, PATCH, DELETE, /raw, as gary serve answers."""
         if not route and method == "GET":
@@ -905,7 +1024,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path.split("/") if p]
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if parts == ["v1", "health"]:
-            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": 23})
+            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": API})
         if (method == "GET" and len(parts) == 4 and parts[:2] == ["v1", "artifacts"] and parts[3] == "raw"
                 and query.get("sig")):
             # an iframe or a web view can't carry the token: the signed path stands in
@@ -921,6 +1040,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "not found"}, 404)
         rest = parts[1:]
 
+        if rest and rest[0] == "themes":
+            return self.themes(method, rest[1:], query, json.loads(body or b"{}") if method != "GET" else {})
+        if rest == ["_fake"] and method == "POST":
+            ask = json.loads(body or b"{}")
+            if "market" in ask:
+                THEME_STATE["market_down"] = ask["market"] == "down"
+            return self.send_json({"ok": True})
+        if rest == ["voice"]:
+            return self.send_json(CONFIG["voice"])
         if rest == ["status"]:
             return self.send_json({"version": "0.9.0-ci", "pid": 1, "python": "3.12",
                                    "uptime_seconds": 86400 * 2 + 3700, "rss_bytes": 98_000_000,

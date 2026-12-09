@@ -1,0 +1,465 @@
+{
+ "_about": "Answers of a real gary serve (API 26, this worktree, with tests/fake_themes.py --examples of the website's examples) captured on 2026-12-09, for fake_daemon.py's theme routes. Paper is installed at an older commit than the website lists, so it offers Update.",
+ "market": [
+  {
+   "id": "someone/low-ink",
+   "repo": "someone/low-ink",
+   "path": "",
+   "sha": "5d72c1bd80063edcdd8c50c7666678b2531f7d70",
+   "url": "https://github.com/someone/low-ink",
+   "name": "Low Ink",
+   "author": "someone",
+   "description": "",
+   "version": "1.0",
+   "theme": {
+    "gary_theme": 1,
+    "name": "Low Ink",
+    "author": "someone",
+    "description": "",
+    "version": "1.0",
+    "scheme": "dark",
+    "colors": {
+     "bg": "#101010",
+     "accent": "#f2902b",
+     "accent2": "#f5ac60",
+     "text": "#eeeeee",
+     "muted": "#959595",
+     "dim": "#6d6d6d",
+     "ok": "#5bd68a",
+     "wait": "#8f78f0",
+     "err": "#ff7a66",
+     "link": "#6cb1ff",
+     "panel": "#262626",
+     "glow": "#ba7024"
+    },
+    "fonts": {
+     "sans": "jakarta",
+     "mono": "geist",
+     "display": "doto"
+    },
+    "glass": {
+     "opacity": 0.55,
+     "blur": 22
+    },
+    "radius": {
+     "control": 10,
+     "card": 14
+    },
+    "pixels": {
+     "glow": 1.0
+    }
+   },
+   "installs": 0,
+   "created_at": "2026-11-28T12:00:00Z",
+   "updated_at": "2026-11-28T12:00:00Z"
+  },
+  {
+   "id": "gary-themes/violet-hour",
+   "repo": "gary-themes/violet-hour",
+   "path": "",
+   "sha": "8cc57456c24c2bfa4505104256579caa9fd1016a",
+   "url": "https://github.com/gary-themes/violet-hour",
+   "name": "Violet Hour",
+   "author": "Gary",
+   "description": "Dusk purple with soft, round corners and a lot of blur.",
+   "version": "1.0",
+   "theme": {
+    "gary_theme": 1,
+    "name": "Violet Hour",
+    "author": "Gary",
+    "description": "Dusk purple with soft, round corners and a lot of blur.",
+    "version": "1.0",
+    "scheme": "dark",
+    "colors": {
+     "bg": "#0f0a1a",
+     "accent": "#a78bfa",
+     "accent2": "#c9b8ff",
+     "text": "#ece7f8",
+     "muted": "#948f9f",
+     "dim": "#6c6777",
+     "ok": "#5bd68a",
+     "wait": "#f0a8d8",
+     "err": "#ff7a66",
+     "link": "#6cb1ff",
+     "panel": "#2a1d47",
+     "glow": "#6d4bd1"
+    },
+    "fonts": {
+     "sans": "jakarta",
+     "mono": "geist",
+     "display": "doto"
+    },
+    "glass": {
+     "opacity": 0.5,
+     "blur": 34.0
+    },
+    "radius": {
+     "control": 16.0,
+     "card": 24.0
+    },
+    "pixels": {
+     "glow": 1.0
+    }
+   },
+   "installs": 65,
+   "created_at": "2026-11-06T12:00:00Z",
+   "updated_at": "2026-11-06T12:00:00Z"
+  },
+  {
+   "id": "gary-themes/terminal",
+   "repo": "gary-themes/terminal",
+   "path": "",
+   "sha": "4bd26dc39c84f523217b1fea256ce369984f1978",
+   "url": "https://github.com/gary-themes/terminal",
+   "name": "Terminal",
+   "author": "Gary",
+   "description": "Green on black, monospace everywhere, no rounded corners, no blur.",
+   "version": "1.0",
+   "theme": {
+    "gary_theme": 1,
+    "name": "Terminal",
+    "author": "Gary",
+    "description": "Green on black, monospace everywhere, no rounded corners, no blur.",
+    "version": "1.0",
+    "scheme": "dark",
+    "colors": {
+     "bg": "#020a03",
+     "accent": "#33ff66",
+     "accent2": "#66ff8c",
+     "text": "#c8f7d2",
+     "muted": "#6fae7f",
+     "dim": "#3f6b4a",
+     "ok": "#5bd68a",
+     "wait": "#8f78f0",
+     "err": "#ff7a66",
+     "link": "#7dffb0",
+     "panel": "#0a1f0e",
+     "glow": "#0f7a2a"
+    },
+    "fonts": {
+     "sans": "mono",
+     "mono": "geist",
+     "display": "mono"
+    },
+    "glass": {
+     "opacity": 0.85,
+     "blur": 0.0
+    },
+    "radius": {
+     "control": 0.0,
+     "card": 0.0
+    },
+    "pixels": {
+     "glow": 0.8
+    }
+   },
+   "installs": 28,
+   "created_at": "2026-11-05T12:00:00Z",
+   "updated_at": "2026-11-05T12:00:00Z"
+  },
+  {
+   "id": "gary-themes/teal-night",
+   "repo": "gary-themes/teal-night",
+   "path": "",
+   "sha": "3017bbb8c016a9d38e243bc947e1f90ef3eb82a2",
+   "url": "https://github.com/gary-themes/teal-night",
+   "name": "Teal Night",
+   "author": "Gary",
+   "description": "Deep green glass with a teal accent. Sharp corners on the small things.",
+   "version": "1.0",
+   "theme": {
+    "gary_theme": 1,
+    "name": "Teal Night",
+    "author": "Gary",
+    "description": "Deep green glass with a teal accent. Sharp corners on the small things.",
+    "version": "1.0",
+    "scheme": "dark",
+    "colors": {
+     "bg": "#07110f",
+     "accent": "#2bd4b0",
+     "accent2": "#60dfc4",
+     "text": "#e3efec",
+     "muted": "#8b9694",
+     "dim": "#636e6c",
+     "ok": "#5bd68a",
+     "wait": "#8f78f0",
+     "err": "#ff7a66",
+     "link": "#6cb1ff",
+     "panel": "#10231f",
+     "glow": "#12806b"
+    },
+    "fonts": {
+     "sans": "system",
+     "mono": "geist",
+     "display": "doto"
+    },
+    "glass": {
+     "opacity": 0.55,
+     "blur": 22.0
+    },
+    "radius": {
+     "control": 4.0,
+     "card": 14.0
+    },
+    "pixels": {
+     "glow": 1.0
+    }
+   },
+   "installs": 111,
+   "created_at": "2026-11-04T12:00:00Z",
+   "updated_at": "2026-11-04T12:00:00Z"
+  },
+  {
+   "id": "gary-themes/rose-quartz",
+   "repo": "gary-themes/rose-quartz",
+   "path": "",
+   "sha": "81834fc051778e28fee2e09fd5fb1f5314e14d2a",
+   "url": "https://github.com/gary-themes/rose-quartz",
+   "name": "Rose Quartz",
+   "author": "Gary",
+   "description": "A light theme in pale pink with a serif and deep rose accents.",
+   "version": "1.0",
+   "theme": {
+    "gary_theme": 1,
+    "name": "Rose Quartz",
+    "author": "Gary",
+    "description": "A light theme in pale pink with a serif and deep rose accents.",
+    "version": "1.0",
+    "scheme": "light",
+    "colors": {
+     "bg": "#fbf1f3",
+     "accent": "#c2255c",
+     "accent2": "#921c45",
+     "text": "#3a1f28",
+     "muted": "#877379",
+     "dim": "#aa999e",
+     "ok": "#1f8f4d",
+     "wait": "#5b45c9",
+     "err": "#c8321e",
+     "link": "#1f6fd0",
+     "panel": "#f0d9df",
+     "glow": "#e58aa8"
+    },
+    "fonts": {
+     "sans": "serif",
+     "mono": "system",
+     "display": "sans"
+    },
+    "glass": {
+     "opacity": 0.6,
+     "blur": 18.0
+    },
+    "radius": {
+     "control": 12.0,
+     "card": 20.0
+    },
+    "pixels": {
+     "glow": 0.7
+    }
+   },
+   "installs": 74,
+   "created_at": "2026-11-03T12:00:00Z",
+   "updated_at": "2026-11-03T12:00:00Z"
+  },
+  {
+   "id": "gary-themes/paper",
+   "repo": "gary-themes/paper",
+   "path": "",
+   "sha": "5ffff746e59ddfc5792c86724f2a0a3ba180df0b",
+   "url": "https://github.com/gary-themes/paper",
+   "name": "Paper",
+   "author": "Gary",
+   "description": "A light theme: warm paper, ink text, a burnt orange accent.",
+   "version": "1.0",
+   "theme": {
+    "gary_theme": 1,
+    "name": "Paper",
+    "author": "Gary",
+    "description": "A light theme: warm paper, ink text, a burnt orange accent.",
+    "version": "1.0",
+    "scheme": "light",
+    "colors": {
+     "bg": "#f4efe6",
+     "accent": "#b4541a",
+     "accent2": "#873f14",
+     "text": "#2a211b",
+     "muted": "#7b736c",
+     "dim": "#9f9891",
+     "ok": "#1f8f4d",
+     "wait": "#5b45c9",
+     "err": "#c8321e",
+     "link": "#1f6fd0",
+     "panel": "#e0dad2",
+     "glow": "#c47b4d"
+    },
+    "fonts": {
+     "sans": "jakarta",
+     "mono": "geist",
+     "display": "doto"
+    },
+    "glass": {
+     "opacity": 0.7,
+     "blur": 12.0
+    },
+    "radius": {
+     "control": 8.0,
+     "card": 12.0
+    },
+    "pixels": {
+     "glow": 0.5
+    }
+   },
+   "installs": 37,
+   "created_at": "2026-11-02T12:00:00Z",
+   "updated_at": "2026-11-02T12:00:00Z"
+  },
+  {
+   "id": "gary-themes/ink",
+   "repo": "gary-themes/ink",
+   "path": "",
+   "sha": "e3d5cf25317baf00860fcef117137982451a5aad",
+   "url": "https://github.com/gary-themes/ink",
+   "name": "Ink",
+   "author": "Gary",
+   "description": "Black and white and nothing else. The pixel light is almost off.",
+   "version": "1.0",
+   "theme": {
+    "gary_theme": 1,
+    "name": "Ink",
+    "author": "Gary",
+    "description": "Black and white and nothing else. The pixel light is almost off.",
+    "version": "1.0",
+    "scheme": "dark",
+    "colors": {
+     "bg": "#0b0b0b",
+     "accent": "#f2f2f2",
+     "accent2": "#ffffff",
+     "text": "#eeeeee",
+     "muted": "#a0a0a0",
+     "dim": "#6a6a6a",
+     "ok": "#cfcfcf",
+     "wait": "#9a9a9a",
+     "err": "#ff8a80",
+     "link": "#d0d0d0",
+     "panel": "#1c1c1c",
+     "glow": "#555555"
+    },
+    "fonts": {
+     "sans": "system",
+     "mono": "system",
+     "display": "sans"
+    },
+    "glass": {
+     "opacity": 0.9,
+     "blur": 4.0
+    },
+    "radius": {
+     "control": 2.0,
+     "card": 6.0
+    },
+    "pixels": {
+     "glow": 0.15
+    }
+   },
+   "installs": 0,
+   "created_at": "2026-11-01T12:00:00Z",
+   "updated_at": "2026-11-01T12:00:00Z"
+  }
+ ],
+ "installed": [
+  {
+   "id": "gary-themes/paper",
+   "source": "market",
+   "theme": {
+    "gary_theme": 1,
+    "name": "Paper",
+    "author": "Gary",
+    "description": "A light theme: warm paper, ink text, a burnt orange accent.",
+    "version": "1.0",
+    "scheme": "light",
+    "colors": {
+     "bg": "#f4efe6",
+     "accent": "#b4541a",
+     "accent2": "#873f14",
+     "text": "#2a211b",
+     "muted": "#7b736c",
+     "dim": "#9f9891",
+     "ok": "#1f8f4d",
+     "wait": "#5b45c9",
+     "err": "#c8321e",
+     "link": "#1f6fd0",
+     "panel": "#e0dad2",
+     "glow": "#c47b4d"
+    },
+    "fonts": {
+     "sans": "jakarta",
+     "mono": "geist",
+     "display": "doto"
+    },
+    "glass": {
+     "opacity": 0.7,
+     "blur": 12.0
+    },
+    "radius": {
+     "control": 8.0,
+     "card": 12.0
+    },
+    "pixels": {
+     "glow": 0.5
+    }
+   },
+   "repo": "gary-themes/paper",
+   "path": "",
+   "sha": "0f4c1d2e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d",
+   "installed_at": "2026-12-09T22:25:49Z"
+  },
+  {
+   "id": "file/broken",
+   "source": "file",
+   "theme": null,
+   "problem": "colors.text: too close to colors.bg to read (contrast 1.0, needs 4.5)"
+  },
+  {
+   "id": "file/mine",
+   "source": "file",
+   "theme": {
+    "gary_theme": 1,
+    "name": "Mine",
+    "author": "me",
+    "description": "",
+    "version": "1.0",
+    "scheme": "dark",
+    "colors": {
+     "bg": "#101820",
+     "accent": "#4fd1c5",
+     "accent2": "#7bdcd4",
+     "text": "#e8f0f2",
+     "muted": "#929a9e",
+     "dim": "#6b7378",
+     "ok": "#5bd68a",
+     "wait": "#8f78f0",
+     "err": "#ff7a66",
+     "link": "#6cb1ff",
+     "panel": "#262e35",
+     "glow": "#3fa39c"
+    },
+    "fonts": {
+     "sans": "jakarta",
+     "mono": "geist",
+     "display": "doto"
+    },
+    "glass": {
+     "opacity": 0.55,
+     "blur": 22
+    },
+    "radius": {
+     "control": 10,
+     "card": 14
+    },
+    "pixels": {
+     "glow": 1.0
+    }
+   }
+  }
+ ]
+}

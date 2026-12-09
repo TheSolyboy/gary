@@ -74,12 +74,50 @@ shot 36-approval-hold 9 "${GARY[@]}" -garySession s-live -garyDemo hold
 shot 37-approval-reduced 9 "${GARY[@]}" -garySession s-live -garyMotion reduced
 shot 38-home-reduced 5 "${GARY[@]}" -garyPage home -garyMotion reduced
 
+# themes (API 24): the Themes page and its states, Settings > Appearance, and the whole app in a
+# light theme (Paper) and in Terminal. The fake's state is changed through its own routes.
+FAKE=http://127.0.0.1:7517
+fake() {
+  curl -s -X "$1" -H "Authorization: Bearer ci-fake-token" -H "Content-Type: application/json" \
+    "$FAKE$2" ${3:+-d "$3"} >/dev/null
+}
+shot 40-themes 6 "${GARY[@]}" -garyPage themes
+shot 41-themes-preview 7 "${GARY[@]}" -garyPage themes -garyDemo theme-preview
+shot 42-themes-remove-asked 6 "${GARY[@]}" -garyPage themes -garyDemo theme-remove
+shot 43-themes-install-refused 8 "${GARY[@]}" -garyPage themes -garyDemo theme-install
+fake POST /v1/_fake '{"market": "down"}'
+shot 44-themes-market-down 6 "${GARY[@]}" -garyPage themes
+fake POST /v1/_fake '{"market": "up"}'
+fake PATCH /v1/config '{"themes": {"market": ""}}'
+shot 45-themes-market-off 6 "${GARY[@]}" -garyPage themes
+fake PATCH /v1/config '{"themes": {"market": "https://gary-agent.space"}}'
+shot 46-settings-appearance 5 "${GARY[@]}" -garyPage settings-appearance
+fake PUT /v1/themes/active '{"id": "gary-themes/paper"}'
+shot 50-paper-new-chat 6 "${GARY[@]}"
+shot 51-paper-chat-approval 9 "${GARY[@]}" -garySession s-live
+shot 52-paper-tools-open 5 "${GARY[@]}" -garySession s-tools -garyDemo tools-open
+shot 53-paper-sidebar 6 "${GARY[@]}" -garyPage sidebar
+shot 54-paper-home 6 "${GARY[@]}" -garyPage home
+shot 55-paper-settings 5 "${GARY[@]}" -garyPage settings
+shot 56-paper-memory 9 "${GARY[@]}" -garyPage memory
+shot 57-paper-themes 6 "${GARY[@]}" -garyPage themes
+shot 58-paper-artifacts 5 "${GARY[@]}" -garyPage artifacts
+fake POST /v1/themes/install '{"id": "gary-themes/terminal"}'
+fake PUT /v1/themes/active '{"id": "gary-themes/terminal"}'
+shot 59-terminal-chat 6 "${GARY[@]}" -garySession s-tools
+shot 60-terminal-home 6 "${GARY[@]}" -garyPage home
+shot 61-terminal-settings-appearance 5 "${GARY[@]}" -garyPage settings-appearance
+fake PUT /v1/themes/active '{"id": "gary"}'
+fake DELETE /v1/themes/gary-themes%2Fterminal
+
 # Dynamic Type at a large accessibility size
 xcrun simctl ui "$UDID" content_size accessibility-extra-large
 shot 17-large-type-new-chat 5 "${GARY[@]}"
 shot 18-large-type-chat 4 "${GARY[@]}" -garySession s-tools
 shot 19-large-type-sidebar 5 "${GARY[@]}" -garyPage sidebar
 shot 39-large-type-approval 9 "${GARY[@]}" -garySession s-live
+shot 62-large-type-themes 6 "${GARY[@]}" -garyPage themes
+shot 63-large-type-settings-appearance 5 "${GARY[@]}" -garyPage settings-appearance
 xcrun simctl ui "$UDID" content_size large
 
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
