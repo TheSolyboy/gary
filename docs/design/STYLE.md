@@ -71,8 +71,8 @@ the iPhone app (GaryKit `Pixel.swift`, `TextFlight.swift` and `VoiceWave.swift`;
    and takes its colour from along the ramp, so the light moves smoothly; it is drawn about
    thirty times a second, never
    while the window is hidden or the surface is off screen, and stands still with motion
-   reduced. It keeps out of the chat's transcript (anything marked `data-calm`): around it the
-   pixels thin out, so nobody reads on top of them.
+   reduced. It keeps out of the chat's transcript (anything marked `data-calm`; `garyCalm()` on
+   the phone): around it the pixels thin out, so nobody reads on top of them.
 2. **Dot-matrix numbers.** Counts, step numbers, clocks, versions and stats are set in Doto 900.
    Running text, names and anything under about 13px stay in the sans or the mono.
 3. **Controls stay ordinary.** In the apps, buttons, inputs, the composer, code blocks and every

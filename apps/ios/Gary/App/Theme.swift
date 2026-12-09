@@ -101,54 +101,51 @@ enum Typeface {
 
 /// The ground every screen stands on: dark, with warm light behind the content. Without
 /// something behind it glass looks flat, so it is always there. The light is drawn as
-/// ordered-dither pixels that drift (DitherGlow); behind the chat it stays a soft blur, so the
-/// transcript reads calmly.
+/// ordered-dither pixels that drift (DitherGlow). In the chat the pixels are out at the edges
+/// only: they keep out of `calm` (the transcript) and thin out around it, so text is never read
+/// on top of them (the desktop's `data-calm`).
 struct GaryBackground: View {
-    var dither = true
     /// A sheet is over this screen: the glow holds its frame.
     var covered = false
+    /// What the glow keeps out of, in the screen's (global) coordinates.
+    var calm: [CGRect] = []
 
     var body: some View {
-        if dither {
-            ZStack {
-                Palette.ground
-                DitherGlow(field: .screen, covered: covered)
-            }
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
-        } else {
-            blurred
-        }
-    }
-
-    private var blurred: some View {
-        GeometryReader { proxy in
-            let w = proxy.size.width
-            let h = proxy.size.height
-            ZStack {
-                Palette.ground
-                Circle()
-                    .fill(Color(hex: 0xc2621c))
-                    .frame(width: w * 0.95)
-                    .blur(radius: 90)
-                    .opacity(0.42)
-                    .position(x: w * 0.12, y: h * 0.08)
-                Circle()
-                    .fill(Color(hex: 0xff9a3d))
-                    .frame(width: w * 0.6)
-                    .blur(radius: 100)
-                    .opacity(0.22)
-                    .position(x: w * 0.9, y: h * 0.22)
-                Circle()
-                    .fill(Color(hex: 0x5a2a10))
-                    .frame(width: w * 1.2)
-                    .blur(radius: 110)
-                    .opacity(0.6)
-                    .position(x: w * 0.7, y: h * 0.95)
-            }
+        ZStack {
+            Palette.ground
+            DitherGlow(field: .screen, covered: covered, calm: calm)
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
+    }
+}
+
+/// What a screen tells its ground: where its transcript is (`garyCalm`), where what stands under
+/// the transcript starts (`garyCalmFloor`: the composer, which the scroll view runs under), and
+/// whether a sheet is over it. All in the screen's (global) coordinates.
+struct CalmFrame: Equatable, Sendable {
+    var area: CGRect?
+    var floor: CGFloat?
+    var covered = false
+
+    /// The rectangles the glow keeps out of.
+    var rects: [CGRect] {
+        guard let area else { return [] }
+        let whole = CalmArea(
+            left: Double(area.minX), top: Double(area.minY), right: Double(area.maxX), bottom: Double(area.maxY))
+        guard let cut = whole.cut(at: floor.map { Double($0) }) else { return [] }
+        return [CGRect(x: cut.left, y: cut.top, width: cut.right - cut.left, height: cut.bottom - cut.top)]
+    }
+}
+
+struct CalmKey: PreferenceKey {
+    static let defaultValue = CalmFrame()
+
+    static func reduce(value: inout CalmFrame, nextValue: () -> CalmFrame) {
+        let next = nextValue()
+        value.area = next.area ?? value.area
+        value.floor = next.floor ?? value.floor
+        value.covered = value.covered || next.covered
     }
 }
 
@@ -183,14 +180,51 @@ extension View {
                     .strokeBorder(selected ? Palette.orange.opacity(0.35) : Palette.line, lineWidth: 1))
     }
 
-    /// The screen's ground and Gary's text colour. `dither: false` for the chat; `covered` while
-    /// the screen shows a sheet over itself, so the glow under it stops drawing.
-    func garyScreen(dither: Bool = true, covered: Bool = false) -> some View {
+    /// The screen's ground and Gary's text colour. `covered` while the screen shows a sheet over
+    /// itself, so the glow under it stops drawing.
+    func garyScreen(covered: Bool = false) -> some View {
         self
             .scrollContentBackground(.hidden)
-            .background(GaryBackground(dither: dither, covered: covered))
+            .background(GaryBackground(covered: covered))
             .foregroundStyle(Palette.text)
             .tint(Palette.orange)
+    }
+
+    /// The chat's ground: the same pixels, out at the edges only. They keep out of what the
+    /// screen marks with `garyCalm()` and thin out around it.
+    func garyChatScreen() -> some View {
+        self
+            .scrollContentBackground(.hidden)
+            .backgroundPreferenceValue(CalmKey.self) { frame in
+                GaryBackground(covered: frame.covered, calm: frame.rects)
+            }
+            .foregroundStyle(Palette.text)
+            .tint(Palette.orange)
+    }
+
+    /// This view is read (the chat's transcript): the screen's glow keeps out of it.
+    func garyCalm() -> some View {
+        background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: CalmKey.self, value: CalmFrame(area: proxy.frame(in: .global)))
+            }
+        }
+    }
+
+    /// This view stands under the calm one (the composer): the calm area ends at its top.
+    func garyCalmFloor() -> some View {
+        background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: CalmKey.self, value: CalmFrame(floor: proxy.frame(in: .global).minY))
+            }
+        }
+    }
+
+    /// A sheet is over this screen: its glow holds its frame.
+    func garyCalmCovered(_ covered: Bool) -> some View {
+        background {
+            Color.clear.preference(key: CalmKey.self, value: CalmFrame(covered: covered))
+        }
     }
 }
 

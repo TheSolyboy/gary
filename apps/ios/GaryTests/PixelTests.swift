@@ -211,6 +211,65 @@ struct PixelTests {
         #expect(ditherFade(0.5, 0.5, soft: 0) == 0)
     }
 
+    // --- the calm area (the chat's transcript) -------------------------------------------------
+
+    @Test func theGlowKeepsOutOfACalmAreaAndComesBackAFeatherAway() {
+        // the same numbers as the desktop's pixel.test.ts
+        let calm = [CalmArea(left: 100, top: 100, right: 300, bottom: 200)]
+        #expect(calmFactor(x: 150, y: 150, calm: calm, feather: 80) == 0)
+        #expect(calmFactor(x: 300, y: 150, calm: calm, feather: 80) == 0)
+        #expect(abs(calmFactor(x: 340, y: 150, calm: calm, feather: 80) - 0.5) < 1e-9)
+        #expect(calmFactor(x: 380, y: 150, calm: calm, feather: 80) == 1)
+        #expect(calmFactor(x: 900, y: 900, calm: calm, feather: 80) == 1)
+        #expect(calmFactor(x: 5, y: 5, calm: [], feather: 80) == 1)
+        // it only ever rises on the way out
+        var before = 0.0
+        for step in 0...40 {
+            let now = calmFactor(x: 150, y: 200 + Double(step) * 3, calm: calm, feather: 80)
+            #expect(now >= before)
+            before = now
+        }
+    }
+
+    @Test func theGridLeavesOutWhatACalmAreaTakes() {
+        // a phone of 100 x 200 cells of 4 pt, the transcript between the top bar and the composer
+        let columns = 100
+        let rows = 200
+        let calm = [CalmArea(left: 0, top: 100, right: 400, bottom: 700)]
+        let plain = GlowGrid(field: .screen, columns: columns, rows: rows)
+        let kept = GlowGrid(
+            field: .screen, columns: columns, rows: rows,
+            keep: { x, y in
+                calmFactor(x: (Double(x) + 0.5) * 4, y: (Double(y) + 0.5) * 4, calm: calm, feather: 72)
+            })
+        #expect(kept.cells.count < plain.cells.count)
+        // no cell of the transcript is ever lit, and there is light above and under it
+        #expect(!kept.cells.contains(where: { $0.y >= 25 && $0.y < 175 }))
+        #expect(kept.cells.contains(where: { $0.y < 25 }))
+        #expect(kept.cells.contains(where: { $0.y >= 175 }))
+        // a cell far from the transcript is as strong as without it; one near it is weaker
+        let far = kept.cells.first(where: { $0.y == 0 })
+        let farPlain = plain.cells.first(where: { $0.y == 0 && $0.x == far?.x })
+        #expect(far != nil)
+        #expect(far?.strength == farPlain?.strength)
+        let near = kept.cells.first(where: { $0.y == 20 })
+        if let near, let same = plain.cells.first(where: { $0.x == near.x && $0.y == 20 }) {
+            #expect(near.strength < same.strength)
+        }
+        // nothing calm: the same grid
+        let untouched = GlowGrid(field: .screen, columns: columns, rows: rows, keep: { _, _ in 1 })
+        #expect(untouched == plain)
+    }
+
+    @Test func aCalmAreaEndsWhereTheComposerStarts() {
+        let area = CalmArea(left: 0, top: 100, right: 400, bottom: 800)
+        #expect(area.cut(at: nil) == area)
+        #expect(area.cut(at: 900) == area)
+        #expect(area.cut(at: 700) == CalmArea(left: 0, top: 100, right: 400, bottom: 700))
+        #expect(area.cut(at: 100) == nil)
+        #expect(CalmArea(left: 0, top: 0, right: 0, bottom: 10).cut(at: nil) == nil)
+    }
+
     @Test func theGlowPictureIsSmoothFromFrameToFrame() {
         let ramp = [
             GlowColour(red: 0.47, green: 0.2, blue: 0.05, alpha: 0.55),

@@ -108,8 +108,47 @@ public struct GlowField: Sendable, Equatable {
     }
 }
 
+/// A rectangle the glow keeps out of (the chat's transcript), in the same units as the point.
+public struct CalmArea: Sendable, Equatable {
+    public var left: Double
+    public var top: Double
+    public var right: Double
+    public var bottom: Double
+
+    public init(left: Double, top: Double, right: Double, bottom: Double) {
+        self.left = left
+        self.top = top
+        self.right = right
+        self.bottom = bottom
+    }
+
+    /// The area down to `floor` only (the top of what stands under it, the composer), or nil
+    /// when nothing of it is left.
+    public func cut(at floor: Double?) -> CalmArea? {
+        var area = self
+        if let floor { area.bottom = min(area.bottom, floor) }
+        return area.right > area.left && area.bottom > area.top ? area : nil
+    }
+}
+
+/// How much of the glow is left at (x, y): nothing inside a calm area, all of it `feather` away,
+/// a smooth step in between. The dither turns that step into pixels thinning out. The same as
+/// the desktop's `calmFactor` (apps/desktop/src/lib/pixel.ts).
+public func calmFactor(x: Double, y: Double, calm: [CalmArea], feather: Double) -> Double {
+    var factor = 1.0
+    for area in calm {
+        let dx = max(area.left - x, 0, x - area.right)
+        let dy = max(area.top - y, 0, y - area.bottom)
+        let far = (dx * dx + dy * dy).squareRoot()
+        let d = feather > 0 ? min(1, far / feather) : (far > 0 ? 1 : 0)
+        factor *= d * d * (3 - 2 * d)
+    }
+    return factor
+}
+
 /// A glow on a grid of a fixed size, worked out once: only the cells a light reaches, each with
-/// its strength, its dither threshold and the sine and cosine of its wave phase. A frame then
+/// its strength (the calm areas already taken out), its dither threshold and the sine and cosine
+/// of its wave phase. A frame then
 /// touches the lit cells only, with two multiplies each instead of a sine
 /// (sin(a + p) = sin a cos p + cos a sin p), and gives the same pixels as `GlowField.level`.
 public struct GlowGrid: Sendable, Equatable {
@@ -134,7 +173,11 @@ public struct GlowGrid: Sendable, Equatable {
     public let flicker: Double
     public let cells: [Cell]
 
-    public init(field: GlowField, columns: Int, rows: Int, levels: Int = 4, flicker: Double = 0.16) {
+    /// `keep` is how much of the glow is left in cell (x, y), 0 to 1 (see `calmFactor`).
+    public init(
+        field: GlowField, columns: Int, rows: Int, levels: Int = 4, flicker: Double = 0.16,
+        keep: ((Int, Int) -> Double)? = nil
+    ) {
         self.columns = max(0, columns)
         self.rows = max(0, rows)
         self.levels = levels
@@ -145,7 +188,8 @@ public struct GlowGrid: Sendable, Equatable {
                 for x in 0..<columns {
                     let u = Double(x) / Double(columns)
                     let v = Double(y) / Double(rows)
-                    let strength = field.strength(u: u, v: v)
+                    var strength = field.strength(u: u, v: v)
+                    if strength > 0.01, let keep { strength *= keep(x, y) }
                     let threshold = Dither.threshold(x, y)
                     // never lit: too dark even with the wave at its top and the flicker at its most
                     guard strength > 0.01, strength + abs(flicker) / 2 > threshold else { continue }

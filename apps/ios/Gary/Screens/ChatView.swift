@@ -17,8 +17,8 @@ struct ChatView: View {
                 Color.clear
             }
         }
-        // the chat keeps the soft glow: the transcript stays calm
-        .garyScreen(dither: false)
+        // the pixels are out at the edges only: they keep out of the transcript (garyCalm)
+        .garyChatScreen()
         .task {
             guard chat == nil else { return }
             let model = ChatModel(app: app, route: route)
@@ -142,6 +142,9 @@ struct ChatScreen: View {
         .onChange(of: app.picturesLoaded) { _, _ in
             if stick { toBottom() }
         }
+        // the screen's glow keeps out of the transcript, and holds its frame under a sheet
+        .garyCalm()
+        .garyCalmCovered(artifact != nil || choosing)
         .overlay(alignment: .bottomTrailing) {
             if !atBottom && !chat.transcript.items.isEmpty {
                 Button {
@@ -165,7 +168,9 @@ struct ChatScreen: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
+            // the scroll view runs under the composer: the calm area ends at its top
             Composer(chat: chat)
+                .garyCalmFloor()
         }
         // Quiff in flight from the composer (or from under the last answer) to the new message
         .overlay {

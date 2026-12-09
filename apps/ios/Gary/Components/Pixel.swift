@@ -48,17 +48,28 @@ struct PixelRule: View {
 /// Power Mode), is one small picture with a pixel per cell, scaled up without smoothing; the
 /// cells fade in and out instead of popping, so the drift reads as smooth. Still under Reduce
 /// Motion, and it stops while it is off screen, `covered` by a sheet, or the app is not in front.
+///
+/// The glow keeps out of `calm` (the chat's transcript): around it the pixels thin out, so text
+/// is never read on top of them. The same as the desktop's `data-calm`.
 struct DitherGlow: View {
     var field: GlowField = .screen
     var cell: CGFloat = 4
     /// Something (a sheet) is over this glow: hold the frame.
     var covered = false
+    /// What the glow keeps out of, in the screen's (global) coordinates.
+    var calm: [CGRect] = []
+    /// How far from a calm area the glow is back to full, in points. The desktop has 110 px
+    /// around a transcript in a wide window; a phone has about that much above and under it.
+    var feather: CGFloat = 72
 
     @Environment(\.garyMotion) private var motion
     @Environment(\.scenePhase) private var scenePhase
     @State private var onScreen = false
     @State private var grid: GlowGrid?
     @State private var pitch: CGFloat = 4
+    @State private var frame: CGRect = .zero
+    /// The calm areas the grid was made with, in the glow's own whole points.
+    @State private var kept: [CalmArea] = []
 
     var body: some View {
         let lit = grid
@@ -85,10 +96,16 @@ struct DitherGlow: View {
             .clipped()
             // the gap between two dots, cut once (not per frame)
             .mask { DotMask(step: step) }
-            .onGeometryChange(for: CGSize.self) { proxy in
-                proxy.size
-            } action: { size in
-                layOut(size)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .global)
+            } action: { now in
+                frame = now
+                layOut(now, calm)
+            }
+            // a calm area came, went or moved (the keyboard): the grid is worked out again, also
+            // under Reduce Motion, where the still picture is then drawn once more
+            .onChange(of: calm) { _, now in
+                layOut(frame, now)
             }
             .onAppear { onScreen = true }
             .onDisappear { onScreen = false }
@@ -96,8 +113,10 @@ struct DitherGlow: View {
             .accessibilityHidden(true)
     }
 
-    /// The grid for this size. A large screen (an iPad) gets larger pixels, so it stays cheap.
-    private func layOut(_ size: CGSize) {
+    /// The grid for this size and these calm areas. A large screen (an iPad) gets larger pixels,
+    /// so it stays cheap.
+    private func layOut(_ frame: CGRect, _ calm: [CGRect]) {
+        let size = frame.size
         let next = size.width * size.height > 600_000 ? cell * 1.5 : cell
         let columns = Int((size.width / next).rounded(.up))
         let rows = Int((size.height / next).rounded(.up))
@@ -105,9 +124,24 @@ struct DitherGlow: View {
             grid = nil
             return
         }
-        if let grid, grid.columns == columns, grid.rows == rows, pitch == next { return }
+        // in the glow's own points, whole ones: a screen sliding in moves both by the same
+        let areas = calm.map { rect in
+            CalmArea(
+                left: Double((rect.minX - frame.minX).rounded()), top: Double((rect.minY - frame.minY).rounded()),
+                right: Double((rect.maxX - frame.minX).rounded()), bottom: Double((rect.maxY - frame.minY).rounded()))
+        }
+        if let grid, grid.columns == columns, grid.rows == rows, pitch == next, areas == kept { return }
         pitch = next
-        grid = GlowGrid(field: field, columns: columns, rows: rows, levels: glowRamp.count)
+        kept = areas
+        let step = Double(next)
+        let reach = Double(feather)
+        var keep: ((Int, Int) -> Double)?
+        if !areas.isEmpty {
+            keep = { x, y in
+                calmFactor(x: (Double(x) + 0.5) * step, y: (Double(y) + 0.5) * step, calm: areas, feather: reach)
+            }
+        }
+        grid = GlowGrid(field: field, columns: columns, rows: rows, levels: glowRamp.count, keep: keep)
     }
 }
 

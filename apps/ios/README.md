@@ -83,8 +83,10 @@ layer"; the website's version is `static/dither.js` in the gary-site repo). On t
 `Gary/Components/Pixel.swift`, with the maths in GaryKit's `Pixel.swift` (tested in
 `GaryTests/PixelTests.swift`):
 
-- `DitherGlow`: the warm light behind every screen but the chat, as ordered-dither pixels that
-  drift over a grid worked out once per size (`GlowGrid`). A frame is one small picture with a
+- `DitherGlow`: the warm light behind every screen, as ordered-dither pixels that drift over a
+  grid worked out once per size (`GlowGrid`). In the chat the pixels are out at the edges only:
+  the glow keeps out of the transcript (`garyCalm()`, down to the composer's top) and thins out
+  around it (`calmFactor`, the desktop's `data-calm`). A frame is one small picture with a
   pixel a cell, thirty a second (ten in Low Power Mode); a cell fades in over its threshold
   instead of popping, so the drift is smooth. A still frame under Reduce Motion, and it stops
   off screen, in the background and under a sheet the screen itself shows
