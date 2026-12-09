@@ -191,13 +191,15 @@ struct ShareView: View {
                 }
                 switch model.phase {
                 case .reading:
-                    Section { ProgressView("Reading what you shared") }
+                    Section { ProgressView("Reading what you shared") }.listRowBackground(model.look.row)
                 case .sending:
-                    Section { ProgressView("Sending to Gary") }
+                    Section { ProgressView("Sending to Gary") }.listRowBackground(model.look.row)
                 case .sent:
                     Section { Label("Sent. The chat is at the top of Chats in Gary.", systemImage: "checkmark") }
+                        .listRowBackground(model.look.row)
                 case .failed(let message):
                     Section { Label(message, systemImage: "xmark").foregroundStyle(model.look.error) }
+                        .listRowBackground(model.look.row)
                 case .ready:
                     EmptyView()
                 }

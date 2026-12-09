@@ -34,6 +34,8 @@ struct MemoryScreen: View {
             if mode == .graph && !stageFailed {
                 if let stage {
                     MemoryStageView(stage: stage)
+                        // a new stage (another theme) is a new web view on screen
+                        .id(ObjectIdentifier(stage))
                         .ignoresSafeArea(edges: [.bottom, .horizontal])
                         .accessibilityLabel("Memory picture: \(graph?.nodes.count ?? 0) memories")
                         .accessibilityHint("Tap a memory to read it")
@@ -86,6 +88,7 @@ struct MemoryScreen: View {
             makeStage()
             stage?.setMotion(motion)
             if let graph { stage?.show(graph) }
+            Task { await search() }
         }
         .task(id: bank ?? "") { await load() }
         .task(id: query) { await search() }

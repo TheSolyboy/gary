@@ -957,3 +957,196 @@ Not verified, for the owner's agent on real machines:
 
 Next: the owner's agent runs the real ElevenLabs and model checks above; phase 4 (the iPhone app)
 can reuse `voiceSpeech.ts`'s rules and the loop's states.
+
+### Phase 4: themes on the phone
+
+Done: the whole iPhone app wears the active theme of the Gary it is connected to, keeps it for the
+next launch, follows a change made elsewhere when it comes to the front, and drops it on sign-out.
+There is a Themes page in the side bar with every state the desktop's screen has, Settings >
+Appearance shows the theme and links to the page, and the share sheet wears the kept theme too.
+Commits: `0279ec1` (GaryKit: the theme module, the routes, the tests), `61c2f08` (the app wears
+the theme; the Themes page, the memory picture, the share sheet), `3fe76d6` (the fake daemon, its
+test, the screenshot script), `63b13a5` (docs), and the last one (fixes from a second read, this
+note). No file under `apps/desktop` or `gary/web/static` was changed. The memory stage bundle
+(`apps/ios/Gary/Resources/memory-stage.html`) was rebuilt from `apps/ios/memory-stage/page.ts`,
+which is an iPhone source.
+
+How it is built:
+- **GaryKit `Themes.swift`** is `lib/theme.ts` in Swift: `checkTheme` (the same shape rules),
+  `palette()` with the same DERIVED and KEPT tables and the same anchors (`hi`, `lo`, `shade`, `ink`,
+  `night`), `readable()`, `ThemeWear` (apply, follow, preview, endPreview, reset, and the copy kept
+  for the next launch), plus the Themes screen's logic (`orderInstalled`, `repoLink`,
+  `installsText`, `PreviewPaint`, the source line). The phone also had a few colours the desktop
+  never had. Each is now a token that is exact in Gary's theme, with mix shares fitted the
+  desktop's way. They are in `phoneTokens`: the error red `#f06a4f`, the text on the buttons
+  `#1a120c`, the glow's `#e2801f`, the voice wave's `#8c4214`, and the text flight's three warm
+  steps. The client gained `themes`, `useTheme`, `installTheme`, `removeTheme` and `themeMarket`.
+  On a 502 that still carries the old list, `themeMarket` returns that list marked `stale` instead
+  of throwing. `ThemeProblem` carries the checker's `errors`. `ThemeKeep` stores the kept theme in
+  the Keychain group the app and the share extension already share. The new Settings > Features
+  row is `themes_market`. `/v1/themes` and `/v1/themes/market` answers are kept on disk by
+  AnswerCache, so the page has something to show at once.
+- **The app:** `App/Look.swift` (an `@Observable` singleton) holds the ThemeWear and a `Paint`
+  made from it: SwiftUI colours, the glow ramp, the fonts, the glass and the corners. Everything
+  else reads from it:
+  - `Palette`, `Typeface`, `garyGlass`, `garyCard`, `Chip`, `GaryButtonStyle` and the new
+    `Corners.of(n)` (radii of 4 pt and up scale with the theme).
+  - About 60 `Color.white.opacity(x)` became `Palette.hi.opacity(x)`, and the black overlays not
+    on pictures became `Palette.lo` (or `Palette.shade` for the side bar's dimming).
+  - Every `cornerRadius:` of 4 or more goes through `Corners.of`.
+  - Static colour constants (the glow ramp, the voice wave, the text flight, Settings' row ground)
+    are now read when drawn.
+  - The composer's UITextView and the artifact web view get a theme stamp so UIKit follows a
+    change.
+
+  Theme fonts:
+  - `system` and `serif` use the system face, sized with `UIFontMetrics` when the view is drawn.
+  - `mono` (for words) uses the theme's mono face.
+  - The display face can be Doto, the mono or the sans.
+
+  Glass:
+  - Liquid Glass's tint strength scales with `glass.opacity / 0.55`.
+  - A theme with `blur: 0` gets a flat panel instead of glass.
+
+  `preferredColorScheme` follows `scheme`.
+- **Fixed in every theme**, as on the desktop: Quiff, an agent's own colour, the memory types'
+  hues (made darker on a light ground), pictures and video on black, the camera on black, and the
+  CI demo pictures.
+- **Memory picture:** for any theme but Gary's, Swift adds `window.garyTheme = {...}` as a user
+  script before the bundled page runs, and `page.ts` puts it on with the desktop's
+  `applyTheme(..., {preview: true})` before the Stage is made. Another theme makes a new stage and
+  web view (`.id(ObjectIdentifier(stage))`), which is what the desktop's key on the stamp does.
+- **Share sheet:** it reads `ThemeKeep`. In Gary's theme the sheet is exactly what it was. In any
+  other theme it takes the theme's ground, rows, accent, error colour and light or dark.
+
+Decided, and why:
+- **A preview lasts across pages.** It does not end when the Themes page closes; a bar at the
+  bottom of every page (a `safeAreaInset` on the NavigationStack) holds Keep and Back. On a phone,
+  the Themes page hides the rest of the app, and the brief says "the whole app wears it until Keep
+  or Back". Nothing about a preview is kept, so a relaunch ends it.
+- **Keep installs the commit that was previewed** (the marketplace's `sha`) when the theme is not
+  installed, or is installed at another commit, and then uses it.
+- **The kept theme lives in the Keychain, not in UserDefaults.** The app and the share extension
+  have no App Group, and adding one means a provisioning change on the owner's account. They
+  already share a Keychain group.
+- **Themes sits in the side bar under Artifacts** (icon `paintpalette`) and is left out below API
+  24, as on the desktop. On such a Gary, Settings > Appearance says "This Gary is too old for
+  themes. Update gary serve to use them." The Appearance row's line is now "Theme and motion".
+- **The launch screen stays dark** (`LaunchBackground` is a static asset). `UIUserInterfaceStyle:
+  Dark` stays in Info.plist; the root view's `preferredColorScheme` overrides it.
+
+Compiled and tested here, on Linux (Swift 6.2): GaryKit and the GaryTests files that need only
+GaryKit. They ran in a scratch package (`gary-work/themes-voice/ios/kit.sh` copies the package and
+adds a FoundationNetworking import, a stand-in for CryptoKit's SHA1, and a test target; the
+committed package is unchanged). Two tests could not run there: AttachTests and GraphStoreTests
+(UIKit, CryptoKit), the two Keychain tests (no Security framework), and `readsTheRealSpriteSheet`
+(it reads the app bundle). Result: `✔ Test run with 186 tests in 32 suites passed`. The new
+`GaryTests/ThemeTests.swift` carries the cases of `theme.test.ts`, `themeApply.test.ts` and
+`Themes.test.ts`, the routes against FakeTransport with the real daemon's JSON, and a list of every
+colour the phone had before themes, each checked to equal what Gary's theme gives now. pytest
+`1334 passed, 2 skipped`; `ruff check gary tests` "All checks passed!"; `ruff format --check gary
+tests` "217 files already formatted"; `tests/test_memory_stage.py` passes ("memory-stage.html is
+current"). The rebuilt memory stage was rendered in headless Chromium (SwiftShader WebGL, seeded
+`Math.random`, paused clock, the fake's 90-memory graph). The old bundle and the new one with no
+theme differ in **0 pixels**. With Paper it draws Paper's dark `night` ground, and the legend comes
+out in Paper's darkened hues. The pictures are in `gary-work/themes-voice/ios/stage/`.
+
+Written only, never compiled: everything in `apps/ios/Gary` and `apps/ios/GaryShare`. A second
+reader went through it for compile errors and found none certain. Its runtime findings are fixed
+in the last commit:
+- the memory web view was not replaced on a theme change;
+- Keep used the installed version of a theme previewed at a newer commit;
+- the artifact web view's ground did not follow a theme change;
+- the share sheet's state rows were not tinted.
+
+**Least sure to compile**, file and line:
+1. `Gary/Screens/ThemesView.swift:401`: `act(_:_:)` takes `@MainActor () async throws -> Void`,
+   which should satisfy Swift 6's data-race checks. Without the `@MainActor` the reviewer expected
+   a "sending 'action'" error.
+2. `Gary/App/Look.swift:16-17`: `@Observable final class Look: @unchecked Sendable` with
+   `static let shared`, read from nonisolated statics (`Palette`, `Typeface`, `Corners` in
+   `Gary/App/Theme.swift`). The global computed vars `flightColours`
+   (`Components/TextFlight.swift:126`) and `voiceRamp` (`Components/Voice.swift:537`) read it too.
+3. `Gary/App/Theme.swift:254-266`: `garyGlass` as a `@ViewBuilder` func with `let`s and if/else of
+   `glassEffect` and a flat background.
+4. `Gary/App/Theme.swift:185`: the `Font.TextStyle` -> `UIFont.TextStyle` switch expression with
+   `default`. Line 166: `fontDescriptor.withDesign(.serif)`.
+5. `Gary/Components/Pixel.swift:14`: `Typeface.dot` as a single switch expression.
+6. `Gary/Components/ThemePreview.swift:97`: `ForEach(Array(...enumerated()), id: \.offset) { _,
+   level in`. Line 144: `.custom(_:fixedSize:)`. Line 167: `.mask { }`.
+7. `Gary/Screens/ThemesView.swift:519`: `Text("Previewing \(Text(...).bold())")`.
+8. `Gary/App/GaryApp.swift:92`: `.safeAreaInset(edge: .bottom, spacing: 0) { if ... }` on the
+   NavigationStack. Line 42: `preferredColorScheme` in RootView overriding Info.plist's Dark.
+9. `Gary/Screens/MemoryScreen.swift:38`: `.id(ObjectIdentifier(stage))`; line 87:
+   `.onChange(of: Look.shared.stamp)`; line 343: the `WKUserScript`.
+10. `GaryShare/ShareViewController.swift`: `.scrollContentBackground(cond ? .automatic : .hidden)`
+    and `.listRowBackground(Color?)`.
+11. `Gary/Components/ComposerField.swift:17` and `Gary/Screens/ArtifactsView.swift:458`: a stored
+    property defaulting to `Look.shared.stamp`, used as a memberwise-init default so the parent's
+    body tracks it.
+
+Paths from launch in a release build:
+- **Themes:** the top-left button (or a swipe right) opens the side bar; Themes is under Artifacts.
+  It is shown only when the connected Gary is API 24 or newer.
+- **Preview:** Themes, then Preview on any card. The bar appears at the bottom of every page, with
+  Keep and Back.
+- **Settings > Appearance:** the side bar, then Settings at the bottom, then Appearance in the App
+  group. The Theme section is at the top, with "Themes" on its right.
+- **The marketplace switch:** the side bar, then Settings, then Features, then Theme marketplace.
+
+`grep -i "not available|coming soon|todo|fixme|lorem|tbd"` over every iPhone file these commits
+touched finds only text that was already there (Voice's speech error and a comment) and the token
+name `txt-todo`.
+
+What each new screen should look like on the first real screenshots:
+- **Themes, default text size:** a scrolling column, 16 pt from the edges.
+  - "Installed" with a dot-matrix count, then one card per theme. Each card has a 148 pt live
+    preview: a rail of four squares (the second lit in the accent) beside a glass panel with "This
+    morning", a "12" in the display face, two lines of text, three chips (done, queued, failed), 16
+    dot cells, an "Approve" button and an underlined link.
+  - Under the preview: the name with an `active` or `previewing` chip, "by ... · v1.0 · dark", the
+    description, then a mono line (built in, a file in Gary's themes folder, or the commit) with
+    the repo as a link. After that, a red problem box with the checker's lines when there is one,
+    and the buttons Use (orange), Preview and Remove (red edge). Remove turns into a red box:
+    "Remove X from Gary?" with Remove and Cancel.
+  - "Marketplace": a search field, a New / Most installed segmented control, a state note when one
+    applies (off, the list from before, website down, no themes match), and market cards with
+    `installed` or `update` chips, the installs count, and Install, Update or Preview.
+  - Then the info line and the guide link.
+  - In the fake, Low Ink is first under New and its Install shows the checker's two lines.
+- **Themes, largest accessibility text:** the previews keep their fixed size, because they are
+  pictures. The names, lines and buttons grow and wrap. Expect three buttons to wrap onto a second
+  line, or to squeeze, in the narrow width. That is what to check first.
+- **Preview bar:** a glass bar 12 pt from the edges just above the bottom safe area, with an eye
+  icon, "Previewing **Name**", Keep (orange) and Back. With large text the name truncates first.
+- **Settings > Appearance:** a "Theme" section on top, with a 132 pt preview of the theme in use,
+  its name and "by author" on the left, and "Themes" in the accent on the right. The footer says
+  the theme comes from Gary. Motion and Big animations follow, as before.
+- **Paper (light):** the whole app on warm paper with dark text, the status bar dark, the side
+  bar's glow in Paper's browns, the composer's text dark, and the memory picture on a dark
+  ground.
+
+Screenshots: `apps/ios/ci/screenshots.sh` now shoots 40-46 (Themes and its states, Settings >
+Appearance), 50-58 (the app in Paper), 59-61 (Terminal) and 62-63 (large text). It changes the
+fake's state through its routes with curl. The fake (`apps/ios/ci/fake_daemon.py`) reports API 26
+again and answers the theme routes from `ci/fake_themes.json`, which are a real daemon's answers
+captured on port 7537 with `tests/fake_themes.py --examples`. `/v1/config` has `appearance`,
+`themes` and `voice`. `GET /v1/voice` answers "off". `POST /v1/_fake` takes the website down and
+up. `tests/test_ios_fake_daemon.py` checks API-level equality again, adds three config keys, and
+compares against a real daemon live: the list, Gary's own entry, a file theme, a broken theme, six
+refusals word for word, use and delete, and the marketplace switched off. The install and
+marketplace key sets are checked against the captured answers.
+
+Not verified:
+- Nothing of the app was compiled or run: no simulator, no device, no screenshots taken.
+- How Liquid Glass looks with a light theme's tint, and whether `preferredColorScheme(.light)`
+  overrides Info.plist's Dark on iOS 26. Expect a dark launch screen before a light theme.
+- How a system or serif font theme reflows at large Dynamic Type, and whether a text size changed
+  while the app is open reaches a system-font theme before the next redraw.
+- The memory picture in a real WKWebView (it was only rendered in Chromium).
+- No real GitHub, website, model or ElevenLabs call was made.
+- Theme changes arriving while a sheet is open were not looked at.
+
+Next: phase 5 (voice mode on the phone). The fake already reports API 26, and its `/v1/voice`
+answers "off". New UI should draw with `Palette`, `Corners.of` and `Typeface`, read in `body`, so it
+wears the theme: see apps/ios/README.md, "Themes".

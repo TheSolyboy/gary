@@ -123,7 +123,11 @@ struct ThemesView: View {
                         actionButton("Use", id: entry.id, main: true, identifier: "theme-use") { await use(entry.id) }
                     }
                     if let theme, !active, !previewed {
-                        Button("Preview") { Look.shared.preview(entry.id, theme) }
+                        Button("Preview") {
+                            // an installed theme: Keep uses it as it is installed
+                            app.previewSha = nil
+                            Look.shared.preview(entry.id, theme)
+                        }
                             .buttonStyle(SmallButtonStyle())
                             .accessibilityIdentifier("theme-preview-button")
                     }
@@ -260,7 +264,7 @@ struct ThemesView: View {
                 if previewed { Chip(text: "previewing", tone: .running) }
                 Spacer(minLength: 0)
             }
-            Text("by \(t.author) · v\(t.version)\(t.theme.map { " · " + $0.scheme } ?? "")")
+            Text(byLine(t))
                 .font(Typeface.small).foregroundStyle(Palette.muted)
             if !t.description.isEmpty {
                 Text(t.description).font(Typeface.small).foregroundStyle(Palette.text)
@@ -297,6 +301,13 @@ struct ThemesView: View {
     }
 
     // --- the parts ------------------------------------------------------------------------------
+
+    /// "by someone · v1.0 · dark" (the scheme when the theme could be read).
+    private func byLine(_ t: MarketTheme) -> String {
+        var line = "by " + t.author + " · v" + t.version
+        if let theme = t.theme { line += " · " + theme.scheme }
+        return line
+    }
 
     /// "owner/repo" or "owner/repo/folder".
     private func repoLabel(_ repo: String?, _ path: String?) -> String? {
@@ -387,7 +398,7 @@ struct ThemesView: View {
     }
 
     /// Run `action` for theme `id`: its button spins, a failure stays in its card.
-    private func act(_ id: String, _ action: () async throws -> Void) async {
+    private func act(_ id: String, _ action: @MainActor () async throws -> Void) async {
         busy = id
         installed = nil
         problems[id] = nil
@@ -544,9 +555,13 @@ struct PreviewBar: View {
         problem = nil
         defer { busy = false }
         do {
-            if app.themeList?.themes.contains(where: { $0.id == id }) != true {
-                // the commit that was previewed, when it came from the marketplace
+            // a marketplace theme (not installed, or installed at another commit than the one
+            // previewed) is installed at the commit that was seen first
+            let installed = app.themeList?.themes.first { $0.id == id }
+            if installed == nil || (app.previewSha != nil && installed?.sha != app.previewSha) {
                 _ = try await client.installTheme(id, sha: app.previewSha)
+                app.forget("/v1/themes")
+                await app.refreshThemes()
             }
             app.tookThemes(try await client.useTheme(id))
         } catch {

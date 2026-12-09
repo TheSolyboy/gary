@@ -74,10 +74,12 @@ struct TextFlightOverlay: View {
         }
         let count = plan.from.count
         guard count > 0 else { return [] }
+        // the theme's colours once a frame, not once a pixel
+        let colours = flightColours
         let leaves = max(plan.took ?? .distantFuture, flight.started.addingTimeInterval(TextFlight.stand))
         let progress = plan.to.isEmpty ? 0 : min(1, max(0, now.timeIntervalSince(leaves) / TextFlight.duration))
         let landing = chat.sentRect?.origin ?? .zero
-        var paths = Array(repeating: Path(), count: flightColours.count)
+        var paths = Array(repeating: Path(), count: colours.count)
         let side = CGFloat(plan.cell)
         for index in 0..<count {
             let from = plan.from[index]
@@ -91,7 +93,7 @@ struct TextFlightOverlay: View {
                     travel: travelled, index: index)
                 warm = TextFlight.warmth(travel: travelled)
             }
-            let colour = min(flightColours.count - 1, Int(warm * Double(flightColours.count - 1) + 0.5))
+            let colour = min(colours.count - 1, Int(warm * Double(colours.count - 1) + 0.5))
             paths[colour].addRect(
                 CGRect(
                     x: (CGFloat(at.x) - bounds.minX).rounded(), y: (CGFloat(at.y) - bounds.minY).rounded(),
@@ -99,7 +101,7 @@ struct TextFlightOverlay: View {
         }
         var layers: [Layer] = []
         for (index, path) in paths.enumerated() where !path.isEmpty {
-            layers.append(Layer(path: path, colour: flightColours[index]))
+            layers.append(Layer(path: path, colour: colours[index]))
         }
         return layers
     }

@@ -454,6 +454,8 @@ struct ArtifactViewer: View {
 /// that leaves it opens in Safari instead of here.
 struct ArtifactWebView: UIViewRepresentable {
     let url: URL
+    /// The theme's paint, read where the view is made, so a new theme reaches the web view's ground.
+    var look = Look.shared.stamp
 
     func makeCoordinator() -> ArtifactWebCoordinator { ArtifactWebCoordinator() }
 
@@ -476,6 +478,11 @@ struct ArtifactWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
+        let ground = UIColor(Palette.artGround)
+        if web.backgroundColor != ground {
+            web.backgroundColor = ground
+            web.scrollView.backgroundColor = ground
+        }
         guard context.coordinator.page != url else { return }
         context.coordinator.page = url
         web.load(URLRequest(url: url))
