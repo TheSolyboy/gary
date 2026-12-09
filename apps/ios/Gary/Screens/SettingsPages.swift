@@ -1136,36 +1136,25 @@ struct VoicePage: View {
 
     var body: some View {
         let chosen = app.speechLanguage
+        // below API 25 the page is what it always was: the mic's language only
         if app.canVoice {
             VoiceModeSettings()
-        } else if app.health != nil {
             Section {
-                Text("This Gary is too old for voice mode. Update gary serve to use it.")
-                    .font(Typeface.small)
-                    .foregroundStyle(Palette.muted)
-                    .accessibilityIdentifier("voice-too-old")
+                speechLanguage(chosen)
             } header: {
-                Text("Voice mode")
+                Text("Dictation")
+            } footer: {
+                Text("The mic in the composer types what you say into the message, recognised on this iPhone or by Apple. Every recording uses this language. Touch and hold the mic in a chat to switch quickly.")
+            }
+            .listRowBackground(dim)
+        } else {
+            Section {
+                speechLanguage(chosen)
+            } footer: {
+                Text("Every recording uses it. Touch and hold the mic in a chat to switch quickly.")
             }
             .listRowBackground(dim)
         }
-        Section {
-            HStack {
-                Text("Speech language").font(Typeface.callout)
-                Spacer()
-                Text(name(chosen)).font(Typeface.callout).foregroundStyle(Palette.orange)
-            }
-            Text(engineNote)
-                .font(Typeface.small)
-                .foregroundStyle(Palette.muted)
-                .accessibilityIdentifier("speech-on-device")
-                .task(id: chosen) { engine = await VoiceInput.engine(for: chosen) }
-        } header: {
-            Text("Dictation")
-        } footer: {
-            Text("The mic in the composer types what you say into the message, recognised on this iPhone or by Apple. Every recording uses this language. Touch and hold the mic in a chat to switch quickly.")
-        }
-        .listRowBackground(dim)
 
         Section {
             TextField("Find a language", text: $query)
@@ -1196,6 +1185,21 @@ struct VoicePage: View {
             Text("Languages")
         }
         .listRowBackground(dim)
+    }
+
+    /// The language the mic types in, and how this iPhone recognises it.
+    @ViewBuilder
+    private func speechLanguage(_ chosen: String) -> some View {
+        HStack {
+            Text("Speech language").font(Typeface.callout)
+            Spacer()
+            Text(name(chosen)).font(Typeface.callout).foregroundStyle(Palette.orange)
+        }
+        Text(engineNote)
+            .font(Typeface.small)
+            .foregroundStyle(Palette.muted)
+            .accessibilityIdentifier("speech-on-device")
+            .task(id: chosen) { engine = await VoiceInput.engine(for: chosen) }
     }
 
     private var shown: [SpeechChoice] {
@@ -1235,21 +1239,21 @@ struct VoiceModeSettings: View {
     var body: some View {
         Group {
             if let config = app.config, let voice = config.voice {
-                switches(config, voice)
+                loads(switches(config, voice))
                 if voice.ready { picker(voice) }
                 listening(voice)
                 thisPhone
                 if voice.ready, (app.health?.api ?? 1) >= voiceUsageAPI { credits }
             } else if let config = app.config, config.voice == nil {
-                Section {
+                loads(Section {
                     Text("This Gary is too old for voice mode. Update gary serve to use it.")
                         .font(Typeface.small).foregroundStyle(Palette.muted)
                 } header: {
                     Text("Voice mode")
                 }
-                .listRowBackground(dim)
+                .listRowBackground(dim))
             } else {
-                Section {
+                loads(Section {
                     if let problem = app.configProblem {
                         NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
                         Button("Try again") { Task { await app.loadConfig() } }
@@ -1262,16 +1266,22 @@ struct VoiceModeSettings: View {
                 } header: {
                     Text("Voice mode")
                 }
-                .listRowBackground(dim)
+                .listRowBackground(dim))
             }
         }
-        .task { await app.loadConfig() }
-        .task(id: app.config?.voice?.ready ?? false) { await load() }
-        .onChange(of: app.config?.voice) { _, voice in
-            // voice mode reads these as they were last seen: keep them in step with this page
-            if let voice { app.voice.settings = voice }
-        }
-        .onDisappear { player?.stop() }
+    }
+
+    /// What the page reads, on one section only: modifiers on a Group of sections would run once
+    /// per section.
+    private func loads<Content: View>(_ content: Content) -> some View {
+        content
+            .task { await app.loadConfig() }
+            .task(id: app.config?.voice?.ready ?? false) { await load() }
+            .onChange(of: app.config?.voice) { _, voice in
+                // voice mode reads these as they were last seen: keep them in step with this page
+                if let voice { app.voice.settings = voice }
+            }
+            .onDisappear { player?.stop() }
     }
 
     private func switches(_ config: ConfigState, _ voice: VoiceSettings) -> some View {
@@ -1525,6 +1535,8 @@ struct VoiceModeSettings: View {
             player = made
             made.play()
             try? await Task.sleep(for: .seconds(made.duration))
+            // other apps' music may go on again
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
         } catch {
             previewProblem = ApiError.wrap(error).message
         }

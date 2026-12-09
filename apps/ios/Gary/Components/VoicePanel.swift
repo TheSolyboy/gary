@@ -217,6 +217,10 @@ struct VoicePanel: View {
     }
 
     private func noteText(_ state: VoiceState) -> (text: String, error: Bool)? {
+        // the chat's own problem (his words could not be sent, the connection): the composer
+        // that shows it is not on screen
+        if let problem = chat.problem { return (problem, true) }
+        if chat.link == .lost { return ("The connection to Gary dropped. End voice mode and reload the chat.", true) }
         if let note = state.note {
             return (note.message, note.kind == .speechFailed || note.kind == .hearingFailed)
         }
@@ -233,11 +237,11 @@ struct VoicePanel: View {
     }
 }
 
-/// Haptics where the desktop has none: heard, sent, waiting, stopped, and his turn again.
+/// Haptics where the desktop has none: heard, sent, stopped, and his turn again (an approval
+/// already has the chat's own warning).
 func voiceHaptic(from old: VoicePhase, to new: VoicePhase) -> SensoryFeedback? {
     if old == .listening && new == .hearing { return .impact(weight: .light) }
     if new == .sending { return .impact(weight: .medium) }
-    if new == .waiting { return .warning }
     if new == .failed { return .error }
     if new == .listening && (old == .speaking || old == .thinking) { return .selection }
     return nil

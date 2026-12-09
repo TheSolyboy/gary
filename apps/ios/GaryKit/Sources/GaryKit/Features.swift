@@ -170,11 +170,16 @@ public enum SettingsPage: String, Sendable, CaseIterable, Identifiable, Hashable
         case .tools: "Dangerous actions and MCP servers"
         case .channels: "Telegram and Discord"
         case .appearance: "Theme and motion"
-        case .voice: "Voice mode, and the mic's speech language"
+        case .voice: "Speech language for the mic"
         case .notifications: "Jobs, approvals and finished turns"
         case .connection: "The server, its token and status"
         case .about: "Versions"
         }
+    }
+
+    /// The line for a Gary at `api`: Voice gains voice mode from API 25.
+    public func line(api: Int?) -> String {
+        self == .voice && hasVoiceMode(api) ? "Voice mode, and the mic's speech language" : line
     }
 
     /// Pages that edit gary serve's config.toml (they need GET /v1/config).

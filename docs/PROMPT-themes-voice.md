@@ -1150,3 +1150,220 @@ Not verified:
 Next: phase 5 (voice mode on the phone). The fake already reports API 26, and its `/v1/voice`
 answers "off". New UI should draw with `Palette`, `Corners.of` and `Typeface`, read in `body`, so it
 wears the theme: see apps/ios/README.md, "Themes".
+
+### Phase 5: voice mode on the phone
+
+Done: voice mode in the iPhone app as on the desktop: the same loop, the same three visualizers
+(drawn natively, cell for cell the desktop's), the same rules for approvals, questions,
+interrupting, what is spoken and every failure, and Settings > Voice with what the desktop's page
+has. The dictation mic in the composer is unchanged. Commits: `07d1522` (GaryKit: the loop, end of
+speech, what is spoken, the visualizers, the sound's maths, the routes, with tests), `5b20e95` (the
+app: the audio, the panel, the Talk button, Settings > Voice; the fake daemon's voice routes and
+their live test), `a7bb887` (screenshots, docs, Talk asking first), `5447aab` (a speaker fix), and
+the last one (fixes from a second read, this note). Nothing under `apps/desktop` or
+`gary/web/static` was changed. Outside `apps/ios`: `tests/test_ios_fake_daemon.py` (a new voice
+test), `README.md` (one sentence) and `docs/design/STYLE.md` (the visualizer is on the phone too).
+
+How it is built:
+- **GaryKit, the logic (compiled and tested here).** `VoiceLoop.swift`, `VoiceEnd.swift` and
+  `VoiceSpeech.swift` are the desktop's `voiceLoop.ts`, `voiceEnd.ts` and `voiceSpeech.ts` with
+  every Vitest case ported (`VoiceLoopTests`, `VoiceEndTests`, `VoiceSpeechTests`); the sentence
+  splitter was also run against the real TS on 4000 random markdown inputs: 0 differences.
+  `VoiceDriver.swift` is `voice.ts`: the same follow/queue/feed/idle logic, with the microphone,
+  the speaker and the chat behind three `@MainActor` protocols and time from `tick()` (the app
+  calls it every 30 ms), so a whole spoken exchange, interrupt, approval, question, push to talk,
+  talking over Gary and each failure run in `VoiceModeTests` with fakes. `Visualizers.swift` is
+  `visualizers.ts` plus the frame logic of `VoiceVisualizer.tsx` (`VisualizerFrames`: sizing,
+  the quarter-second crossfade, Motion). `VoiceAudio.swift` writes out the browser's AnalyserNode
+  (Blackman window, FFT, smoothing 0.55, -90 to -20 dB as bytes) and the desktop's `Listener`, so
+  the phone reads a voice into the same level and 40 bands; plus a thread-safe `SampleRing` and a
+  `ClipTimeline` for what plays. `Voice.swift`: the routes (`voice`, `voices`, `voiceUsage`,
+  `transcribe`, `speak`), `voice: true` on `turn`, `voice` in ConfigState, the Voice row in
+  Settings > Features (the desktop's `FEATURES` entry).
+- **The same pictures, measured.** The desktop's `visualizers.ts` (bundled into the scratch dir
+  with the desktop's own rolldown) and the Swift port drew the same 60 frames (listening,
+  thinking, speaking, hearing, with the crossfades) at 90 x 50 cells: every cell's alpha within 1
+  of the desktop's and every colour within rounding, for all three visualizers at Full and at
+  Reduced. A contact sheet of the Swift frames is `gary-work/themes-voice/ios/parity/out/
+  sheet-swift-gary.png`; I looked at it: Ember's ring, embers and orb, Columns, Trace.
+- **The app (written only).** `Components/VoiceMode.swift`: `VoiceEngine` (one AVAudioEngine;
+  voice processing on the input node for echo cancellation; the session `.playAndRecord`,
+  `.voiceChat`, `[.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]`), `PhoneMic` (a tap
+  into a `SampleRing` and a `VoiceRecorder` writing AAC, sent as `audio/mp4`), `PhoneSpeaker`
+  (each clip fetched whole, decoded with AVAudioFile, scheduled on a player node after the one
+  before; captions and "all played" from the player's clock), `ChatVoiceHost`, and
+  `VoiceModeModel` (one for the app, in `AppModel.voice`; the 30 ms tick; the session's
+  notifications; the screen kept awake). `Components/VoicePanel.swift`: the panel, the canvas
+  (`VoiceVisualizerView`: the field as a CGImage, one pixel a cell, drawn at 4 pt with
+  `.interpolation(.none)`, the gaps between dots cut out with `.destinationOut`), `TalkButton`,
+  `VoiceBlockedNote`. `ChatModel.sendSpoken` (a turn with `voice: true`; the composer's text is
+  left alone) and `reply(question:answer:)`.
+
+Decided, and why:
+- **The way in is Talk where Send is, in an empty composer** (a waveform on the orange button; Send
+  comes back as soon as anything is typed or attached), in a chat and on Home (Home's opens a new
+  chat in voice mode). The dictation mic stays where it was. A fourth button in the row would
+  squeeze the text field on a phone, and this is the place phone apps use for it. Below API 25 the
+  composer is exactly as before. With voice off or without a key, Talk shows one line saying so
+  with a "Settings > Voice" link (the house rule). When the app has not read the voice settings
+  yet, Talk asks Gary first.
+- **Gary's voice plays sentence by sentence, each clip when it has arrived**, not as a stream
+  inside a clip. The first sentence goes alone (as on the desktop), so it is heard while the model
+  is still writing the rest; what piles up meanwhile goes in one request, one request ahead of
+  what plays. Streaming inside a clip would need AudioFileStream parsing written blind; the brief
+  allows the per-sentence fallback, and it is what the desktop does where Media Source is missing.
+  Expect the first sound about the time of one short ElevenLabs request after the first sentence
+  is complete (not measured: no device).
+- **The background:** voice mode pauses (microphone closed, Gary stops, the state "Paused while
+  Gary was in the background" with Go on and End). The app has no background audio mode, and an
+  open microphone nobody sees is not what he asked for; the turn goes on in the daemon and the
+  existing push says when it ended. A call, Siri or another app taking the sound pauses it the
+  same way ("Paused while another app used the sound") and it goes on by itself when iOS says it
+  may (`shouldResume`). A new audio route that stops the engine (a Bluetooth headset coming or
+  going: `AVAudioEngineConfigurationChange`) pauses it too, and a media-services reset also
+  rebuilds the engine. Headphones pulled out stop Gary talking (it listens on). These are a phone
+  failure kind, `paused`, the only addition to the desktop's loop.
+- **The silent switch does not mute voice mode** (`.playAndRecord`): he opened a conversation,
+  like a call. Other apps' music stops while voice mode is open and is told it may go on after.
+- **Leaving the chat ends voice mode** (another chat, or a page pushed over it: the chat's
+  `onDisappear`, the same place that stops following the turn). The side bar opening does not.
+- **The panel** takes the composer's place as on the desktop. Tap the light stops Gary; holding it
+  (0.28 s) records until it is let go (push to talk). There is no keyboard in voice mode, so the
+  desktop's Space and Esc have no phone equivalent; End is a button. The composer's Quiff is not on
+  screen in voice mode in a new chat (as on the desktop); in a started chat the transcript's Quiff
+  is the one.
+- **Haptics** (the desktop has none): a light tap when it hears him, a firmer one when his words
+  go, the error for a failure, a selection tick when it is his turn again (an approval already has
+  the chat's own warning). Nothing while Gary talks.
+- **The chat's own problems show in the panel** (a message that could not be sent, the connection
+  lost), since the composer that shows them is not on screen.
+- **Below API 25 nothing changes:** no Talk (Send as before), Settings > Voice and its line in the
+  Settings list exactly as they were, no Voice row in Features, no voice request at all.
+- **VoiceOver:** the light is one button whose label is the state and both captions; its default
+  action stops Gary, and the named action "Talk now" / "Send what I said" replaces the hold (a
+  timed hold cannot be done with VoiceOver). Hands-free listening stays on with VoiceOver; whether
+  VoiceOver's own speech is picked up is not known (see below).
+- **Large type:** the captions and the state wrap; at accessibility sizes the bar stacks and the
+  failure buttons go under each other (`ViewThatFits`). The visualizer keeps its size (a picture).
+- **The visualizer choice and "interrupt by talking" are kept on the phone** (UserDefaults
+  `gary.voice.visualizer`, `gary.voice.bargeIn`), as the desktop keeps them in the app. Settings
+  shows the chosen visualizer moving with a pretend voice.
+- **Hear** in the voice picker speaks one line through `/v1/voice/speak` (as the desktop does),
+  played with AVAudioPlayer; the session is set to `.playback` for it.
+- `NSMicrophoneUsageDescription` now says the mic is also used in voice mode.
+- The UI tests that waited for Send after a turn now wait for Talk (the composer is empty then).
+
+Compiled and tested here, on Linux (Swift 6.2): all of GaryKit and the GaryTests files that need
+only GaryKit, in the scratch package (`gary-work/themes-voice/ios/kit.sh`; it now also leaves out
+`readsTheRealSpriteSheet`, which reads the app bundle). Result: `✔ Test run with 269 tests in 42
+suites passed` (186 before this phase; new: VoiceLoop 14, VoiceEnd 14, VoiceSpeech 21, voice mode
+34 across the routes, the driver, the visualizers and the sound). pytest `1335 passed, 2 skipped`;
+`tests/test_ios_fake_daemon.py` checks the fake's voice routes live against a real gary serve with
+`tests/fake_elevenlabs.py` behind it (off, on without a key, on; voices, credits, Settings' PATCH,
+a recording, a format refused, a clip, text refused); `ruff check gary tests` "All checks passed!",
+`ruff format --check gary tests` "217 files already formatted"; `tests/test_memory_stage.py` passes
+(the stage was not touched).
+
+Written only, never compiled: everything in `apps/ios/Gary`. A second reader went through it for
+compile errors and found none certain; its runtime findings are fixed in the last commit: the
+player started while iOS had stopped the engine (a call, a route change) would have thrown; a
+route change left voice mode hanging; a media reset kept the dead engine; a spoken message that
+could not be sent was not shown; Settings > Voice asked for the voices and credits once per
+section; the voice preview left other apps' music stopped; the screenshot demo's clock never
+stopped; Settings > Voice changed on an API 23 Gary.
+
+**Least sure to compile or to work**, file and line:
+1. `Gary/Components/VoiceMode.swift:179-184`: `.allowBluetooth` (deprecated in iOS 26 for
+   `.allowBluetoothHFP`, I believe; a warning, not an error) and `setVoiceProcessingEnabled(true)`
+   on the input node with a player node on the same engine. Check on a device that Gary's voice
+   is not in the recording.
+2. `Gary/Components/VoiceMode.swift:56` and `:78`: the recording is AAC written by `AVAudioFile`;
+   the file is finished by letting go of the `AVAudioFile` (no `close()` called). If the daemon
+   answers "not understood" for every recording, this is the first place to look.
+3. `Gary/Components/VoiceMode.swift:107`: the microphone tap is made in a nonisolated free function
+   on purpose (a closure formed on the main actor would trap on the audio thread in Swift 6).
+4. `Gary/Components/VoiceMode.swift:346`: `scheduleBuffer(_:at:options:completionHandler: nil)`,
+   the synchronous overload inside an async Task; and `:226` the player's clock
+   (`playerTime(forNodeTime:)`) for captions and "all played".
+5. `Gary/Components/VoiceMode.swift:456-457`: `@ObservationIgnored` on a `let`, and `VoiceDriver!`
+   set in `init` after the other stored properties.
+6. `Gary/Components/VoiceMode.swift:647` and the two observers before it:
+   `MainActor.assumeIsolated` inside `NotificationCenter` blocks on `queue: .main`.
+7. `Gary/Components/VoicePanel.swift:292-303`: the canvas draws a CGImage with
+   `.interpolation(.none)` and cuts the gaps with `blendMode = .destinationOut` (it assumes a
+   Canvas draws into its own layer, so the cut does not reach the glass behind).
+8. `Gary/Components/VoicePanel.swift:48`: `sensoryFeedback(trigger:_:)` with a function returning
+   `SensoryFeedback?`; `:64` `accessibilityAction(named:)` with a String; `:101` `AnyLayout`.
+9. `Gary/Components/VoicePanel.swift:189`: tap versus hold from one `DragGesture(minimumDistance:
+   0)` with a 0.28 s Task; check that a scroll of the transcript does not start through it.
+10. `Gary/Screens/SettingsPages.swift:1276`: the `loads` helper puts `.task`, `.task(id:)`,
+    `.onChange` and `.onDisappear` on the first Section; `:1395` `ForEach` over a tuple array with
+    `id: \.code`; `:1534` `AVAudioPlayer(data:)` with the session set to `.playback`.
+
+Paths from launch in a release build (a Gary at API 25 or newer, voice on with a key):
+- **Voice mode in a chat:** the app opens on a new chat; with nothing typed, the orange waveform
+  at the right of the composer. In a started chat: the same, once the composer is empty.
+- **From Home:** side bar, Home, the waveform in Home's composer (a new chat opens in voice mode).
+- **Settings > Voice:** side bar, Settings at the bottom, Voice in the App group. Its line now
+  reads "Voice mode, and the mic's speech language".
+- **Settings > Features > Voice:** side bar, Settings, Features.
+
+What each new screen should look like on the first real screenshots:
+- **Voice mode, default text size:** the composer's glass card, a little taller: a 168 pt band with
+  the visualizer across the full width (Ember: a light ring in the text colour while listening, an
+  orange orb while Gary speaks, a few dim orange embers circling while he thinks), then his last
+  words in small muted text and, while Gary speaks, the sentence he says in normal text, both
+  centred, then a row with an orange dot and the state in mono ("Listening", "Hearing you",
+  "Turning it into text", "Thinking", "Speaking", "Waiting for your approval") and End on the
+  right, then a note when there is one (red for a failed recording or speech) and a dim hint line.
+  The transcript scrolls above it as always.
+- **With an approval:** the approval card (Deny and the hold bar) on top inside the panel, the
+  visualizer shrunk to 84 pt under it. The transcript's own card is there too.
+- **A failure:** no visualizer; an icon (mic with a slash, or a pause sign for `paused`) and the
+  words, then Settings > Voice (voice key refused or credits out), Open Settings (microphone
+  refused), Try again / Go on, and End voice.
+- **Largest accessibility text:** the captions take up to six lines, the state and End stack, the
+  failure buttons stack. Check first that the panel does not push the transcript off a small
+  phone: the panel can get tall.
+- **Talk refused:** an orange-tinted line over the composer: "Voice is off. Turn it on in Settings >
+  Voice." with "Settings > Voice" under it and a close x.
+- **Settings > Voice:** "Voice mode" (the switch, the ElevenLabs key row with set / not set and its
+  field), "Voice" (when ready: "Speaking now" and the name in orange, then Automatic and each
+  voice as a row with a radio circle, the name, "stock · american", and Hear on the right),
+  "Listening" (the Language menu, Automatic first), "This iPhone" (a segmented Ember / Columns /
+  Trace, a 72 pt live preview of it, its one-line description, and the Interrupt by talking
+  switch), "Credits" (the characters used in the dot face, "of 30,000 characters used on starter,
+  resets 1 Jan.", a thin bar), then "Dictation" and "Languages" as before. Below API 25 the top is
+  one line: "This Gary is too old for voice mode."
+
+`grep -niE "not available|coming soon|todo|fixme|lorem|tbd|placeholder"` over every iPhone file
+this phase touched finds only the existing input hints of text fields (`placeholder:`).
+
+Screenshots: `apps/ios/ci/screenshots.sh` now shoots 64-79: Talk refused (voice off), voice mode
+listening, hearing, thinking, speaking, waiting with the approval, failed, Columns and Trace,
+Settings > Voice without a key and on, Paper and Terminal, and large text. The simulator has no
+microphone, so the voice states are `-garyDemo voice-<state>`: the panel in that state with a
+pretend voice (GaryKit `voiceDemoSound`). The fake daemon answers the voice routes from a real
+daemon's answers and switches with `POST /v1/_fake {"voice": "on" | "off" | "nokey"}`.
+
+Not verified:
+- Nothing of the app was compiled or run: no simulator, no device, no screenshots.
+- No real ElevenLabs and no real model: the transcription, the voices and a real clip went through
+  the fake ElevenLabs only.
+- The audio on a real iPhone: that voice processing and `.voiceChat` keep Gary's voice out of the
+  microphone well enough on the loudspeaker (end of speech should not fire on his voice while
+  listening is paused, but "interrupt by talking" depends on it); the route with AirPods (HFP)
+  and a car's Bluetooth; that the AAC file the recorder writes is finished when it is let go
+  (`AVAudioFile` closes on release) and that gary serve and ElevenLabs take it; how long the
+  first sentence takes to be heard.
+- Whether VoiceOver's own speech is heard by the microphone while listening.
+- The frame rate and CPU of the visualizer on a phone (one 90 x 42 cell field a frame, a CGImage,
+  about 140 rectangles cut out; the GaryKit maths is about the desktop's 0.2 to 1.3 ms).
+- How the panel looks at the largest text size on a small phone.
+- `AppModel` now makes an `AVAudioEngine` (unstarted) and three session observers at launch for
+  every Gary; they do nothing until voice mode opens.
+
+Next: the owner's agent compiles the app (the list above first), runs the UI tests and
+`ci/screenshots.sh` (64-79 are new), then tries voice mode on the phone with a real key: one
+exchange on the loudspeaker, one with AirPods, an approval, a call coming in, and the app sent to
+the background.

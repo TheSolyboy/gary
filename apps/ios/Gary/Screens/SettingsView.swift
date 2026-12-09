@@ -109,6 +109,7 @@ struct SettingsView: View {
 struct SettingsPageRow: View {
     let page: SettingsPage
     let summary: String?
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         HStack(spacing: 12) {
@@ -119,7 +120,7 @@ struct SettingsPageRow: View {
                 .background(RoundedRectangle(cornerRadius: Corners.of(7)).fill(Palette.orange.opacity(0.14)))
             VStack(alignment: .leading, spacing: 2) {
                 Text(page.title).font(Typeface.callout)
-                Text(page.line).font(Typeface.small).foregroundStyle(Palette.dim).lineLimit(1)
+                Text(page.line(api: app.health?.api)).font(Typeface.small).foregroundStyle(Palette.dim).lineLimit(1)
             }
             Spacer(minLength: 6)
             if let summary {

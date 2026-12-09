@@ -166,8 +166,8 @@ func convertClip(_ source: AVAudioPCMBuffer, to format: AVAudioFormat) throws ->
 /// The audio engine voice mode runs on: the microphone in, Gary's voice out.
 @MainActor
 final class VoiceEngine {
-    let engine = AVAudioEngine()
-    let player = AVAudioPlayerNode()
+    private(set) var engine = AVAudioEngine()
+    private(set) var player = AVAudioPlayerNode()
     /// What ElevenLabs sends (mp3_44100_128): every clip is played in this format.
     let playFormat = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
     private(set) var running = false
@@ -209,8 +209,16 @@ final class VoiceEngine {
         player.stop()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        try? engine.inputNode.setVoiceProcessingEnabled(false)
+        // voice processing stays on: switching it off and on again can leave the output unpatched
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// iOS reset its media services: the old engine is dead, so a new one is made.
+    func rebuild() {
+        stop()
+        engine = AVAudioEngine()
+        player = AVAudioPlayerNode()
+        attached = false
     }
 
     /// Where the player is, in samples of playFormat since it last started.
@@ -224,7 +232,8 @@ final class VoiceEngine {
     /// Drop what is scheduled and be ready for more.
     func resetPlayer() {
         player.stop()
-        if running { player.play() }
+        // iOS may have stopped the engine itself (a call, a route change): playing then would throw
+        if running && engine.isRunning { player.play() }
     }
 }
 
@@ -544,6 +553,8 @@ final class VoiceModeModel {
 
     func close() {
         demo = false
+        ticking?.cancel()
+        ticking = nil
         driver.close()
         state = driver.state
         chat = nil
@@ -573,7 +584,7 @@ final class VoiceModeModel {
 
     private func changed() {
         state = driver.state
-        if driver.on {
+        if driver.on && state.phase != .failed {
             startTicking()
         } else {
             ticking?.cancel()
@@ -620,13 +631,28 @@ final class VoiceModeModel {
                 let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
                 let gone = reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
                 // the headphones came out: Gary stops rather than go on out loud
-                if gone { MainActor.assumeIsolated { self?.driver.interrupt() } }
+                if gone { MainActor.assumeIsolated { _ = self?.driver.interrupt() } }
             })
         observers.append(
             center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) {
                 [weak self] _ in
-                MainActor.assumeIsolated { self?.driver.pause(VoiceWords.paused) }
+                MainActor.assumeIsolated {
+                    self?.driver.pause(VoiceWords.paused)
+                    self?.engine.rebuild()
+                }
             })
+        // a new route with another format (a Bluetooth headset coming or going) stops the engine:
+        // voice mode pauses, and Go on starts it again
+        observers.append(
+            center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.engineChanged() }
+            })
+    }
+
+    private func engineChanged() {
+        guard driver.on, !demo, engine.running, !engine.engine.isRunning else { return }
+        driver.pause(VoiceWords.paused)
     }
 
     private func interrupted(began: Bool, resume: Bool) {

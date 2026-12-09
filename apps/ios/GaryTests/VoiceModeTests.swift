@@ -112,6 +112,10 @@ struct VoiceRouteTests {
         #expect(voiceLanguageName("xx") == "xx")
         #expect(groupedNumber(1_234_567) == "1,234,567")
         #expect(groupedNumber(999) == "999")
+        // Settings' list says what Voice holds on this Gary
+        #expect(SettingsPage.voice.line(api: 23) == "Speech language for the mic")
+        #expect(SettingsPage.voice.line(api: 25) == "Voice mode, and the mic's speech language")
+        #expect(SettingsPage.memory.line(api: 26) == SettingsPage.memory.line)
     }
 }
 
