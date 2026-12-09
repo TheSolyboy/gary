@@ -673,6 +673,30 @@ EN: dict[str, str] = {
     "dream.busy": "{agent}: a dream is already running.",
     "dream.result": "{agent}: {status}. {message}",
     "dream.see_log": "See what changed with: gary lessons log",
+    # themes
+    "themes.bad_id": "That is not a theme id. Use owner/repo, owner/repo/folder or file/name.",
+    "themes.not_market_id": "Only a marketplace theme can be installed: use owner/repo or "
+    "owner/repo/folder.",
+    "themes.bad_sha": "sha must be the 40 character commit id, in hex.",
+    "themes.unknown": "No theme with that id is installed.",
+    "themes.broken": "That theme no longer passes the checks, so it cannot be used: {problem}",
+    "themes.builtin_stays": "Gary's own theme is built in and cannot be removed.",
+    "themes.invalid": "That theme does not pass Gary's checks.",
+    "themes.too_big": "The theme file is larger than {kb} KB.",
+    "themes.not_json": "The theme file is not valid JSON.",
+    "themes.not_utf8": "The theme file is not text.",
+    "themes.unreadable": "The theme file could not be read.",
+    "themes.bad_sort": "sort must be new or top.",
+    "themes.github_missing": "GitHub has no such repository, or no gary-theme.json in it.",
+    "themes.github_error": "GitHub answered with error {status}.",
+    "themes.github_limit": "GitHub is limiting requests right now. Try again in a while.",
+    "themes.github_unreachable": "Could not reach GitHub.",
+    "themes.github_redirect": "GitHub sent the request somewhere else, which Gary does not follow.",
+    "themes.github_sha": "GitHub did not answer with a commit id.",
+    "themes.market_error": "The marketplace answered with error {status}.",
+    "themes.market_unreachable": "The marketplace could not be reached.",
+    "themes.market_bad": "The marketplace answered in a way Gary does not understand.",
+    "themes.market_big": "The marketplace answered with more than Gary reads.",
 }
 
 

@@ -15,7 +15,11 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from gary.themes.ids import ThemeIdError
+from gary.themes.ids import parse_id as parse_theme_id
 
 DEFAULT_MODEL = "anthropic/claude-opus-5-5"
 DEFAULT_PROFILE = "default"
@@ -176,6 +180,25 @@ class UIConfig:
     """How the terminal looks."""
 
     mascot: bool = True  # Quiff in the header and over the status line while a turn runs
+
+
+@dataclass(frozen=True)
+class AppearanceConfig:
+    """How the apps look: the id of the active theme (gary/themes, docs/themes.md). `gary` is
+    the built-in; the daemon falls back to it when the chosen one is gone or no longer valid."""
+
+    theme: str = "gary"
+
+
+DEFAULT_MARKET = "https://gary-agent.space"
+
+
+@dataclass(frozen=True)
+class ThemesConfig:
+    """The theme marketplace's website. Empty turns the marketplace off (installed themes and
+    files still work)."""
+
+    market: str = DEFAULT_MARKET
 
 
 @dataclass(frozen=True)
@@ -420,6 +443,8 @@ class Config:
     review: ReviewConfig = field(default_factory=ReviewConfig)
     titles: TitlesConfig = field(default_factory=TitlesConfig)
     suggestions: SuggestionsConfig = field(default_factory=SuggestionsConfig)
+    appearance: AppearanceConfig = field(default_factory=AppearanceConfig)
+    themes: ThemesConfig = field(default_factory=ThemesConfig)
     agents: dict[str, AgentConfig] = field(default_factory=dict)
     channels: dict[str, ChannelConfig] = field(default_factory=dict)
     push: PushConfig = field(default_factory=PushConfig)
@@ -667,6 +692,46 @@ def _suggestions(raw: Any) -> SuggestionsConfig:
     if not isinstance(enabled, bool):
         raise ConfigError("[suggestions] enabled must be true or false")
     return SuggestionsConfig(enabled=enabled)
+
+
+def _appearance(raw: Any) -> AppearanceConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("[appearance] must be a table")
+    unknown = set(raw) - set(AppearanceConfig.__dataclass_fields__)
+    if unknown:
+        raise ConfigError(f"[appearance] has unknown keys: {', '.join(sorted(unknown))}")
+    try:
+        return AppearanceConfig(theme=parse_theme_id(raw.get("theme", "gary")).id)
+    except ThemeIdError as exc:
+        raise ConfigError(
+            "[appearance] theme must be gary, file/<name>, owner/repo or owner/repo/folder"
+        ) from exc
+
+
+def _themes(raw: Any) -> ThemesConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("[themes] must be a table")
+    unknown = set(raw) - set(ThemesConfig.__dataclass_fields__)
+    if unknown:
+        raise ConfigError(f"[themes] has unknown keys: {', '.join(sorted(unknown))}")
+    market = raw.get("market", DEFAULT_MARKET)
+    if not isinstance(market, str):
+        raise ConfigError('[themes] market must be an address like "https://gary-agent.space"')
+    market = market.strip().rstrip("/")
+    if market:
+        parts = urlsplit(market)
+        try:
+            parts.port  # noqa: B018  (a bad port raises here)
+            ok = parts.hostname is not None
+        except ValueError:
+            ok = False
+        ok = ok and re.fullmatch(r"[A-Za-z0-9._-]+|[0-9A-Fa-f:.]+", parts.hostname or "")
+        ok = ok and not any(ord(ch) <= 32 or ord(ch) == 127 for ch in market)
+        if parts.scheme not in ("http", "https") or not ok or parts.username or parts.password:
+            raise ConfigError('[themes] market must be an http(s) address, or "" for none')
+        if parts.query or parts.fragment:
+            raise ConfigError("[themes] market is an address without ? or #")
+    return ThemesConfig(market=market)
 
 
 def _timezone(value: Any) -> str:
@@ -1150,6 +1215,8 @@ def parse_config(home: Path, text: str, *, where: str = "config.toml") -> Config
         review=_review(data.get("review", {})),
         titles=_titles(data.get("titles", {})),
         suggestions=_suggestions(data.get("suggestions", {})),
+        appearance=_appearance(data.get("appearance", {})),
+        themes=_themes(data.get("themes", {})),
         agents=agents,
         channels=_channels(data.get("channels", {}), agents),
         push=_push(data.get("push", {})),

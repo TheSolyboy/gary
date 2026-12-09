@@ -335,7 +335,10 @@ def test_artifacts_are_in_the_real_daemons_shape(fake, api, provider, daemon):
     _, status = call(fake, "GET", "/v1/status")
     assert "artifacts" in status and "artifacts" in api.get("/v1/status").json()
     _, health = call(fake, "GET", "/v1/health")
-    assert health["api"] == api.get("/v1/health").json()["api"]
+    # The fake speaks the API level its shapes were copied at, so it may trail the daemon:
+    # API 24 (themes) and later add routes the iPhone app does not use yet. The phase that
+    # teaches the app a new level raises the fake's level and makes this an equality again.
+    assert health["api"] <= api.get("/v1/health").json()["api"]
 
 
 def test_the_artifact_chat_is_stored_like_the_daemon_stores_it(fake):

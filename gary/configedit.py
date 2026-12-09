@@ -32,6 +32,8 @@ from gary.config import (
     parse_config,
 )
 from gary.providers.presets import PRESETS
+from gary.themes.ids import ThemeIdError
+from gary.themes.ids import parse_id as parse_theme_id
 
 # Secrets the apps may set. Others stay a matter for the file itself.
 SECRET_NAMES = (
@@ -178,6 +180,10 @@ class ConfigEditor:
                 self._titles(doc, value)
             elif key == "suggestions":
                 self._switches(doc, "suggestions", value, ("enabled",))
+            elif key == "appearance":
+                self._appearance(doc, value)
+            elif key == "themes":
+                self._themes(doc, value)
             elif key in self.sections:
                 self.sections[key](doc, value)
             else:
@@ -272,6 +278,30 @@ class ConfigEditor:
             raise ChangeError("the titles model must be written provider/model")
         else:
             _table(doc, "titles")["model"] = model.strip()
+
+    @staticmethod
+    def _appearance(doc: Any, value: Any) -> None:
+        """The active theme's id. Whether such a theme is installed is for PUT
+        /v1/themes/active to say; the config only has to hold an id."""
+        if not isinstance(value, dict) or set(value) != {"theme"}:
+            raise ChangeError("appearance takes {theme}")
+        try:
+            _table(doc, "appearance")["theme"] = parse_theme_id(value["theme"]).id
+        except ThemeIdError as exc:
+            raise ChangeError(
+                "theme must be gary, file/<name>, owner/repo or owner/repo/folder"
+            ) from exc
+
+    @staticmethod
+    def _themes(doc: Any, value: Any) -> None:
+        """The marketplace's address; empty turns the marketplace off. The config loader checks
+        the address before anything is written."""
+        if not isinstance(value, dict) or set(value) != {"market"}:
+            raise ChangeError("themes takes {market}")
+        market = value["market"]
+        if not isinstance(market, str):
+            raise ChangeError("market must be an address, or empty for none")
+        _table(doc, "themes")["market"] = market.strip()
 
     @staticmethod
     def _trust(doc: Any, value: Any) -> None:

@@ -112,7 +112,8 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   {name, colour, model, effort, bank,
                                                   prompt_text} or null}, channels: {name:
                                                   {enabled, allow, agent}}, serve: {web},
-                                                  ui: {mascot}, artifacts: {enabled}}; written
+                                                  ui: {mascot}, artifacts: {enabled},
+                                                  appearance: {theme}, themes: {market}}; written
                                                   to config.toml with
                                                   comments kept
     PUT    /v1/config/secrets/{NAME}              {value}: set a secret in .env (mode 600)
@@ -149,6 +150,24 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   whose turn should notify when it ends ->
                                                   {ok, push}: whether this Gary sends any
     DELETE /v1/devices/{token}
+    GET  /v1/themes                               {active, schema, themes: [{id, source: builtin |
+                                                  market | file, theme (the whole theme),
+                                                  repo?, path?, sha?, installed_at?, problem?}]},
+                                                  Gary's own first; a stored theme that no longer
+                                                  passes the checks has `problem` and a null theme
+    PUT  /v1/themes/active                        {id} -> like GET (404 unknown, 409 broken)
+    POST /v1/themes/install                       {id: owner/repo[/folder], sha?} -> {theme}: the
+                                                  daemon fetches gary-theme.json from GitHub at
+                                                  that commit (the head when sha is left out) and
+                                                  checks it itself; 422 {error, errors} when it
+                                                  does not pass
+    DELETE /v1/themes/{id}                        a market or file theme (the id url-encoded); the
+                                                  active one falls back to `gary`; `gary` is 409
+    GET  /v1/themes/market?q=&sort=new|top        the website's list, each theme checked again
+                                                  here, with `installed` and `update`; `off` when
+                                                  [themes] market is empty; 502 {error} when the
+                                                  website is down (with the last list and `stale`
+                                                  when there is one)
     POST /v1/web/login                            {token} -> session cookie (web UI only)
     GET  /v1/web/session                          signed in? and the cookie's CSRF value
     POST /v1/web/logout
@@ -215,6 +234,12 @@ from gary.server import web
 from gary.server.http import EventStream, HttpError, Request, Response
 from gary.store import Session, UsageTotals, month_start, week_start
 from gary.strings import t
+from gary.themes import market as theme_market
+from gary.themes import schema as theme_schema
+from gary.themes.ids import BUILTIN as BUILTIN_THEME
+from gary.themes.ids import SHA as COMMIT_SHA
+from gary.themes.ids import ThemeIdError, parse_id
+from gary.themes.store import ThemeInvalid, ThemeStore, active_id
 
 # Types a browser may show as they are; anything else is sent as text or as bytes.
 SAFE_INLINE = (
@@ -345,7 +370,10 @@ USAGE_DAYS_MAX = 366
 #     GET /v1/sessions/{id}/attachments/{aid} answers byte ranges (206) and takes ?download=1.
 # 23: session titles by a small model: `titles` in /v1/config (PATCH titles: {model}), and the
 #     session_title {title} event, in the running turn and on /watch.
-API_LEVEL = 23
+# 24: themes (docs/themes.md): /v1/themes (the list, the active theme, install from GitHub,
+#     remove, the marketplace's list), `appearance` and `themes` in /v1/config (PATCH themes:
+#     {market}).
+API_LEVEL = 24
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -700,6 +728,9 @@ class App:
         from gary.memory.graphcache import GraphCache
 
         self.graph_cache = GraphCache()  # /v1/memory/graph answers, by bank and filter
+        self.themes = ThemeStore(runtime.config.home)
+        self.theme_market = theme_market.Market()
+        self._theme_tasks: set[asyncio.Task[Any]] = set()
 
     def _processes_changed(self, session_id: str) -> None:
         items = [p.info() for p in self.runtime.processes.of_session(session_id)]
@@ -711,7 +742,7 @@ class App:
         await self.pusher.aclose()
         if self._browser is not None:
             await self._browser.aclose()
-        for task in list(self._manual_runs):
+        for task in [*self._manual_runs, *self._theme_tasks]:
             task.cancel()
 
     # plumbing --------------------------------------------------------------------------------
@@ -808,7 +839,115 @@ class App:
             return await self._computer(method, route[1:], request)
         if route[:1] == ["artifacts"]:
             return self._artifacts(method, route[1:], request)
+        if route[:1] == ["themes"]:
+            return await self._themes(method, route[1:], request)
         raise HttpError(404, "not found")
+
+    # themes ------------------------------------------------------------------------------------
+
+    def _themes_json(self) -> dict[str, Any]:
+        entries = self.themes.list()
+        return {
+            "active": active_id(self.runtime.config.appearance.theme, entries),
+            "schema": theme_schema.SCHEMA,
+            "themes": entries,
+        }
+
+    def _theme_id(self, text: Any) -> Any:
+        try:
+            return parse_id(text)
+        except ThemeIdError as exc:
+            raise HttpError(400, t("themes.bad_id")) from exc
+
+    async def _themes(self, method: str, route: list[str], request: Request) -> Response:
+        if method != "GET" and request.headers.get("x-gary-agent"):
+            # Gary's own tools may read themes, never change what the apps look like
+            raise HttpError(403, "Gary can't change its own settings")
+        if not route and method == "GET":
+            return Response(200, self._themes_json())
+        if route == ["active"] and method == "PUT":
+            tid = self._theme_id(request.json().get("id"))
+            entry = self.themes.get(tid)
+            if entry is None:
+                raise HttpError(404, t("themes.unknown"))
+            if entry.get("problem"):
+                raise HttpError(409, t("themes.broken", problem=entry["problem"]))
+            self._use_theme(tid.id)
+            return Response(200, self._themes_json())
+        if route == ["install"] and method == "POST":
+            return await self._theme_install(request.json())
+        if route == ["market"] and method == "GET":
+            return await self._theme_market(request)
+        if route and method == "DELETE":
+            # the id comes from the path as the client wrote it, not from its split-up pieces
+            tid = self._theme_id(request.path.partition("/v1/themes/")[2])
+            if tid.kind == "builtin":
+                raise HttpError(409, t("themes.builtin_stays"))
+            if not self.themes.remove(tid):
+                raise HttpError(404, t("themes.unknown"))
+            if self.runtime.config.appearance.theme == tid.id:
+                self._use_theme(BUILTIN_THEME)
+            return Response(200, {**self._themes_json(), "deleted": tid.id})
+        raise HttpError(404, "not found")
+
+    def _use_theme(self, theme_id: str) -> None:
+        try:
+            config, _ = self.editor.change({"appearance": {"theme": theme_id}})
+        except ChangeError as exc:
+            raise HttpError(400, str(exc)) from exc
+        self.runtime.reconfigure(config)
+
+    async def _theme_install(self, body: dict[str, Any]) -> Response:
+        tid = self._theme_id(body.get("id"))
+        if tid.kind != "market":
+            raise HttpError(400, t("themes.not_market_id"))
+        sha = body.get("sha")
+        if sha is not None:
+            sha = sha.lower() if isinstance(sha, str) else ""
+            if not COMMIT_SHA.fullmatch(sha):
+                raise HttpError(400, t("themes.bad_sha"))
+        try:
+            sha = sha or await theme_market.head_commit(tid)
+            data = await theme_market.fetch_theme(tid, sha)
+            entry, first = self.themes.save_market(tid, sha, data)
+        except theme_market.MarketError as exc:
+            raise HttpError(exc.status, str(exc)) from exc
+        except ThemeInvalid as exc:
+            return Response(422, {"error": t("themes.invalid"), "errors": exc.errors})
+        market = self.runtime.config.themes.market
+        if first and market:
+            task = asyncio.get_running_loop().create_task(
+                theme_market.tell_installed(market, tid.id)
+            )
+            self._theme_tasks.add(task)
+            task.add_done_callback(self._theme_tasks.discard)
+        return Response(200, {"theme": entry})
+
+    async def _theme_market(self, request: Request) -> Response:
+        market = self.runtime.config.themes.market
+        if not market:
+            return Response(200, {"themes": [], "off": True})
+        q = " ".join(str(request.query.get("q") or "").split())[:100]
+        sort = request.query.get("sort") or "new"
+        if sort not in theme_market.SORTS:
+            raise HttpError(400, t("themes.bad_sort"))
+        try:
+            data, stale, failed = await self.theme_market.themes(market, q, sort)
+        except theme_market.MarketError as exc:
+            raise HttpError(502, str(exc)) from exc
+        have = {e["id"]: e for e in self.themes.list() if e["source"] == "market"}
+        themes = [
+            {
+                **item,
+                "installed": item["id"] in have,
+                "update": item["id"] in have and have[item["id"]].get("sha") != item["sha"],
+            }
+            for item in data["themes"]
+        ]
+        answer: dict[str, Any] = {"themes": themes, "total": data["total"]}
+        if failed is None:
+            return Response(200, answer)
+        return Response(502, {"error": str(failed), **answer, "stale": True})
 
     # artifacts ---------------------------------------------------------------------------------
 
@@ -1795,6 +1934,8 @@ class App:
             },
             "titles": {"model": config.titles.model},
             "suggestions": {"enabled": config.suggestions.enabled},
+            "appearance": {"theme": config.appearance.theme},
+            "themes": {"market": config.themes.market},
             "secrets": self.editor.secrets(),
             "providers": self._providers_json(),
             "restart": self._restart_needed(),

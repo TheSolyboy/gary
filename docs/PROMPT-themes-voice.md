@@ -38,8 +38,8 @@ Decisions already made (do not reopen them):
 ## Rules for every phase
 
 - Read `AGENTS.md`, `docs/config.md` and (for UI) `docs/design/STYLE.md` first.
-- Work only in this worktree (`/home/solve/drive2/claude-workspace/gary-themes-voice`) and in
-  your scratch dir under `/home/solve/drive2/claude-workspace/gary-work/themes-voice/`. Commit
+- Work only in this worktree (the `gary-themes-voice` worktree) and in
+  your scratch dir `gary-work/themes-voice/` (next to the worktree's folder). Commit
   small commits on `feat/themes-voice`. **Never push. Never switch or create branches.**
 - **Never touch the owner's running Gary**: nothing under `~/.gary`, nothing on ports 7317,
   7318 or 9177, no `systemctl`, no `uv tool`, no `docker`, no `cloudflared`. Do not read `.env`
