@@ -41,22 +41,39 @@ km.forEach((k,i)=>{const c=document.createElement('div');c.className='col';const
 """
 
 SCRIPTS = {
-    "weekly": {"steps": [], "answer": "**Done this week:** the backup typo fixed, 41 GB freed on the server, the onboarding notes sent to Priya.\n\n**Stalled:** the Grafana disk alert still mails instead of pushing.\n\n**Next week:** Lighthouse release on Thursday, two strength sessions for the knee, book the Sintra train."},
+    "weekly": {
+        "steps": [],
+        "answer": "**Done this week:** the backup typo fixed, 41 GB freed on the server, the onboarding notes sent to Priya.\n\n**Stalled:** the Grafana disk alert still mails instead of pushing.\n\n**Next week:** Lighthouse release on Thursday, two strength sessions for the knee, book the Sintra train.",
+    },
     "sintra": {
         "steps": [
-            ("Let me look it up.", "computer", {"action": "open", "url": "https://en.wikipedia.org/wiki/Sintra"}),
+            (
+                "Let me look it up.",
+                "computer",
+                {"action": "open", "url": "https://en.wikipedia.org/wiki/Sintra"},
+            ),
             (None, "computer", {"action": "page"}),
             (None, "computer", {"action": "scroll", "dy": 700}),
         ],
         "answer": "Sintra is a day well spent. The big three:\n\n- **Pena Palace**, the bright red and yellow one on the hill. Go first thing, it gets busy by 11\n- **Quinta da Regaleira**, with the initiation well you walk down into\n- **The Moorish Castle**, walls along the ridge with the best view back to Pena\n\nThe train from Rossio takes about 40 minutes. Want me to add the 08:41 to your plan for Tuesday?",
     },
-    "briefing": {"steps": [], "answer": "Good morning. Three things today:\n\n- The Lighthouse release moved to Thursday 10 December\n- Rain from 15:00, so run before lunch\n- Sintra train tickets for March go on sale next week"},
-    "backupcheck": {"steps": [], "answer": "Last night's backup ran at 03:00 and finished in 14 minutes: 214 new files, 2.1 GB. Disks are fine, the NAS is at 71 %."},
+    "briefing": {
+        "steps": [],
+        "answer": "Good morning. Three things today:\n\n- The Lighthouse release moved to Thursday 10 December\n- Rain from 15:00, so run before lunch\n- Sintra train tickets for March go on sale next week",
+    },
+    "backupcheck": {
+        "steps": [],
+        "answer": "Last night's backup ran at 03:00 and finished in 14 minutes: 214 new files, 2.1 GB. Disks are fine, the NAS is at 71 %.",
+    },
     "backup": {
         "steps": [
             ("Let me check the log first.", "terminal", {"command": "tail -n 4 logs/backup.log"}),
             (None, "read_file", {"path": "backup.sh"}),
-            (None, "patch_file", {"path": "backup.sh", "old_text": "rsycn -a", "new_text": "rsync -a"}),
+            (
+                None,
+                "patch_file",
+                {"path": "backup.sh", "old_text": "rsycn -a", "new_text": "rsync -a"},
+            ),
             (None, "terminal", {"command": "bash -n backup.sh && ./backup.sh --dry-run"}),
         ],
         "answer": (
@@ -78,7 +95,13 @@ SCRIPTS = {
         "answer": "Done. 41.2 GB freed, the disk is at 58 % now.",
     },
     "running": {
-        "steps": [("", "artifact", {"action": "create", "title": "November runs", "kind": "html", "content": RUNS})],
+        "steps": [
+            (
+                "",
+                "artifact",
+                {"action": "create", "title": "November runs", "kind": "html", "content": RUNS},
+            )
+        ],
         "answer": "Here it is: 18 runs and 142 km so far. The page is in the panel beside the chat, and it keeps every version if you want changes.",
     },
     "lisbon": {
@@ -99,7 +122,16 @@ SCRIPTS = {
 def pick(text):
     low = text.lower()
     low = low.split("\n[memories from")[0]
-    for key, words in (("sintra", ["worth seeing in sintra"]), ("weekly", ["weekly review"]), ("briefing", ["news that matters"]), ("backupcheck", ["last night's backup"]), ("lisbon", ["lisbon"]), ("backup", ["nightly backup"]), ("disk", ["out of disk"]), ("running", ["page that shows"])):
+    for key, words in (
+        ("sintra", ["worth seeing in sintra"]),
+        ("weekly", ["weekly review"]),
+        ("briefing", ["news that matters"]),
+        ("backupcheck", ["last night's backup"]),
+        ("lisbon", ["lisbon"]),
+        ("backup", ["nightly backup"]),
+        ("disk", ["out of disk"]),
+        ("running", ["page that shows"]),
+    ):
         if any(w in low for w in words):
             return SCRIPTS[key]
     return None
@@ -163,13 +195,47 @@ class H(BaseHTTPRequestHandler):
                 if text:
                     self.words(text)
                 call_id = f"call_{time.time_ns()}"
-                self.send({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": call_id, "type": "function", "function": {"name": name, "arguments": ""}}]}}]})
+                self.send(
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "id": call_id,
+                                            "type": "function",
+                                            "function": {"name": name, "arguments": ""},
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                )
                 raw = json.dumps(args)
                 size = max(1, len(raw) // 6 + 1)
                 for i in range(0, len(raw), size):
                     time.sleep(0.08)
-                    self.send({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": raw[i : i + size]}}]}}]})
-                self.send({"choices": [{"delta": {}, "finish_reason": "tool_calls"}], "usage": usage})
+                    self.send(
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "function": {"arguments": raw[i : i + size]},
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    )
+                self.send(
+                    {"choices": [{"delta": {}, "finish_reason": "tool_calls"}], "usage": usage}
+                )
             else:
                 time.sleep(0.4)
                 self.words(script["answer"])

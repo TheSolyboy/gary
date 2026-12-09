@@ -26,7 +26,7 @@ def neutral(text: str) -> str:
 
 
 fixtures_path, turns_dir, out_path = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
-recorded = json.load(open(fixtures_path))
+recorded = json.loads(Path(fixtures_path).read_text(encoding="utf-8"))
 fixtures = recorded["fixtures"]
 
 # the full-shape graph is only asked for by old clients; the compact one is what the app loads
@@ -53,9 +53,8 @@ for key, entry in fixtures.items():
     messages = session.get("messages") or []
     for i, message in enumerate(messages):
         for block in message.get("content") or []:
-            if (
-                block.get("type") == "tool_result"
-                and "Interrupted by the user" in str(block.get("content"))
+            if block.get("type") == "tool_result" and "Interrupted by the user" in str(
+                block.get("content")
             ):
                 block["content"] = (
                     "Deleted Images: 37\nDeleted build cache objects: 212\n"
@@ -67,7 +66,10 @@ for key, entry in fixtures.items():
                         {
                             "role": "assistant",
                             "content": [
-                                {"type": "text", "text": "Done. 41.2 GB freed, the disk is at 58 % now."}
+                                {
+                                    "type": "text",
+                                    "text": "Done. 41.2 GB freed, the disk is at 58 % now.",
+                                }
                             ],
                         }
                     )

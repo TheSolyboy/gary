@@ -1,5 +1,6 @@
 """Move the demo database to a believable moment: Sunday 30 November 2026, 21:40 in Oslo.
 Each session (and its messages, usage, recalls, artifacts and job runs) moves by its own delta."""
+
 import sqlite3
 import time
 from datetime import datetime
@@ -28,16 +29,26 @@ RUNS = {
 
 def move(session_id, old, new):
     d = new - old
-    db.execute("update sessions set created_at=created_at+?, updated_at=updated_at+? where id=?", (d, d, session_id))
+    db.execute(
+        "update sessions set created_at=created_at+?, updated_at=updated_at+? where id=?",
+        (d, d, session_id),
+    )
     db.execute("update messages set created_at=created_at+? where session_id=?", (d, session_id))
     db.execute("update usage set ts=ts+? where session_id=?", (d, session_id))
     db.execute("update recalls set ts=ts+? where session_id=?", (d, session_id))
-    db.execute("update artifacts set created_at=created_at+?, updated_at=updated_at+? where session_id=?", (d, d, session_id))
     db.execute(
-        "update artifact_versions set created_at=created_at+? where artifact_id in (select id from artifacts where session_id=?)",
+        "update artifacts set created_at=created_at+?, updated_at=updated_at+? where session_id=?",
+        (d, d, session_id),
+    )
+    db.execute(
+        "update artifact_versions set created_at=created_at+? "
+        "where artifact_id in (select id from artifacts where session_id=?)",
         (d, session_id),
     )
-    db.execute("update job_runs set started_at=started_at+?, finished_at=finished_at+? where session_id=?", (d, d, session_id))
+    db.execute(
+        "update job_runs set started_at=started_at+?, finished_at=finished_at+? where session_id=?",
+        (d, d, session_id),
+    )
 
 
 # the usage that belongs to no session (the made-up month) ends where T is
@@ -50,10 +61,16 @@ for sid, title, created in db.execute("select id, title, created_at from session
         if title.startswith(start):
             move(sid, created, T - minutes * 60)
 for job_id, sid, started in db.execute(
-    "select job_id, session_id, started_at from job_runs where id in (select max(id) from job_runs group by job_id)"
+    "select job_id, session_id, started_at from job_runs "
+    "where id in (select max(id) from job_runs group by job_id)"
 ).fetchall():
     if job_id in RUNS:
         move(sid, started, RUNS[job_id])
         db.execute("update jobs set last_run_at=? where id=?", (RUNS[job_id], job_id))
 db.commit()
-print("staged at", datetime.fromtimestamp(T, OSLO), "now is", datetime.fromtimestamp(time.time(), OSLO))
+print(
+    "staged at",
+    datetime.fromtimestamp(T, OSLO),
+    "now is",
+    datetime.fromtimestamp(time.time(), OSLO),
+)

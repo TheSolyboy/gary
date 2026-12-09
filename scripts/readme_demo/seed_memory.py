@@ -1,21 +1,34 @@
 """Invented memories for the README demo: a made-up person, Alex, and their life."""
+
 import json
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 random.seed(7)
-NOW = datetime(2026, 11, 30, 20, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 30, 20, 0, tzinfo=UTC)
 
 C = {
     "homelab": [
-        ("Alex runs a Proxmox host in the hallway closet with 64 GB of RAM", ["Proxmox", "Homelab"]),
+        (
+            "Alex runs a Proxmox host in the hallway closet with 64 GB of RAM",
+            ["Proxmox", "Homelab"],
+        ),
         ("The NAS holds photos, documents and the nightly backups", ["NAS", "Backup"]),
-        ("The nightly backup runs at 03:00 and copies photos and documents to the NAS", ["Backup", "NAS"]),
-        ("Grafana on the Proxmox host shows disk, CPU and the UPS battery", ["Grafana", "Proxmox", "UPS"]),
+        (
+            "The nightly backup runs at 03:00 and copies photos and documents to the NAS",
+            ["Backup", "NAS"],
+        ),
+        (
+            "Grafana on the Proxmox host shows disk, CPU and the UPS battery",
+            ["Grafana", "Proxmox", "UPS"],
+        ),
         ("Alex wants a warning when the NAS is more than 85 % full", ["NAS", "Alerts"]),
         ("The UPS gives the homelab about 25 minutes on battery", ["UPS", "Homelab"]),
         ("Docker build cache filled the server disk twice in November", ["Docker", "Homelab"]),
-        ("Alex moved Home Assistant from a Raspberry Pi to a VM on Proxmox", ["Home Assistant", "Proxmox", "Raspberry Pi"]),
+        (
+            "Alex moved Home Assistant from a Raspberry Pi to a VM on Proxmox",
+            ["Home Assistant", "Proxmox", "Raspberry Pi"],
+        ),
         ("Restic keeps 7 daily, 4 weekly and 6 monthly snapshots", ["Restic", "Backup"]),
         ("The old Raspberry Pi now runs Pi-hole for the whole house", ["Raspberry Pi", "Pi-hole"]),
         ("Alex reaches the homelab from outside over WireGuard only", ["WireGuard", "Homelab"]),
@@ -35,7 +48,10 @@ C = {
         ("The physio said to add two strength sessions a week for the knee", ["Knee", "Strength"]),
         ("Alex logs runs on a Garmin watch", ["Garmin", "Running"]),
         ("Alex likes interval sessions on Tuesday mornings before work", ["Running", "Intervals"]),
-        ("New running shoes were bought in November: the second pair this year", ["Running", "Shoes"]),
+        (
+            "New running shoes were bought in November: the second pair this year",
+            ["Running", "Shoes"],
+        ),
         ("Alex ran 142 km in November, the most in one month so far", ["Running"]),
         ("Rest days are Monday and Friday", ["Running"]),
     ],
@@ -47,9 +63,15 @@ C = {
         ("They want to ride tram 28 early in the morning before the crowds", ["Lisbon", "Tram 28"]),
         ("A day trip to Sintra is planned for the Tuesday, 16 March", ["Sintra", "Lisbon"]),
         ("Sintra train tickets are cheaper when booked in February", ["Sintra"]),
-        ("Sam wants to try pastel de nata at the original bakery in Belem", ["Sam", "Belem", "Lisbon"]),
+        (
+            "Sam wants to try pastel de nata at the original bakery in Belem",
+            ["Sam", "Belem", "Lisbon"],
+        ),
         ("The flight to Lisbon leaves Friday at 07:10", ["Lisbon"]),
-        ("Alex wants to bring the running shoes and run along the river in Lisbon", ["Lisbon", "Running"]),
+        (
+            "Alex wants to bring the running shoes and run along the river in Lisbon",
+            ["Lisbon", "Running"],
+        ),
     ],
     "work": [
         ("Alex is a frontend developer on the Lighthouse app", ["Lighthouse", "Work"]),
@@ -57,7 +79,10 @@ C = {
         ("Lighthouse ships every second Thursday", ["Lighthouse"]),
         ("Tom reviews most of Alex's pull requests", ["Tom", "Work"]),
         ("Alex prefers small pull requests with one change each", ["Work"]),
-        ("The Lighthouse release on 10 December includes the new onboarding", ["Lighthouse", "Onboarding"]),
+        (
+            "The Lighthouse release on 10 December includes the new onboarding",
+            ["Lighthouse", "Onboarding"],
+        ),
         ("Priya asked Alex to write the onboarding release notes", ["Priya", "Onboarding"]),
         ("Standup is at 09:15 on weekdays", ["Work"]),
         ("Alex works from home on Mondays and Fridays", ["Work"]),
@@ -90,7 +115,10 @@ C = {
 }
 
 OBS = [
-    ("Alex gets most done on interval days, and usually plans the week on Sunday evening", ["Running", "Planning"]),
+    (
+        "Alex gets most done on interval days, and usually plans the week on Sunday evening",
+        ["Running", "Planning"],
+    ),
     ("Backups break after manual edits to backup.sh more than from anything else", ["Backup"]),
     ("Alex asks about the homelab most on weekends", ["Homelab"]),
     ("Trips get planned with Sam, and Sam picks the food", ["Sam", "Lisbon"]),
@@ -116,8 +144,14 @@ VARIANTS = [
     "{}; Alex confirmed it on {}",
 ]
 
-DOCS = ["chat: fix the nightly backup", "chat: planning Lisbon", "notes/running-plan.md", "chat: weekly review",
-        "chat: onboarding release notes", "notes/homelab.md"]
+DOCS = [
+    "chat: fix the nightly backup",
+    "chat: planning Lisbon",
+    "notes/running-plan.md",
+    "chat: weekly review",
+    "chat: onboarding release notes",
+    "notes/homelab.md",
+]
 
 memories, meta = [], []
 
@@ -180,15 +214,39 @@ TOPICS = {
     "Coffee": ["the espresso machine", "the beans", "the grinder setting", "the milk jug"],
     "Language": ["the Spanish course", "the Duolingo streak", "the verb list", "the tutor"],
     "Volunteering": ["the food bank", "the Saturday shift", "the sign-up", "the coordinator"],
-    "Lighthouse": ["the analytics bug", "the release checklist", "the sprint goal", "the flaky test"],
+    "Lighthouse": [
+        "the analytics bug",
+        "the release checklist",
+        "the sprint goal",
+        "the flaky test",
+    ],
     "Homelab": ["the switch", "the fan noise", "the ZFS pool", "the VLANs"],
     "Running": ["the tempo run", "the race bib", "the heart rate zones", "the cooldown"],
 }
-VERBS = ["came up together with", "was sorted out along with", "should be checked before",
-         "is planned around", "is linked to", "got easier after", "was talked about next to",
-         "waits for", "comes before", "went well with"]
-WHEN = ["next week", "in January", "this weekend", "before the holidays", "in spring", "after work",
-        "on Saturday", "in March", "this month", "soon"]
+VERBS = [
+    "came up together with",
+    "was sorted out along with",
+    "should be checked before",
+    "is planned around",
+    "is linked to",
+    "got easier after",
+    "was talked about next to",
+    "waits for",
+    "comes before",
+    "went well with",
+]
+WHEN = [
+    "next week",
+    "in January",
+    "this weekend",
+    "before the holidays",
+    "in spring",
+    "after work",
+    "on Saturday",
+    "in March",
+    "this month",
+    "soon",
+]
 names = list(TOPICS)
 weights = [1 / (i + 1) ** 0.6 for i in range(len(names))]
 random.shuffle(names)
@@ -201,10 +259,26 @@ for _ in range(3400):
         ents.append(random.choice(names))
     kind = random.choices(["world", "experience", "observation"], [45, 12, 43])[0]
     memories.append(text)
-    meta.append({"type": kind, "entities": ents, "date": (NOW - timedelta(days=random.random() ** 1.3 * 180, minutes=random.randint(0, 1400))).isoformat(), "doc": f"chat-{random.randint(1, 400)}", "tail": True})
+    meta.append(
+        {
+            "type": kind,
+            "entities": ents,
+            "date": (
+                NOW - timedelta(days=random.random() ** 1.3 * 180, minutes=random.randint(0, 1400))
+            ).isoformat(),
+            "doc": f"chat-{random.randint(1, 400)}",
+            "tail": True,
+        }
+    )
 
 order = sorted(range(len(memories)), key=lambda i: meta[i]["date"])
-state = {"memories": [memories[i] for i in order], "meta": [meta[i] for i in order],
-         "operations": {}, "env": {}, "starts": 0}
-json.dump(state, open("/tmp/gary-demo/memory.json", "w"))
+state = {
+    "memories": [memories[i] for i in order],
+    "meta": [meta[i] for i in order],
+    "operations": {},
+    "env": {},
+    "starts": 0,
+}
+with open("/tmp/gary-demo/memory.json", "w") as out:
+    json.dump(state, out)
 print(len(memories), "memories")

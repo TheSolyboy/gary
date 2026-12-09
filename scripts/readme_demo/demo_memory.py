@@ -146,14 +146,34 @@ def graph_of(facts: list[dict], query: dict) -> dict:
             members = hub.setdefault(name, [])
             if members:
                 # a random earlier memory of the same entity: fuzzy clusters, not stars
-                picks = [members[(n * 7919 + j * 104729) % len(members)] for j in range(1 if k else 2)]
+                picks = [
+                    members[(n * 7919 + j * 104729) % len(members)] for j in range(1 if k else 2)
+                ]
                 for target in dict.fromkeys(picks):
-                    edges.append({"data": {"source": f["id"], "target": target, "linkType": "entity", "weight": 1.0}})
+                    edges.append(
+                        {
+                            "data": {
+                                "source": f["id"],
+                                "target": target,
+                                "linkType": "entity",
+                                "weight": 1.0,
+                            }
+                        }
+                    )
             members.append(f["id"])
     for i in range(len(items) - 1):
         a, b = items[i], items[i + 1]
         if a.get("document_id") and a.get("document_id") == b.get("document_id") and i % 4 == 0:
-            edges.append({"data": {"source": a["id"], "target": b["id"], "linkType": "temporal", "weight": 0.9}})
+            edges.append(
+                {
+                    "data": {
+                        "source": a["id"],
+                        "target": b["id"],
+                        "linkType": "temporal",
+                        "weight": 0.9,
+                    }
+                }
+            )
     edges = [e for e in edges if e["data"]["source"] in ids and e["data"]["target"] in ids]
     return {
         "nodes": nodes,
@@ -263,6 +283,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path.endswith("/entities"):
             query = parse_qs(self.path.partition("?")[2])
             from collections import Counter
+
             counts = Counter(e for m in state.get("meta", []) for e in m.get("entities", []))
             names = [n for n, _ in counts.most_common()]
             entities = [
@@ -370,7 +391,23 @@ class Handler(BaseHTTPRequestHandler):
             if "treg" in request["query"]:
                 delay = max(delay, 2.0)
             time.sleep(delay)
-            stop = {"what", "about", "decide", "decided", "with", "that", "this", "find", "from", "again", "it's", "simple", "make", "shows", "page"}
+            stop = {
+                "what",
+                "about",
+                "decide",
+                "decided",
+                "with",
+                "that",
+                "this",
+                "find",
+                "from",
+                "again",
+                "it's",
+                "simple",
+                "make",
+                "shows",
+                "page",
+            }
             words = [w.lower().strip("?.,!") for w in request["query"].split() if len(w) > 3]
             words = [w for w in words if w not in stop]
             # the same ids the list gives: m<n> for plain memories, i<n> for saved items
