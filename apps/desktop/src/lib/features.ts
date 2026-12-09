@@ -27,6 +27,9 @@ export interface Feature {
   needs?: string;
 }
 
+/** The theme marketplace Gary asks when it is on (`[themes] market`). */
+export const MARKET = "https://gary-agent.space";
+
 const channel = (config: ConfigState, name: string) =>
   config.channels?.find((c) => c.name === name)?.enabled;
 
@@ -155,6 +158,14 @@ export const FEATURES: Feature[] = [
     read: (c) => channel(c, "discord"),
     patch: (on) => ({ channels: { discord: { enabled: on } } }),
     section: "channels",
+  },
+  {
+    id: "themes_market",
+    name: "Theme marketplace",
+    description: "Themes other people made, listed on the Themes screen from gary-agent.space.",
+    detail: "Off: the Marketplace is hidden and Gary asks the website nothing. Installed themes keep working. On uses gary-agent.space; another address is set in config.toml.",
+    read: (c) => (c.themes ? c.themes.market !== "" : undefined),
+    patch: (on) => ({ themes: { market: on ? MARKET : "" } }),
   },
   {
     id: "web",

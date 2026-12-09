@@ -43,6 +43,13 @@ const PATHS: Record<string, ReactNode> = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
+  // a painter's palette: the Themes screen
+  themes: (
+    <>
+      <path d="M12 3.5a8.5 8.5 0 0 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1-.7-1.4-.7-2.3 0-1 .8-1.6 1.8-1.6h1.6a4 4 0 0 0 4-4c0-4.1-3.8-7.4-8.5-7.4z" />
+      <path d="M7.5 11.5h.01M9.5 7.8h.01M14 7.3h.01M17 10.2h.01" />
+    </>
+  ),
   server: (
     <>
       <rect x="4" y="4" width="16" height="7" rx="2" />

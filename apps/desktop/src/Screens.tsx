@@ -13,6 +13,7 @@ import { Skills } from "./screens/Skills";
 import { Vault } from "./screens/Vault";
 import { Computer } from "./screens/Computer";
 import { Artifacts } from "./screens/Artifacts";
+import { Themes } from "./screens/Themes";
 
 export function Screens({
   onConnected,
@@ -38,6 +39,7 @@ export function Screens({
       {route.name === "computer" && <Computer go={go} />}
       {route.name === "artifacts" && <Artifacts id={route.id ?? null} go={go} />}
       {route.name === "memory" && <MemoryScreen session={route.session ?? null} go={go} />}
+      {route.name === "themes" && <Themes />}
     </Shell>
   );
 }

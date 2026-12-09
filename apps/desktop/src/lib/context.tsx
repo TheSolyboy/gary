@@ -110,6 +110,7 @@ export type Route =
   | { name: "learning" }
   | { name: "vault" }
   | { name: "computer" }
+  | { name: "themes" }
   /** The Artifacts page, or one artifact's full page (`#/artifacts/<id>`). */
   | { name: "artifacts"; id?: string | null }
   | { name: "memory"; session?: string | null }
@@ -133,6 +134,7 @@ export function parseRoute(hash: string): Route {
     case "learning":
     case "vault":
     case "computer":
+    case "themes":
       return { name: parts[0] };
     default:
       return { name: "home" };

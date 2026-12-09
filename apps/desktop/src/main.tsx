@@ -10,7 +10,9 @@ import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { onCacheClear } from "./lib/cache";
 import { applyMotion } from "./lib/motion";
+import { resetTheme } from "./lib/theme";
 import { watchHoverSweeps } from "./lib/sweep";
 import { WEB } from "./lib/target";
 import { WebApp } from "./web/WebApp";
@@ -19,6 +21,8 @@ import { WebApp } from "./web/WebApp";
 applyMotion();
 // the main buttons get a pixel sweep under a mouse
 watchHoverSweeps();
+// the theme belongs to the daemon: disconnect, another daemon and sign-out forget it
+onCacheClear(resetTheme);
 
 // One of the two is left out of each build: WEB is known when Vite builds.
 const render = () =>

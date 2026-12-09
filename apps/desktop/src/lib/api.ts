@@ -4,6 +4,7 @@
  */
 
 import { readSSE } from "./sse";
+import type { Theme, ThemeEntry, ThemeList } from "./theme";
 import { defaultFetch } from "./transport";
 
 /** The oldest API level this app can work with. gary serve says its level on /v1/health. */
@@ -30,6 +31,8 @@ export const INBOX_API = 17;
 export const RENAME_API = 21;
 /** send_file sends any file: video and audio play in the chat, byte ranges, ?download=1. */
 export const SENT_FILES_API = 22;
+/** Themes: /v1/themes (installed, active, install from GitHub, the marketplace). */
+export const THEMES_API = 24;
 
 /** The recall gate's settings (`memory.gate` in GET /v1/config, API 16). */
 export interface GateSettings {
@@ -336,6 +339,10 @@ export interface ConfigState {
   channels?: ChannelState[];
   /** The web UI on or off in the config, and whether this daemon serves it now (API 12). */
   serve?: { web: boolean; web_running: boolean };
+  /** The active theme as written in config.toml (API 24); /v1/themes says what to wear. */
+  appearance?: { theme: string };
+  /** The marketplace's address; empty turns it off (API 24). */
+  themes?: { market: string };
   /** The terminal's look (API 12): Quiff over the status line. */
   ui?: { mascot: boolean };
   /** The trust check (API 14). Payments always ask: `payment_locked` is always true. */
@@ -424,6 +431,8 @@ export class ApiError extends Error {
     readonly kind: ErrorKind,
     message: string,
     readonly status?: number,
+    /** The JSON the daemon answered with, when it said more than `error`. */
+    readonly body?: Record<string, unknown>,
   ) {
     super(message);
     this.name = "ApiError";
@@ -431,6 +440,35 @@ export class ApiError extends Error {
 }
 
 export type Fetch = typeof fetch;
+
+/** A theme in the marketplace (GET /v1/themes/market, API 24). */
+export interface MarketTheme {
+  id: string;
+  repo: string;
+  path: string;
+  sha: string;
+  url: string;
+  name: string;
+  author: string;
+  description: string;
+  version: string;
+  theme: Theme;
+  installs: number;
+  created_at: string;
+  updated_at: string;
+  /** Installed here, and installed at another commit. */
+  installed: boolean;
+  update: boolean;
+}
+
+export interface MarketList {
+  themes: MarketTheme[];
+  total?: number;
+  /** The marketplace is switched off ([themes] market = ""). */
+  off?: boolean;
+  /** The website did not answer: this is the list from before. */
+  stale?: boolean;
+}
 
 // --- what the routes answer --------------------------------------------------------------------
 
@@ -970,13 +1008,14 @@ export class GaryClient {
     if (response.status === 304) return response;
     if (!response.ok) {
       let message = `${method} ${path} answered ${response.status}.`;
+      let data: Record<string, unknown> | undefined;
       try {
-        const data = (await response.json()) as { error?: string };
-        if (data?.error) message = data.error;
+        data = (await response.json()) as Record<string, unknown>;
+        if (typeof data?.error === "string" && data.error) message = data.error;
       } catch {
         /* the body was not JSON; keep the status line */
       }
-      throw new ApiError("http", message, response.status);
+      throw new ApiError("http", message, response.status, data ?? undefined);
     }
     return response;
   }
@@ -1370,6 +1409,25 @@ export class GaryClient {
   }
   changeConfig(changes: Record<string, unknown>) {
     return this.request<ConfigState>("PATCH", "/v1/config", changes);
+  }
+  /** The installed themes and the active one (API 24). */
+  themes() {
+    return this.get<ThemeList>("/v1/themes");
+  }
+  useTheme(id: string) {
+    return this.request<ThemeList>("PUT", "/v1/themes/active", { id });
+  }
+  /** Download a theme from GitHub (at `sha`, or its head) and keep it; again updates it. */
+  installTheme(id: string, sha?: string) {
+    return this.request<{ theme: ThemeEntry }>("POST", "/v1/themes/install", sha ? { id, sha } : { id });
+  }
+  removeTheme(id: string) {
+    return this.request<ThemeList & { deleted: boolean }>("DELETE", `/v1/themes/${enc(id)}`);
+  }
+  /** The marketplace, through the daemon (which checks every theme in it again). */
+  themeMarket(q = "", sort: "new" | "top" = "new") {
+    const query = new URLSearchParams({ q, sort });
+    return this.get<MarketList>(`/v1/themes/market?${query}`);
   }
   channels() {
     return this.get<{ channels: ChannelState[] }>("/v1/channels");

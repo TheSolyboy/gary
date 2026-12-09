@@ -251,6 +251,12 @@ const SCREENS = {
     await page.goto(`${APP}#/computer`);
     await settle(page, 1500);
   },
+  // new with themes (not in the baseline from before them)
+  themes: async (page) => {
+    await page.goto(`${APP}#/themes`);
+    await page.locator('[data-testid="market-card"], [data-testid="market-off"], [data-testid="market-error"]').first().waitFor({ timeout: 20000 });
+    await settle(page, 1500);
+  },
   ...Object.fromEntries(
     SETTINGS.map((section) => [
       `settings-${section}`,

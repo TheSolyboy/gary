@@ -53,6 +53,8 @@ import { useCached } from "../lib/hooks";
 import { usePref } from "../lib/prefs";
 import { WEB } from "../lib/target";
 import { useUpdates } from "../lib/updates";
+import { hasThemes, useWorn } from "../lib/themes";
+import { ThemePreview } from "../components/ThemePreview";
 import { agentToolsNote, modelLabel } from "../lib/strings";
 import { transportName } from "../lib/transport";
 import { ConnectionForm } from "./ConnectionForm";
@@ -2598,20 +2600,31 @@ function ReviewSettings({
 
 function AppearanceSection() {
   const [toolsOpen, setToolsOpen] = usePref("toolsOpen");
+  const { health } = useGary();
+  const worn = useWorn();
+  const themes = hasThemes(health.api);
   return (
     <Section
       id="appearance"
       title="Appearance"
-      intro="Kept in this app or browser."
-      info="Gary's own theme: warm glass over a dark background, orange accent."
+      intro="The theme is Gary's, the same in every app and browser. The rest is kept in this app or browser."
+      info="A theme changes the colours, the fonts and the corners. Pick one on the Themes screen, or make your own."
     >
-      <div className="swatches" aria-hidden>
-        <i style={{ background: "var(--bg)" }} />
-        <i style={{ background: "var(--o)" }} />
-        <i style={{ background: "var(--o2)" }} />
-        <i style={{ background: "var(--txt)" }} />
-        <i style={{ background: "var(--ok)" }} />
-        <i style={{ background: "var(--wait)" }} />
+      <div className="set-theme" data-testid="appearance-theme">
+        <ThemePreview theme={worn.theme} name={worn.theme.name} small />
+        <div className="set-theme-text">
+          <b data-testid="appearance-theme-name">{worn.theme.name}</b>
+          <span className="fine">
+            by {worn.theme.author} · {worn.theme.scheme}
+          </span>
+          {themes ? (
+            <a className="ab sm" href="#/themes" data-testid="appearance-themes">
+              <Icon name="themes" small /> Themes
+            </a>
+          ) : (
+            <span className="fine">This Gary is too old for other themes.</span>
+          )}
+        </div>
       </div>
       <MotionChoice />
       <BigMotionChoice />

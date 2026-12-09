@@ -7,11 +7,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { SessionSummary } from "../lib/api";
+import { THEMES_API, type SessionSummary } from "../lib/api";
 import { lastChat, useGary, type Route } from "../lib/context";
 import { useCached } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
 import { usePref } from "../lib/prefs";
+import { useThemeSync } from "../lib/themes";
 import { isJobSession, sessionTitle } from "../lib/strings";
 import { DitherGlow } from "./Dither";
 import { Icon } from "./Icons";
@@ -52,8 +53,9 @@ export interface Place {
   label: string;
 }
 
-/** The screens, in the order the rail and the bottom bar show them. */
-export function places(): Place[] {
+/** The screens, in the order the rail and the bottom bar show them. Themes only from the API
+ * level that has them. */
+export function places(api = THEMES_API): Place[] {
   return [
     { route: { name: "home" }, icon: "home", label: "Home" },
     { route: { name: "chat", id: lastChat() }, icon: "chat", label: "Chat" },
@@ -64,6 +66,7 @@ export function places(): Place[] {
     { route: { name: "artifacts" }, icon: "artifact", label: "Artifacts" },
     { route: { name: "vault" }, icon: "vault", label: "Vault" },
     { route: { name: "computer" }, icon: "computer", label: "Computer" },
+    ...(api >= THEMES_API ? [{ route: { name: "themes" } as Route, icon: "themes", label: "Themes" }] : []),
     { route: { name: "settings" }, icon: "settings", label: "Settings" },
   ];
 }
@@ -123,7 +126,7 @@ function Rail({
   open: boolean;
   setOpen: (open: boolean) => void;
 }) {
-  const { client, status, online } = useGary();
+  const { client, status, online, health } = useGary();
   const memory = useCached(
     status?.memory ? cacheKey(client, "memory:stats:") : null,
     () => (status?.memory ? client.memoryStats() : Promise.resolve(null)),
@@ -131,7 +134,7 @@ function Rail({
     120_000,
     { persist: true },
   );
-  const all = places();
+  const all = places(health.api);
   const settings = all[all.length - 1];
   const counts: Record<string, number | null | undefined> = {
     jobs: status?.jobs,
@@ -202,9 +205,10 @@ function Rail({
 
 /** A narrow window or a phone: the rail becomes a bar at the bottom. */
 function TabBar({ route, go }: { route: Route; go: (r: Route) => void }) {
+  const { health } = useGary();
   return (
     <nav className="tabbar glass" aria-label="Screens" data-testid="tabbar">
-      {places().map((place) => (
+      {places(health.api).map((place) => (
         <button
           key={place.label}
           className={route.name === place.route.name ? "on" : ""}
@@ -236,7 +240,7 @@ function Palette({
   go: (r: Route) => void;
   onClose: () => void;
 }) {
-  const { client } = useGary();
+  const { client, health } = useGary();
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<SessionSummary[] | null>(null);
   const [at, setAt] = useState(0);
@@ -259,7 +263,7 @@ function Palette({
 
   const choices = useMemo<Choice[]>(() => {
     const q = query.trim().toLowerCase();
-    const screens: Choice[] = places().map((place) => ({
+    const screens: Choice[] = places(health.api).map((place) => ({
       key: `screen:${place.label}`,
       icon: place.icon,
       label: place.label,
@@ -287,7 +291,7 @@ function Palette({
       ),
       ...sessions,
     ];
-  }, [query, found]);
+  }, [query, found, health.api]);
 
   useEffect(() => setAt(0), [query]);
 
@@ -442,6 +446,7 @@ export function Shell({
   const [railOpen, setRailOpen] = usePref("railOpen");
   const close = useCallback(() => setPalette(false), []);
   useKeyboard();
+  useThemeSync();
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

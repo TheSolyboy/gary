@@ -79,6 +79,8 @@ function config(): ConfigState {
     artifacts: { enabled: true },
     review: { enabled: false, max_rounds: 2, model: "" },
     suggestions: { enabled: true },
+    appearance: { theme: "gary" },
+    themes: { market: "https://gary-agent.space" },
     secrets: {},
     restart: [],
     path: "/home/x/.gary/config.toml",
@@ -105,6 +107,8 @@ const PATCHABLE = new Set([
   "artifacts",
   "review",
   "suggestions",
+  "appearance",
+  "themes",
 ]);
 
 /** What the daemon would answer after a PATCH: the change merged in (channels by name). */
@@ -178,6 +182,8 @@ describe("FEATURES", () => {
     delete old.review;
     delete old.suggestions;
     delete old.memory.gate;
+    delete old.themes;
+    delete old.appearance;
     const shown = FEATURES.filter((f) => f.read(old) !== undefined).map((f) => f.id);
     expect(shown).toEqual(["memory", "auto_retain", "telegram", "discord"]);
   });

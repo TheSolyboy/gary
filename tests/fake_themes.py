@@ -3,8 +3,10 @@ hand against a real ``gary serve``:
 
     GARY_HOME=/tmp/x GARY_THEMES_GITHUB_API=http://127.0.0.1:7528/api \\
     GARY_THEMES_GITHUB_RAW=http://127.0.0.1:7528/raw gary serve   # [themes] market = the site
-    python -m tests.fake_themes --github 7528 --site 7529
+    python -m tests.fake_themes --github 7528 --site 7529 [--examples <folder>]
 
+With ``--examples`` the fakes carry those themes (the app's end-to-end tests use the website's
+``examples/``), and ``POST /_fake`` on the site changes what they answer (see ``control``).
 Each fake is a small HTTP server in its own thread. ``requests`` records what came in.
 """
 
@@ -12,12 +14,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import threading
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from gary.server.http import HttpServer, Request, Response
+from gary.themes.schema import FILE_NAME as FILE
 
 Handler = Callable[[Request], Response | Awaitable[Response]]
 
@@ -141,8 +146,76 @@ class FakeSite(Fake):
         return Response(200, {"themes": self.listing, "total": total})
 
 
-def main(github: int, site: int) -> None:
-    hub, web = FakeGitHub(github).start(), FakeSite(site).start()
+def _sha(raw: bytes) -> str:
+    return hashlib.sha1(raw).hexdigest()
+
+
+def stock(hub: FakeGitHub, web: FakeSite, examples: Path) -> None:
+    """Every ``<examples>/<name>/gary-theme.json`` as the repo ``gary-themes/<name>`` on the fake
+    GitHub, and listed on the fake site the way the website lists it (newest first)."""
+    for n, folder in enumerate(sorted(p for p in examples.iterdir() if (p / FILE).is_file())):
+        raw = (folder / FILE).read_bytes()
+        theme = json.loads(raw)
+        repo, sha = f"gary-themes/{folder.name}", _sha(raw)
+        hub.put(repo, sha, FILE, raw)
+        web.listing.insert(0, _entry(repo, sha, theme, installs=(n * 37) % 120, day=n + 1))
+
+
+def _entry(repo: str, sha: str, theme: dict, installs: int, day: int) -> dict:
+    when = f"2026-11-{day:02d}T12:00:00Z"
+    return {
+        "id": repo,
+        "repo": repo,
+        "path": "",
+        "sha": sha,
+        "url": f"https://github.com/{repo}",
+        "name": theme.get("name"),
+        "author": theme.get("author"),
+        "description": theme.get("description", ""),
+        "version": theme.get("version", "1.0"),
+        "theme": theme,
+        "installs": installs,
+        "created_at": when,
+        "updated_at": when,
+    }
+
+
+def control(hub: FakeGitHub, web: FakeSite, request: Request) -> Response:
+    """``POST /_fake`` on the site, for the app's end-to-end tests:
+
+    ``{"status": 503}`` the site fails (null: it answers again); ``{"bump": "owner/repo"}`` a new
+    commit of that theme with the next version; ``{"broken": "owner/repo"}`` a theme the site
+    lists but whose file on GitHub does not pass the checks.
+    """
+    ask = request.json()
+    if "status" in ask:
+        web.status = ask["status"]
+    if ask.get("bump"):
+        entry = next(e for e in web.listing if e["id"] == ask["bump"])
+        version = f"{float(entry['theme'].get('version', '1.0')) + 1:.1f}"
+        theme = {**entry["theme"], "version": version}
+        raw = json.dumps(theme).encode()
+        entry.update(sha=_sha(raw), theme=theme, version=theme["version"])
+        hub.put(entry["repo"], entry["sha"], FILE, raw)
+    if ask.get("broken"):
+        repo = ask["broken"]
+        colors = {"bg": "#101010", "accent": "#f2902b", "text": "#eeeeee"}
+        listed = {"gary_theme": 1, "name": "Low Ink", "author": "someone", "colors": colors}
+        file = {**listed, "colors": {**listed["colors"], "text": "#151515"}}
+        raw = json.dumps(file).encode()
+        hub.put(repo, _sha(raw), FILE, raw)
+        web.listing.insert(0, _entry(repo, _sha(raw), listed, installs=0, day=28))
+    return Response(200, {"ok": True})
+
+
+def main(github: int, site: int, examples: Path | None = None) -> None:
+    hub, web = FakeGitHub(github), FakeSite(site)
+    plain = web.answer
+    web.handler = lambda r: control(hub, web, r) if r.path == "/_fake" else plain(r)
+    hub.start()
+    web.start()
+    if examples:
+        stock(hub, web, examples)
     print(f"fake GitHub on {hub.url}/api and {hub.url}/raw, fake site on {web.url}", flush=True)
     threading.Event().wait()
 
@@ -151,5 +224,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--github", type=int, default=7528)
     parser.add_argument("--site", type=int, default=7529)
+    parser.add_argument("--examples", type=Path, help="a folder of <name>/gary-theme.json to list")
     args = parser.parse_args()
-    main(args.github, args.site)
+    main(args.github, args.site, args.examples)

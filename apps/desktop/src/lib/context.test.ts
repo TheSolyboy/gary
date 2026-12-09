@@ -70,8 +70,13 @@ describe("the web UI", () => {
       "Artifacts",
       "Vault",
       "Computer",
+      "Themes",
       "Settings",
     ]);
+    // a Gary below API 24 has no themes: no Themes in the rail, the bottom bar or Ctrl K
+    expect(places(23).map((place) => place.label)).not.toContain("Themes");
+    expect(context.parseRoute("#/themes")).toEqual({ name: "themes" });
+    expect(context.routeHash({ name: "themes" })).toBe("#/themes");
     expect(context.parseRoute("#/vault").name).toBe("vault");
     expect(context.parseRoute("#/artifacts")).toEqual({ name: "artifacts" });
     expect(context.parseRoute("#/artifacts/art-1a2b")).toEqual({ name: "artifacts", id: "art-1a2b" });
