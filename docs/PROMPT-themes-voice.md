@@ -433,6 +433,92 @@ ones afterwards. Chromium can be given a fake microphone that plays a WAV file
 - Handoff: the commits, the measured numbers, where the pictures and videos are, the list of
   things to check on real Windows, macOS and iPhone-Safari, and what you could not verify.
 
+## Phase 4: the iPhone app (themes), and phase 5: the iPhone app (voice mode)
+
+The owner asked for the phone as well, to test in the morning. Two workers in a row in
+`apps/ios`: phase 4 is themes, phase 5 is voice mode. Read the three handoff notes at the
+bottom first (the routes and their shapes, how the desktop builds a look from a theme, how
+voice mode works there), then `apps/ios/README.md` and the app itself.
+
+What "done" means on the phone is what it means on the desktop: the same features, the same
+rules, the phone's own way of showing them (`docs/design/STYLE.md`; the app is chat-first with a
+side bar, Liquid Glass is on, one Quiff on screen).
+
+### Rules for both phone phases, on top of "Rules for every phase"
+
+- **Nobody can compile the app tonight.** GitHub's macOS CI needs a push (forbidden) and the
+  Mac that compiles it is asleep; the owner's agent compiles your work in the morning and has
+  to fix what does not build. So: use only APIs this app already uses, or that you have checked
+  in Apple's documentation for iOS 26 (say which); copy the patterns of the code around you;
+  keep new Swift free of clever generics; and end your report with the list of calls and
+  constructs you are least sure will compile, file and line.
+- **Everything that is not a screen goes in GaryKit** (pure Swift, no UIKit/SwiftUI) with
+  tests, and is compiled and run here: the Linux Swift toolchain is in
+  `~/.cache/swift-tc/swift-6.2-RELEASE-ubuntu24.04` (`usr/bin/swift`). Work on a scratch copy
+  of `apps/ios/GaryKit` if it needs an `import FoundationNetworking` shim or a test target the
+  package does not have; the committed package stays as Xcode needs it. The app's own tests
+  are `apps/ios/GaryTests` (Swift Testing, run on a simulator: not here). Say exactly which
+  code was compiled and tested here and which was only written.
+- The behaviour must match the desktop's: port its logic and **its test cases** (the Vitest
+  files named in the handoffs), so the two cannot drift.
+- **The owner's own daemon is still API 23, and this build lands on his everyday phone.**
+  Against a daemon below the level a feature needs, the app works exactly as it does today
+  and the feature is hidden or says why (the house rule), never broken.
+- The fake daemon (`apps/ios/ci/fake_daemon.py`) answers the new routes in the real daemon's
+  exact JSON (start a real test daemon from this worktree and compare, do not write the JSON
+  from memory), reports the real API level, and `tests/test_ios_fake_daemon.py` goes back to
+  asserting equality. The screenshot script (`apps/ios/ci/screenshots.sh`) gets every new
+  screen and state, for CI to shoot later.
+- Ports: 7537 (a test daemon, throwaway home in your scratch dir), 7538 and 7539 (fakes).
+  **Ports 7517, 3079 and 3089 belong to the owner's test instance: never touch them.** Do not
+  change anything under `apps/desktop` or `gary/web/static` (the owner is testing that build)
+  unless the phone needs a shared source changed; then say so first thing in your report.
+- No `ssh`, no TestFlight, no Codemagic, no push.
+
+### Phase 4: themes on the phone
+
+- The whole app wears the active theme of the Gary it is connected to: every colour, the
+  glass, the corners, the fonts, the pixel layer, the memory picture (the bundled stage already
+  reads the theme module), light and dark with the system chrome following. Gary's own theme
+  looks exactly as the app does today. What stays fixed is what stays fixed on the desktop.
+- It is there at launch (the last theme is kept on the phone), follows a change made on
+  another device when the app comes to the front, and goes back to Gary's own on sign-out.
+- A Themes page from the side bar: installed themes and the marketplace, each as a live
+  preview drawn from the theme's own values, with use, preview (the whole app wears it until
+  Keep or Back), install, update and remove, and every state the desktop's screen has.
+- Settings > Appearance shows the theme in use and leads there.
+- The share extension (`GaryShare`) wears the last theme too, if it can read it; if not, it
+  keeps Gary's own and you say so.
+
+### Phase 5: voice mode on the phone
+
+- Talking with Gary, hands free, as on the desktop: the same loop, the same three
+  visualizers (Ember, Columns, Trace; the same pictures, drawn natively), the same rules for
+  approvals, questions, interrupting, what is spoken and every failure. The existing mic
+  button (dictation into the composer, on the phone itself) stays as it is; voice mode is its
+  own, clearly different entry.
+- It behaves like a phone app should: the audio session (speaker, earpiece, headphones and
+  Bluetooth, the silent switch, a phone call or Siri interrupting, another app's music), the
+  screen staying awake while it is open, haptics where the desktop has none, the keyboard out
+  of the way, VoiceOver, large type, Reduced Motion. Decide what happens when the app goes to
+  the background, and say what you decided.
+- Settings > Voice gains what the desktop's page has (on or off, the voice with a preview,
+  the language, the visualizer, the credits used, talking over Gary).
+- Sound from Gary starts as early as on the desktop: the first sentence is heard while the
+  answer is still being written.
+
+### Proof, both phases
+
+- GaryKit tests green on Linux (give the line), `pytest` and `ruff` green, the memory-stage
+  bundle guard green.
+- For every new screen: the path of taps from launch that reaches it in a release build, and
+  a grep showing no placeholder or "not available yet" text is left in the flow.
+- Since there are no pictures, describe each new screen's layout in a few lines in the handoff
+  (what is where, at the default and the largest text size), so the owner's agent knows what
+  to look for on the first real screenshots.
+- Handoff note at the bottom, as the other phases did: commits, what was compiled and tested
+  here, what was only written, the least-sure list, what you decided.
+
 ## Handoff notes
 
 (Each phase appends here.)
