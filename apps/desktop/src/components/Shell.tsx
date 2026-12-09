@@ -7,8 +7,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { THEMES_API, type SessionSummary } from "../lib/api";
-import { lastChat, useGary, type Route } from "../lib/context";
+import { THEMES_API, VOICE_API, type SessionSummary } from "../lib/api";
+import { lastChat, parseRoute, useGary, type Route } from "../lib/context";
+import { requestVoice } from "../lib/voice";
 import { useCached } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
 import { usePref } from "../lib/prefs";
@@ -230,6 +231,8 @@ interface Choice {
   hint?: string;
   route: Route;
   running?: boolean;
+  /** Done as well as going to the route (voice mode, inside the key press or click). */
+  act?: () => void;
 }
 
 /** Ctrl K: jump to a screen or a session by typing. */
@@ -277,6 +280,18 @@ function Palette({
       hint: "chat",
       route: { name: "chat", id: null },
     });
+    if ((health.api ?? 1) >= VOICE_API) {
+      // in the open chat, or a new one
+      const here = parseRoute(window.location.hash);
+      screens.splice(3, 0, {
+        key: "voice",
+        icon: "mic",
+        label: "Talk with Gary",
+        hint: "voice mode",
+        route: here.name === "chat" ? here : { name: "chat", id: null },
+        act: () => requestVoice(client),
+      });
+    }
     const sessions: Choice[] = (found ?? []).map((session) => ({
       key: `session:${session.id}`,
       icon: isJobSession(session.title, session.job) ? "jobs" : "chat",
@@ -291,7 +306,7 @@ function Palette({
       ),
       ...sessions,
     ];
-  }, [query, found, health.api]);
+  }, [query, found, health.api, client]);
 
   useEffect(() => setAt(0), [query]);
 
@@ -299,6 +314,7 @@ function Palette({
     if (!choice) return;
     onClose();
     go(choice.route);
+    choice.act?.();
   };
 
   return (

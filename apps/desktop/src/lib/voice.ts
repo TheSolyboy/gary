@@ -15,7 +15,8 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, type GaryClient, type VoiceSettings } from "./api";
 import { cacheKey, peek } from "./cache";
-import { EndOfSpeech, ENDING } from "./voiceEnd";
+import { EndOfSpeech, ENDING, TalkOver } from "./voiceEnd";
+import { getPref } from "./prefs";
 import { Mic, MicError, Speaker, silence, type Sound } from "./voiceAudio";
 import { OFF, VOICE_WORDS, listens, step, type Failure, type VoiceEvent, type VoiceState } from "./voiceLoop";
 import { Sentences, answerSoFar, nextChunk, speakable } from "./voiceSpeech";
@@ -55,7 +56,10 @@ export class VoiceMode {
   private mic: Mic | null = null;
   private speaker: Speaker | null = null;
   private ending = new EndOfSpeech();
+  private talkOver = new TalkOver(this.ending);
   private timer = 0;
+  /** While Gary speaks, with "interrupt by talking" on: listening for him talking over. */
+  private overTimer = 0;
   private lastFrame = 0;
   private recordingSince = 0;
   private heldVoicedMs = 0;
@@ -94,6 +98,7 @@ export class VoiceMode {
         }
         this.mic = mic;
         this.ending = new EndOfSpeech();
+        this.talkOver = new TalkOver(this.ending);
         this.dispatch({ type: "mic-ready" });
       },
       (error: unknown) => {
@@ -106,7 +111,9 @@ export class VoiceMode {
   /** Leave voice mode: the microphone closes, speech stops; the chat stays as it is. */
   close(): void {
     window.clearInterval(this.timer);
+    window.clearInterval(this.overTimer);
     this.timer = 0;
+    this.overTimer = 0;
     this.sending?.abort();
     this.mic?.close();
     this.mic = null;
@@ -246,6 +253,11 @@ export class VoiceMode {
     this.state = after;
     if (listens(after.phase) && !listens(before.phase)) this.startListening();
     if (!listens(after.phase) && listens(before.phase)) this.stopListening(after.phase !== "sending");
+    if (after.phase === "speaking" && before.phase !== "speaking") this.watchTalkOver();
+    if (after.phase !== "speaking" && this.overTimer) {
+      window.clearInterval(this.overTimer);
+      this.overTimer = 0;
+    }
     if (event.type === "heard" && after.phase === "thinking" && !before.question) {
       // a new message: its answer begins (an answer to a question goes on in the same turn)
       this.sentences = new Sentences();
@@ -253,6 +265,7 @@ export class VoiceMode {
       this.spokeFirst = false;
       this.approvalSaid = false;
       this.awaitingTurn = true;
+      this.talkOver.reset();
     }
     for (const listener of this.listeners) listener();
   }
@@ -284,6 +297,25 @@ export class VoiceMode {
   private idle(): void {
     if (this.feed()) return;
     this.dispatch({ type: "said" });
+  }
+
+  /** "Interrupt by talking": while Gary speaks, his voice over Gary's stops Gary and is heard. */
+  private watchTalkOver(): void {
+    if (!getPref("bargeIn") || !this.mic || this.overTimer) return;
+    let last = performance.now();
+    this.overTimer = window.setInterval(() => {
+      const mic = this.mic;
+      const speaker = this.speaker;
+      if (!mic || !speaker || this.state.phase !== "speaking") return;
+      const now = performance.now();
+      const ms = Math.min(200, now - last);
+      last = now;
+      if (!this.talkOver.feed(mic.db(), speaker.db(), ms)) return;
+      this.interrupt();
+      // he is talking already: the message has begun
+      this.ending.begin();
+      this.dispatch({ type: "speech-start" });
+    }, FRAME_MS);
   }
 
   private startListening(): void {

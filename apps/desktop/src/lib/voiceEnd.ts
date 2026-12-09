@@ -104,6 +104,16 @@ export class EndOfSpeech {
     return null;
   }
 
+  /** He is already talking (he talked over Gary): a message has started. */
+  begin(): void {
+    this.speaking = true;
+    this.voicedMs = this.tune.startMs;
+    this.run = 0;
+    this.quiet = 0;
+    this.length = this.tune.startMs;
+    this.warm = this.tune.warmMs;
+  }
+
   /** Whether what was heard so far is enough to send (push to talk ends on release). */
   enough(): boolean {
     return this.voicedMs >= this.tune.leastSpeechMs;
@@ -124,5 +134,73 @@ export class EndOfSpeech {
     const level = Math.max(t.floorMinDb, Math.min(t.floorMaxDb, db));
     if (level < this.floor) this.floor = level;
     else this.floor += (level - this.floor) * Math.min(1, (t.floorRise * ms) / 1000);
+  }
+}
+
+/** Talking over Gary (Settings > Voice, off by default). */
+export const TALK_OVER = {
+  /** His voice in the microphone must be this many dB above the echo of Gary's... */
+  overEchoDb: 9,
+  /** ...for this long in all, within `windowMs`, to stop Gary. */
+  needMs: 320,
+  windowMs: 600,
+  /** Gary's first this-many ms of each answer only teach how loud his echo is. */
+  learnMs: 900,
+  /** Gary counts as audible above this level. */
+  audibleDb: -50,
+} as const;
+
+/**
+ * Whether someone is talking over Gary, from the microphone's level and the level of what Gary
+ * is playing, frame by frame. What comes out of the speakers comes back into the microphone (less
+ * with the browser's echo cancellation): the first moments of each answer teach how much louder
+ * or quieter that echo is than the playing (`gap`), and only sound clearly above that echo, or
+ * speech in his pauses, counts. A steady room does not count either (the same floor as end of
+ * speech).
+ */
+export class TalkOver {
+  /** The mic's level minus the playing's while only the echo is heard (dB), learned. */
+  gap = -40;
+  private learnt = 0;
+  private heard: number[] = [];
+  private readonly floor: EndOfSpeech;
+
+  constructor(
+    floor: EndOfSpeech,
+    private readonly tune = TALK_OVER,
+  ) {
+    this.floor = floor;
+  }
+
+  /** A new answer starts playing: learn its echo again. */
+  reset(): void {
+    this.learnt = 0;
+    this.gap = -40;
+    this.heard = [];
+  }
+
+  /** One frame: true when he is talking over Gary. */
+  feed(micDb: number, garyDb: number, ms: number): boolean {
+    const t = this.tune;
+    const audible = garyDb > t.audibleDb;
+    if (this.learnt < t.learnMs) {
+      // the loudest echo seen while Gary is audible (he is not expected to talk at once)
+      if (audible) {
+        this.gap = Math.max(this.gap, micDb - garyDb);
+        this.learnt += ms;
+      }
+      return false;
+    }
+    const room = this.floor.floor + ENDING.overFloorDb;
+    const echo = audible ? garyDb + this.gap + t.overEchoDb : -Infinity;
+    const voiced = micDb > ENDING.quietestDb && micDb > room && micDb > echo;
+    this.heard.push(voiced ? ms : 0, ms);
+    // keep `windowMs` of frames
+    let span = 0;
+    for (let i = this.heard.length - 1; i >= 1; i -= 2) span += this.heard[i];
+    while (span > t.windowMs && this.heard.length > 2) span -= this.heard.splice(0, 2)[1];
+    let voicedMs = 0;
+    for (let i = 0; i < this.heard.length; i += 2) voicedMs += this.heard[i];
+    return voicedMs >= t.needMs;
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ENDING, EndOfSpeech, dbOf, rmsOf, type EndEvent } from "./voiceEnd";
+import { ENDING, EndOfSpeech, TALK_OVER, TalkOver, dbOf, rmsOf, type EndEvent } from "./voiceEnd";
 
 const FRAME = 20;
 
@@ -98,5 +98,62 @@ describe("when a spoken message ends", () => {
     expect(Math.round(dbOf(0.1))).toBe(-20);
     expect(rmsOf([1, -1, 1, -1])).toBe(1);
     expect(rmsOf([])).toBe(0);
+  });
+});
+
+describe("talking over Gary", () => {
+  /** Gary's playing level: words with pauses. */
+  const gary = (i: number) => (i % 30 < 22 ? -24 + 4 * Math.sin(i * 0.7) : -80);
+  const room = () => {
+    const floor = new EndOfSpeech();
+    for (let i = 0; i < 20; i++) floor.feed(-62, FRAME);
+    return floor;
+  };
+  /** The echo: what Gary plays, `coupling` dB quieter, a frame late, with a little jitter. */
+  const echo = (i: number, coupling: number) => Math.max(-62, gary(i - 1) - coupling + 2 * Math.sin(i * 1.9));
+
+  it("does not trigger on Gary's own voice coming back from the speakers", () => {
+    for (const coupling of [30, 18, 10, 6]) {
+      const over = new TalkOver(room());
+      let fired = 0;
+      for (let i = 0; i < 1500; i++) if (over.feed(echo(i, coupling), gary(i), FRAME)) fired++;
+      expect(fired, `echo ${coupling} dB below the playing`).toBe(0);
+    }
+  });
+
+  it("does not trigger when the echo grows a little after it was learnt (the volume turned up)", () => {
+    const over = new TalkOver(room());
+    let fired = 0;
+    for (let i = 0; i < 1500; i++) if (over.feed(echo(i, i < 100 ? 16 : 11), gary(i), FRAME)) fired++;
+    expect(fired).toBe(0);
+  });
+
+  it("triggers soon when he talks over Gary, louder than the echo", () => {
+    const over = new TalkOver(room());
+    let at = -1;
+    for (let i = 0; i < 600; i++) {
+      const him = i >= 200 && i % 12 < 10 ? -14 : -80;
+      if (over.feed(Math.max(echo(i, 16), him), gary(i), FRAME) && at < 0) at = i;
+    }
+    expect(at).toBeGreaterThanOrEqual(200);
+    expect((at - 200) * FRAME).toBeLessThanOrEqual(500);
+  });
+
+  it("triggers on speech in a pause between Gary's sentences", () => {
+    const over = new TalkOver(room());
+    let at = -1;
+    for (let i = 0; i < 600; i++) {
+      const between = i >= 300 && i < 350; // Gary is quiet for a second
+      const playing = between ? -80 : gary(i);
+      const him = between ? -30 : -80;
+      if (over.feed(Math.max(between ? -62 : echo(i, 16), him), playing, FRAME) && at < 0) at = i;
+    }
+    expect(at).toBeGreaterThan(300);
+    expect((at - 300) * FRAME).toBeLessThanOrEqual(500);
+  });
+
+  it("learns nothing and says nothing during the first moments of an answer", () => {
+    const over = new TalkOver(room());
+    for (let i = 0; i < Math.round(TALK_OVER.learnMs / FRAME); i++) expect(over.feed(-10, gary(i), FRAME)).toBe(false);
   });
 });

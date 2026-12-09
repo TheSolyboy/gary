@@ -168,6 +168,15 @@ export const FEATURES: Feature[] = [
     patch: (on) => ({ themes: { market: on ? MARKET : "" } }),
   },
   {
+    id: "voice",
+    name: "Voice",
+    description: "Talk with Gary in a chat: ElevenLabs listens and speaks, Gary answers.",
+    detail: "Needs an ElevenLabs API key (Settings > Voice). Speaking an answer uses ElevenLabs credits, one character a letter.",
+    read: (c) => (c.voice ? c.voice.enabled : undefined),
+    patch: (on) => ({ voice: { enabled: on } }),
+    section: "voice",
+  },
+  {
     id: "web",
     name: "Web UI",
     description: "This app in a browser, served by gary serve, with the same token.",

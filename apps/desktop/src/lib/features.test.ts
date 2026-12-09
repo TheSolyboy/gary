@@ -81,6 +81,15 @@ function config(): ConfigState {
     suggestions: { enabled: true },
     appearance: { theme: "gary" },
     themes: { market: "https://gary-agent.space" },
+    voice: {
+      enabled: false,
+      ready: false,
+      provider: "elevenlabs",
+      voice: "",
+      tts_model: "eleven_flash_v2_5",
+      stt_model: "scribe_v3",
+      language: "",
+    },
     secrets: {},
     restart: [],
     path: "/home/x/.gary/config.toml",
@@ -109,6 +118,7 @@ const PATCHABLE = new Set([
   "suggestions",
   "appearance",
   "themes",
+  "voice",
 ]);
 
 /** What the daemon would answer after a PATCH: the change merged in (channels by name). */
@@ -160,6 +170,7 @@ describe("FEATURES", () => {
       "general",
       "providers",
       "security",
+      "voice",
     ];
     for (const feature of FEATURES) {
       if (feature.section) expect(pages, feature.id).toContain(feature.section);
@@ -184,6 +195,7 @@ describe("FEATURES", () => {
     delete old.memory.gate;
     delete old.themes;
     delete old.appearance;
+    delete old.voice;
     const shown = FEATURES.filter((f) => f.read(old) !== undefined).map((f) => f.id);
     expect(shown).toEqual(["memory", "auto_retain", "telegram", "discord"]);
   });

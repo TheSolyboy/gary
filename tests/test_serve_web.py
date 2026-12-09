@@ -92,6 +92,8 @@ def test_the_page_and_its_assets_have_the_right_types_and_caching(url):
     assert page.headers["cache-control"] == "no-cache"
     assert "default-src 'self'" in page.headers["content-security-policy"]
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    # voice mode streams audio through a Media Source; nothing from another site plays
+    assert "media-src 'self' blob:;" in page.headers["content-security-policy"]
     assert page.headers["x-content-type-options"] == "nosniff"
 
     script = httpx2.get(f"{url}/assets/app-1a2b.js", headers={"Accept-Encoding": "identity"})

@@ -7,7 +7,8 @@ import { Quiff } from "../components/Quiff";
 import type { QuiffState } from "../lib/quiff";
 import { AgentPicker, ModelPicker } from "../components/Pickers";
 import { TopBar, uptime } from "../components/Shell";
-import { ATTACH_API, type PlanWindow, type SessionSummary } from "../lib/api";
+import { ATTACH_API, VOICE_API, type PlanWindow, type SessionSummary, type VoiceSettings } from "../lib/api";
+import { requestVoice, voiceKey } from "../lib/voice";
 import { handOff, openSettings, useGary, type Route } from "../lib/context";
 import { centreOf, pageWave } from "../lib/wave";
 import { GARY, useAgents } from "../lib/agents";
@@ -55,6 +56,9 @@ export function Home({ go }: { go: (r: Route) => void }) {
   const [filter, setFilter] = useState<Filter>("all");
   const box = useRef<HTMLTextAreaElement>(null);
   const canAttach = (health.api ?? 1) >= ATTACH_API;
+  // read now, so the mic button can open voice mode inside its own tap
+  const voiceApi = (health.api ?? 1) >= VOICE_API;
+  useCached<VoiceSettings>(voiceApi ? voiceKey(client) : null, () => client.voice(), [client], undefined, { persist: true });
   const pending = usePendingFiles(client, setError);
 
   // every card opens with what it showed last time (lib/cache.ts) and refreshes behind it
@@ -167,6 +171,21 @@ export function Home({ go }: { go: (r: Route) => void }) {
                   )}
                   {error && <span className="row-note err">{error}</span>}
                 </div>
+                {voiceApi && (
+                  <button
+                    className="ab mic"
+                    onClick={() => {
+                      // voice mode opens in a new chat, inside this tap (sound needs it)
+                      requestVoice(client);
+                      go({ name: "chat", id: null, ...(agent.id !== "gary" ? { agent: agent.id } : {}) });
+                    }}
+                    aria-label="Talk with Gary"
+                    title="Talk with Gary (Ctrl Shift Space)"
+                    data-testid="home-voice"
+                  >
+                    <Icon name="mic" small />
+                  </button>
+                )}
                 <button
                   className="gen"
                   ref={sendButton}

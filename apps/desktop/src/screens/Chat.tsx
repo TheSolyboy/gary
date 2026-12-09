@@ -655,6 +655,7 @@ export function Chat({
     setVoiceWhy(why);
     if (!why) voice.open(voiceHost);
   }, [voiceSettings.data, voiceHost]);
+  const voiceHostNow = useRef(voiceHost);
   const openVoiceNow = useRef(openVoice);
   openVoiceNow.current = openVoice;
   useEffect(() => {
@@ -669,7 +670,10 @@ export function Chat({
   useEffect(() => {
     if (!voiceApi || child) return;
     const asked = () => {
-      if (takeVoiceRequest() && !voice.on) openVoiceNow.current();
+      if (!takeVoiceRequest()) return;
+      // opened already inside the tap (Home, the palette): this chat takes it over
+      if (voice.on) voice.attach(voiceHostNow.current);
+      else openVoiceNow.current();
     };
     asked();
     const key = (event: KeyboardEvent) => {

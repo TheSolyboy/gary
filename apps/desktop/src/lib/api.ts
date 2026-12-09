@@ -1492,8 +1492,8 @@ export class GaryClient {
     return (await response.json()) as { text: string; language: string; ms: number };
   }
   /** Text read aloud: the response streams audio/mpeg as the provider makes it. */
-  speak(text: string, signal?: AbortSignal): Promise<Response> {
-    return this.send("POST", "/v1/voice/speak", { text }, signal);
+  speak(text: string, signal?: AbortSignal, voice?: string): Promise<Response> {
+    return this.send("POST", "/v1/voice/speak", voice ? { text, voice } : { text }, signal);
   }
   channels() {
     return this.get<{ channels: ChannelState[] }>("/v1/channels");

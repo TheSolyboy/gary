@@ -31,7 +31,7 @@ import type {
   TrustEntry,
   VaultState,
 } from "../lib/api";
-import { ATTACH_API, MEMORY_EDIT_API, MIN_API } from "../lib/api";
+import { ATTACH_API, MEMORY_EDIT_API, MIN_API, VOICE_USAGE_API, type VoiceInfo, type VoiceSettings, type VoiceUsage } from "../lib/api";
 import { useGary } from "../lib/context";
 import { cacheKey, invalidate, peek, put } from "../lib/cache";
 import { MOTION_SETTINGS, useBigMotionSetting, useMotion, useMotionSetting } from "../lib/motion";
@@ -57,6 +57,9 @@ import { hasThemes, useWorn } from "../lib/themes";
 import { ThemePreview } from "../components/ThemePreview";
 import { agentToolsNote, modelLabel } from "../lib/strings";
 import { transportName } from "../lib/transport";
+import { VISUALIZERS, visualizerId, type VisualizerId } from "../lib/visualizers";
+import { voiceKey } from "../lib/voice";
+import { playClip } from "../lib/voiceAudio";
 import { ConnectionForm } from "./ConnectionForm";
 
 // The iPhone app's pairing code (and its QR library) only in the app: the web UI has no token.
@@ -78,6 +81,8 @@ const KEYS: [string, string][] = [
   ["Send", "Enter"],
   ["New line", "Shift Enter"],
   ["Stop a turn", "Esc"],
+  ["Voice mode on or off", "Ctrl Shift Space"],
+  ["In voice mode: stop him, or hold to talk", "Space"],
   ["Search memories", "/"],
   ["Zoom the constellation", "Scroll or pinch, + and −, 0 to fit"],
 ];
@@ -176,6 +181,7 @@ export function settingsGroups(
             config("learning", "Learning"),
             config("tools", "Tools"),
             config("channels", "Channels"),
+            config("voice", "Voice"),
             config("security", "Security"),
             config("trust-log", "Trust log"),
           ]
@@ -310,6 +316,12 @@ export function Settings({
       />
     ) : (
       <TooOld id="channels" title="Channels" />
+    );
+  } else if (config && page.id === "voice") {
+    body = config.voice ? (
+      <VoiceSection config={config} change={change} busy={busy} secret={secret} />
+    ) : (
+      <TooOld id="voice" title="Voice" />
     );
   } else if (page.id === "appearance") {
     body = <AppearanceSection />;
@@ -696,6 +708,255 @@ function ProvidersSection({
         />
       ))}
     </Section>
+  );
+}
+
+/** The languages offered for speech to text (Automatic lets the provider tell). */
+const VOICE_LANGUAGES: [string, string][] = [
+  ["", "Automatic"],
+  ["en", "English"],
+  ["no", "Norwegian"],
+  ["sv", "Swedish"],
+  ["da", "Danish"],
+  ["de", "German"],
+  ["nl", "Dutch"],
+  ["fr", "French"],
+  ["es", "Spanish"],
+  ["it", "Italian"],
+  ["pt", "Portuguese"],
+  ["pl", "Polish"],
+  ["fi", "Finnish"],
+  ["uk", "Ukrainian"],
+  ["ja", "Japanese"],
+  ["zh", "Chinese"],
+];
+
+/** Settings > Voice: on or off, the ElevenLabs key, the voice, the language, how it looks. */
+function VoiceSection({
+  config,
+  change,
+  busy,
+  secret,
+}: {
+  config: ConfigState;
+  change: (changes: Record<string, unknown>) => Promise<void>;
+  busy: boolean;
+  secret: (name: string, value: string | null) => Promise<void>;
+}) {
+  const { client, health } = useGary();
+  const voice = config.voice as VoiceSettings;
+  const keySet = Boolean(config.secrets.ELEVENLABS_API_KEY);
+  // voice mode reads these as they were last seen: keep them in step with this page
+  useEffect(() => put(voiceKey(client), voice, { persist: true }), [client, voice]);
+  const voices = useCached(
+    voice.ready ? cacheKey(client, `voice:voices:${keySet}`) : null,
+    () => client.voices(),
+    [client, voice.ready],
+  );
+  const usage = useCached(
+    voice.ready && (health.api ?? 1) >= VOICE_USAGE_API ? cacheKey(client, "voice:usage") : null,
+    () => client.voiceUsage(),
+    [client, voice.ready],
+  );
+  const [kind, setKind] = usePref("visualizer");
+  const [bargeIn, setBargeIn] = usePref("bargeIn");
+  const viz = visualizerId(kind);
+  const list = voices.data?.voices ?? [];
+  const fallback = list.find((v) => v.id === voices.data?.default);
+  const chosen = list.find((v) => v.id === voice.voice);
+  const inUse = voice.voice ? (chosen?.name ?? voice.voice) : (fallback?.name ?? "");
+  return (
+    <Section
+      id="voice"
+      title="Voice"
+      intro="Talk with Gary in a chat. ElevenLabs turns your voice into text and the answer into speech; Gary's own model, memory and approvals do the rest."
+      info="Your recording and the text to read aloud go to ElevenLabs through gary serve, which keeps the key. The apps never see it."
+    >
+      {voice.enabled ? (
+        <Row label="Voice mode" hint="On. The mic button in a chat, or Ctrl Shift Space, starts it.">
+          <Switch
+            on
+            disabled={busy}
+            label="Voice mode"
+            onChange={(on) => void change({ voice: { enabled: on } })}
+            testId="voice-switch"
+          />
+        </Row>
+      ) : (
+        <OffBar
+          name="Voice"
+          what="The mic button in a chat says so and links here."
+          on={false}
+          onChange={(on) => void change({ voice: { enabled: on } })}
+          testId="voice-switch"
+        />
+      )}
+      <SecretRow name="ELEVENLABS_API_KEY" label="ElevenLabs API key" set={keySet} save={secret} />
+      {voice.ready && (
+        <>
+          <h3 className="ssub">
+            Voice
+            <Info text="A preview speaks one short line, about 40 characters of your ElevenLabs credits." />
+          </h3>
+          <p className="fine" data-testid="voice-in-use">
+            {inUse ? <>Speaking now: <b>{inUse}</b></> : voices.error ? voices.error.message : "Reading the voices…"}
+          </p>
+          <VoicePicker
+            voices={list}
+            chosen={voice.voice}
+            fallback={fallback ?? null}
+            disabled={busy}
+            onPick={(id) => void change({ voice: { voice: id } })}
+            preview={(v) => client.speak(`Hello, I am ${v.name}. This is how I sound.`, undefined, v.id)}
+          />
+        </>
+      )}
+      <h3 className="ssub">Listening</h3>
+      <Row label="Language" hint="What you speak. Automatic lets ElevenLabs tell; Gary answers in the language you used.">
+        <select
+          className="finput"
+          value={voice.language}
+          disabled={busy}
+          onChange={(e) => void change({ voice: { language: e.target.value } })}
+          aria-label="Language"
+          data-testid="voice-language"
+        >
+          {VOICE_LANGUAGES.map(([code, name]) => (
+            <option key={code} value={code}>
+              {name}
+            </option>
+          ))}
+          {voice.language && !VOICE_LANGUAGES.some(([code]) => code === voice.language) && (
+            <option value={voice.language}>{voice.language}</option>
+          )}
+        </select>
+      </Row>
+      <h3 className="ssub">This app</h3>
+      <div className="seg-row" data-testid="voice-visualizer-setting">
+        <span>
+          Visualizer
+          <br />
+          <span className="fine">{VISUALIZERS[viz].about}</span>
+        </span>
+        <div className="seg" role="radiogroup" aria-label="Visualizer">
+          {(Object.keys(VISUALIZERS) as VisualizerId[]).map((id) => (
+            <button key={id} role="radio" aria-checked={viz === id} onClick={() => setKind(id)} data-value={id}>
+              {VISUALIZERS[id].label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <Row
+        label="Interrupt by talking"
+        hint="Talk over Gary to stop him. Off: a tap, Space or Esc stops him. It learns how loud his voice comes back into your microphone; with loud speakers, headphones work best."
+      >
+        <Switch on={bargeIn} label="Interrupt by talking" onChange={setBargeIn} testId="voice-barge-in" />
+      </Row>
+      {voice.ready && (health.api ?? 1) >= VOICE_USAGE_API && (
+        <>
+          <h3 className="ssub">Credits</h3>
+          <VoiceCredits usage={usage.data} error={usage.error} />
+        </>
+      )}
+    </Section>
+  );
+}
+
+/** The voices of the account, the one in use marked, each with a preview. */
+function VoicePicker({
+  voices,
+  chosen,
+  fallback,
+  disabled,
+  onPick,
+  preview,
+}: {
+  voices: VoiceInfo[];
+  chosen: string;
+  fallback: VoiceInfo | null;
+  disabled: boolean;
+  onPick: (id: string) => void;
+  preview: (voice: VoiceInfo) => Promise<Response>;
+}) {
+  const [playing, setPlaying] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const play = async (voice: VoiceInfo) => {
+    setPlaying(voice.id);
+    setProblem(null);
+    try {
+      await playClip(await preview(voice));
+    } catch (error) {
+      setProblem((error as Error).message);
+    } finally {
+      setPlaying((now) => (now === voice.id ? null : now));
+    }
+  };
+  const rows: { id: string; voice: VoiceInfo | null }[] = [{ id: "", voice: fallback }, ...voices.map((v) => ({ id: v.id, voice: v }))];
+  return (
+    <div className="vpick" role="radiogroup" aria-label="Voice" data-testid="voice-picker">
+      {rows.map(({ id, voice }) => {
+        const labels = voice?.labels ? Object.values(voice.labels).slice(0, 3).join(", ") : "";
+        return (
+          <div className={`vpick-row${chosen === id ? " on" : ""}`} key={id || "default"} data-id={id}>
+            <button
+              className="vpick-pick"
+              role="radio"
+              aria-checked={chosen === id}
+              disabled={disabled}
+              onClick={() => onPick(id)}
+            >
+              <i aria-hidden="true" />
+              <span>
+                <b>{id ? voice?.name : "Automatic"}</b>
+                <span className="fine">
+                  {id
+                    ? [voice?.category === "premade" ? "stock" : voice?.category, labels].filter(Boolean).join(" · ")
+                    : fallback
+                      ? `A stock voice: ${fallback.name}`
+                      : "The account's first stock voice"}
+                </span>
+              </span>
+            </button>
+            {voice && (
+              <button
+                className="ab"
+                onClick={() => void play(voice)}
+                disabled={playing !== null}
+                aria-label={`Hear ${voice.name}`}
+                data-testid="voice-preview"
+              >
+                <Icon name={playing === voice.id ? "pause" : "play"} small />
+                {playing === voice.id ? "Playing" : "Hear"}
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {problem && <p className="row-note err">{problem}</p>}
+    </div>
+  );
+}
+
+/** What ElevenLabs has counted this period, and what is left. */
+function VoiceCredits({ usage, error }: { usage: VoiceUsage | null; error: Error | null }) {
+  if (!usage) return <p className="fine">{error ? error.message : "Asking ElevenLabs…"}</p>;
+  const share = usage.limit > 0 ? Math.min(1, usage.used / usage.limit) : 1;
+  const resets = usage.resets_at
+    ? new Date(usage.resets_at * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+    : null;
+  return (
+    <div className="vcredits" data-testid="voice-credits">
+      <div className="vcredits-n">
+        <b className="dotnum">{usage.used.toLocaleString("en-US")}</b>
+        <span className="fine">
+          of {usage.limit.toLocaleString("en-US")} characters used{usage.tier ? ` on ${usage.tier}` : ""}
+          {resets ? `, resets ${resets}` : ""}. Speaking an answer costs one character a letter.
+        </span>
+      </div>
+      <div className={`vcredits-bar${usage.left / Math.max(1, usage.limit) < 0.1 ? " low" : ""}`} aria-hidden="true">
+        <i style={{ width: `${(share * 100).toFixed(1)}%` }} />
+      </div>
+    </div>
   );
 }
 

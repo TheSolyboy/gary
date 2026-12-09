@@ -326,6 +326,11 @@ export class Speaker {
     return this.sounding() ? this.listener.read() : this.listener.fade();
   }
 
+  /** The level of what plays now, in dB (-100 when nothing does). */
+  db(): number {
+    return this.sounding() ? this.listener.db() : -100;
+  }
+
   /** Stop at once: what plays and what is queued. */
   hush(): void {
     this.stop.abort();
@@ -478,6 +483,29 @@ export class Speaker {
       }
     }, 60);
   }
+}
+
+let previewing: AudioBufferSourceNode | null = null;
+
+/** Play one short clip (a voice's preview in Settings), stopping the one before. Resolves when
+ * it has ended. */
+export async function playClip(response: Response): Promise<void> {
+  const ctx = audioContext();
+  if (ctx.state === "suspended") await ctx.resume();
+  const audio = await ctx.decodeAudioData(await response.arrayBuffer());
+  try {
+    previewing?.stop();
+  } catch {
+    /* it had ended */
+  }
+  const node = ctx.createBufferSource();
+  node.buffer = audio;
+  node.connect(ctx.destination);
+  previewing = node;
+  await new Promise<void>((resolve) => {
+    node.onended = () => resolve();
+    node.start();
+  });
 }
 
 function append(buffer: SourceBuffer, bytes: Uint8Array): Promise<void> {
