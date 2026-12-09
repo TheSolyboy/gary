@@ -140,11 +140,13 @@ class FakeElevenLabs(Fake):
 # --- by hand and for the apps' end-to-end tests ------------------------------------------------
 
 # Something like a voice for the browser to play: a low tone with overtones whose loudness comes
-# and goes in syllables and phrases, so a visualizer fed from it has something to follow
+# and goes in syllables, with pauses between words, so a visualizer fed from it has something
+# to follow
 VOICE_LIKE = (
     "(sin(2*PI*170*t)+0.6*sin(2*PI*340*t)+0.35*sin(2*PI*680*t+sin(2*PI*0.7*t))"
     "+0.2*sin(2*PI*1360*t)+0.12*sin(2*PI*2720*t))*0.22"
     "*pow(abs(sin(2*PI*2.6*t)),0.6)*(0.55+0.45*sin(2*PI*0.31*t))"
+    "*gt(sin(2*PI*0.45*t)+0.5*sin(2*PI*1.3*t),-0.45)"
 )
 
 

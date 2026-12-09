@@ -176,6 +176,7 @@ export class VoiceMode {
     } else {
       const s = this.sound;
       s.level *= 0.85;
+      s.instant = 0;
       for (let i = 0; i < s.bands.length; i++) s.bands[i] *= 0.85;
     }
     return this.sound;

@@ -13,6 +13,8 @@
  * time stands still, and the level still shows.
  */
 
+import { ditherFade, threshold } from "./pixel";
+import type { RGB } from "./theme";
 import type { Phase } from "./voiceLoop";
 import type { Sound } from "./voiceAudio";
 
@@ -94,47 +96,50 @@ export const ember: Visualizer = (field, m, memory) => {
   const { w, h, value, tone } = field;
   const side = sideOf(m.phase);
   const level = m.sound.level;
-  // radius follows the level, smoothed so it swells and settles like a breath of sound
-  const target = side === "thinking" ? 0.2 : 0.28 + level * 0.55;
+  // the radius follows the level, eased so it swells and settles with the voice
+  const target = side === "thinking" ? 0.5 : side === "his" ? 0.42 + level * 0.42 : 0.34 + level * 0.46;
   const r0 = (memory.r as number | undefined) ?? target;
-  const r = m.dt ? r0 + (target - r0) * Math.min(1, m.dt * 9) : target;
+  const r = m.dt ? r0 + (target - r0) * Math.min(1, m.dt * 10) : target;
   memory.r = r;
   const cx = (w - 1) / 2;
   const cy = (h - 1) / 2;
-  // the light is round on screen: cells are square, the field is wide
+  // round on screen: cells are square, the field is wide; 1 is half the field's height
   const scale = h / 2;
+  const spin = m.t * 0.3;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const dx = (x - cx) / scale;
       const dy = (y - cy) / scale;
       const d = Math.hypot(dx, dy);
-      const angle = Math.atan2(dy, Math.abs(dx)); // mirrored: low notes left and right alike
-      const along = (angle + Math.PI / 2) / Math.PI; // 0 top .. 1 bottom
-      const drift = m.still ? 0.5 : noise(along * 3 + m.t * 0.15, m.t * 0.1);
       let v = 0;
       let t = INK;
-      if (side === "his") {
-        const edge = r * 0.78 + bandAt(m.sound.bands, along) * 0.22 + (drift - 0.5) * 0.05;
-        const width = 0.05 + level * 0.12;
-        v = Math.exp(-(((d - edge) / width) ** 2)) * (0.55 + level * 0.6);
-        // a little glow inside the ring while he talks
-        if (d < edge) v = Math.max(v, (level * 0.45 * (1 - d / edge)) ** 1.5);
-      } else if (side === "gary") {
-        const edge = r * 0.75 + bandAt(m.sound.bands, along) * 0.3 + (drift - 0.5) * 0.04;
-        v = clamp01((edge - d) / (edge * 0.55)) * (0.65 + level * 0.5);
-        t = ACCENT;
-      } else {
-        // embers: a few soft spots on a slow orbit, the light gone out of the middle
-        t = EMBER;
-        const spin = m.t * 0.35;
-        for (let k = 0; k < 5; k++) {
-          const a = spin + (k * Math.PI * 2) / 5 + Math.sin(m.t * 0.21 + k) * 0.3;
-          const ex = Math.cos(a) * 0.42;
-          const ey = Math.sin(a) * 0.42;
-          const q = Math.hypot(dx - ex, dy - ey);
-          v = Math.max(v, Math.exp(-((q / 0.13) ** 2)) * 0.55);
+      if (d < 1.25) {
+        // mirrored both ways: the low notes push the sides out, the high ones the top and bottom
+        const along = Math.abs(Math.atan2(dy, Math.abs(dx))) / (Math.PI / 2);
+        const drift = m.still ? 0.5 : noise(along * 4 + m.t * 0.12, m.t * 0.08 + (dx < 0 ? 5 : 0));
+        if (side === "his") {
+          // a ring his voice pushes out and thickens, its edge bent by his spectrum
+          const edge = r * 0.82 + bandAt(m.sound.bands, along) * 0.2 + (drift - 0.5) * 0.06;
+          const width = 0.06 + level * 0.11;
+          v = Math.exp(-(((d - edge) / width) ** 2)) * (0.62 + level * 0.5);
+          if (d < edge) v = Math.max(v, 0.5 * level * (d / edge) ** 3);
+        } else if (side === "gary") {
+          // a full orb, bright in the middle, its edge bent by Gary's spectrum, a halo around
+          const edge = r * 0.8 + bandAt(m.sound.bands, along) * 0.26 + (drift - 0.5) * 0.05;
+          const core = Math.sqrt(clamp01((edge - d) / (edge * 0.75)));
+          const halo = Math.exp(-(((d - edge) / (0.07 + level * 0.1)) ** 2)) * 0.42;
+          v = Math.max(core * (0.78 + level * 0.3), halo);
+          t = ACCENT;
+        } else {
+          // thinking: the light gone out of the middle, a few embers drifting round it
+          t = EMBER;
+          for (let k = 0; k < 6; k++) {
+            const a = spin + (k * Math.PI * 2) / 6 + 0.35 * Math.sin(m.t * 0.17 + k * 1.7);
+            const orbit = r * (0.9 + 0.12 * Math.sin(m.t * 0.13 + k));
+            const q = Math.hypot(dx - Math.cos(a) * orbit, dy - Math.sin(a) * orbit);
+            v = Math.max(v, Math.exp(-((q / 0.11) ** 2)) * 0.62);
+          }
         }
-        v = Math.max(v, Math.exp(-((d / 0.1) ** 2)) * 0.35);
       }
       const i = y * w + x;
       value[i] = clamp01(v);
@@ -155,33 +160,41 @@ export const columns: Visualizer = (field, m, memory) => {
   const { w, h, value, tone } = field;
   const side = sideOf(m.phase);
   const mid = (h - 1) / 2;
-  const span = 3; // cells per column, one of them a gap
-  const count = Math.floor(w / span);
-  const left = Math.floor((w - count * span) / 2);
-  const heights = (memory.heights as Float32Array | undefined)?.length === count ? (memory.heights as Float32Array) : new Float32Array(count);
+  const span = 4; // cells per column: three lit, one gap
+  const count = Math.floor((w + 1) / span);
+  const left = Math.floor((w + 1 - count * span) / 2);
+  const kept = memory.heights as Float32Array | undefined;
+  const heights = kept?.length === count ? kept : new Float32Array(count);
   memory.heights = heights;
   value.fill(0);
+  const t = side === "his" ? INK : side === "gary" ? ACCENT : EMBER;
   for (let c = 0; c < count; c++) {
-    // the middle columns are the low notes
+    // the low notes in the middle, the high ones out at both edges
     const from = Math.abs(c - (count - 1) / 2) / ((count - 1) / 2);
-    const band = bandAt(m.sound.bands, from);
-    const quiet = m.still ? 0.5 : noise(c * 0.35 + m.t * 0.4, 7);
+    const band = bandAt(m.sound.bands, from * 0.85);
+    const quiet = m.still ? 0.5 : noise(c * 0.3 + m.t * 0.25, 7);
     let target: number;
-    if (side === "thinking") target = 0.04 + 0.05 * (m.still ? 0.5 : Math.max(0, Math.sin(c * 0.22 - m.t * 1.3)));
-    else target = 0.05 + quiet * 0.04 + band * (side === "gary" ? 1 : 0.9) * (0.35 + m.sound.level * 0.75);
+    if (side === "thinking") {
+      // a low line with a slow swell drifting along it
+      target = 0.05 + 0.07 * (m.still ? 0.5 : noise(c * 0.08 - m.t * 0.35, 3)) ** 2;
+    } else {
+      const shape = 1 - from * 0.35; // taller towards the middle
+      target = 0.05 + quiet * 0.035 + Math.min(0.92, band * shape * (0.45 + m.sound.level * 0.8));
+    }
     // up at once, down smoothly
-    heights[c] = m.dt ? (target > heights[c] ? target : heights[c] + (target - heights[c]) * Math.min(1, m.dt * 7)) : target;
-    const reach = heights[c] * mid;
+    heights[c] = m.dt ? (target > heights[c] ? target : heights[c] + (target - heights[c]) * Math.min(1, m.dt * 8)) : target;
+    const reach = heights[c] * (mid + 1);
     for (let y = 0; y < h; y++) {
       const off = Math.abs(y - mid);
-      const v = clamp01(reach - off + 0.6);
-      if (v <= 0) continue;
-      // brighter towards the middle, the tip dithers away
-      const lit = v * (0.55 + 0.45 * (1 - off / (mid + 1)));
+      const tip = reach - off;
+      if (tip <= 0) continue;
+      // solid inside, the last cell dithers away; brighter towards the middle line
+      const v = Math.min(1, tip) * (0.55 + 0.45 * (1 - off / (mid + 1)));
       for (let k = 0; k < span - 1; k++) {
-        const i = y * w + left + c * span + k;
-        value[i] = Math.min(1, lit);
-        tone[i] = side === "his" ? INK : side === "gary" ? ACCENT : EMBER;
+        const x = left + c * span + k;
+        if (x >= w) continue;
+        value[y * w + x] = v;
+        tone[y * w + x] = t;
       }
     }
   }
@@ -193,8 +206,8 @@ export const columns: Visualizer = (field, m, memory) => {
  * A strip of sound over time, like a voice print: each moment is a column of its spectrum
  * (low notes in the middle, mirrored). His voice comes in from the right edge and Gary's from
  * the left, the way their messages sit in the chat, and slides across as it is said, so a
- * conversation leaves its print. Thinking, the strip stops, dims and draws together towards
- * the middle line. With motion reduced it shows only the moment's spectrum, still.
+ * conversation leaves its print. Each moment is as tall as it was loud. Thinking, the strip
+ * stops and dims. With motion reduced it shows only the moment, still, in the middle.
  */
 export const trace: Visualizer = (field, m, memory) => {
   const { w, h, value, tone } = field;
@@ -209,12 +222,14 @@ export const trace: Visualizer = (field, m, memory) => {
     memory.tones = tones;
     memory.carry = 0;
   }
+  // one moment: as tall as it is loud, its spectrum the texture inside (low notes in the middle)
   const column = (into: Float32Array, intoTone: Float32Array, x: number, t: number, gain: number) => {
+    const reach = Math.min(1, m.sound.instant * 1.15) * gain;
     for (let y = 0; y < h; y++) {
       const off = Math.abs(y - mid) / (mid + 0.5);
-      const b = bandAt(m.sound.bands, off);
-      const v = clamp01((b * (0.4 + m.sound.level * 0.9) - off * 0.25) * gain + (off < 0.05 ? 0.12 : 0));
-      into[y * w + x] = v;
+      const body = clamp01((reach - off) / 0.18);
+      const b = bandAt(m.sound.bands, off * 0.8);
+      into[y * w + x] = body * (0.45 + 0.6 * b);
       intoTone[y * w + x] = t;
     }
   };
@@ -245,7 +260,7 @@ export const trace: Visualizer = (field, m, memory) => {
     }
     column(strip, tones!, fromRight ? w - 1 : 0, side === "his" ? INK : ACCENT, 1);
   }
-  // fade with age; thinking draws it together towards the line and dims it
+  // it fades with age; thinking stops it, and it dims faster
   const fade = side === "thinking" ? Math.exp(-m.dt * 0.9) : Math.exp(-m.dt * 0.12);
   for (let i = 0; i < strip.length; i++) strip[i] *= fade;
   for (let y = 0; y < h; y++) {
@@ -260,6 +275,74 @@ export const trace: Visualizer = (field, m, memory) => {
     }
   }
 };
+
+// --- painting -----------------------------------------------------------------------------------
+
+/** Three ramps, dim to bright, for the three tones: his (text), Gary's (accent), thinking. */
+export function toneRamps(colour: (token: string) => RGB): RGB[][] {
+  return [
+    [colour("dim"), colour("mut"), colour("txt")],
+    [colour("glow"), colour("o"), colour("o2")],
+    [colour("ramp1"), colour("ramp2"), colour("glow")],
+  ];
+}
+
+function mix(a: RGB, b: RGB, f: number): RGB {
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+
+/** The colour of a cell: along its tone's ramp by how lit it is, between tones by its tone. */
+export function cellColour(ramps: RGB[][], tone: number, value: number): RGB {
+  const at = (ramp: RGB[]) => {
+    const x = Math.min(1, value * 1.1) * (ramp.length - 1);
+    const i = Math.min(ramp.length - 2, Math.floor(x));
+    return mix(ramp[i], ramp[i + 1], x - i);
+  };
+  const lo = Math.max(0, Math.min(ramps.length - 2, Math.floor(tone)));
+  const f = Math.min(1, tone - lo);
+  return f <= 0.001 ? at(ramps[lo]) : mix(at(ramps[lo]), at(ramps[lo + 1]), f);
+}
+
+/**
+ * The field as RGBA, one pixel a cell: each cell lit through its Bayer threshold (a soft edge
+ * dithers away), `before` crossfaded in while `blend` < 1. `strength` scales the alpha.
+ */
+export function paintField(
+  field: Field,
+  data: Uint8ClampedArray,
+  ramps: RGB[][],
+  strength = 1,
+  before: Field | null = null,
+  blend = 1,
+): void {
+  const { w, h, value, tone } = field;
+  const k = blend * blend * (3 - 2 * blend);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      let v = value[i];
+      let tn = tone[i];
+      if (before && blend < 1) {
+        const a = before.value[i] * (1 - k);
+        const b = v * k;
+        v = a + b;
+        tn = v > 1e-4 ? (before.tone[i] * a + tn * b) / v : tn;
+      }
+      const o = i * 4;
+      // thresholds scaled so a cell at 1 is always fully lit
+      const lit = v > 0.01 ? ditherFade(v, threshold(x, y) * 0.84, 0.16) : 0;
+      if (lit <= 0) {
+        data[o + 3] = 0;
+        continue;
+      }
+      const c = cellColour(ramps, tn, v);
+      data[o] = c[0];
+      data[o + 1] = c[1];
+      data[o + 2] = c[2];
+      data[o + 3] = 255 * lit * strength;
+    }
+  }
+}
 
 export const VISUALIZERS = {
   ember: { label: "Ember", about: "One round light: a ring for your voice, a full orb for Gary's.", draw: ember },

@@ -12,24 +12,26 @@
 
 import { dbOf, rmsOf } from "./voiceEnd";
 
-/** The visualizer's view of a sound: its level and its spectrum, each 0..1. */
+/** The visualizer's view of a sound: its level (eased, and as it is this instant) and its
+ * spectrum, each 0..1. */
 export interface Sound {
   level: number;
+  instant: number;
   bands: Float32Array;
 }
 
-export const BANDS = 24;
+export const BANDS = 40;
 /** The voice's range, for the bands (log spaced). */
 const LOW_HZ = 90;
 const HIGH_HZ = 7000;
 
 export function silence(): Sound {
-  return { level: 0, bands: new Float32Array(BANDS) };
+  return { level: 0, instant: 0, bands: new Float32Array(BANDS) };
 }
 
-/** 0..1 for a level in dB: -60 dB and below is 0, -12 dB and above 1. */
+/** 0..1 for a level in dB: -54 dB and below (a quiet room) is 0, -14 dB and above 1. */
 export function levelOf(db: number): number {
-  return Math.max(0, Math.min(1, (db + 60) / 48));
+  return Math.max(0, Math.min(1, (db + 54) / 40));
 }
 
 type Ctx = AudioContext;
@@ -49,10 +51,14 @@ class Listener {
   private readonly time: Float32Array<ArrayBuffer>;
   private readonly freq: Uint8Array<ArrayBuffer>;
   private readonly edges: number[];
+  /** The loudest band lately, falling slowly: the spectrum is shown against it. */
+  private peak = 0.4;
 
   constructor(readonly analyser: AnalyserNode) {
     analyser.fftSize = 1024;
     analyser.smoothingTimeConstant = 0.55;
+    analyser.minDecibels = -90;
+    analyser.maxDecibels = -20;
     this.time = new Float32Array(analyser.fftSize);
     this.freq = new Uint8Array(analyser.frequencyBinCount);
     const hzPerBin = analyser.context.sampleRate / analyser.fftSize;
@@ -67,17 +73,28 @@ class Listener {
     return dbOf(rmsOf(this.time));
   }
 
-  /** Update `sound` from the analyser: the level rises at once and falls over about 150 ms. */
+  /** Update `sound` from the analyser: the level rises at once and falls over about 150 ms;
+   * the spectrum is shaped against its recent loudest band (so a loud voice does not fill every
+   * band), and only shows as far as there is a level (a quiet room draws nothing). */
   read(db = this.db()): Sound {
     const level = levelOf(db);
     const s = this.sound;
+    s.instant = level;
     s.level = level > s.level ? level : s.level * 0.82 + level * 0.18;
     this.analyser.getByteFrequencyData(this.freq);
+    const raw = new Array<number>(BANDS);
+    let loudest = 0;
     for (let b = 0; b < BANDS; b++) {
       let peak = 0;
       for (let i = this.edges[b]; i < Math.max(this.edges[b + 1], this.edges[b] + 1); i++) peak = Math.max(peak, this.freq[i] ?? 0);
-      // the analyser's bytes span -100..-30 dB; a voice sits in the upper half
-      const v = Math.max(0, Math.min(1, (peak / 255 - 0.25) / 0.65));
+      // the bytes span -90..-20 dB; below about -62 dB is the room
+      raw[b] = Math.max(0, (peak / 255 - 0.4) / 0.6);
+      loudest = Math.max(loudest, raw[b]);
+    }
+    this.peak = Math.max(loudest, this.peak * 0.995, 0.25);
+    const gate = Math.min(1, s.level * 2.2);
+    for (let b = 0; b < BANDS; b++) {
+      const v = Math.min(1, (raw[b] / this.peak) ** 1.3) * gate;
       s.bands[b] = v > s.bands[b] ? v : s.bands[b] * 0.8 + v * 0.2;
     }
     return s;
@@ -86,6 +103,7 @@ class Listener {
   fade(): Sound {
     const s = this.sound;
     s.level *= 0.85;
+    s.instant = 0;
     for (let b = 0; b < BANDS; b++) s.bands[b] *= 0.85;
     return s;
   }

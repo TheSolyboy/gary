@@ -11,40 +11,14 @@
 import { useEffect, useRef } from "react";
 import { useThemeStamp } from "../lib/hooks";
 import { useMotion } from "../lib/motion";
-import { ditherFade, threshold } from "../lib/pixel";
-import { colour, glowStrength, type RGB } from "../lib/theme";
-import { VISUALIZERS, makeField, type Field, type VisualizerId } from "../lib/visualizers";
+import { colour, glowStrength } from "../lib/theme";
+import { VISUALIZERS, makeField, paintField, toneRamps, type Field, type VisualizerId } from "../lib/visualizers";
 import type { Sound } from "../lib/voiceAudio";
 import type { Phase } from "../lib/voiceLoop";
 
 const CELL = 4;
 const FRAME_MS = 1000 / 30;
 const CROSSFADE_S = 0.25;
-
-/** Three ramps, dim to bright, for the three tones: his, Gary's, thinking. */
-function ramps(): RGB[][] {
-  return [
-    [colour("dim"), colour("mut"), colour("txt")],
-    [colour("glow"), colour("o"), colour("o2")],
-    [colour("ramp1"), colour("ramp2"), colour("glow")],
-  ];
-}
-
-function mix(a: RGB, b: RGB, f: number): RGB {
-  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
-}
-
-/** The colour of a cell: along its tone's ramp by how lit it is, between tones by its tone. */
-function cellColour(all: RGB[][], tone: number, value: number): RGB {
-  const at = (ramp: RGB[]) => {
-    const x = Math.min(1, value * 1.1) * (ramp.length - 1);
-    const i = Math.min(ramp.length - 2, Math.floor(x));
-    return mix(ramp[i], ramp[i + 1], x - i);
-  };
-  const lo = Math.min(all.length - 2, Math.floor(tone));
-  const f = tone - lo;
-  return f <= 0.001 ? at(all[lo]) : mix(at(all[lo]), at(all[lo + 1]), f);
-}
 
 export function VoiceVisualizer({
   kind,
@@ -72,7 +46,7 @@ export function VoiceVisualizer({
     const ctx = canvas?.getContext?.("2d");
     if (!canvas || !ctx) return;
     const draw = VISUALIZERS[kind].draw;
-    const colours = ramps();
+    const colours = toneRamps(colour);
     // a theme with pixels.glow 0 still shows the voice, a little less bright
     const strength = 0.75 + 0.25 * Math.min(1, glowStrength());
     const small = document.createElement("canvas");
@@ -126,7 +100,9 @@ export function VoiceVisualizer({
         from = shown;
         shown = phase;
         blend = 0;
-        Object.assign(memoryBefore, memory);
+        // the picture being left keeps its own copy of what it remembers
+        for (const key of Object.keys(memoryBefore)) delete memoryBefore[key];
+        Object.assign(memoryBefore, structuredClone(memory));
       }
       const still = !moving;
       draw(field, { t, dt, sound, phase: shown, still }, memory);
@@ -134,31 +110,7 @@ export function VoiceVisualizer({
         blend = still ? 1 : Math.min(1, blend + dt / CROSSFADE_S);
         draw(before, { t, dt, sound, phase: from, still }, memoryBefore);
       }
-      const data = image.data;
-      const { w, h, value, tone } = field;
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const i = y * w + x;
-          let v = value[i];
-          let tn = tone[i];
-          if (blend < 1) {
-            const k = blend * blend * (3 - 2 * blend);
-            v = before.value[i] * (1 - k) + v * k;
-            tn = v > 0 ? (before.tone[i] * before.value[i] * (1 - k) + tn * value[i] * k) / Math.max(1e-4, before.value[i] * (1 - k) + value[i] * k) : tn;
-          }
-          const o = i * 4;
-          const lit = v > 0.01 ? ditherFade(v, threshold(x, y), 0.16) : 0;
-          if (lit <= 0) {
-            data[o + 3] = 0;
-            continue;
-          }
-          const c = cellColour(colours, tn, v);
-          data[o] = c[0];
-          data[o + 1] = c[1];
-          data[o + 2] = c[2];
-          data[o + 3] = 255 * lit * strength;
-        }
-      }
+      paintField(field, image.data, colours, strength, blend < 1 ? before : null, blend);
       smallCtx.putImageData(image, 0, 0);
       ctx.globalCompositeOperation = "copy";
       ctx.imageSmoothingEnabled = false;
