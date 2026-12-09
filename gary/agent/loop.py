@@ -539,9 +539,10 @@ class Agent:
         except ConfigError as exc:
             yield TurnError(t("error.config", error=exc))
             return
-        # "/name" from a human: that skill goes before the message. A word that names nothing is
-        # an error for the owner (a chat platform has commands of its own, so there it is a
-        # message like any other).
+        # "/name" from a human: that skill goes before the message. A word that names nothing,
+        # alone, is an error for the owner; with words after it ("/tmp is full") it is a message
+        # like any other, and so is every such word on a chat platform, which has commands of its
+        # own.
         loaded: str | None = None
         word = slash.command_word(user_text) if speaker and not label and self.skills else None
         if word is not None:
@@ -550,7 +551,7 @@ class Agent:
             if text is not None and skill is not None:
                 loaded = skill.name
                 preface = [{"type": "text", "text": text}, *(preface or [])]
-            elif speaker == "owner":
+            elif speaker == "owner" and user_text.strip() == f"/{word}":
                 yield TurnError(t("error.unknown_command", name=word))
                 return
         attached = list(attachments or [])

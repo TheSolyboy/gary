@@ -278,7 +278,7 @@ async def test_an_unknown_slash_word_is_an_error_and_nothing_is_sent(config, sto
     agent.skills = SkillSet(skills)
     session = store.create_session(model=FAKE_MODEL)
 
-    events = await owner_turn(agent, session.id, "/finnesikke gjør noe")
+    events = await owner_turn(agent, session.id, " /finnesikke\n")
 
     assert events == [
         TurnError(
@@ -286,6 +286,21 @@ async def test_an_unknown_slash_word_is_an_error_and_nothing_is_sent(config, sto
         )
     ]
     assert provider.requests == [] and store.messages(session.id) == []
+
+
+async def test_an_unknown_slash_word_with_words_after_it_is_a_message(config, store, skills: Path):
+    provider = FakeProvider([text_turn("Rydder.")])
+    agent = make_agent(config, store, provider)
+    agent.skills = SkillSet(skills)
+    session = store.create_session(model=FAKE_MODEL)
+
+    events = await owner_turn(agent, session.id, "/tmp er full")
+
+    assert isinstance(events[-1], TurnDone)
+    assert not any(isinstance(event, TurnError | SkillLoaded) for event in events)
+    content = provider.requests[0]["messages"][-1]["content"]
+    assert [block["text"] for block in content] == ["/tmp er full"]
+    assert "skills" not in (store.messages(session.id)[0].get("meta") or {})
 
 
 async def test_paths_buttons_and_chat_platforms_are_left_alone(config, store, skills: Path):
