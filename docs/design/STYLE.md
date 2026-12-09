@@ -164,6 +164,11 @@ rest of the look from it.
 - **New UI:** write it with tokens and look at it in a light theme too (`e2e/shoot-themes.mjs`
   with `GARY_SHOOT_THEME`). A canvas reads colours with `colour()` / `rgba()` from `lib/theme.ts`
   and draws again when `useThemeStamp()` (`lib/hooks.ts`) changes.
+- **The iPhone** builds the same palette from the same table (GaryKit `Themes.swift`), plus a few
+  tokens only the phone had (its error red, the text on its buttons, the brightest glow step, the
+  voice wave's deepest step, the text flight's warm steps), each exact in Gary's theme. Views use
+  `Palette`, `Typeface`, `Corners.of()` and `garyGlass` (a theme without blur gets a flat panel),
+  read in `body` so they redraw; see apps/ios/README.md, "Themes".
 
 ## Don't
 

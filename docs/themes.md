@@ -1,7 +1,7 @@
 # Themes
 
-A theme changes how Gary's apps look: the desktop app and the web UI today, the phone later. The
-terminal keeps its own look.
+A theme changes how Gary's apps look: the desktop app, the web UI and the iPhone app. The terminal
+keeps its own look.
 
 ## What a theme is
 
@@ -80,6 +80,17 @@ before the first paint by `public/theme-boot.js`, so the Connect screen and the 
 it too; disconnecting or signing out forgets it. Another window or device choosing a theme shows
 up when the app comes back to the front. See [design/STYLE.md](design/STYLE.md#themes) for what a
 theme can change and what stays fixed.
+
+## On the iPhone
+
+The phone wears the active theme of the Gary it is connected to, the same way (GaryKit
+`Themes.swift` is the desktop's `lib/theme.ts` in Swift, with its tests). It keeps the last theme
+in the shared Keychain, so it is there at launch and in the share sheet, follows a change made on
+another device when the app comes to the front, and goes back to Gary's own on sign-out. Themes in
+the side bar has the installed themes and the marketplace with the same actions; Preview dresses
+the whole app, with Keep and Back in a bar over every page until one is chosen. Settings >
+Appearance shows the theme in use. A Gary below API 24 has no Themes page and the phone keeps
+Gary's own look. See [apps/ios/README.md](../apps/ios/README.md#themes).
 
 ## Config
 

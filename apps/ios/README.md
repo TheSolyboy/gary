@@ -7,10 +7,10 @@ with the serve token, the same routes the desktop app uses.
 |---|---|
 | `project.yml` | XcodeGen project: the app, the share extension, the unit tests. `Gary.xcodeproj` is generated, never committed |
 | `GaryKit/` | everything that is not a screen: API client, SSE parser, following a turn, transcript reducer, Quiff states, markdown blocks, Keychain |
-| `Gary/` | the app: screens, components, theme, push |
+| `Gary/` | the app: screens, components, the look (`App/Theme.swift`, `App/Look.swift`), push |
 | `GaryShare/` | the share extension: share a photo, a PDF or text from another app into a new chat |
 | `GaryTests/` | unit tests (Swift Testing), hosted in the app on a simulator |
-| `ci/` | the fake gary serve and the screenshot script the iOS workflow runs |
+| `ci/` | the fake gary serve (with `fake_themes.json`, a real daemon's theme answers) and the screenshot script the iOS workflow runs |
 | `scripts/fonts.py` | makes the bundled TTFs from the desktop app's @fontsource packages |
 | `memory-stage/`, `scripts/build-memory-stage.sh` | the Memory picture: the desktop's 3D Stage bundled into `Gary/Resources/memory-stage.html` |
 
@@ -64,17 +64,46 @@ A connection given this way is never saved.
 | argument | what |
 |---|---|
 | `-garyURL http://127.0.0.1:7517 -garyToken t` | connect to this daemon |
-| `-garyPage memory` | open over the chat: `sidebar`, `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `settings-<page>` (`settings-features`, `settings-voice`, ...) |
+| `-garyPage memory` | open over the chat: `sidebar`, `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `themes`, `settings-<page>` (`settings-features`, `settings-voice`, `settings-appearance`, ...) |
 | `-garySpeech nb-NO` | start with this speech language for voice input |
 | `-garySession s-live` | open this session instead of a new chat |
-| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice`, `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled) |
+| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice`, `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), and on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks) |
 | `-garyMotion reduced` | full, system, reduced |
+
+## Themes
+
+The app wears the active theme of the Gary it is connected to (API 24, docs/themes.md): every
+colour, the glass, the corners, the fonts, the pixel layer and the memory picture. GaryKit's
+`Themes.swift` is the desktop's `lib/theme.ts` in Swift (the shape check, the palette with its
+DERIVED and KEPT tokens, the phone's own few tokens, applying, previewing); `App/Look.swift`
+holds what is worn and the paint made from it, and `Palette`, `Typeface`, `garyGlass`,
+`garyCard` and `Corners` read it, so a view redraws when it changes. Gary's own theme gives the
+exact colours the app always had (`GaryTests/ThemeTests.swift` checks each one). Write new UI
+with `Palette` (never a literal colour, never white or black at an opacity: `Palette.hi` and
+`Palette.lo` are towards the text and towards the ground), `Corners.of(n)` and `Typeface`, and
+read them in `body`, not into a stored constant.
+
+- The last theme worn is kept in the shared Keychain group (`ThemeKeep`), put on at launch before
+  Gary answers, followed at connect and whenever the app comes to the front, and forgotten on
+  disconnect or when another Gary is connected. The share extension wears it too.
+- The theme's light or dark sets `preferredColorScheme`, so the status bar, the keyboard and
+  sheets follow it. The launch screen stays dark (it is a static colour).
+- The memory picture gets the theme as `window.garyTheme` before the bundled page runs; Gary's own
+  theme adds nothing, so his picture is the one it always was.
+- Themes (side bar, below Artifacts; not shown below API 24) lists the installed themes and the
+  marketplace with live previews. Preview dresses the whole app until Keep or Back, with a bar at
+  the bottom of every page. Settings > Appearance shows the theme in use and leads there.
+- Fixed in every theme, as on the desktop: Quiff's colours, an agent's colour, the memory types'
+  hues, pictures and video on black, the camera on black.
 
 ## Fonts
 
 Plus Jakarta Sans, Geist Mono and Doto, the dot-matrix face for counts and stats (SIL Open Font
 License 1.1, licences next to the files in `Gary/Resources/Fonts`), Latin subset, converted from
-WOFF by `scripts/fonts.py`.
+WOFF by `scripts/fonts.py`. A theme may choose the system face, a serif (New York) or the mono
+for the words, the system's mono for times, and the mono or the sans for counts; nothing is
+downloaded. The bundled faces scale with Dynamic Type; a system face is sized for the text size
+the phone had when the view was drawn.
 
 ## The pixel layer
 
