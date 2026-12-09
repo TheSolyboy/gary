@@ -21,7 +21,10 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     POST /v1/sessions/{id}/model                  {model}
     POST /v1/sessions/{id}/effort                 {effort}: low ... max, or null for the config's
     POST /v1/sessions/{id}/turns                  {text, cwd?, attachments?: [upload id],
-                                                  preface?: [text]} -> event stream; preface
+                                                  preface?: [text], voice?: true} -> event
+                                                  stream; voice: the text was spoken and the
+                                                  answer is read aloud (the model is told, for
+                                                  this turn only); preface
                                                   goes before text (skills a caller loads)
                                                   text that starts with /name loads that
                                                   skill before it (a skill_loaded event, and
@@ -113,7 +116,9 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   prompt_text} or null}, channels: {name:
                                                   {enabled, allow, agent}}, serve: {web},
                                                   ui: {mascot}, artifacts: {enabled},
-                                                  appearance: {theme}, themes: {market}}; written
+                                                  appearance: {theme}, themes: {market}, voice:
+                                                  {enabled, voice, tts_model, stt_model,
+                                                  language}}; written
                                                   to config.toml with
                                                   comments kept
     PUT    /v1/config/secrets/{NAME}              {value}: set a secret in .env (mode 600)
@@ -168,6 +173,17 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   [themes] market is empty; 502 {error} when the
                                                   website is down (with the last list and `stale`
                                                   when there is one)
+    GET  /v1/voice                                {enabled, ready (on and the key is set), provider,
+                                                  voice, tts_model, stt_model, language}
+    GET  /v1/voice/voices                         {voices: [{id, name, labels?, preview_url?}]},
+                                                  kept 10 minutes; 409 when voice is off or has
+                                                  no key
+    POST /v1/voice/transcribe?language=xx         the audio itself as the body (audio/webm, ogg,
+                                                  mp4, mpeg or wav, at most 25 MB; 415 and 413
+                                                  otherwise) -> {text, language, ms}
+    POST /v1/voice/speak                          {text (1-3000 characters), voice?} -> audio/mpeg
+                                                  as the provider makes it, chunk by chunk; a
+                                                  provider error is JSON before the first byte
     POST /v1/web/login                            {token} -> session cookie (web UI only)
     GET  /v1/web/session                          signed in? and the cookie's CSRF value
     POST /v1/web/logout
@@ -231,7 +247,7 @@ from gary.push import (
 from gary.runtime import Runtime
 from gary.sandbox import settings as sandbox_settings
 from gary.server import web
-from gary.server.http import EventStream, HttpError, Request, Response
+from gary.server.http import ByteStream, EventStream, HttpError, Request, Response
 from gary.store import Session, UsageTotals, month_start, week_start
 from gary.strings import t
 from gary.themes import market as theme_market
@@ -240,6 +256,8 @@ from gary.themes.ids import BUILTIN as BUILTIN_THEME
 from gary.themes.ids import SHA as COMMIT_SHA
 from gary.themes.ids import ThemeIdError, parse_id
 from gary.themes.store import ThemeInvalid, ThemeStore, active_id
+from gary.voice import VoiceError
+from gary.voice import service as voice_service
 
 # Types a browser may show as they are; anything else is sent as text or as bytes.
 SAFE_INLINE = (
@@ -373,7 +391,10 @@ USAGE_DAYS_MAX = 366
 # 24: themes (docs/themes.md): /v1/themes (the list, the active theme, install from GitHub,
 #     remove, the marketplace's list), `appearance` and `themes` in /v1/config (PATCH themes:
 #     {market}).
-API_LEVEL = 24
+# 25: voice (docs/config.md, gary/voice): /v1/voice (settings, voices, transcribe, speak),
+#     `voice` in /v1/config (PATCH voice: {...}) and the ELEVENLABS_API_KEY secret, and
+#     `voice: true` on POST /v1/sessions/{id}/turns for a spoken message.
+API_LEVEL = 25
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -552,16 +573,18 @@ class TurnHub:
         speaker: str | None = None,
         preface: list[str] | None = None,
         label: str | None = None,
+        voice: bool = False,
     ) -> ActiveTurn:
         """``speaker``: the human who typed ``text`` ("owner", "channel:<platform>:<user>"),
         None for a turn no human started (see Agent.run_turn). ``label``: the next-step button
-        the owner tapped (``text`` is its prompt)."""
+        the owner tapped (``text`` is its prompt). ``voice``: ``text`` was spoken and the
+        answer is read aloud."""
         if self.running(session_id) or session_id in self.runtime.processes.busy:
             raise HttpError(409, "a turn is already running in this session")
         turn = ActiveTurn(session_id, source)
         self._register(turn)
         turn.task = asyncio.create_task(
-            self._run(turn, text, cwd, attachments, first or [], speaker, preface, label)
+            self._run(turn, text, cwd, attachments, first or [], speaker, preface, label, voice)
         )
         return turn
 
@@ -575,6 +598,7 @@ class TurnHub:
         speaker: str | None = None,
         preface: list[str] | None = None,
         label: str | None = None,
+        voice: bool = False,
     ) -> None:
         closing: dict[str, Any] = {"type": "stream_end"}
         session = self.runtime.store.get_session(turn.session_id)
@@ -591,6 +615,7 @@ class TurnHub:
                 speaker=speaker,
                 preface=blocks,
                 **({"label": label} if label else {}),
+                **({"voice": True} if voice else {}),
             ):
                 turn.keep(event)
                 wire = to_wire(event)
@@ -731,6 +756,7 @@ class App:
         self.themes = ThemeStore(runtime.config.home)
         self.theme_market = theme_market.Market()
         self._theme_tasks: set[asyncio.Task[Any]] = set()
+        self.voices = voice_service.VoiceVoices()
 
     def _processes_changed(self, session_id: str) -> None:
         items = [p.info() for p in self.runtime.processes.of_session(session_id)]
@@ -771,7 +797,7 @@ class App:
             raise HttpError(404, f"no session matches '{ref}'")
         return session
 
-    async def handle(self, request: Request) -> Response | EventStream:
+    async def handle(self, request: Request) -> Response | EventStream | ByteStream:
         parts = [part for part in request.path.split("/") if part]
         method = request.method
         if parts[:1] != ["v1"]:
@@ -841,6 +867,37 @@ class App:
             return self._artifacts(method, route[1:], request)
         if route[:1] == ["themes"]:
             return await self._themes(method, route[1:], request)
+        if route[:1] == ["voice"]:
+            return await self._voice(method, route[1:], request)
+        raise HttpError(404, "not found")
+
+    # voice -------------------------------------------------------------------------------------
+
+    def _voice_json(self) -> dict[str, Any]:
+        return voice_service.state(self.runtime.config.voice)
+
+    async def _voice(
+        self, method: str, route: list[str], request: Request
+    ) -> Response | ByteStream:
+        config = self.runtime.config.voice
+        if not route and method == "GET":
+            return Response(200, self._voice_json())
+        if method == "POST" and request.headers.get("x-gary-agent"):
+            # Gary's own tools may not spend the owner's credits on speech
+            raise HttpError(403, "Gary can't use voice by itself")
+        try:
+            if route == ["voices"] and method == "GET":
+                provider = voice_service.ready(config)
+                return Response(200, {"voices": await self.voices.list(provider)})
+            if route == ["transcribe"] and method == "POST":
+                provider = voice_service.ready(config)
+                return Response(200, await voice_service.transcribe(provider, config, request))
+            if route == ["speak"] and method == "POST":
+                provider = voice_service.ready(config)
+                chunks = await voice_service.speak(provider, config, self.voices, request.json())
+                return ByteStream(chunks, "audio/mpeg")
+        except VoiceError as exc:
+            raise HttpError(exc.status, str(exc)) from exc
         raise HttpError(404, "not found")
 
     # themes ------------------------------------------------------------------------------------
@@ -1610,6 +1667,9 @@ class App:
                     400, f"preface must be a list of at most {MAX_PREFACE} texts (skills to load)"
                 )
             label, text = _step(body, text)
+            voice = body.get("voice", False)
+            if not isinstance(voice, bool):
+                raise HttpError(400, "voice must be true or false")
             if self.hub.running(session.id):
                 raise HttpError(409, "a turn is already running in this session")
             blocks = self._attach(session, ids)
@@ -1625,6 +1685,7 @@ class App:
                     speaker="owner",
                     preface=preface,
                     label=label,
+                    voice=voice,
                 ).stream()
             )
         if method == "GET" and len(action) == 2 and action[0] == "attachments":
@@ -1936,6 +1997,7 @@ class App:
             "suggestions": {"enabled": config.suggestions.enabled},
             "appearance": {"theme": config.appearance.theme},
             "themes": {"market": config.themes.market},
+            "voice": self._voice_json(),
             "secrets": self.editor.secrets(),
             "providers": self._providers_json(),
             "restart": self._restart_needed(),

@@ -200,3 +200,94 @@ the Tauri app on all three systems.
 ## Handoff notes
 
 (Each phase appends here.)
+
+### Phase 1: the daemon (themes API 24, voice API 25)
+
+Done, in two commits (1a, then 1b): everything the brief lists for 1a and 1b, with tests and docs
+(`docs/config.md` has a Themes and a Voice section, `docs/themes.md` is new, the route list and
+API notes are at the top of `gary/server/app.py`). New code: `gary/themes/{ids,store,market}.py`,
+`gary/voice/{__init__,elevenlabs,service}.py`, `ByteStream` in `gary/server/http.py`, `spoken()`
+in `gary/agent/loop.py`. Test fakes: `tests/fake_themes.py` (GitHub on 7528, the website on 7529),
+`tests/fake_elevenlabs.py` (7529); both can be run by hand (`python -m tests.fake_themes`).
+`schema.py` was not changed.
+
+Shapes the apps can rely on:
+- `GET /v1/themes` -> `{active, schema, themes: [E]}`; E has `id`, `source`, `theme`, and for
+  market themes `repo`, `path` (the folder, `""` for the root), `sha`, `installed_at` (UTC ISO).
+  A stored theme that no longer passes has `problem` and **`theme: null`**: the apps must not read
+  `theme` before checking `problem`. `PUT /v1/themes/active` and `DELETE` answer like GET (DELETE
+  adds `deleted`). `/v1/config` has `appearance.theme` as written in the file (it may name a theme
+  that is gone); `GET /v1/themes` `active` is what to apply.
+- Install errors: `{error}` with 400 (bad id or sha), 404 (no such repo/file), 422 (`{error,
+  errors: [...]}` when the theme fails, also for a file over 16 KB or not JSON), 502 (GitHub).
+- `GET /v1/themes/market` -> `{themes: [T + installed, update], total}`; T is rebuilt by the
+  daemon (name, author, description, version come from the validated theme, `theme` is the full
+  validated theme). Off: `{themes: [], off: true}`. Website down: **502 with `{error}`; when an
+  older list exists the body also has `themes`, `total` and `stale: true`** (I read the brief as
+  both at once). Only the first 100 themes are asked for (`limit=100`, no paging yet); `total` is
+  the website's count.
+- Delete in the app: the id has slashes, so `encodeURIComponent(id)` as one path segment works
+  (the daemon also takes the plain slashes).
+- Voice: `GET /v1/voice` and `voice` in `/v1/config` are the same object; `ready` is on + key set.
+  Errors are `{error}` in plain words: 409 off or no key or key rejected or out of credits, 415
+  and 413 for audio, 429 rate limit, 404 unknown voice, 502 the rest. `POST /v1/voice/speak`
+  streams `audio/mpeg` (chunked, no length). If the provider fails after the first byte the
+  connection is cut, so the client sees a failed fetch, not a short clip.
+- A spoken message: `POST /v1/sessions/{id}/turns {text, voice: true}`. `LocalBackend.run_turn`
+  and `RemoteBackend.run_turn` take `voice=True`.
+
+Different from the brief, and why:
+- `stt_model` defaults to **`scribe_v3`**, not `scribe_v1`: the models page lists `scribe_v1` as
+  deprecated and `scribe_v3` as the model for recorded audio. `tts_model` stays
+  `eleven_flash_v2_5` (current, about 100 ms, 40 000 characters); the page also lists
+  `eleven_v4_turbo` as a newer low-latency model, which the owner may want to try.
+- The brief itself named the machine's home path in two lines, which the private-words guard
+  (`tests/test_check_private.py`) rejects; I replaced the two paths with placeholders.
+- `tests/test_ios_fake_daemon.py` asserted the iOS fake daemon's API level equals the real one.
+  The fake lives in `apps/ios/ci/` (not touched here) and still says 23, so the test now asserts
+  `fake <= real`. Phase 4 (the iPhone) should raise the fake's level and restore the equality.
+- `PATCH /v1/config` also accepts `appearance: {theme}` (the editor needs it for `PUT
+  /v1/themes/active`); an id that is not installed is harmless, `active` falls back to `gary`.
+- The recording route's body limit is raised to 26 MB in `gary/server/http.py` (the route itself
+  answers 413 with a message above 25 MB; a body over 26 MB gets a bare 413 from the HTTP layer).
+- Theme and voice routes that change something or spend credits refuse the `x-gary-agent` header
+  (Gary's own web_fetch), like `PATCH /v1/config`.
+
+Surprises and limits worth knowing:
+- The id is lower case but a folder on GitHub's raw host is case sensitive. The daemon keeps the
+  case of the folder it is given for the fetch, but an id from the website arrives lower case, so
+  a theme in a folder with capitals cannot be installed from the marketplace. Folders in lower
+  case work; the website may want to say so.
+- `file/<name>` is also a valid `owner/repo` for an owner called `file`; it is always the file
+  theme. Three or more parts (`file/a/b`) are a repo called `file`.
+- The website's `theme` in the list may be the file as published or the full validated theme
+  (with `scheme`): both are accepted (`scheme` is dropped before the check).
+- The voice note is added to every request of the spoken turn, on the person's message (the last
+  user message that is not tool results), and to nothing stored. Next turn that message has no
+  note, so the provider's prompt cache is rebuilt from that message on; the system prompt is the
+  session's own, unchanged. Review fix turns are not spoken turns, and after the "no answer"
+  nudge the note rides on the nudge message instead (still once per request).
+- With no `voice` set, speak uses the first voice of the account's list. The docs do not name a
+  default voice, and the Rachel id I expected is not in them.
+- ElevenLabs errors come as `detail` objects (`type`, `code`, `message`) or, for a request it
+  cannot read, as a list of `{msg}`; both are handled. `eleven_flash_v2_5` normalisation notes and
+  `apply_text_normalization` were left at the provider's default.
+
+Endpoint facts for ElevenLabs (read from elevenlabs.io/docs on 2026-12-09 by a fetch agent; the
+models page was partly summarised by the tool, so the tables are what to check first):
+`xi-api-key` header; `GET /v2/voices?page_size<=100&next_page_token` -> `{voices: [{voice_id,
+name, labels, preview_url, category...}], has_more, next_page_token, total_count}`; `POST
+/v1/speech-to-text` multipart (`model_id` required, `file`, `language_code`, `tag_audio_events`,
+`diarize`) -> `{language_code, language_probability, text, words}`, files up to 5 GB, webm, ogg,
+mp4, mpeg and wav accepted; `POST /v1/text-to-speech/{voice_id}/stream?output_format=mp3_44100_128`
+`{text, model_id}` -> audio bytes (`output_format` default `mp3_44100_128`; `optimize_streaming_
+latency` is deprecated and not sent); 429 codes `rate_limit_exceeded`, `concurrent_limit_exceeded`,
+`system_busy`; 401 `invalid_api_key`. A `403` can mean the key has an IP allowlist.
+
+Not verified: nothing was run against the real GitHub, the real website or the real ElevenLabs
+(no key, no network use), so field names there are as documented, not seen. No real model call was
+made: the spoken-turn tests use the fake model. Real browser recordings (which of webm, ogg, mp4
+Safari and Chrome produce) are for phase 3. Idle RAM was measured once, 42 MB RSS for a daemon
+with memory off after a few theme and voice requests; growth over a day was not measured.
+
+Next: phase 2 (themes in the desktop app and web UI) can use the routes above as they are.

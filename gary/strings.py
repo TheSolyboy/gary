@@ -697,6 +697,30 @@ EN: dict[str, str] = {
     "themes.market_unreachable": "The marketplace could not be reached.",
     "themes.market_bad": "The marketplace answered in a way Gary does not understand.",
     "themes.market_big": "The marketplace answered with more than Gary reads.",
+    # voice
+    "voice.off": "Voice is off. Turn it on in Settings > Voice.",
+    "voice.no_key": "Voice needs an API key. Add your {provider} key in Settings > Voice.",
+    "voice.bad_type": "That audio is not a format Gary reads. Send webm, ogg, mp4, mpeg or wav.",
+    "voice.too_big": "That recording is larger than {mb} MB.",
+    "voice.empty_audio": "The recording is empty.",
+    "voice.bad_text": "text must be 1 to {most} characters.",
+    "voice.bad_voice": "That is not a voice id.",
+    "voice.bad_language": "language is a short code such as en or no.",
+    "voice.key_rejected": "{provider} did not accept the API key. Check it in Settings > Voice.",
+    "voice.quota": "Your {provider} account has no credits left for this.",
+    "voice.rate_limit": "{provider} is limiting requests right now. Try again in a moment.",
+    "voice.voice_missing": "{provider} has no voice with that id.",
+    "voice.provider_error": "{provider} answered with error {status}: {message}",
+    "voice.unreachable": "Could not reach {provider}.",
+    "voice.bad_answer": "{provider} answered in a way Gary does not understand.",
+    "voice.no_audio": "{provider} sent no audio.",
+    "voice.no_voices": "{provider} has no voices for this account.",
+    # added to the model's request, for that turn only, when the person spoke the message
+    "voice.turn_note": (
+        "[Voice turn: the user is speaking to you and your answer will be read aloud. Answer in "
+        "short spoken sentences, in the language the user spoke. Use no markdown, lists, code "
+        "blocks, links or emoji unless the user asks for them.]"
+    ),
 }
 
 

@@ -5,7 +5,7 @@ Gary keeps everything personal outside the repo, in `~/.gary/` (set `GARY_HOME` 
 | File | Holds |
 |---|---|
 | `config.toml` | model, providers, approval rules, web search backend |
-| `.env` | API keys as `KEY=value` lines, loaded at startup |
+| `.env` | API keys as `KEY=value` lines, loaded at startup (`ELEVENLABS_API_KEY` for voice) |
 | `gary.db` | sessions, messages and token usage (SQLite) |
 | `history` | what you have typed in the chat, for arrow up (mode 0600) |
 | `models.json` | the models each provider said it offers, for the model picker |
@@ -366,6 +366,43 @@ the installed ones and your files, with `active`; `PUT /v1/themes/active` `{id}`
 url-encoded) removes one; `GET /v1/themes/market?q=&sort=new|top` is the website's list, each
 theme checked again and marked `installed` and `update`, kept in memory for 5 minutes. The list
 is in `gary/server/app.py`. Gary's own tools may read themes but cannot change them.
+
+## Voice
+
+You can talk with Gary. Gary's own brain stays in charge (the model, memory, tools and approvals);
+a provider only listens and speaks: your recording becomes text, the text is a normal turn in the
+open chat, and the answer is turned into speech. It is not the provider's own conversational
+agent. One provider exists today, ElevenLabs. Off until you turn it on in Settings > Voice or here:
+
+```toml
+[voice]
+enabled = false
+provider = "elevenlabs"
+voice = ""                         # a voice id; empty: the first voice of your ElevenLabs account
+tts_model = "eleven_flash_v2_5"    # text to speech
+stt_model = "scribe_v3"            # speech to text
+language = ""                      # a short code like en or no; empty: the provider detects it
+```
+
+The key is the secret `ELEVENLABS_API_KEY` in `.env`. Settings sets it with `PUT
+/v1/config/secrets/ELEVENLABS_API_KEY`; it stays on the daemon and the apps only learn whether
+it is set. `GARY_VOICE_ELEVENLABS_URL` points the daemon at another ElevenLabs host (tests).
+
+Routes (API level 25, behind the usual token): `GET /v1/voice` says whether voice is `enabled`
+and `ready` (on, and a key is set) with the settings; `GET /v1/voice/voices` lists the account's
+voices (kept 10 minutes); `POST /v1/voice/transcribe` takes the recording as the request body
+(`audio/webm`, `ogg`, `mp4`, `mpeg` or `wav`, at most 25 MB) and answers `{text, language, ms}`;
+`POST /v1/voice/speak` `{text, voice?}` (1 to 3000 characters) answers `audio/mpeg` as ElevenLabs
+makes it, so playing can start before the clip is done. All of them answer 409 with a plain
+sentence when voice is off or has no key, and an error from the provider is JSON before the first
+audio byte. Gary's own tools cannot use these routes.
+
+A spoken message goes to `POST /v1/sessions/{id}/turns` with `"voice": true`. For that turn the
+model's request has one more short instruction after your message: you are talking and the answer
+is read aloud, so answer in short spoken sentences, in the language you spoke, with no markdown,
+lists, code, links or emoji unless you ask. The instruction is added to the request only. It is
+not stored with your message, not in the memory, and not in the system prompt, so the prompt cache
+and the history are as they were.
 
 ## Attachments
 

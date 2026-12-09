@@ -156,10 +156,12 @@ class LocalBackend:
         attachments: list[str] | None = None,
         preface: list[str] | None = None,
         step: dict[str, str] | None = None,
+        voice: bool = False,
     ) -> AsyncIterator[Event]:
         """``attachments``: ids from ``upload``, sent with this message. ``preface``: texts put
         before it (skills the caller loads; never the speaker's words). ``step``: a next step
-        the owner picked (``{label, prompt, action}``): its prompt is sent, its label shown."""
+        the owner picked (``{label, prompt, action}``): its prompt is sent, its label shown.
+        ``voice``: the message was spoken and the answer will be read aloud."""
         session = self.store.get_session(session_id)
         agent = self.runtime.agent_for(session.profile if session else None)
         blocks = self._claim(session_id, attachments) if attachments else None
@@ -178,6 +180,7 @@ class LocalBackend:
             attachments=blocks,
             preface=before,
             label=label,
+            voice=voice,
         )
 
     async def upload(self, name: str, data: bytes, media_type: str | None = None) -> str:
@@ -559,6 +562,7 @@ class RemoteBackend:
         attachments: list[str] | None = None,
         preface: list[str] | None = None,
         step: dict[str, str] | None = None,
+        voice: bool = False,
     ) -> AsyncIterator[Event]:
         """Send a message and stream the turn. When the daemon is busy with a turn of its own
         in this session (a background process ended and Gary looks at it), that turn is shown
@@ -566,7 +570,9 @@ class RemoteBackend:
         the daemon expands its action."""
         for _ in range(3):
             busy = False
-            async for event in self._post_turn(session_id, text, cwd, attachments, preface, step):
+            async for event in self._post_turn(
+                session_id, text, cwd, attachments, preface, step, voice
+            ):
                 if isinstance(event, TurnError) and event.message.startswith(BUSY):
                     busy = True
                     break
@@ -590,6 +596,7 @@ class RemoteBackend:
         attachments: list[str] | None = None,
         preface: list[str] | None = None,
         step: dict[str, str] | None = None,
+        voice: bool = False,
     ) -> AsyncIterator[Event]:
         body: dict[str, Any] = {"text": text, "cwd": str(cwd)}
         if step is not None:
@@ -601,6 +608,8 @@ class RemoteBackend:
             body["attachments"] = list(attachments)
         if preface:
             body["preface"] = list(preface)
+        if voice:
+            body["voice"] = True
         async for event in self._stream("POST", f"/v1/sessions/{session_id}/turns", body):
             yield event
 

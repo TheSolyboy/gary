@@ -20,6 +20,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from gary.themes.ids import ThemeIdError
 from gary.themes.ids import parse_id as parse_theme_id
+from gary.voice import LANGUAGE as VOICE_LANGUAGE
+from gary.voice import MODEL_ID, VOICE_ID
+from gary.voice import PROVIDERS as VOICE_PROVIDERS
 
 DEFAULT_MODEL = "anthropic/claude-opus-5-5"
 DEFAULT_PROFILE = "default"
@@ -191,6 +194,19 @@ class AppearanceConfig:
 
 
 DEFAULT_MARKET = "https://gary-agent.space"
+
+
+@dataclass(frozen=True)
+class VoiceConfig:
+    """Talking with Gary (gary/voice): a provider's speech to text and text to speech around
+    Gary's own turns. The key is the provider's secret in `.env`, never here."""
+
+    enabled: bool = False
+    provider: str = "elevenlabs"
+    voice: str = ""  # a voice id; empty: the provider's first default voice
+    tts_model: str = "eleven_flash_v2_5"
+    stt_model: str = "scribe_v3"
+    language: str = ""  # empty: the provider detects it
 
 
 @dataclass(frozen=True)
@@ -445,6 +461,7 @@ class Config:
     suggestions: SuggestionsConfig = field(default_factory=SuggestionsConfig)
     appearance: AppearanceConfig = field(default_factory=AppearanceConfig)
     themes: ThemesConfig = field(default_factory=ThemesConfig)
+    voice: VoiceConfig = field(default_factory=VoiceConfig)
     agents: dict[str, AgentConfig] = field(default_factory=dict)
     channels: dict[str, ChannelConfig] = field(default_factory=dict)
     push: PushConfig = field(default_factory=PushConfig)
@@ -732,6 +749,36 @@ def _themes(raw: Any) -> ThemesConfig:
         if parts.query or parts.fragment:
             raise ConfigError("[themes] market is an address without ? or #")
     return ThemesConfig(market=market)
+
+
+def _voice(raw: Any) -> VoiceConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("[voice] must be a table")
+    unknown = set(raw) - set(VoiceConfig.__dataclass_fields__)
+    if unknown:
+        raise ConfigError(f"[voice] has unknown keys: {', '.join(sorted(unknown))}")
+    defaults = VoiceConfig()
+    enabled = raw.get("enabled", defaults.enabled)
+    if not isinstance(enabled, bool):
+        raise ConfigError("[voice] enabled must be true or false")
+    provider = raw.get("provider", defaults.provider)
+    if provider not in VOICE_PROVIDERS:
+        raise ConfigError(f"[voice] provider must be one of {', '.join(VOICE_PROVIDERS)}")
+    values: dict[str, str] = {}
+    for key, pattern, what in (
+        ("voice", VOICE_ID, "a voice id (letters, digits, - and _), or empty"),
+        ("tts_model", MODEL_ID, "a model id"),
+        ("stt_model", MODEL_ID, "a model id"),
+        ("language", VOICE_LANGUAGE, "a short code such as en or no, or empty"),
+    ):
+        value = raw.get(key, getattr(defaults, key))
+        if not isinstance(value, str) or not (
+            pattern.fullmatch(value.strip())
+            or (value.strip() == "" and key in ("voice", "language"))
+        ):
+            raise ConfigError(f"[voice] {key} must be {what}")
+        values[key] = value.strip().lower() if key == "language" else value.strip()
+    return VoiceConfig(enabled=enabled, provider=provider, **values)
 
 
 def _timezone(value: Any) -> str:
@@ -1217,6 +1264,7 @@ def parse_config(home: Path, text: str, *, where: str = "config.toml") -> Config
         suggestions=_suggestions(data.get("suggestions", {})),
         appearance=_appearance(data.get("appearance", {})),
         themes=_themes(data.get("themes", {})),
+        voice=_voice(data.get("voice", {})),
         agents=agents,
         channels=_channels(data.get("channels", {}), agents),
         push=_push(data.get("push", {})),

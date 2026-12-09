@@ -45,6 +45,7 @@ SECRET_NAMES = (
     "JEV_API_KEY",  # the recall gate's default provider ([memory.gate] api_key_env)
     *dict.fromkeys(p.api_key_env for p in PRESETS if p.api_key_env),  # gary setup's providers
     "GARY_MEMORY_LLM_API_KEY",
+    "ELEVENLABS_API_KEY",  # voice (gary/voice)
 )
 
 # What a change needs before it takes effect. Anything not listed applies at once.
@@ -184,6 +185,8 @@ class ConfigEditor:
                 self._appearance(doc, value)
             elif key == "themes":
                 self._themes(doc, value)
+            elif key == "voice":
+                self._voice(doc, value)
             elif key in self.sections:
                 self.sections[key](doc, value)
             else:
@@ -291,6 +294,22 @@ class ConfigEditor:
             raise ChangeError(
                 "theme must be gary, file/<name>, owner/repo or owner/repo/folder"
             ) from exc
+
+    @staticmethod
+    def _voice(doc: Any, value: Any) -> None:
+        """Voice: on or off, the voice and the two models, the language ("" = detect). The
+        config loader checks every value before anything is written; the key is a secret."""
+        allowed = {"enabled", "voice", "tts_model", "stt_model", "language"}
+        if not isinstance(value, dict) or not value or set(value) - allowed:
+            raise ChangeError(f"voice takes any of {', '.join(sorted(allowed))}")
+        table = _table(doc, "voice")
+        if "enabled" in value:
+            table["enabled"] = _bool(value["enabled"], "voice enabled")
+        for key in ("voice", "tts_model", "stt_model", "language"):
+            if key in value:
+                if not isinstance(value[key], str):
+                    raise ChangeError(f"voice {key} must be text")
+                table[key] = value[key].strip()
 
     @staticmethod
     def _themes(doc: Any, value: Any) -> None:

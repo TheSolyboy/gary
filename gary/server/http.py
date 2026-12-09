@@ -22,6 +22,9 @@ MAX_BODY_BYTES = 8 * 1024 * 1024
 # File uploads (POST /v1/uploads) may be larger; gary.attachments checks each kind's own limit.
 UPLOAD_PATH = "/v1/uploads"
 MAX_UPLOAD_BYTES = 96 * 1024 * 1024  # a video (attachments.MAX_VIDEO_BYTES) and its headers
+# Recorded speech (POST /v1/voice/transcribe): the route allows 25 MB; the extra is its own answer.
+VOICE_PATH = "/v1/voice/transcribe"
+MAX_VOICE_BYTES = 26 * 1024 * 1024
 KEEPALIVE_SECONDS = 15.0
 
 
@@ -65,6 +68,19 @@ class EventStream:
     events: AsyncIterator[tuple[int, str, dict[str, Any]]]
 
 
+@dataclass(frozen=True)
+class ByteStream:
+    """A body sent as it is made, in chunks, with no length (spoken audio from a provider).
+    ``chunks`` yields bytes; it is closed when the client goes away. Nothing in between may
+    keep or buffer it, as with an event stream. A failure after the first chunk cuts the
+    connection, so the client sees an incomplete body rather than a finished one."""
+
+    chunks: AsyncIterator[bytes]
+    content_type: str = "application/octet-stream"
+    status: int = 200
+    headers: dict[str, str] = field(default_factory=dict)
+
+
 FILE_CHUNK = 1024 * 1024
 
 
@@ -85,13 +101,23 @@ async def _send_file(send: Any, path: Path, start: int, length: int) -> None:
             await send(h11.Data(data=chunk))
 
 
+def _body_limit(head: h11.Request | None) -> int:
+    """The most a request may carry: uploads and recordings have their own, larger, limits."""
+    target = head.target if head is not None else b""
+    if target.startswith(UPLOAD_PATH.encode()):
+        return MAX_UPLOAD_BYTES
+    if target.startswith(VOICE_PATH.encode()):
+        return MAX_VOICE_BYTES
+    return MAX_BODY_BYTES
+
+
 class HttpError(Exception):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
         self.status = status
 
 
-Handler = Callable[[Request], Awaitable[Response | EventStream]]
+Handler = Callable[[Request], Awaitable[Response | EventStream | ByteStream]]
 
 CORS_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
 CORS_HEADERS = "authorization, content-type, x-gary-filename, if-none-match"
@@ -181,7 +207,7 @@ class HttpServer:
             )
             try:
                 if preflight:  # answered here, before the handler asks for a token
-                    result: Response | EventStream = Response(204 if cors else 403)
+                    result: Response | EventStream | ByteStream = Response(204 if cors else 403)
                 else:
                     result = await self._handler(request)
             except HttpError as exc:
@@ -191,6 +217,8 @@ class HttpServer:
 
             if isinstance(result, EventStream):
                 await self._send_stream(result, send, cors)
+            elif isinstance(result, ByteStream):
+                await self._send_bytes(result, send, cors, request.method != "HEAD")
             elif result.status in (204, 304):
                 headers = [*cors.items(), *result.headers.items()]
                 await send(h11.Response(status_code=result.status, headers=headers))
@@ -251,8 +279,7 @@ class HttpServer:
                 head = event
             elif isinstance(event, h11.Data):
                 body += event.data
-                upload = head is not None and head.target.startswith(UPLOAD_PATH.encode())
-                if len(body) > (MAX_UPLOAD_BYTES if upload else MAX_BODY_BYTES):
+                if len(body) > _body_limit(head):
                     await send(h11.Response(status_code=413, headers=[("content-length", "0")]))
                     await send(h11.EndOfMessage())
                     return None
@@ -274,6 +301,39 @@ class HttpServer:
             body=bytes(body),
             client=client,
         )
+
+    @staticmethod
+    async def _send_bytes(
+        stream: ByteStream, send: Any, extra: dict[str, str] | None, with_body: bool
+    ) -> None:
+        iterator = stream.chunks.__aiter__()
+        try:
+            await send(
+                h11.Response(
+                    status_code=stream.status,
+                    headers=[
+                        ("content-type", stream.content_type),
+                        ("cache-control", "no-cache, no-store, no-transform"),
+                        ("x-accel-buffering", "no"),
+                        *(extra or {}).items(),
+                        *stream.headers.items(),
+                    ],
+                )
+            )
+            if with_body:
+                try:
+                    async for chunk in iterator:
+                        if chunk:
+                            await send(h11.Data(data=chunk))
+                except (ConnectionError, asyncio.CancelledError):
+                    raise
+                except Exception as exc:
+                    # no end of message: the client must not take a cut-off clip for a whole one
+                    raise ConnectionAbortedError(str(exc)) from exc
+            await send(h11.EndOfMessage())
+        finally:
+            with contextlib.suppress(Exception):
+                await stream.chunks.aclose()  # type: ignore[attr-defined]
 
     @staticmethod
     async def _send_stream(

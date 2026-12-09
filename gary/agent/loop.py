@@ -129,6 +129,27 @@ def _result_block(call: dict[str, Any], result: ToolResult) -> dict[str, Any]:
     return block
 
 
+def spoken(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The conversation as the model gets it in a voice turn: the person's message of this turn
+    has one more text block, the note that the answer is read aloud (`voice.turn_note`).
+
+    Only the request is changed. The stored message, the context the next turn is built from and
+    the system prompt stay as they are, so the note never reaches the history, the memory or the
+    prompt cache. The message is the last user message that is not tool results, so the note is
+    in every request of the turn, tool rounds included.
+    """
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        content = message.get("content")
+        if message.get("role") != "user" or not isinstance(content, list):
+            continue
+        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+            continue
+        note = {"type": "text", "text": t("voice.turn_note")}
+        return [*messages[:index], {**message, "content": [*content, note]}, *messages[index + 1 :]]
+    return messages
+
+
 def fold_notes(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The conversation as the model gets it: text that follows tool results in the same user
     message (a background process that ended meanwhile) rides inside the last tool result.
@@ -282,6 +303,7 @@ class Agent:
         preface: list[dict[str, Any]] | None = None,
         auto_memory: bool = True,
         label: str | None = None,
+        voice: bool = False,
     ) -> AsyncIterator[Event]:
         """One turn. ``attachments`` are reference blocks of files already in this session's
         uploads folder (see ``gary.attachments``); they are stored with the message and turned
@@ -302,6 +324,9 @@ class Agent:
 
         ``label``: the owner tapped a next-step button: ``user_text`` is the step's prompt (what
         the model gets), ``label`` what the owner saw and chose; it is kept as their words.
+
+        ``voice``: the person spoke the message and the answer is read aloud. The model gets one
+        short extra instruction for this turn's requests (see ``spoken``); it is not stored.
 
         With ``[review] enabled`` a top-level turn that changed code is reviewed, and fixed in
         automatic turns, before it ends (gary/agent/review.py). The turn's ``turn_done`` comes
@@ -326,6 +351,7 @@ class Agent:
             preface=preface,
             auto_memory=auto_memory,
             label=label,
+            voice=voice,
         )
         try:
             async for event in turn:
@@ -522,6 +548,7 @@ class Agent:
         preface: list[dict[str, Any]] | None = None,
         auto_memory: bool = True,
         label: str | None = None,
+        voice: bool = False,
         shared: dict[str, Any] | None = None,
         meta: dict[str, Any] | None = None,
     ) -> AsyncIterator[Event]:
@@ -750,7 +777,10 @@ class Agent:
                         system=system,
                         messages=fold_notes(
                             self.uploads.expand_for_model(
-                                session_id, messages, images=images, pdfs=pdfs
+                                session_id,
+                                spoken(messages) if voice else messages,
+                                images=images,
+                                pdfs=pdfs,
                             )
                         ),
                         tools=specs,
