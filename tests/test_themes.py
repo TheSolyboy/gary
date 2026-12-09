@@ -140,11 +140,12 @@ def test_three_parts_that_start_with_file_are_a_repo_called_file_not_a_file_them
     assert parse_id("file/a/b").kind == "market"  # owner `file`; a file theme has two parts
 
 
-def test_a_folder_keeps_its_case_for_the_fetch_and_the_id_is_lower_case():
+def test_the_id_and_the_folder_are_lower_case():
+    # the website lists only themes whose folder is lower case, so the id says where the file is
     tid = parse_id("Owner/Repo/Themes/Dusk")
     assert (tid.id, tid.folder, tid.full_repo) == (
         "owner/repo/themes/dusk",
-        "Themes/Dusk",
+        "themes/dusk",
         "owner/repo",
     )
 
@@ -216,7 +217,7 @@ def test_a_market_theme_is_stored_with_where_it_came_from_and_updates_in_place(s
     entry, first = store.save_market(tid, SHA1, DUSK)
     assert first is True
     assert entry["id"] == "someone/pack/dusk" and entry["source"] == "market"
-    assert (entry["repo"], entry["path"], entry["sha"]) == ("someone/pack", "Dusk", SHA1)
+    assert (entry["repo"], entry["path"], entry["sha"]) == ("someone/pack", "dusk", SHA1)
     assert entry["installed_at"].endswith("Z") and entry["theme"]["name"] == "Dusk"
     stored = store.dir / "market" / "someone~pack~dusk.json"
     assert json.loads(stored.read_text())["theme"] == DUSK

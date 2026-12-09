@@ -37,7 +37,7 @@ class ThemeId:
     id: str  # normalised: market ids in lower case
     owner: str = ""
     repo: str = ""
-    folder: str = ""  # "" for the root of the repo; keeps its case (see parse_id)
+    folder: str = ""  # "" for the root of the repo; lower case, like the id
     name: str = ""  # the file's name without .json
 
     @property
@@ -64,8 +64,9 @@ def parse_id(text: object) -> ThemeId:
     for segment in folder:
         if not _SEGMENT.fullmatch(segment) or segment in (".", ".."):
             raise ThemeIdError("not a theme id")
-    # The id is lower case. The folder keeps the case it came with for the fetch, since a path
-    # on GitHub's raw host is case sensitive (an id alone cannot say which case a folder has).
-    path = "/".join(folder)
+    # The id is lower case, folder included: a path on GitHub's raw host is case sensitive, so
+    # the website only lists themes whose folder is lower case and the id alone says where the
+    # file is.
+    path = "/".join(folder).lower()
     key = "/".join([owner, repo, *([path] if path else [])]).lower()
     return ThemeId("market", key, owner.lower(), repo.lower(), path)

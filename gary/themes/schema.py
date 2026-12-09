@@ -65,7 +65,7 @@ CONTRAST = (
 )
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
-_NAME = re.compile(r"^[^\W_](?:[\w .,'&+!-]{0,38}[\w.!])?$", re.UNICODE)
+_NAME = re.compile(r"^[^\W_][\w .,'&+!-]{0,38}[\w.!]$", re.UNICODE)
 _VERSION = re.compile(r"^\d{1,4}\.\d{1,4}(?:\.\d{1,4})?$")
 _TOP = {"gary_theme", "name", "author", "description", "version", "colors", "fonts", *NUMBERS}
 

@@ -178,13 +178,123 @@ works, why it is data and not CSS).
 
 ## Phase 2: themes in the desktop app and web UI
 
-(Detailed by the owner's agent after phase 1 is verified.) Outline: every colour in
-`apps/desktop/src/styles.css` and the canvas code (dither, sweeps, Quiff, charts, the memory
-stage) comes from theme tokens, with the default theme rendering exactly as today (proved by
-before/after screenshot diffs); the active theme is applied from `GET /v1/themes`, cached so
-the first paint is already themed; a **Themes** screen in the rail (Installed + Marketplace,
-live preview cards, install / update / remove / use, search and sort); Settings > Appearance
-shows the active theme and links there; light themes are legible on every screen.
+End state: in the desktop app and the web UI (one React codebase, `apps/desktop`), the whole
+look follows the active theme from the daemon, there is a **Themes** screen in the rail with the
+installed themes and the marketplace, and with no theme chosen the app looks exactly as it does
+today. Read the phase 1 handoff at the bottom first: it has the response shapes.
+
+Ports: 7517 (a test daemon from this worktree, throwaway home), 1420 (the app preview), 7528
+and 7529 (`tests/fake_themes.py`: a fake GitHub and a fake website). No real model calls: seed
+chats straight into the throwaway home's database the way `e2e/round3.spec.ts` does. Read
+`apps/desktop/e2e/README.md` and how the existing specs start things. The command parser of
+your shell may refuse lines that contain the dev server's name: put such commands in a script
+file and run that.
+
+### 2a. Every colour comes from the theme
+
+- `apps/desktop/src/styles.css` has about 500 literal colours (108 uses of the orange as
+  `rgba(242, 144, 43, a)`, the text tint `255, 236, 220`, white and black overlays, the ground
+  `13, 10, 8`, the glass tints) and the canvas code has about 80 more (`lib/pixel.ts`,
+  `sweep.ts`, `wave.ts`, `textFlight.ts`, `graph.ts`, `usageMonth.ts`, `components/Dither.tsx`,
+  `DotChart.tsx`, `Constellation.tsx`, `MemoryFlow.tsx`, `memory3d/stage.ts`, `Icons.tsx`,
+  `Settings.tsx`). After this phase each of them is derived from the theme: the theme's twelve
+  colours, `fonts`, `glass`, `radius`, `pixels.glow` and `scheme`. Keep the existing variable
+  names (`--bg`, `--o`, `--o2`, `--txt`, `--mut`, `--dim`, `--line`, `--line2`, `--ok`,
+  `--wait`, `--err`, `--link`, `--sans`, `--mono`, `--dot`) and add what is missing (panel,
+  glow, radii, glass, alpha forms). White and black overlays become "towards the text colour"
+  and "towards the ground" so a light theme works. The dither ramp is built from `glow` and
+  `bg`; `pixels.glow` scales it and 0 draws none.
+- Whatever CSS you use for alpha (rgb triplet variables, `color-mix`, relative colours) must
+  work in the three webviews the app ships in: WebView2 (Windows), WKWebView (macOS) and
+  WebKitGTK as shipped with Ubuntu 22.04. Say in the handoff what you chose and why.
+- Fixed on purpose, in every theme: Quiff (the mascot) keeps his own colours, agents keep the
+  colour their owner gave them, and the memory types keep distinct hues (adjust them only as
+  far as needed to stay visible on a light ground).
+- **Proof that nothing changed for the default theme:** before you touch a colour, write a
+  script (`e2e/shoot-themes.mjs` or a spec) that shoots every screen (Home, Chat with a seeded
+  transcript including a tool row, an approval and a code block, Sessions, Memory flat map,
+  Jobs, Skills, Learning, Vault, Artifacts, Computer, each Settings page, Connect, the web
+  sign-in, the command palette, a menu open) at 1440x900 and 390x844 with motion standing still
+  (the Reduced setting and a frozen clock), and keep those PNGs as the baseline in your scratch
+  dir. After the change, the same script with the default theme must give the same pictures:
+  compare pixel by pixel, report the count of differing pixels per screen, and explain every
+  screen that is not zero (antialiasing of a few pixels is an explanation; a visibly different
+  colour is a bug). Commit the script, not the PNGs.
+- The memory stage is also bundled into the iPhone app
+  (`apps/ios/Gary/Resources/memory-stage.html`) and a test guards that the bundle matches its
+  sources. Rebuild the bundle the way the repo does it if you change those sources; in the
+  phone it must look as it does today (the default theme).
+
+### 2b. Applying the theme
+
+- One module (`lib/theme.ts`) owns it: reads `GET /v1/themes` through the app's
+  stale-while-revalidate cache, applies the active theme to the document with
+  `style.setProperty` on the root only (never a style string, never `innerHTML`; values come
+  from the validated theme and are still checked for shape, hex colours and numbers, before
+  use), keeps the last applied theme in localStorage and applies it **before the first paint**
+  so the app never flashes the default first, sets `color-scheme` and the theme-color meta from
+  `scheme` and `bg`, and tells the canvases to redraw when the theme changes (they read colours
+  through this module, not from literals).
+- A theme with `problem` (then `theme` is null) is never applied. A daemon below API 24, no
+  connection, the Connect screen and the web sign-in: the cached theme if there is one, else
+  the default. Disconnect or sign-out clears it like the other caches.
+- Another window or device changing the theme shows up at the next revalidation; no polling
+  beyond what the cache already does.
+
+### 2c. The Themes screen
+
+- In the rail (its own line icon, label "Themes"), route `#/themes`, in the command palette,
+  and reachable in the narrow layout the way the other screens outside the bottom bar are.
+  Hidden on a daemon below API 24, like other newer features.
+- **Installed**: Gary's own theme first, then the installed ones. **Marketplace**: the
+  daemon's `GET /v1/themes/market`, with search and New / Most installed.
+- Each theme is a card with a **live preview drawn from that theme's own values** (a small
+  piece of the app: a sliver of rail, a glass panel with a heading, text and muted text, the
+  main button, a chip, a row of dot-chart cells), scoped to the card, so twenty themes show
+  twenty looks at once. Name, author, description, installs, a link to the repo, and for a
+  marketplace theme which commit is installed. The website's gallery
+  (`static/themes.js` and the `.tcard` styles in the gary-site repo; path in your launch
+  message, read only) draws the same kind of preview; match its content so a theme looks the
+  same in both places, built as a React component here.
+- Actions: **Use** (applies at once, no reload), **Preview** on a theme that is not active
+  (the whole app wears it, with a bar saying "Previewing <name>" and Keep / Back; leaving the
+  screen or reloading goes back; Keep installs it if needed and makes it active), **Install**,
+  **Update** when the marketplace has a newer commit, **Remove** (confirm inline in the card,
+  never the browser's confirm). The active theme is marked.
+- States, each designed and shot: loading from cache (paints at once, refreshes behind), the
+  marketplace switched off, the website unreachable (the stale list with a quiet note, or the
+  error), no results, an install that fails validation (show the validator's list), a stored
+  theme with a `problem`, a read-only connection if the app has such a mode.
+- A line with a link for theme authors: how to make one (the guide on the website) and that a
+  file dropped in the Gary home's `themes/` folder shows up here as its own entry.
+- Settings > Appearance shows the active theme (preview, name, author) with a button to the
+  Themes screen; Motion stays where it is. Settings > Features gets a row for the marketplace
+  (`themes.market` empty or not) through the `FEATURES` list.
+- Follow `docs/design/STYLE.md`. No new Quiff on any screen. Class names in `styles.css` are
+  global: grep before you add one. Cards stay compact.
+
+### 2d. Proof
+
+- Vitest for the theme module (apply, the pre-paint cache, fallbacks, a broken theme, shape
+  checks refusing a non-hex colour or a huge number) and the screen's logic.
+- An e2e spec against a real daemon on 7517 with the fakes: install from the marketplace, use,
+  preview and back, update, remove the active theme, marketplace off, website down.
+- Install three of the example themes (`paper`, a light one; `terminal`; `violet-hour`; they
+  are in the gary-site worktree's `examples/`) and shoot every screen from the 2a list in each,
+  at both sizes. **Look at every picture yourself** and fix what is wrong: text you cannot
+  read, a white or black overlay that survived, an edge that vanished on a light ground, a
+  chart or the memory map still orange in a green theme, a focus ring you cannot see. The light
+  theme is the hard one; it is not finished until every screen is comfortable to read. If you
+  cannot view images, stop and say so.
+- `npm run build:web` and commit `gary/web/static` (CI rebuilds it and compares);
+  `scripts/check-web.mjs` and the demo check (`e2e/check-demo.mjs`; the demo's mock API in
+  `src/demo/` needs the themes routes) pass; the full Vitest suite, the existing e2e specs you
+  could have affected, `pytest` and `ruff` pass.
+- Update `docs/design/STYLE.md` (the tokens are the default theme; what a theme can change and
+  what stays fixed) and `docs/themes.md`.
+- Handoff: the commits, the pixel-diff table for the default theme, the screenshot folder, what
+  phase 3 should know (how a canvas reads theme colours), and what you could not verify (the
+  three real webviews are built in CI, not run here: say so).
 
 ## Phase 3: voice mode in the desktop app and web UI
 
@@ -254,7 +364,7 @@ Different from the brief, and why:
   (Gary's own web_fetch), like `PATCH /v1/config`.
 
 Surprises and limits worth knowing:
-- The id is lower case but a folder on GitHub's raw host is case sensitive. The daemon keeps the
+- (Changed after phase 1: the website now refuses a folder with capitals and the daemon lower-cases the folder, so the id alone says where the file is.) The id is lower case but a folder on GitHub's raw host is case sensitive. The daemon kept the
   case of the folder it is given for the fetch, but an id from the website arrives lower case, so
   a theme in a folder with capitals cannot be installed from the marketplace. Folders in lower
   case work; the website may want to say so.
