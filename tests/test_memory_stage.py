@@ -1,6 +1,6 @@
 """The iPhone app's Memory picture is the desktop's own 3D Stage, bundled into
 apps/ios/Gary/Resources/memory-stage.html. Fail when that committed file is older than any source
-it was built from (stage.ts, graph.ts, graph3d.ts, clusters.ts, page.ts, three's version, ...),
+it was built from (stage.ts, graph.ts, graph3d.ts, clusters.ts, api.ts, page.ts, three's version, ...),
 the same way the mascot exports are guarded. Rebuild with apps/ios/scripts/build-memory-stage.sh.
 """
 
