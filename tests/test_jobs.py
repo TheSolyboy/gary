@@ -247,3 +247,32 @@ def test_jobs_from_the_command_line(home, capsys, monkeypatch):
     assert main(["jobs", "run", "finnes-ikke"]) == 1
     assert main(["jobs", "show", "99"]) == 1
     capsys.readouterr()
+
+
+def test_every_kind_that_needs_a_script_runs_one_and_the_app_asks_for_all_of_them():
+    """The app asks before a trusted job's script runs outside the sandbox (apps/desktop,
+    lib/jobkind.ts `runsScript`: every kind but agent). The daemon's own rule and the steps'
+    code must say the same, so a kind added later cannot slip past that question."""
+    import inspect
+
+    from gary.jobs import runner
+    from gary.jobs.runner import JobError, check
+
+    steps = {
+        "script": runner._Run.script_job,
+        "gate": runner._Run.gate_job,
+        "watch": runner._Run.watch_job,
+        "agent": runner._Run.agent_turn,
+    }
+    assert set(steps) == set(runner.KINDS)  # a new kind: add its step here, then the app's rule
+    runs_a_script = {
+        kind for kind, step in steps.items() if "self.script()" in inspect.getsource(step)
+    }
+    needs_a_script = set()
+    for kind in runner.KINDS:
+        try:
+            check({"kind": kind, "prompt": "p", "schedule": "0 7 * * *"})
+        except JobError as exc:
+            assert "needs a script" in str(exc)
+            needs_a_script.add(kind)
+    assert runs_a_script == needs_a_script == set(runner.KINDS) - {"agent"}

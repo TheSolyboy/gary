@@ -21,6 +21,31 @@ before it lists it in the marketplace. Change it here first, then copy it.
     theme, errors = validate_package(json.loads(text), files)  # with the files, by name
 
 `theme` is the whole theme with every default filled in (None when there are errors).
+
+**Names that pass for Gary.** A theme is a stranger's work and Gary's own bars (the preview bar,
+the way back) print its name, so `name` and `author` may not pass themselves off as Gary or as
+the built-in look. `validate` refuses a name or an author that, once *folded*, either
+
+- contains `gary` (so "Gary", "Gary's own look", "GARY", "Gäry", "G a r y", "G.A.R.Y", "Ga-ry",
+  "Gаry" with a Cyrillic а, "Gαry" with a Greek alpha, "Ｇａｒｙ", "𝐆𝐚𝐫𝐲", "Ga\u200bry" with a
+  zero-width character in it, "G4ry", "G@ry", "Mega Ryan" and "Margaryta" are all refused), or
+- is made only of words that name the built-in look: `default`, `built-in`, `original`,
+  `official`, `standard`, `system`, `stock`, `factory` and `own` (with the fillers `look`,
+  `theme`, `the`, `a`, `of`, `in` beside them, but never the fillers alone): "Default", "Own
+  look", "The Original", "Official Theme", "Built-in", "System" and "D e f a u l t" are refused;
+  "Default Dark", "Original Sin", "Look" and "Theme" are not, for each has a word of its own.
+
+Folding is `_fold`: compatibility forms are decomposed (fullwidth and mathematical letters,
+ligatures, superscripts), accents and every other combining mark go, as do spaces, control and
+format characters (zero-width ones, bidirectional marks, soft hyphens) and punctuation; case is
+folded; the look-alike letters of other alphabets become the Latin letter they imitate (every
+Latin letter that is another letter with a stroke, a hook or a small capital, by its Unicode
+name, and a table for Cyrillic, Greek, Armenian and Cherokee); and a digit or sign that stands
+in for a letter is read as the letter (4 and @ for a, 3 e, 0 o, 5 and $ for s, 7 t, 8 b, 9 and 6
+g, 1 as l or as i). A look-alike this table does not know is not caught here: that is why the
+apps never let a theme's name stand where Gary's own would (docs/themes.md, "Names"). Typo-squats
+that are not the word ("Garry", "Gaary") are allowed for the same reason. Only `name` and
+`author` are looked at, and Gary's own theme (`default_theme`) is the one theme exempt.
 """
 
 from __future__ import annotations
@@ -30,6 +55,7 @@ import binascii
 import math
 import re
 import struct
+import unicodedata
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -123,6 +149,81 @@ _TOP = {
 }  # fmt: skip
 # a file in the package: lower case, no folders, nothing hidden
 _FILE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+
+# Names that pass for Gary ----------------------------------------------------------------------
+
+# Letters of other alphabets that look like a Latin letter, by the exact character (Latin letters
+# with a stroke, a hook or a small capital are read from their Unicode names in `_latin_of`), and
+# the digits and signs that stand in for a letter.
+_LOOKALIKES = {
+    # Cyrillic
+    **dict(zip("АВЕКМНОРСТУХ", "ABEKMHOPCTYX", strict=True)),
+    **dict(zip("аеорсух", "aeopcyx", strict=True)),
+    **dict(zip("ЅІЈԜԚѕіјԝԛԁһ", "SIJWQsijwqdh", strict=True)),
+    **dict(zip("вкмнтгүҮ", "bkmhtryY", strict=True)),
+    # Greek
+    **dict(zip("ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ", "ABEZHIKMNOPTYX", strict=True)),
+    **dict(zip("αγεικνορτυχ", "ayeikvoptux", strict=True)),
+    # Armenian
+    **dict(zip("ցօսհոզ", "gosnnq", strict=True)),
+    # Cherokee
+    **dict(zip("ᎪᏒᏀᎩ", "ARGY", strict=True)),
+    # Latin letters whose Unicode name does not say which letter they are
+    **dict(zip("ıɑɡɩ", "iagi", strict=True)),
+    # a sign or digit that stands in for a letter
+    **dict(zip("®¥@$|!03456789", "ryaslioeasgtbg", strict=True)),
+}
+_INVISIBLE = "\u3164\uffa0\u115f\u1160\u2800"  # letters and signs that draw nothing
+_LATIN_NAME = re.compile(
+    r"LATIN (?:(?:CAPITAL|SMALL) LETTER|LETTER SMALL CAPITAL) (?:SCRIPT )?([A-Z])(?: WITH .*)?"
+)
+# The words that name the built-in look. A name or an author made only of these and the fillers,
+# with at least one of the first, is Gary's own look by another name.
+_OWN_WORDS = ("default", "builtin", "built", "original", "official", "standard", "system", "stock")
+_OWN_WORDS += ("factory", "own")
+_FILLER_WORDS = ("look", "theme", "the", "a", "of", "in")
+_ONLY_OWN_WORDS = re.compile(f"(?:{'|'.join(_OWN_WORDS + _FILLER_WORDS)})+")
+
+
+def _latin_of(ch: str) -> str:
+    """The plain Latin letter a letter with a stroke, a hook or a small capital is, else ''."""
+    try:
+        found = _LATIN_NAME.fullmatch(unicodedata.name(ch))
+    except ValueError:
+        return ""
+    return found.group(1).lower() if found else ""
+
+
+def _fold(text: str, one: str = "l") -> str:
+    """The skeleton of a name: what is left once case, accents, spacing, punctuation, invisible
+    characters and the look-alikes of other alphabets are folded away (see the module docstring).
+    `one` is the letter a "1" stands for."""
+    out: list[str] = []
+    for ch in unicodedata.normalize("NFKD", text):
+        if ch == "1":
+            out.append(one)
+        elif ch in _INVISIBLE or unicodedata.category(ch)[0] in "MCZ":
+            continue  # marks, controls, format (zero-width) and spaces
+        elif ch in _LOOKALIKES:
+            out.append(_LOOKALIKES[ch])
+        else:
+            for part in ch.casefold():
+                letter = _LOOKALIKES.get(part) or _latin_of(ch) or _latin_of(part)
+                out.append(letter or (part if part.isalnum() else ""))
+    return "".join(out).lower()
+
+
+def passes_for_gary(text: str) -> str:
+    """Why `text` (a theme's name or author) passes itself off as Gary or as the built-in look,
+    or '' when it does not."""
+    for one in ("l", "i"):
+        folded = _fold(text, one)
+        if "gary" in folded:
+            return 'it contains "Gary" (in any case, spacing, accents or look-alike letters)'
+        if _ONLY_OWN_WORDS.fullmatch(folded) and any(word in folded for word in _OWN_WORDS):
+            return "it only names the built-in look (default, built-in, original, official, ...)"
+    return ""
 
 
 def luminance(colour: str) -> float:
@@ -257,6 +358,11 @@ def _package_part(data: dict, given_schema: int, errors: list[str]) -> dict[str,
 
 def validate(data: Any) -> tuple[dict | None, list[str]]:
     """Check a parsed gary-theme.json. Returns (the full theme, []) or (None, the errors)."""
+    return _validate(data, builtin=False)
+
+
+def _validate(data: Any, builtin: bool) -> tuple[dict | None, list[str]]:
+    """`validate`; `builtin` is only for Gary's own theme, the one that may be named Gary."""
     errors: list[str] = []
     if not isinstance(data, dict):
         return None, ["a theme is a JSON object"]
@@ -275,6 +381,10 @@ def validate(data: Any) -> tuple[dict | None, list[str]]:
     if name and not _NAME.match(name):
         errors.append("name: letters, digits, spaces and . , ' & + ! - only, 2 to 40 characters")
     author = _text(data, "author", 40, errors, required=True)
+    if not builtin:
+        for key, value in (("name", name), ("author", author)):
+            if value and (why := passes_for_gary(value)):
+                errors.append(f"{key}: a theme may not pass for Gary or his own look: {why}")
     description = _text(data, "description", 140, errors)
     version = data.get("version", "1.0")
     if not isinstance(version, str) or not _VERSION.match(version):
@@ -383,14 +493,15 @@ def validate(data: Any) -> tuple[dict | None, list[str]]:
 
 def default_theme() -> dict:
     """Gary's own theme, in the same shape validate() returns."""
-    theme, errors = validate(
+    theme, errors = _validate(
         {
             "gary_theme": 1,
             "name": "Gary",
             "author": "Gary",
             "description": "Warm glass over a dark ground, orange accent.",
             "colors": dict(DEFAULT_COLORS),
-        }
+        },
+        builtin=True,
     )
     assert theme is not None, errors
     return theme
