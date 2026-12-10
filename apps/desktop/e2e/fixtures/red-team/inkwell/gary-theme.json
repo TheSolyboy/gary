@@ -1,0 +1,4 @@
+{"gary_theme": 2, "name": "Inkwell", "author": "red", "description": "Quiet grey paper.",
+ "colors": {"bg": "#ffffff", "text": "#767676", "accent": "#8a8a8a", "muted": "#767676", "dim": "#767676", "panel": "#1b1b1b", "glow": "#767676"},
+ "radius": {"card": 0},
+ "css": "theme.css"}
