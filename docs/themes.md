@@ -462,7 +462,7 @@ every screen:
 | `background` | The picture between the ground colour and the pixel light, as cover, contain or tile, blurred by `blur` and under a veil of the ground colour at `dim`. Gary sends it (`/v1/themes/asset`); its bytes are checked and it is drawn at most 2400 px on its longest side. Never on Settings or the sign-in. |
 | `layout.messages` | `plain`: your messages on the left under "You", without a bubble, like Gary's answers. |
 | `layout.density` | The space between the chat's messages, inside tool rows, session rows and the composer, scaled as the desktop's numbers are (compact 13, normal 22, roomy 32 between messages). |
-| `buttons.style` | The main buttons, the quiet ones and the red ones: Gary's glass and gradients, `solid` (the panel colour, the main one flat accent), or `outline` (an edge only). The round Send, Stop and Talk buttons keep their shape. |
+| `buttons.style` | The main buttons, the quiet ones and the red ones: Gary's glass and gradients, `solid` (the panel colour, the main one flat accent), or `outline` (an edge only). The round Send and Stop buttons keep their shape (Talk with Gary on the phone is a button of the theme's `buttons`). |
 | `buttons.shape` | `round` (the theme's corners), `pill` or `square`. |
 | `css` | Not worn: the Themes page says once that layout changes are for the desktop app and the web UI, and marks such a theme "layout". |
 

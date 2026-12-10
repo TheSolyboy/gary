@@ -157,7 +157,13 @@ struct MainShell: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { app.dismissKeyboard() }
                 // back to the front: another device may have chosen another theme
-                if phase == .active { Task { await app.refreshThemes() } }
+                // and Gary may have been updated, or may not have answered when the app started
+                if phase == .active {
+                    Task {
+                        await app.refreshHealth()
+                        await app.refreshThemes()
+                    }
+                }
             }
             .animation(motion ? .spring(duration: 0.32, bounce: 0.08) : nil, value: app.sidebarOpen)
             .animation(motion ? .interactiveSpring() : nil, value: drag)

@@ -114,7 +114,7 @@ let freshMs = 30_000.0
 /// Why voice mode cannot open right now, in one line, or nil when it can. A feature that is off
 /// says so; it does not hide.
 public func voiceBlocked(_ settings: VoiceSettings?, api: Int?) -> String? {
-    if (api ?? 1) < voiceAPI { return "This Gary is too old for voice mode. Update gary serve to use it." }
+    if (api ?? 1) < voiceAPI { return "Voice mode needs a newer Gary. Update gary serve to use it." }
     guard let settings else { return "Gary has not said yet whether voice is on. Try again in a moment." }
     if !settings.enabled { return "Voice is off. Turn it on in Settings > Voice." }
     if !settings.ready { return "Voice needs an ElevenLabs key. Add it in Settings > Voice." }

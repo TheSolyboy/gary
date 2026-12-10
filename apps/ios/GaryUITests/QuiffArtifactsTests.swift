@@ -49,8 +49,8 @@ final class QuiffArtifactsTests: XCTestCase {
         }
         keep(app, "quiff-mid-turn")
 
-        // the turn ends (the empty composer shows Talk where Send is): still one, still in the transcript
-        XCTAssertTrue(app.buttons["talk"].waitForExistence(timeout: 10))
+        // the turn ends (Stop is gone and Send is back): still one, still in the transcript
+        XCTAssertTrue(app.buttons["send"].waitForExistence(timeout: 10))
         sleep(1)
         XCTAssertEqual(quiffs.count, 1)
         XCTAssertEqual(quiffs.firstMatch.value as? String, "transcript")

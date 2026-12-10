@@ -183,7 +183,7 @@ default it may only read: anything that changes something goes to a subagent on 
 **The
 iPhone app** is native SwiftUI, with push for finished jobs and questions, approve from the
 notification, a share sheet to send photos and files into a new chat, and the same voice mode:
-tap the waveform in an empty message box and talk.
+tap Talk with Gary above the message box and talk.
 
 <p align="center">
   <img src="docs/readme/phone.webp" alt="Gary in a phone browser: a chat and the memory" width="60%">

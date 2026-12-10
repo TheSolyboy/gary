@@ -274,10 +274,20 @@ struct HomeComposerBox: View {
     @Environment(AppModel.self) private var app
     @State private var focused = false
 
-    /// Nothing typed on a Gary with voice mode: Talk instead of Send.
-    private var talks: Bool {
-        app.canVoice && composer.files.isEmpty
-            && composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// The line a tap on Talk with Gary showed because voice mode could not start.
+    @State private var why: String? = nil
+
+    /// A tap on Talk with Gary: voice mode in a new chat, or one line here saying why not. What is
+    /// typed on Home stays in its composer.
+    private func talk() async {
+        let state = await app.talkAfterAsking(busy: false)
+        if let line = talkWhy(state) {
+            why = line
+            return
+        }
+        why = nil
+        focused = false
+        app.startVoiceChat()
     }
 
     var body: some View {
@@ -300,7 +310,21 @@ struct HomeComposerBox: View {
                 .contentShape(Rectangle())
                 .onTapGesture { composer.problem = nil }
             }
+            if let line = why {
+                VoiceBlockedNote(
+                    text: line,
+                    showsSettings: voiceLineLeadsToSettings(line),
+                    settings: {
+                        why = nil
+                        app.show(.setting(.voice))
+                    },
+                    dismiss: { why = nil })
+            }
             SlashMenu(text: $composer.text)
+            // the way into voice mode: always here, a draft does not hide it
+            TalkPill(identifier: "home-talk", state: app.talk(busy: false)) {
+                Task { await talk() }
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: composer)
                 ComposerField(
@@ -310,28 +334,20 @@ struct HomeComposerBox: View {
                     composer.addPasted(images)
                 }
                 .padding(.vertical, 8)
-                if talks {
-                    // nothing typed: a new chat in voice mode, where Send will be
-                    TalkButton(identifier: "home-talk") {
-                        focused = false
-                        app.startVoiceChat()
-                    }
-                } else {
-                    Button {
-                        focused = false
-                        composer.send()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(Palette.onWhite)
-                            .frame(width: 38, height: 38)
-                            .background(Circle().fill(Palette.whiteButton))
-                            .opacity(composer.canSend ? 1 : 0.4)
-                    }
-                    .disabled(!composer.canSend)
-                    .accessibilityLabel("Send")
-                    .accessibilityIdentifier("home-send")
+                Button {
+                    focused = false
+                    composer.send()
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Palette.onWhite)
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(Palette.whiteButton))
+                        .opacity(composer.canSend ? 1 : 0.4)
                 }
+                .disabled(!composer.canSend)
+                .accessibilityLabel("Send")
+                .accessibilityIdentifier("home-send")
             }
         }
         .padding(12)
@@ -340,6 +356,10 @@ struct HomeComposerBox: View {
         .onChange(of: composer.text) { _, _ in composer.keepDraft() }
         .onChange(of: app.keyboardDismissals) { _, _ in focused = false }
         .onDisappear { focused = false }
+        // a screenshot: Talk with Gary over a draft
+        .onAppear {
+            if app.launch.demo == "home-draft" { composer.text = "Remind me to call the garage tomorrow" }
+        }
     }
 }
 

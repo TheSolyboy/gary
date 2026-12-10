@@ -1247,13 +1247,14 @@ struct VoiceModeSettings: View {
         Group {
             if let config = app.config, let voice = config.voice {
                 loads(switches(config, voice))
+                spoken(config, voice)
                 if voice.ready { picker(voice) }
                 listening(voice)
                 thisPhone
                 if voice.ready, (app.health?.api ?? 1) >= voiceUsageAPI { credits }
             } else if let config = app.config, config.voice == nil {
                 loads(Section {
-                    Text("This Gary is too old for voice mode. Update gary serve to use it.")
+                    Text("Voice mode needs a newer Gary. Update gary serve to use it.")
                         .font(Typeface.small).foregroundStyle(Palette.muted)
                 } header: {
                     Text("Voice mode")
@@ -1282,7 +1283,11 @@ struct VoiceModeSettings: View {
     /// per section.
     private func loads<Content: View>(_ content: Content) -> some View {
         content
-            .task { await app.loadConfig() }
+            .task {
+                await app.loadConfig()
+                // the model picker below lists the providers' models
+                await app.loadModels()
+            }
             .task(id: app.config?.voice?.ready ?? false) { await load() }
             .onChange(of: app.config?.voice) { _, voice in
                 // voice mode reads these as they were last seen: keep them in step with this page
@@ -1296,8 +1301,8 @@ struct VoiceModeSettings: View {
             SettingToggle(
                 title: "Voice mode",
                 hint: voice.enabled
-                    ? "On. In a chat, the waveform where Send is (when nothing is typed) starts it."
-                    : "Off. The waveform in a chat says so and leads here.",
+                    ? "On. In a chat or on Home, Talk with Gary starts it."
+                    : "Off. Talk with Gary says so and leads here.",
                 on: voice.enabled, disabled: app.savingConfig
             ) { on in
                 Task { await app.changeConfig(["voice": .object(["enabled": .bool(on)])]) }
@@ -1314,6 +1319,59 @@ struct VoiceModeSettings: View {
             Text("Talk with Gary in a chat. ElevenLabs turns your voice into text and the answer into speech; Gary's own model, memory and approvals do the rest. Your recording and the text to read aloud go to ElevenLabs through gary serve, which keeps the key. This app never sees it.")
         }
         .listRowBackground(dim)
+    }
+
+    /// The spoken turn's own model and effort, and whether it may only read (API 28).
+    @ViewBuilder
+    private func spoken(_ config: ConfigState, _ voice: VoiceSettings) -> some View {
+        if hasVoiceModel(app.health?.api) {
+            Section {
+                ModelChoice(
+                    title: "Model", selection: voice.model.isEmpty ? nil : voice.model, allowDefault: "Same as the chat"
+                ) { model in
+                    Task { await app.changeConfig(["voice": .object(["model": model.map(JSONValue.string) ?? .null])]) }
+                }
+                .accessibilityIdentifier("voice-model-setting")
+                Picker(
+                    selection: Binding(
+                        get: { voice.effort },
+                        set: { value in
+                            Task {
+                                await app.changeConfig(
+                                    ["voice": .object(["effort": value.isEmpty ? .null : .string(value)])])
+                            }
+                        })
+                ) {
+                    Text("Same as the chat").tag("")
+                    ForEach(config.efforts.isEmpty ? app.models?.efforts ?? [] : config.efforts, id: \.self) {
+                        Text($0.capitalized).tag($0)
+                    }
+                } label: {
+                    Text("Effort").font(Typeface.callout)
+                }
+                .accessibilityIdentifier("voice-effort-setting")
+                SettingToggle(
+                    title: "Voice may only read", hint: voiceReadOnlyHint, on: voice.readOnly,
+                    disabled: app.savingConfig
+                ) { on in
+                    Task { await app.changeConfig(["voice": .object(["read_only": .bool(on)])]) }
+                }
+                .accessibilityIdentifier("voice-read-only")
+            } header: {
+                Text("Spoken turns")
+            } footer: {
+                Text(voiceModelFooter)
+            }
+            .listRowBackground(dim)
+            .disabled(app.savingConfig)
+        } else {
+            Section {
+                Text(voiceModelTooOld).font(Typeface.small).foregroundStyle(Palette.muted)
+            } header: {
+                Text("Spoken turns")
+            }
+            .listRowBackground(dim)
+        }
     }
 
     private func picker(_ voice: VoiceSettings) -> some View {

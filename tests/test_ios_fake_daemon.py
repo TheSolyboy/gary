@@ -37,16 +37,6 @@ REPO = Path(__file__).resolve().parents[1]
 TOKEN = "ci-fake-token"
 
 
-# API 28 added the spoken turn's own settings to `voice` (phase 11, the daemon). The phone's fake
-# daemon (apps/ios/ci) gets them in phase 13; until then it is compared without them.
-API_BEFORE_VOICE_TWO = 27
-VOICE_TWO = ("model", "effort", "read_only")
-
-
-def before_voice_two(voice: dict) -> dict:
-    return {key: value for key, value in voice.items() if key not in VOICE_TWO}
-
-
 def free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -352,9 +342,7 @@ def test_artifacts_are_in_the_real_daemons_shape(fake, api, provider, daemon):
     _, status = call(fake, "GET", "/v1/status")
     assert "artifacts" in status and "artifacts" in api.get("/v1/status").json()
     _, health = call(fake, "GET", "/v1/health")
-    # the fake speaks the real daemon's level (API 28's voice settings are phase 13's to add
-    # to the fake, under apps/ios; until then it may be one behind)
-    assert health["api"] in (API_BEFORE_VOICE_TWO, api.get("/v1/health").json()["api"])
+    assert health["api"] == api.get("/v1/health").json()["api"]
 
 
 def test_the_artifact_chat_is_stored_like_the_daemon_stores_it(fake):
@@ -596,7 +584,7 @@ def test_themes_are_the_real_daemons(fake, api, home):
     _, fake_config = call(fake, "GET", "/v1/config")
     for key in ("appearance", "themes"):
         assert set(fake_config[key]) == set(real_config[key]), key
-    assert fake_config["voice"] == before_voice_two(real_config["voice"])
+    assert fake_config["voice"] == real_config["voice"]
     # the marketplace switched off answers the same, without asking the website
     assert api.patch("/v1/config", json={"themes": {"market": ""}}).status_code == 200
     _, off = call(fake, "PATCH", "/v1/config", {"themes": {"market": ""}})
@@ -608,7 +596,7 @@ def test_themes_are_the_real_daemons(fake, api, home):
         == {"themes": [], "off": True}
     )
     call(fake, "PATCH", "/v1/config", {"themes": {"market": "https://gary-agent.space"}})
-    real_voice = before_voice_two(api.get("/v1/voice").json())
+    real_voice = api.get("/v1/voice").json()
     assert call(fake, "GET", "/v1/voice") == (200, real_voice)
 
 
@@ -768,7 +756,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
         # off, as a fresh gary serve has it
         assert call(fake, "GET", "/v1/voice") == (
             200,
-            before_voice_two(api.get("/v1/voice").json()),
+            api.get("/v1/voice").json(),
         )
         for path in ("/v1/voice/voices", "/v1/voice/usage"):
             real = api.get(path)
@@ -778,7 +766,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
         call(fake, "POST", "/v1/_fake", {"voice": "nokey"})
         assert call(fake, "GET", "/v1/voice") == (
             200,
-            before_voice_two(api.get("/v1/voice").json()),
+            api.get("/v1/voice").json(),
         )
         real = api.get("/v1/voice/voices")
         assert call(fake, "GET", "/v1/voice/voices") == (real.status_code, real.json())
@@ -787,20 +775,53 @@ def test_voice_is_the_real_daemons(fake, voice_api):
         call(fake, "POST", "/v1/_fake", {"voice": "on"})
         assert call(fake, "GET", "/v1/voice") == (
             200,
-            before_voice_two(api.get("/v1/voice").json()),
+            api.get("/v1/voice").json(),
         )
         for path in ("/v1/voice/voices", "/v1/voice/usage"):
             assert call(fake, "GET", path) == (200, api.get(path).json()), path
         _, fake_config = call(fake, "GET", "/v1/config")
         real_config = api.get("/v1/config").json()
-        assert fake_config["voice"] == before_voice_two(real_config["voice"])
+        assert fake_config["voice"] == real_config["voice"]
         assert fake_config["secrets"]["ELEVENLABS_API_KEY"] is True
         assert real_config["secrets"]["ELEVENLABS_API_KEY"] is True
         # what Settings > Voice changes
         for body in ({"voice": {"language": "no"}}, {"voice": {"voice": "voice01"}}):
             _, faked = call(fake, "PATCH", "/v1/config", body)
             real_voice = api.patch("/v1/config", json=body).json()["voice"]
-            assert faked["voice"] == before_voice_two(real_voice)
+            assert faked["voice"] == real_voice
+        # the spoken turn's own model and effort, and "Voice may only read" (API 28): what is
+        # written, what clears it, and every refusal in the daemon's words
+        for body in (
+            {"voice": {"model": "claude/claude-haiku-5-5", "effort": "low"}},
+            {"voice": {"read_only": False}},
+            {
+                "voice": {
+                    "model": "  claude/claude-sonnet-5-5 ",
+                    "effort": "high",
+                    "read_only": True,
+                }
+            },
+            {"voice": {"model": None, "effort": ""}},
+            {"voice": {"model": "", "effort": None}},
+        ):
+            fake_status, faked = call(fake, "PATCH", "/v1/config", body)
+            real = api.patch("/v1/config", json=body)
+            assert fake_status == real.status_code == 200, body
+            assert faked["voice"] == real.json()["voice"], body
+            assert call(fake, "GET", "/v1/voice") == (200, api.get("/v1/voice").json()), body
+        for body in (
+            {"voice": {"model": "haiku"}},
+            {"voice": {"effort": "turbo"}},
+            {"voice": {"read_only": "yes"}},
+            {"voice": {"enabled": 1}},
+            {"voice": {"model": 5}},
+            {"voice": {"nothing": True}},
+            {"voice": {}},
+        ):
+            fake_status, faked = call(fake, "PATCH", "/v1/config", body)
+            real = api.patch("/v1/config", json=body)
+            assert fake_status == real.status_code == 400, body
+            assert faked == real.json(), body
         # a recording, and one in a format the daemon does not read
         clip = b"RIFF....WAVEfmt " + bytes(4000)
         status, _, heard = raw(fake, "/v1/voice/transcribe", clip, "audio/wav")
@@ -826,5 +847,18 @@ def test_voice_is_the_real_daemons(fake, voice_api):
             real = api.post("/v1/voice/speak", json=body)
             assert (status, json.loads(refused)) == (real.status_code, real.json()), body
     finally:
-        call(fake, "PATCH", "/v1/config", {"voice": {"language": "", "voice": ""}})
+        call(
+            fake,
+            "PATCH",
+            "/v1/config",
+            {
+                "voice": {
+                    "language": "",
+                    "voice": "",
+                    "model": None,
+                    "effort": None,
+                    "read_only": True,
+                }
+            },
+        )
         call(fake, "POST", "/v1/_fake", {"voice": "off"})

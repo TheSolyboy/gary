@@ -18,6 +18,12 @@ public struct Health: Decodable, Sendable, Equatable {
     public var status: String
     public var version: String
     public var api: Int?
+
+    public init(status: String, version: String, api: Int? = nil) {
+        self.status = status
+        self.version = version
+        self.api = api
+    }
 }
 
 public struct Status: Decodable, Sendable, Equatable {

@@ -2761,3 +2761,203 @@ talks and "Reads only"; a strip while a subagent works, with its approval answer
 view), and the fake daemon at API 28 with the three fields (`tests/test_ios_fake_daemon.py` still
 expects level 27 and the fields missing, see phase 11's note). The fake model (`tests/fake_voice_model.py`)
 now has `write <file>` and `tidy <folder>` for a hand-over.
+
+### Phase 13: the iPhone app (voice, second round)
+
+Done: Talk with Gary is now a button that is always drawn (in a chat and on Home, with a draft or
+without), Settings > Voice has the spoken turn's model, effort and "Voice may only read", and the
+voice panel says which model talks and when a subagent works. The fake daemon is API 28 and the
+fake's test is equal to the real daemon again. Commits on `feat/voice-ios`, each pushed: `dcf8bc1`
+(GaryKit and its tests), `473f964` (the fake daemon at API 28 and its test), `f053d34` (the app,
+UI tests, screenshots, docs) and the last one (this note). Nothing under `apps/desktop` or `gary/`
+was touched; outside `apps/ios`: `tests/test_ios_fake_daemon.py`, `README.md` (one sentence) and
+`docs/themes.md` (one cell: Talk is no longer a fixed round button). Phase 12's handoff was not
+there; the three settings and their shapes are phase 11's, checked against a real daemon.
+
+**Every state in which build 26's composer drew no Talk button**, read from the code
+(`Composer.talks` in `ChatView.swift`, `HomeComposerBox.talks` in `HomeView.swift`, as they were at
+`291d8a6`). Talk was drawn only when all of these held, and in the Send slot, after Stop:
+1. **A turn is running in the chat** (`chat.transcript.running`): Stop takes the slot. This also
+   holds for a chat opened or resumed while its turn still runs.
+2. **The app thinks this Gary is below API 25**: `app.canVoice` is `hasVoiceMode(health?.api)`.
+   That is his everyday Gary (API 23), by design.
+3. **`health` was never read, or not read again.** This is a second, quiet way to get no button,
+   and it can hit a Gary that is new enough. `AppModel.health` is set in one place, `connect()`
+   (launch, and the Connect screen). `start()` keeps the saved connection when Gary does not answer
+   at launch (`.down`: `phase = .ready`, `online = false`) and `health` stays nil for the whole run;
+   `hasVoiceMode(nil)` is false. Nothing read it again when Gary came back or when the app came to
+   the front (GaryApp refreshed themes; the chat refreshed status and itself). Likewise a Gary
+   updated while the app was open stayed "old" until the next launch. `disconnect()` also clears it.
+4. **Anything is attached** (`!chat.files.isEmpty`, also while uploading). On Home too.
+5. **Dictation is on** (`chat.listening`). Chat only (Home has no mic).
+6. **The text field is not empty** (after trimming). This is the one that bites in daily use,
+   because the text is kept: a chat's unsent text is saved per session (and per agent for a new
+   chat) by `Drafts` and put back every time the chat is opened (`ChatScreen` init:
+   `start?.text ?? app.takeDraft() ?? Drafts().load(...)`), Home's draft likewise (`Drafts.home`,
+   loaded in `HomeComposer.init`), a tapped suggestion chip fills the field, a dictation fills it,
+   a failed send leaves it. While any of it was there Send was shown and Talk was nowhere.
+7. **Voice mode already open in this chat**: the panel replaces the whole composer. That is meant.
+8. **Not in a composer at all:** only `ChatScreen` and Home have one. Home is not where the app
+   opens (it opens on a new chat), so Home's button is two taps away: side bar, Home.
+Not hiding it: voice off, or no key (Talk was drawn and said so on a tap), Home versus a chat as such,
+the theme (the round orange button used the theme's ground and stayed). Also true on a phone that
+did show it: the button was a bare 38 pt waveform glyph in Send's place, beside the mic. A bare
+waveform where the send arrow is read as "send", and next to the mic as "dictate again". I cannot
+tell from here which commits build 26 held; this list is what the code at `291d8a6` does.
+
+**Where he taps now.** In a chat (the app opens on a new one): the orange button with a waveform
+and the words **Talk with Gary**, one row above the text field, inside the composer's glass card,
+at the left. On Home (side bar, Home): the same button in the same place in Home's composer. The
+mic (dictation) is still the bare glyph right of the field, and Send is the white arrow again, in
+an empty composer too (dimmed). Nothing hides the button: `talkState` (GaryKit `VoiceWay.swift`)
+takes Gary's health, the voice settings and "a turn is running", and nothing from the composer.
+
+What the button does in each state (all tested in `TalkWayTests`, every line one line of text):
+- **Ready** (API 25 or newer, voice on, key set): voice mode opens; a draft, attachments and a
+  dictation stay as they were (dictation is stopped, the draft comes back when voice mode ends).
+- **Voice off / no key:** drawn dimmed. A tap says "Voice is off. Turn it on in Settings > Voice."
+  / "Voice needs an ElevenLabs key. Add it in Settings > Voice." with the Settings > Voice link,
+  over the composer (on Home: over Home's composer; it does not open a chat to say it).
+- **A Gary below API 25:** drawn dimmed with "Needs a newer Gary" beside it; a tap says "Voice mode
+  needs a newer Gary. Update gary serve to use it." (no Settings link, nothing there can fix it).
+- **A turn running in the chat:** dimmed, "Gary is answering" beside it; a tap says "Gary is
+  answering. Wait for the answer, or stop it, then talk."
+- **Health not read (Gary did not answer):** drawn as ready (the state is unknown); a tap reads
+  health again (`refreshHealth`), then decides; if Gary still does not answer: "Gary does not
+  answer, so voice mode cannot start. Try again in a moment."
+- **Every tap** asks Gary again for health (when unknown or old) and for GET /v1/voice, so an
+  updated Gary or voice switched on from another device is seen at once. The app also reads health
+  when it comes to the front, and the line from a refusal is cleared when the chat comes back from
+  Settings > Voice.
+
+Decided, and why:
+- **A labelled button over the field, not a fourth glyph in the row.** The row has attach, field,
+  mic and Send; one more glyph squeezes the field on a small phone, and the owner could not find a
+  glyph. Words are the only thing that cannot be taken for dictation. The cost is one 36 pt row
+  of height in the composer, also with the keyboard up.
+- **It uses `SmallButtonStyle`** (the theme's `buttons`: glass, solid or outline; round, pill or
+  square), orange when ready and the quiet style when dimmed. So it follows every theme.
+- **Send is Send again** (the Talk-in-Send's-place of phase 5 is gone). The UI tests that waited for
+  `talk` to see that a turn ended now wait for `send`.
+- **A tap on a dimmed button is allowed** (it is not `.disabled`): the tap is how it says why. The
+  accessibility hint holds the same line.
+- **No Talk while a turn runs in the chat:** voice mode would follow a turn it did not start.
+  The line says so. (The old composer showed Stop there.)
+- **Who talks:** voice mode's panel shows one muted line under the state, "Haiku 5.5 · low": the
+  voice model and effort when Settings > Voice sets them, else the chat's own (its chosen effort,
+  else its default). Only on API 28. While a `delegate` call is running (the phone sees it as a
+  tool row named `delegate` that has not finished, also while it waits for an approval) a second
+  line in the light accent says "A subagent is working on it · 1 task: ..." (the daemon's own
+  summary of the call), with the approval card on top as ever. When the call ends the outcome is
+  spoken and the line goes. The phone has no `subagent_started` handling; the delegate row is
+  what it has, and it is what the transcript's own delegation row is.
+- **Settings > Voice > Spoken turns** (API 28; after the Voice mode section): Model (the app's
+  model picker, "Same as the chat" first, sent as `null`), Effort (the same picker as the chat's
+  effort, "Same as the chat" first), and "Voice may only read" with the plain sentence under it
+  (on: a spoken turn only reads, anything harder or that changes something goes to a subagent on
+  the chat's own model, and you approve what it needs on screen). The footer says a typed turn in
+  the same chat runs on the chat's own model. Below API 28 the section is one line: "The voice
+  model and the read-only rule need a newer Gary (API 28)." Refusals from the daemon (400) show in
+  the section above, in the daemon's words.
+- **Voice's settings are read from `voice.settings` first, then the config's**: the config can be
+  older than the last read.
+- The old "This Gary is too old for voice mode" line (Settings, `voiceBlocked`) now says "Voice mode
+  needs a newer Gary. Update gary serve to use it.", one wording everywhere.
+- The Settings > Voice switch's hint and the new-chat header text no longer mention the waveform in
+  Send's place ("Type, tap the mic to dictate, or tap Talk with Gary to speak with Gary.").
+
+Compiled and tested here, on Linux (Swift 6.2), in the scratch package
+(`gary-work/themes-voice/v2/p13/kit.sh`, the p10 script pointed at this worktree):
+- `✔ Test run with 316 tests in 52 suites passed` (310 before; six new in `VoiceWayTests`: the
+  three settings as a real daemon sends them (API 28, captured from a throwaway gary serve on
+  7627) and as an older one does not; every Talk state with its line, the dimmed set, the caption,
+  the Settings link; who talks; the subagent line).
+- pytest `1687 passed, 2 skipped in 255.57s` (`--ignore=tests/test_push.py`, in the foreground);
+  `tests/test_push.py` `15 passed`; `ruff check gary tests` "All checks passed!"; `ruff format
+  --check gary tests` "223 files already formatted". `tests/test_memory_stage.py` is in that run.
+- `tests/test_ios_fake_daemon.py` is equal again (`before_voice_two` and `API_BEFORE_VOICE_TWO` are
+  gone): 19 passed. New there: `voice` in `/v1/config` and `/v1/voice` equal the real daemon's at
+  API 28, five PATCHes that write (model, effort, read_only, blanks and null clear) compared with
+  the real daemon's answer and `GET /v1/voice`, and seven refusals compared in the daemon's exact
+  words (no slash, unknown effort, `read_only: "yes"`, `enabled: 1`, `model: 5`, an unknown key,
+  an empty object).
+- Every changed or new Swift file under `Gary/` and `GaryUITests/` passes `swiftc -parse` (syntax
+  only).
+- The fake gets `POST /v1/_fake {"api": N}` for screenshots (health says N; below 25 `/v1/config`
+  has no `voice`; below 28 no model/effort/read_only). Checked with curl against the fake.
+- The test daemon on 7627 and the fake on 7628 are stopped.
+
+Written only, never compiled: everything under `apps/ios/Gary` and `apps/ios/GaryUITests`. Nobody
+read it a second time (no second reader this phase): the diff was read once by me, line by line.
+
+**Least sure to compile or to work**, file and line:
+1. `Gary/Components/VoicePanel.swift:379-402` `TalkPill`: a `Label` inside a `Button` with
+   `.buttonStyle(SmallButtonStyle(main: ...))`. At runtime check that the label's icon and words sit
+   on one line at the default size and wrap sensibly at accessibility sizes.
+2. `Gary/Screens/ChatView.swift:681-692` and `Gary/Screens/HomeView.swift:282-292`: an `async`
+   method on a View struct called from `Task { await talk() }` inside the `TalkPill` closure.
+   `ChatView.swift:767`, `HomeView.swift:325`.
+3. `Gary/Screens/SettingsPages.swift:1326-1372` `spoken(_:_:)`: a `@ViewBuilder` func with an
+   `if/else` of two `Section`s; line 1332 `["voice": .object(["model": model.map(JSONValue.string) ??
+   .null])]` (a nested dictionary literal with `??`, the likeliest "too complex to type-check"; if so,
+   build the `JSONValue` in a local `let` first); the `Picker(selection: Binding(...)) {...} label:`
+   after it is GeneralPage's form.
+4. `Gary/Components/VoicePanel.swift:27-37` and `:138-152`: `if let talker {` / `if let helper {`
+   (shorthand shadowing a property of the same name) inside the `bar` function's `VStack`.
+5. `Gary/App/AppModel.swift:468-490`: `talk(busy:)` calls the global `talkState(health:settings:busy:)`
+   (the method is named `talk` so that the global is not shadowed); `try? await client.health()` at
+   `:476`.
+6. `Gary/App/GaryApp.swift:161-166`: two `await`s in one `Task` in the `scenePhase` handler.
+7. `GaryUITests/TalkTests.swift`: `XCUIKeyboardKey.delete.rawValue` repeated to remove the typed
+   draft (a draft is kept on the phone and would reach the next test); `app.buttons["sidebar-home"]`.
+   At runtime: that `app.buttons["talk"]` is hittable with the keyboard up.
+8. **Runtime, not compiling:** that `chat.voiceBlocked = nil` in `ChatScreen.onAppear` (`ChatView.swift:
+   275`) does not clear the line a tap showed (onAppear should not fire when the pill is tapped).
+
+Paths from launch in a release build:
+- **Talk with Gary in a chat:** the app opens on a new chat; the button is in the composer, at the left,
+  above the field. Same in every started chat.
+- **On Home:** side bar, Home; the button is in Home's composer.
+- **Settings > Voice > Spoken turns:** side bar, Settings, Voice. (Only on a Gary at API 28; the
+  line explaining it otherwise.)
+- **Who talks, a subagent at work:** open voice mode (Talk with Gary) on an API 28 Gary.
+
+What to look for on the first real screenshots (the fake: 100-114 in `ci/screenshots.sh`; 02, 03 and
+every new chat now show the button too):
+- **100, 101:** new chat and Home with voice on: an orange button "Talk with Gary" (waveform icon, 36 pt
+  high) over the text field, left aligned, with the attach button, field, mic and a dimmed white Send
+  in the row below. In the default theme the orange is Gary's gradient.
+- **02 and the rest with voice off (fake default):** the same button dimmed (quiet style, an edge,
+  white text), no caption (a Gary at API 28).
+- **102, 103:** voice mode on Haiku 5.5 · low: under the state row a small muted "Haiku 5.5 · low"
+  and (103) under it a light orange line with a two-people icon: "A subagent is working on it · 1 task:
+  Add milk to the list", the visualizer in the thinking state.
+- **104, 105:** Settings > Voice: after the switch and the key, "Spoken turns": Model "Haiku 5.5",
+  Effort "Low", "Voice may only read" on (105: Model and Effort "Same as the chat", the switch off),
+  the plain sentence under the switch, the footer about typed turns.
+- **106-108:** an API 23 Gary: the button dimmed with "Needs a newer Gary" beside it (a chat and Home);
+  107 the tap: the orange-tinted line "Voice mode needs a newer Gary. Update gary serve to use it." with
+  no Settings link and an x. **109:** Settings > Voice with the one line. **110:** at API 27 the
+  Spoken turns section is the one line about API 28.
+- **111, 112:** a draft in the field ("Remind me to call the garage tomorrow") and the button still
+  there, Send now white and live. **113, 114:** the same at the largest text size: the button's words
+  may wrap or the row grow; check that the field is not pushed off a small screen.
+
+`grep -niE "not available|coming soon|todo|fixme|lorem|tbd|placeholder"` over every iPhone file this
+phase touched finds only the text fields' existing hints (`placeholder:`).
+
+Not verified:
+- Nothing of the app was compiled or run: no simulator, no device, no screenshots, no UI test.
+- That the owner's build 26 is what the list above describes; and whether on his phone the cause was 2
+  (his Gary is API 23), 3 or 6. If he was on a Gary at API 28 with the button hidden, 3 or 6 is the
+  likely one, and both are gone now.
+- A real voice model, a real subagent hand-over and a real ElevenLabs call (none made: the phone's
+  "who talks" line and the subagent line are drawn from the settings and from a `delegate` row, tested
+  with a synthetic transcript, never with a real turn).
+- That the daemon's `delegate` row reaches the phone's transcript as a tool row named `delegate` with
+  the summary "1 task: ..." (read from `gary/agent/delegate.py`, not run through the phone).
+- Phase 12's desktop wording; the phone has its own lines.
+
+Next: the owner's agent builds the branch on Codemagic (the list above first), runs the UI tests
+(`TalkTests` are new) and `ci/screenshots.sh` (100-114 are new; 111-114 type a draft, so they come
+last), then tries Talk with Gary on a draft, on Home and on the API 23 Gary.

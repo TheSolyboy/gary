@@ -28,10 +28,14 @@ fake_theme_files/ with the real route's headers and refusals.
 `POST /v1/_fake {"market": "down" | "up"}` makes the website unreachable (502 with the list from
 before) or answer again; the screenshot script uses it.
 
-Voice (API 25, 26): switched off, as a fresh gary serve has it. `POST /v1/_fake {"voice": "on" |
+Voice (API 25, 26, 28): switched off, as a fresh gary serve has it. `POST /v1/_fake {"voice": "on" |
 "off" | "nokey"}` switches it on with a key, off, or on without a key. On, the voices, the credits,
 a transcription and a short clip of audio answer in the real daemon's JSON (captured from a gary
-serve with tests/fake_elevenlabs.py behind it), and the refusals are the daemon's words.
+serve with tests/fake_elevenlabs.py behind it), and the refusals are the daemon's words. API 28
+adds the spoken turn's own `model`, `effort` ("" is the chat's) and `read_only` (on) to `voice`;
+PATCH checks them in the daemon's words. `POST /v1/_fake {"api": 23}` makes it an older Gary (health
+says 23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only);
+`{"api": 28}` puts it back. The screenshot script uses it for "needs a newer Gary".
 """
 
 from __future__ import annotations
@@ -50,7 +54,10 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 27
+API = 28
+# What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
+# below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only.
+SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.
 PNG = base64.b64decode(
@@ -244,7 +251,7 @@ CONFIG = {
     # API 24 and 25, as a real gary serve answers them
     "appearance": {"theme": "gary"}, "themes": {"market": "https://gary-agent.space"},
     "voice": {"enabled": False, "ready": False, "provider": "elevenlabs", "voice": "", "tts_model": "eleven_flash_v2_5",
-              "stt_model": "scribe_v3", "language": ""},
+              "stt_model": "scribe_v3", "language": "", "model": "", "effort": "", "read_only": True},
 }
 RESTART_KEYS = {"memory", "mcp_servers", "serve"}
 
@@ -269,9 +276,48 @@ VOICE_CLIP = base64.b64decode(
 )
 
 
+def config_view():
+    """GET /v1/config as the Gary of SHOWN_API answers it (the real shape at API 28)."""
+    level = SHOWN_API["level"]
+    view = dict(CONFIG)
+    if level < 25:
+        view.pop("voice", None)
+    elif level < 28:
+        view["voice"] = {k: v for k, v in CONFIG["voice"].items() if k not in ("model", "effort", "read_only")}
+    return view
+
+
 def voice_ready():
     """`ready` is on and the key set, as the daemon works it out."""
     CONFIG["voice"]["ready"] = CONFIG["voice"]["enabled"] and CONFIG["secrets"].get("ELEVENLABS_API_KEY", False)
+
+
+VOICE_KEYS = {"enabled", "voice", "tts_model", "stt_model", "language", "model", "effort", "read_only"}
+
+
+def check_voice(value):
+    """The daemon's checks of PATCH /v1/config {voice: {...}} (gary/configedit.py _voice)."""
+    if not isinstance(value, dict) or not value or set(value) - VOICE_KEYS:
+        return f"voice takes any of {', '.join(sorted(VOICE_KEYS))}"
+    for key in ("enabled", "read_only"):
+        if key in value and not isinstance(value[key], bool):
+            return f"voice {key} must be true or false"
+    for key in ("model", "effort"):
+        if key not in value:
+            continue
+        given = value[key]
+        if given is None or (isinstance(given, str) and not given.strip()):
+            continue
+        if not isinstance(given, str):
+            return f"voice {key} must be text, or null for the chat's own"
+        if key == "model" and "/" not in given:
+            return "the voice model must be written provider/model"
+        if key == "effort" and given.strip() not in EFFORTS:
+            return f"voice effort must be one of {', '.join(EFFORTS)}, or null"
+    for key in ("voice", "tts_model", "stt_model", "language"):
+        if key in value and not isinstance(value[key], str):
+            return f"voice {key} must be text"
+    return None
 
 
 def merge(into, changes):
@@ -303,6 +349,16 @@ def merge(into, changes):
             if problem:
                 return problem
             into[key].update(value)
+        elif key == "voice":
+            problem = check_voice(value)
+            if problem:
+                return problem
+            for field, given in value.items():
+                if field in ("model", "effort"):
+                    given = (given or "").strip()
+                elif isinstance(given, str):
+                    given = given.strip()
+                into[key][field] = given
         elif isinstance(value, dict) and isinstance(into.get(key), dict):
             into[key].update(value)
         else:
@@ -1131,7 +1187,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path.split("/") if p]
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if parts == ["v1", "health"]:
-            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": API})
+            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": SHOWN_API["level"]})
         if (method == "GET" and len(parts) == 4 and parts[:2] == ["v1", "artifacts"] and parts[3] == "raw"
                 and query.get("sig")):
             # an iframe or a web view can't carry the token: the signed path stands in
@@ -1153,6 +1209,8 @@ class Handler(BaseHTTPRequestHandler):
             ask = json.loads(body or b"{}")
             if "market" in ask:
                 THEME_STATE["market_down"] = ask["market"] == "down"
+            if "api" in ask:
+                SHOWN_API["level"] = int(ask["api"])
             if "voice" in ask:
                 CONFIG["voice"]["enabled"] = ask["voice"] != "off"
                 CONFIG["secrets"]["ELEVENLABS_API_KEY"] = ask["voice"] == "on"
@@ -1375,9 +1433,9 @@ class Handler(BaseHTTPRequestHandler):
             problem = merge(CONFIG, json.loads(body or b"{}"))
             if problem:
                 return self.send_json({"error": problem}, 400)
-            return self.send_json(CONFIG)
+            return self.send_json(config_view())
         if rest == ["config"]:
-            return self.send_json(CONFIG)
+            return self.send_json(config_view())
         if len(rest) == 3 and rest[:2] == ["config", "secrets"]:
             if method == "PUT":
                 if not json.loads(body or b"{}").get("value"):
@@ -1388,7 +1446,7 @@ class Handler(BaseHTTPRequestHandler):
             voice_ready()
             for channel in CONFIG["channels"]:
                 channel["token"] = CONFIG["secrets"].get(f"GARY_{channel['name'].upper()}_TOKEN", False)
-            return self.send_json(CONFIG)
+            return self.send_json(config_view())
         if rest == ["channels"]:
             return self.send_json({"channels": CONFIG["channels"]})
         if len(rest) == 3 and rest[0] == "channels" and rest[2] == "test":
