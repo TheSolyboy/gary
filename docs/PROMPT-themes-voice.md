@@ -2396,3 +2396,97 @@ that `_fold` does not know (the table is Cyrillic, Greek, Armenian, Cherokee and
 variants; the Unicode confusables list is not in the standard library). A hostile `author` or
 `name` in another script that merely resembles Gary without any of those letters is not caught
 by the schema, and is shown as a theme (in quotes, with an id) by the apps.
+
+### Phase 11: the daemon (voice, second round, API 28)
+
+**Design, written before the code** (kept up to date while building; changes are marked).
+
+- **Where it is enforced.** `Agent._run_call` asks `gary/agent/voice.py` about every call of a
+  read-only spoken turn before the approval rules and the trust check run. The answer is "run
+  it" or a refusal; a refused call never reaches the tool. The tool list the model gets is the
+  same as in a typed turn (nothing hidden), so the prompt cache prefix is not touched and the
+  model sees the tools it may hand over.
+- **How each kind of tool is known to only read.** Default is refusal: a tool is allowed only
+  when one of these says so.
+  1. The tool's own `read_only` flag, fixed or per call (`Tool.reads_only`): `read_file`,
+     `search_files`, `web_search`, `web_fetch` (GET only), `vault_list` (names only),
+     `memory_recall`, `memory_reflect`, `skill_view`, `mcp_describe`, `suggest`; `process` and
+     `artifact` for `list` and `read` only.
+  2. MCP: `mcp_call` is allowed only for a tool the server marks `readOnlyHint: true` (the
+     flag Gary already trusts for running reads side by side). No hint, or a server that is
+     down: refused. The hint is the server author's word; Gary cannot see inside a server.
+  3. An agent's own local tools (`[agents.x] tools`): the owner's `read_only = true`, else
+     refused.
+  4. The computer (Gary's browser): only `screenshot`, `page` and `wait`. `open`, `scroll`,
+     `move`, typing and clicks are refused (a page's scripts run with Gary's logins, so what
+     opening a page does cannot be known). This list lives in `voice.py`, not on the tool, so
+     the typed turn's parallel and trust rules do not change.
+  5. The turn's own tools, which change nothing outside the conversation: `todo`, `clarify`
+     (answered by speech, as in round one), `suggest`, `send_file` (shows a file to the person)
+     and `delegate` (the hand-over).
+  6. Everything else is refused: `write_file`, `patch_file`, `memory_retain`, `learn`,
+     `skill_manage`, MCP tools without the hint, local tools without the flag, any tool added
+     later that says nothing.
+  The terminal is the one tool held to reading by the system rather than by a flag (below).
+- **The terminal.** A list of harmless commands is not enough, so the kernel holds the command
+  to reading. In a read-only spoken turn every terminal command starts through the sandbox
+  launcher in a read-only mode, whatever `[security] sandbox` says:
+  - Landlock: read and execute everywhere except Gary's protected files (as today); write only
+    to `/dev/null` and a private scratch folder made for that one command (`TMPDIR`, removed
+    when it ends); TCP bind and connect refused (Landlock ABI 4 and newer).
+  - A seccomp filter, written in the launcher with the standard library (x86_64 and aarch64):
+    `socket()` of every family except netlink (no network, no Unix sockets: no D-Bus, so no
+    `systemctl --user`, no Docker socket, no ssh-agent, no Gary API); signals to any process
+    only 0 (a probe), SIGCHLD, SIGURG and SIGWINCH (they do nothing to a process that does not
+    ask for them); no ptrace or `process_vm_*`; the metadata changes Landlock does not cover
+    (chmod, chown, times, xattrs, truncate by path); no SysV IPC or POSIX queues; no io_uring
+    (it would bypass the filter); no new namespaces (`unshare`, `setns`, `clone` with namespace
+    flags; `clone3` answers "not implemented" so libc falls back to `clone`); no keyrings, bpf,
+    perf, mounts, time, modules, swap, reboot; `setpriority`, `ioprio_set`, `sched_set*` and
+    `prlimit64` only on itself; no `F_SETOWN`/`F_SETSIG`/`F_SETLEASE` and no `FIOSETOWN`/
+    `SIOCSPGRP`/`TIOCSTI` (ways to signal or type into others); no exclusive `flock`.
+  - Every capability dropped and `no_new_privs` set, so sudo and setuid programs do not
+    elevate.
+  - `background: true` and `secrets` are refused (a process that outlives the call; a secret
+    has no use in a command that cannot reach anything).
+  - Where this cannot be built (not Linux, no Landlock, another CPU), the terminal is refused
+    in a read-only spoken turn: its effect cannot be known.
+  Why that covers the brief's list: redirection, `tee`, `sed -i`, `git commit`, an interpreter
+  or a script all end in an `open()` for writing that the kernel refuses; `git push`, `curl -X
+  POST`, `gary` talking to the daemon and `/dev/tcp` need a socket that cannot be made; a
+  script is more of the same process tree, and the filter is inherited and cannot be removed.
+- **What a refused call tells the model.** An error result: that this is a spoken turn where
+  voice may only read, what was refused and why in one line, not to try another way, and to
+  hand the job to `delegate` after saying so in one sentence. A terminal command the kernel
+  refused ends with a note saying the same. The person sees an ordinary failed tool row.
+- **What the voice model is told.** The round-one note, plus (read-only on) one paragraph:
+  what it cannot do, that the terminal reads only, and to delegate anything that changes
+  something or needs more than a quick look, saying so first and the outcome after.
+- **Model and effort.** `[voice] model` (provider/model, empty = the chat's) and `effort` (one
+  of the efforts, empty = the chat's). A spoken turn resolves the voice model for its requests
+  and media support, the voice effort or else the chat's (`session.effort` or the config's);
+  the agent's fallback list follows as in any turn. Usage is recorded under the model that ran.
+  `session.model` is never changed, so a typed turn in the same chat runs on the chat's model.
+- **How the subagent gets the chat's model.** `delegate` reads `session.model`, which a spoken
+  turn never changes, and `create_child` already copies the chat's effort. In a spoken turn
+  the task's own `model` field is ignored, so the voice model cannot pick a weaker one. The
+  child is a normal child: all tools, the typed turn's approval rules, `voice` off; its
+  approvals reach the client through the spoken turn as they do through a typed one.
+  Decided: the subagent runs inside the spoken turn, as `delegate` always does. The voice
+  model says one sentence first (the apps speak a sentence as soon as it is complete, so it
+  is heard at once), the voice panel stays open and shows the subagent's progress, and the
+  outcome is spoken when it returns. A subagent that runs on after the turn ends (so the person
+  can talk about something else meanwhile) would need approvals and results without a turn to
+  carry them; that is a larger change and is not in this phase.
+- **Prompt cache and thinking with two models in one chat.** The system prompt and the tool list
+  are the same for both models, and the spoken note rides on the person's message, so each
+  model keeps its own cached prefix; switching costs one cache write of the messages the other
+  model has not seen yet. Thinking blocks are signed by the model that wrote them: in a spoken
+  turn on a model other than the chat's, earlier turns' thinking blocks are left out of the
+  request (the provider ignores earlier turns' thinking anyway), and when a spoken turn on
+  another model ends, its own thinking blocks are removed from what later requests get (the
+  stored originals stay, as `strip_thinking` does), so the chat's model never gets them. The
+  existing "thinking rejected: drop it and retry once" stays as the safety net.
+- **Settings and the API.** `[voice] model`, `effort`, `read_only` (on by default), checked at
+  load; in `GET /v1/voice`, `/v1/config` and `PATCH /v1/config` `voice`. API 28. Nothing about
+  the spoken turn is stored on the session, so a restart changes nothing.
