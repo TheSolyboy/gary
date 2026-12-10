@@ -16,6 +16,7 @@ import { usePref } from "../lib/prefs";
 import { tookList, useThemeList, useThemeSync } from "../lib/themes";
 import { leavePlain, lookClient, lookPage, lookShell, useLook } from "../lib/look";
 import { DEFAULT_ID, usable } from "../lib/theme";
+import { OWN_LOOK, themeName } from "../lib/themeLabel";
 import { GaryAsks, GuardButton, Protected } from "./Guard";
 import { isJobSession, sessionTitle } from "../lib/strings";
 import { DitherGlow } from "./Dither";
@@ -425,7 +426,10 @@ function WayBackBar() {
   const [error, setError] = useState<string | null>(null);
   if (!plain) return null;
   const active = list.data?.themes.find((t) => t.id === list.data?.active);
-  const name = active && active.id !== DEFAULT_ID ? (usable(active)?.name ?? active.id) : null;
+  // a theme is shown as a theme (its name in quotes, with its id), never in words that read as
+  // Gary's own look
+  const theme = active && active.id !== DEFAULT_ID ? active : null;
+  const name = theme ? themeName(usable(theme)?.name) : null;
   const useOwn = async () => {
     setBusy(true);
     try {
@@ -445,10 +449,11 @@ function WayBackBar() {
         <span>
           {name ? (
             <>
-              Gary's own look in this window. <b>{name}</b> is still the theme on Gary.
+              {OWN_LOOK} in this window. The theme <b data-testid="way-back-theme">{name}</b>{" "}
+              <span className="mono" data-testid="way-back-id">({theme?.id})</span> is still the theme on Gary.
             </>
           ) : (
-            "Gary's own look in this window."
+            `${OWN_LOOK} in this window.`
           )}
           {error && <em className="err"> {error}</em>}
         </span>
@@ -460,7 +465,7 @@ function WayBackBar() {
         {name ? (
           // wears the theme (and its stylesheet) again: checked like an approval
           <GuardButton className="ab sm" onClick={() => leavePlain(list.data)} testId="way-back-undo">
-            Wear {name} again
+            Wear the theme again
           </GuardButton>
         ) : (
           <button className="ab sm" onClick={() => leavePlain(list.data)} data-testid="way-back-undo">

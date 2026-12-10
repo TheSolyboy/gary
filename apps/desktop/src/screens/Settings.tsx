@@ -55,6 +55,7 @@ import { WEB } from "../lib/target";
 import { useUpdates } from "../lib/updates";
 import { hasThemes, tookList, useWorn } from "../lib/themes";
 import { DEFAULT_ID } from "../lib/theme";
+import { OWN_LOOK, themeName } from "../lib/themeLabel";
 import { ThemePreview } from "../components/ThemePreview";
 import { agentToolsNote, modelLabel } from "../lib/strings";
 import { transportName } from "../lib/transport";
@@ -2889,11 +2890,11 @@ function AppearanceSection() {
       info="A theme changes the colours, the fonts and the corners, and can change the layout too. Pick one on the Themes screen, or make your own. Ctrl Shift 0 wears Gary's own look in this window whatever the theme."
     >
       <div className="set-theme" data-testid="appearance-theme">
-        <ThemePreview theme={worn.theme} name={worn.theme.name} small />
+        <ThemePreview theme={worn.theme} name={worn.id === DEFAULT_ID ? OWN_LOOK : themeName(worn.theme.name)} small />
         <div className="set-theme-text">
-          <b data-testid="appearance-theme-name">{worn.theme.name}</b>
+          <b data-testid="appearance-theme-name">{worn.id === DEFAULT_ID ? OWN_LOOK : themeName(worn.theme.name)}</b>
           <span className="fine">
-            by {worn.theme.author} · {worn.theme.scheme}
+            {worn.id === DEFAULT_ID ? "built in" : `${worn.id} · by ${themeName(worn.theme.author)}`} · {worn.theme.scheme}
           </span>
           {themes ? (
             <a {...part("button")} className="ab sm" href="#/themes" data-testid="appearance-themes">

@@ -19,6 +19,7 @@ import { useCached, useTicker } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
 import { ago, duration, homePath, modelLabel, until } from "../lib/strings";
 import { part } from "../lib/parts";
+import { runsScript, runsUnboxed } from "../lib/jobkind";
 
 type Panel = { kind: "view" } | { kind: "new" } | { kind: "edit"; job: Job };
 
@@ -389,8 +390,8 @@ function JobCard({
   };
   const running = job.last_run?.status === "running" || Boolean(job.running);
   const kind = job.kind ?? "agent";
-  /** A script that runs outside the sandbox when this job runs. */
-  const unboxed = kind === "script" && job.trusted;
+  /** A script (of a script, gate or watch job) that runs outside the sandbox when this job runs. */
+  const unboxed = runsUnboxed(job);
   const push = answer?.push;
   const pushText =
     job.push === false || job.deliver === "silent"
@@ -520,7 +521,7 @@ function JobCard({
               onClick={() =>
                 void act("delete", () => client.deleteJob(job.id), onDeleted, {
                   title: `Delete the job ${job.name}?`,
-                  lines: [kind === "script" ? `script ${job.script ?? ""}` : "an agent job", "The job and its schedule go for good. Its past sessions stay in Chat."],
+                  lines: [runsScript(kind) ? `script ${job.script ?? ""}` : "an agent job", "The job and its schedule go for good. Its past sessions stay in Chat."],
                   yes: "Delete",
                   danger: true,
                 })
@@ -658,8 +659,8 @@ function JobEditor({
       };
       // a script that will now run outside the sandbox (a new one, or another script): Gary asks
       // in his own card first while a theme's stylesheet is worn (Guard.tsx)
-      const unboxed = kind === "script" && fields.trusted;
-      const was = job?.kind === "script" && job.trusted ? job.script : null;
+      const unboxed = runsUnboxed(fields);
+      const was = job && runsUnboxed(job) ? job.script : null;
       if (unboxed && was !== body.script) {
         const yes = await askGary({
           title: `Run ${body.script} outside the sandbox?`,

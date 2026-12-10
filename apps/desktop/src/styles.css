@@ -8246,6 +8246,10 @@ canvas.sweep {
   font-size: 11px;
   color: var(--dim);
 }
+.thm-meta .thm-id {
+  color: var(--mut);
+  overflow-wrap: anywhere;
+}
 .thm-meta a {
   color: var(--o2);
   overflow-wrap: anywhere;

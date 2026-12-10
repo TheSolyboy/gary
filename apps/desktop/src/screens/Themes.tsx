@@ -27,6 +27,7 @@ import {
   type ThemeEntry,
   type ThemeList,
 } from "../lib/theme";
+import { OWN_LOOK, themeLabel, themeName } from "../lib/themeLabel";
 import { hasThemes, themesKey, tookList, useThemeList, useWorn } from "../lib/themes";
 import { useLook } from "../lib/look";
 import { part } from "../lib/parts";
@@ -58,6 +59,12 @@ export function orderInstalled(themes: ThemeEntry[]): ThemeEntry[] {
 
 export function nameOf(entry: ThemeEntry): string {
   return entry.theme?.name ?? entry.id;
+}
+
+/** How an installed entry is named on the screen: Gary's own look by the app's own words, any
+ * other as a theme (its name in quotes, and its id beside it). */
+export function shownName(entry: ThemeEntry): string {
+  return entry.id === DEFAULT_ID ? OWN_LOOK : themeName(entry.theme?.name);
 }
 
 /** Where a market answer that failed still carries the list from before (502 with `stale`). */
@@ -199,7 +206,7 @@ export function Themes() {
       const yes = await askGary({
         title: "Remove this theme from Gary?",
         lines: [
-          entry ? `${nameOf(entry)} (${id})` : id,
+          entry ? (id === DEFAULT_ID ? OWN_LOOK : themeLabel(entry.theme?.name, id)) : id,
           entry?.source === "file" ? "Its file and the files in its folder are deleted for good." : "It can be installed again from the marketplace.",
         ],
         yes: "Remove",
@@ -227,7 +234,7 @@ export function Themes() {
   const installedIds = new Set(installed.map((t) => t.id));
   const previewed = worn.previewing;
   const previewedMarket = market.data?.themes.find((t) => t.id === previewed);
-  const previewedName = previewed ? (worn.theme.name ?? previewed) : "";
+  const previewedName = previewed ? themeName(worn.theme.name) : "";
   const keep = () => {
     if (!previewed) return;
     if (installedIds.has(previewed)) void useNow(previewed);
@@ -262,7 +269,8 @@ export function Themes() {
             <div className="thm-bar glass" role="status" data-testid="theme-previewing" data-ink-card>
               <Icon name="eye" small />
               <span>
-                Previewing <b>{previewedName}</b>
+                Previewing the theme <b data-testid="previewing-name">{previewedName}</b>{" "}
+                <span className="mono" data-testid="previewing-id">({previewed})</span>
                 {look.loading && " (its files are on their way)"}
               </span>
               <GuardButton className="ab sm use" onClick={keep} disabled={busy !== null} testId="theme-keep">
@@ -310,10 +318,10 @@ export function Themes() {
                   data-testid="theme-card"
                   data-id={entry.id}
                 >
-                  <ThemePreview theme={theme} name={nameOf(entry)} />
+                  <ThemePreview theme={theme} name={shownName(entry)} />
                   <div className="thm-body">
                     <div className="thm-name">
-                      <b>{nameOf(entry)}</b>
+                      <b data-testid="theme-name">{shownName(entry)}</b>
                       {active && (
                         <i className="chip ok" data-testid="theme-active">
                           active
@@ -327,26 +335,38 @@ export function Themes() {
                     </div>
                     {theme && (
                       <p className="thm-by">
-                        by {theme.author} · v{theme.version} · {theme.scheme}
+                        by {entry.id === DEFAULT_ID ? theme.author : themeName(theme.author)} · v{theme.version} · {theme.scheme}
                       </p>
                     )}
                     {theme?.description && <p className="thm-desc">{theme.description}</p>}
                     <p className="thm-meta mono">
                       {entry.source === "builtin" && "built in"}
-                      {entry.source === "file" && `a file in Gary's themes folder`}
-                      {entry.source === "market" && entry.sha && `commit ${entry.sha.slice(0, 7)}`}
-                      {link && (
-                        <a
-                          href={link}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            void openOutside(link);
-                          }}
-                        >
-                          {entry.repo}
-                          {entry.path ? `/${entry.path}` : ""}
-                        </a>
+                      {entry.source === "file" && (
+                        <>
+                          <span className="thm-id" data-testid="theme-id">
+                            {entry.id}
+                          </span>
+                          {`a file in Gary's themes folder`}
+                        </>
                       )}
+                      {entry.source === "market" && entry.sha && `commit ${entry.sha.slice(0, 7)}`}
+                      {entry.source === "market" &&
+                        (link ? (
+                          <a
+                            href={link}
+                            data-testid="theme-id"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              void openOutside(link);
+                            }}
+                          >
+                            {entry.id}
+                          </a>
+                        ) : (
+                          <span className="thm-id" data-testid="theme-id">
+                            {entry.id}
+                          </span>
+                        ))}
                     </p>
                     {entry.problem && (
                       <p className="thm-problem" role="alert" data-testid="theme-problem">
@@ -356,7 +376,7 @@ export function Themes() {
                     <CardProblem problem={problems[entry.id]} />
                     {asking === entry.id ? (
                       <div className="thm-ask" role="alert" data-testid="theme-remove-ask">
-                        <span>Remove {nameOf(entry)} from Gary?</span>
+                        <span>Remove {shownName(entry)} from Gary?</span>
                         <button {...part("button", "button-danger")} className="ab sm danger solid" onClick={() => void remove(entry.id)} data-testid="theme-remove-yes">
                           Remove
                         </button>
@@ -544,10 +564,10 @@ function MarketCard({
   const link = typeof t.url === "string" && t.url.startsWith("https://github.com/") ? t.url : repoLink(t.repo, t.path, t.sha);
   return (
     <article className={`thm-card glass${previewed ? " pv" : ""}`} data-testid="market-card" data-id={t.id}>
-      <ThemePreview theme={t.theme} name={t.name} />
+      <ThemePreview theme={t.theme} name={themeName(t.name)} />
       <div className="thm-body">
         <div className="thm-name">
-          <b>{t.name}</b>
+          <b data-testid="theme-name">{themeName(t.name)}</b>
           {t.installed && !t.update && <i className="chip idle">installed</i>}
           {t.update && <i className="chip run">update</i>}
           {t.has_css && (
@@ -557,22 +577,26 @@ function MarketCard({
           )}
         </div>
         <p className="thm-by">
-          by {t.author} · v{t.version} · {t.theme?.scheme}
+          by {themeName(t.author)} · v{t.version} · {t.theme?.scheme}
         </p>
         {t.description && <p className="thm-desc">{t.description}</p>}
         <p className="thm-meta mono">
           {installsText(t.installs)}
-          {link && (
+          {link ? (
             <a
               href={link}
+              data-testid="theme-id"
               onClick={(e) => {
                 e.preventDefault();
                 void openOutside(link);
               }}
             >
-              {t.repo}
-              {t.path ? `/${t.path}` : ""}
+              {t.id}
             </a>
+          ) : (
+            <span className="thm-id" data-testid="theme-id">
+              {t.id}
+            </span>
           )}
         </p>
         <CardProblem problem={problem} />

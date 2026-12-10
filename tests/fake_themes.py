@@ -189,7 +189,9 @@ def control(hub: FakeGitHub, web: FakeSite, request: Request) -> Response:
 
     ``{"status": 503}`` the site fails (null: it answers again); ``{"bump": "owner/repo"}`` a new
     commit of that theme with the next version; ``{"broken": "owner/repo"}`` a theme the site
-    lists but whose file on GitHub does not pass the checks.
+    lists but whose file on GitHub does not pass the checks; ``{"add": {"owner/repo": theme}}``
+    lists those themes as they are (a website that did not check them); ``{"remove": [repo]}``
+    takes such entries off the list again.
     """
     ask = request.json()
     if "status" in ask:
@@ -205,6 +207,12 @@ def control(hub: FakeGitHub, web: FakeSite, request: Request) -> Response:
         for (repo, sha, path), body in list(hub.files.items()):  # the stylesheet and pictures stay
             if (repo, sha) == (entry["repo"].lower(), old) and path != FILE:
                 hub.files[(repo, entry["sha"], path)] = body
+    for repo, theme in (ask.get("add") or {}).items():
+        raw = json.dumps(theme).encode()
+        hub.put(repo, _sha(raw), FILE, raw)
+        web.listing.insert(0, _entry(repo, _sha(raw), theme, installs=1, day=27))
+    if ask.get("remove"):
+        web.listing[:] = [e for e in web.listing if e["id"] not in ask["remove"]]
     if ask.get("broken"):
         repo = ask["broken"]
         colors = {"bg": "#101010", "accent": "#f2902b", "text": "#eeeeee"}

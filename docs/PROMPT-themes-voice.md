@@ -2157,3 +2157,161 @@ Not verified:
   bar.
 - The fake daemon's live approval has a short command, so the scrolling command is in no
   screenshot.
+
+### Zone fix, second round (after the second red team's report)
+
+The second red team (`r2/red2/report2.md`) said the zone fix held and found three things that got
+through: **A** (high) a trusted `gate` or `watch` job runs its script outside the sandbox exactly
+as a `script` job does, but only `script` asked; **B** (medium) a stylesheet could relabel the
+question's "Let Gary decide" as a refusal (Hushed) and every next-step chip, and the audit's reason
+for leaving them alone ("what Gary then does goes through approvals") is wrong, because
+`gary/agent/approval.py` is a list of dangerous patterns, so a plain `git push`, a message or a
+file write runs without one; **C** (medium) a theme named "Gary's own look" by "Gary" (Impostor)
+made Gary's own bars say "Previewing Gary's own look" and "Wear Gary's own look again". All three
+are closed. Branch `feat/themes-zonefix`, pushed. Commits (oldest first): `9372922` (schema),
+`b4e77be` (the app), `45bb849` (e2e), `00708b7` (docs), `edf13d1` (`build:web`), `55aa8ee` and
+`8383570` (the app again), `aef3696` (`build:web`), `de0a011` and `ce170b2` (e2e), and the last
+one (this note).
+
+**A, how it is closed** (`apps/desktop/src/lib/jobkind.ts`, `screens/Jobs.tsx`): the rule is "does
+the kind run a script", decided as the daemon decides it (`gary/jobs/runner.py` `check`: every
+kind but `agent` needs a script; `gate_job`, `watch_job` and `script_job` all call `self.script()`,
+which passes `trusted` to `jobs/scripts.run`). `runsScript(kind)` is `kind !== "agent"`, so a kind
+added later asks until someone decides otherwise (once too often, never too rarely).
+`runsUnboxed(job)` (kind runs a script, and trusted) is used by Save (a new job, a job that was
+not trusted, or another script; the same script of a job that was already trusted asks nothing),
+Run now, and Resume. A pytest (`tests/test_jobs.py`) fails when the daemon's kinds, the code of
+their steps, and the rule part. Judged: switching a trusted `script` job to `gate` with the same
+script does not ask (it ran unboxed already); an `agent` job never asks, even if a stale `trusted`
+flag is in it (it runs no script).
+
+**B, how it is closed** (`components/Guard.tsx`, `components/Transcript.tsx`, `screens/Chat.tsx`):
+- While a stylesheet is worn, a pending question is a `Waiting` of kind `question`: the transcript
+  shows a stub ("Gary asks you a question. In Gary's own card at the bottom of the window.") and
+  the zone's dock draws the same `QuestionCard`: the question, its choices, a field for an own
+  answer (Enter goes through the Answer button's check), Answer, "Let Gary decide". Every way of
+  answering calls `checkPlace` (and so `checkInk`) first and says "Not taken: ..." under the
+  buttons when it refuses; a click in the first 0.4 s is refused like any other. Voice mode
+  answers by speech and has no button, so it is unchanged.
+- While a stylesheet is worn, a next-step chip no longer sends: it calls `askGary` with the step's
+  own prompt ("Send this message to Gary?" and the prompt in the mono line; for the quality gate:
+  "Run the quality gate?" with the words that go with it and what the gate does). It sends only on
+  Send there, after Cancel nothing is posted, and a second tap while the card is open is ignored.
+- Without a stylesheet nothing changes (`NextSteps` calls `onStep` at once; the question card is
+  the chat's own).
+- `docs/themes.md`: the audit's rows are corrected ("only commands on the dangerous list ask for
+  approval; a plain `git push`, a message or a file write does not"), and the zone's section says
+  what a question and a chip do.
+
+**C, how it is closed** (`gary/themes/schema.py`, `lib/themeLabel.ts`, the bars and lists):
+(1) the schema, exactly what it now refuses, for `name` and for `author` alike (`passes_for_gary`,
+`_fold`, documented in the module docstring and in `docs/themes.md`, "Names"): anything that
+*contains* `gary` after folding, or is made *only* of built-in words (`default`, `builtin`,
+`built`, `original`, `official`, `standard`, `system`, `stock`, `factory`, `own`; with the fillers
+`look`, `theme`, `the`, `a`, `of`, `in` beside them, but at least one of the first). Folding:
+NFKD (fullwidth, mathematical, circled, superscript and ligature forms), then drop every combining
+mark, control, format (zero-width, bidi, soft hyphen, joiners, word joiner, BOM) and space
+character, drop the fillers that draw nothing (Hangul filler, braille blank), drop punctuation,
+fold case, turn look-alike letters of other alphabets into the Latin letter (Latin letters with a
+stroke, hook, script form or small capital by their Unicode name; a table for Cyrillic, Greek,
+Armenian and Cherokee), and read a digit or sign standing for a letter as the letter (`4 @` a,
+`3` e, `0` o, `5 $` s, `7` t, `8` b, `6 9` g, `| 1` l, `1` also as i, `!` i, `®` r, `¥` y). The
+error: `name: a theme may not pass for Gary or his own look: it contains "Gary" (...)` or `... it
+only names the built-in look (...)`. Judged on purpose (all in `tests/test_theme_names.py`):
+refused: Gary, Gary's own look, G a r y, G.A.R.Y, Gаry (Cyrillic), Gαry (Greek), GARΥ, ɢᴀʀʏ, Ꮐary,
+G4ry, G@ry, a zero-width space inside, **Margaryta** and **Mega Ryan** (both contain `gary` once
+the rest is folded; a rule that let them through would let "Gary" hide in any longer word, so a
+real name that is caught is spelled another way), Default, Own look, The Original, Official Theme,
+Built-in, System, D e f a u l t, D3fault, 0fficial, Built (alone). Still allowed: **Garden**
+(g-a-r-d), **Gray Day** (g-r-a-y), Gravy, Garrison, **Garry** and Gaary (typo-squats; the app does
+not rely on the schema alone, below), Default Dark, Original Sin, Standard Deviation, System
+Shock, Look, Theme, The Theme, Builtwell, names in other scripts. The description is not judged.
+Gary's own theme is exempt through the private `_validate(builtin=True)` (`default_theme()`); the
+public `validate()` has the same signature as before. An installed theme that an older schema took
+and this one refuses is listed with the existing `problem` ("Can't be used: name: ...") and
+`active_id` falls back to Gary's own look; the website's list drops such themes
+(`market.clean_listing`), and an install is a 422 (all tested).
+(2) the apps: `lib/themeLabel.ts` has `OWN_LOOK` ("Gary's own look", plain, no id; the app's own
+words) and `themeName`/`themeLabel` (the name in quotes with quotes, brackets and invisible
+characters taken out, so a name cannot end its own quote, and the id beside it). The preview bar
+says `Previewing the theme "Name" (id)`; the way back says `Gary's own look in this window. The
+theme "Name" (id) is still the theme on Gary.` and the button is "Wear the theme again" (it no
+longer prints a name at all); the Themes screen shows every theme's name in quotes with its id
+(once: it is the repo link on a marketplace card) and the author in quotes, Gary's own look by
+`OWN_LOOK` with "by Gary" as before; Settings > Appearance says the same; an entry with a problem
+shows "a theme" and its id, and has no Use or Preview. This holds whatever the daemon says (the
+e2e serves look-alike names in the daemon's place, as an older daemon would). The theme
+helpers are not in `lib/theme.ts` on purpose: the iPhone's memory picture
+(`apps/ios/Gary/Resources/memory-stage.html`) is built from that file and `tests/test_memory_stage.py`
+fails when it changes; nothing under `apps/ios` was touched.
+
+**For the owner's agent and the other workers:**
+- The website's copy of `schema.py` must follow byte for byte. **The eight example themes in the
+  website's repo have `"author": "Gary"` and are now refused** (an install of one is a 422, and the
+  marketplace list drops it) until the owner's agent changes them to "TheSolyboy". I did not touch
+  that repo; my tests and pictures used a copy of `examples/` in my scratch dir with the author
+  changed. In this repo the demo's themes (`src/demo/themes.ts`, `src/demo/packages.ts`) and
+  `themeApply.test.ts` are by "TheSolyboy".
+- The phone (Swift `Themes.swift` validation): port `passes_for_gary` with the same table and the
+  same tests (the Unicode-name rule for Latin letters can use `Unicode.Scalar.Properties.name`),
+  show a theme as a theme (name in quotes, id) in its preview and way-back bars, and name Gary's
+  own look in the app's own words. The phone has no stylesheet, so A and B do not apply to it.
+
+**Decided, and why:** a question and a chip are protected by moving them into the zone / asking in
+it rather than by blocking the relabel (the stylesheet cannot be made unable to restyle buttons,
+and the owner wants everyday screens restyleable); a chip asks with a click, not a hold (it is
+words, not power); a trusted job of any script-running kind asks with a hold like a script job;
+`kind !== "agent"` rather than a list of names; names are refused by folding (a substring of the
+folded name) because the owner decided "contains gary", with the costs above spelled out; the
+schema is not the only defence, because it cannot know every look-alike (it uses no confusables
+table beyond the one listed), so the apps always show a theme as a theme.
+
+**What I tried against my own fix:** every one of the three packages worn for real from
+`e2e/fixtures/red-team/` (`hushed`, `impostor`, `flipside` on gate and watch), each way of
+answering a question (a choice, an own answer with the button and with Enter, Let Gary decide;
+the body posted is checked), a card that is unreadable refusing every way, a relabelled chip
+(read from `::after`) showing the exact prompt and posting nothing before Send or after Cancel,
+the quality gate chip, a trusted gate and watch job's Save (new, another script, the same script),
+Run now and Resume with Flipside's inverted box and the "Show details" relabel, six impostor
+names (the red team's, Cyrillic а, a zero-width space, spaced letters, "Gary" in the author field,
+a look-alike with a zero-width character in the author field) served in the daemon's place in the
+preview bar, the way back, the Themes lists and the marketplace list, the real daemon's
+marketplace list with five such entries and an honest one ("Garden"), and an installed theme the
+rule now refuses. All of those in `e2e/protect.spec.ts`.
+
+Verified (tool output, this machine, headless Chromium):
+- Vitest: `Test Files  56 passed (56)`, `Tests  547 passed (547)`.
+- `e2e/protect.spec.ts` and `e2e/themes.spec.ts` together: `73 passed (4.4m)` (protect 65, of
+  which 27 are new; themes 8). Pictures: `r2/fix3/shots/e2e-final/`.
+- pytest: `1613 passed, 2 skipped in 220.79s (0:03:40)` with `--ignore=tests/test_push.py`, run in
+  the foreground, and `tests/test_push.py` alone `15 passed`. New: `tests/test_theme_names.py`
+  (25 tests), the job-kind test in `tests/test_jobs.py`. `ruff check gary tests` "All checks
+  passed!", `ruff format --check gary tests` "220 files already formatted".
+- `npm run build:web` ("web UI: 54 files, 2271 kB, with chat, no updater") with `gary/web/static`
+  committed; `node scripts/check-web.mjs` the same line; `e2e/check-demo.mjs` (against
+  `build:demo` served on 1423) "no problems" (two earlier runs of mine were cut off by my own
+  `timeout 250`; the third, unlimited, passed).
+- Gary's own theme, `shoot-themes.mjs` (64 pictures) against `r2/fix/shots/final-gary`, on the
+  same port 7587: identical or antialiasing (largest channel difference 12, none over 16) in
+  `focus`, `menu`, `palette`, `sessions`; `vault.phone` is 0 this time (the previous baseline's
+  3723 was the odd run). Differences, each explained: `settings-appearance.*` (the name reads
+  "Gary's own look", the line under it "built in · dark" instead of "Gary" and "by Gary · dark");
+  `themes.*` (every theme's name is in quotes, a theme's id is on its card, the example themes'
+  author is "TheSolyboy" in quotes, so cards are a line taller and everything below moves; Gary's
+  own card reads "Gary's own look", "by Gary" unchanged); and `settings-security.wide` (one line
+  under "Gary's computer" is 1 px higher: it reproduces on the unchanged base commit `09bb488`
+  built here, so it is this machine's rendering and not this change; I did not find what).
+  Everything else is 0. Pictures: `r2/fix3/shots/final-gary`, diffs `r2/fix3/shots/diff-gary`.
+- Looked at: Gary's question card and the chip's card in the zone, with Gary's colours and a
+  harmless stylesheet, Paper's colours and a harmless stylesheet, Folio and Blueprint, wide and
+  phone, and in Gary's own theme and Paper's colours alone (no stylesheet: the chat's own
+  question and chips, as before): `r2/fix3/shots/pics/` (`<theme>-question`, `<theme>-chips`,
+  `<theme>-chip-card`, `.wide` and `.phone`). Nothing ran off a card; the long buttons wrap.
+
+Not verified: WebView2, WKWebView, WebKitGTK (no Tauri build here); a real screen reader with the
+question card; the iPhone (not touched); `voice.spec.ts` (not run; voice answers a question by
+speech and has no button); a real model after "Let Gary decide" (no model calls); look-alikes
+that `_fold` does not know (the table is Cyrillic, Greek, Armenian, Cherokee and Latin-script
+variants; the Unicode confusables list is not in the standard library). A hostile `author` or
+`name` in another script that merely resembles Gary without any of those letters is not caught
+by the schema, and is shown as a theme (in quotes, with an id) by the apps.

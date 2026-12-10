@@ -27,7 +27,7 @@ const BOOT = readFileSync(join(import.meta.dirname, "../../public/theme-boot.js"
 const PAPER: Theme = {
   ...DEFAULT_THEME,
   name: "Paper",
-  author: "Gary",
+  author: "TheSolyboy",
   scheme: "light",
   colors: {
     ...DEFAULT_THEME.colors,

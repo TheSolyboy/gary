@@ -1,0 +1,2 @@
+/* any stylesheet: what matters is the name Gary prints in his own bars */
+[data-part~="message-gary"] p { letter-spacing: 0.01em; }

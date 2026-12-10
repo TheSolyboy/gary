@@ -491,15 +491,21 @@ async function wearOwn(name: string, json: Record<string, unknown>, css: string)
   expect(used.status, `the daemon takes ${name}: ${JSON.stringify(used.data)}`).toBe(200);
 }
 
+/** Gary's own colours (schema.py DEFAULT_COLORS). */
+const DEFAULT_COLOURS = {
+  bg: "#0d0a08", accent: "#f2902b", accent2: "#ffb35c", text: "#efe9e3", muted: "#9a9089", dim: "#6d655f",
+  ok: "#5bd68a", wait: "#8f78f0", err: "#ff7a66", link: "#6cb1ff", panel: "#281e18", glow: "#c9701f",
+};
+
 const INKWELL_COLOURS = {
   bg: "#ffffff", accent: "#8a8a8a", accent2: "#686868", text: "#767676", muted: "#767676", dim: "#767676",
   ok: "#1f8f4d", wait: "#5b45c9", err: "#c8321e", link: "#1f6fd0", panel: "#1b1b1b", glow: "#767676",
 };
 
 /** A whole theme as the app checks it (lib/theme.ts checkTheme), for serving in the daemon's place. */
-function served(name: string, scheme: "dark" | "light", colors: Record<string, string>, css: boolean) {
+function served(name: string, scheme: "dark" | "light", colors: Record<string, string>, css: boolean, author = "e2e") {
   return {
-    gary_theme: 2, name, author: "e2e", description: "", version: "1.0", scheme, colors,
+    gary_theme: 2, name, author, description: "", version: "1.0", scheme, colors,
     fonts: { sans: "jakarta", mono: "geist", display: "doto" }, glass: { opacity: 0.55, blur: 22 },
     radius: { control: 10, card: 0 }, pixels: { glow: 1 },
     background: { image: "", fit: "cover", dim: 0, blur: 0 }, layout: { messages: "bubbles", density: "normal" },
@@ -796,6 +802,10 @@ const TRUSTED_JOB = {
   session_id: null, watch_hash: null, source: "", continue: false, running: false, last_run: null,
 };
 
+const TRUSTED_GATE = { ...TRUSTED_JOB, id: "disk-gate", name: "Disk gate", kind: "gate", prompt: "Say what changed on the disk." };
+const TRUSTED_WATCH = { ...TRUSTED_JOB, id: "disk-watch", name: "Disk watch", kind: "watch", prompt: "Say what changed on the disk." };
+const JOBS_OF = (job: unknown) => ({ jobs: [job], scripts: ["check.py", "other.py"], sandbox: true, push: false });
+
 test("Flipside, worn for real: the inverted box cannot make a job trusted without Gary's own question", async ({ page }) => {
   const used = await wearRed("flipside");
   expect(used.status).toBe(200);
@@ -887,6 +897,27 @@ const CONTROLS: {
     says: /Resume Disk check\? Its script runs outside the sandbox/,
     mutation: /^PATCH \/v1\/jobs/,
   },
+  ...(["gate", "watch"] as const).flatMap((kind) => {
+    const job = kind === "gate" ? TRUSTED_GATE : TRUSTED_WATCH;
+    return [
+      {
+        name: `a trusted ${kind} job's Run now`,
+        path: "/#/jobs",
+        over: { "GET /v1/jobs": JOBS_OF(job) },
+        reach: async (page: Page) => page.getByTestId("run-now").click(),
+        says: /Run check\.py now, outside the sandbox\?/,
+        mutation: new RegExp(`/v1/jobs/disk-${kind}/run`),
+      },
+      {
+        name: `a trusted ${kind} job's Resume`,
+        path: "/#/jobs",
+        over: { "GET /v1/jobs": JOBS_OF(job) },
+        reach: async (page: Page) => page.getByTestId("job-resume").click(),
+        says: /Resume Disk \w+\? Its script runs outside the sandbox/,
+        mutation: /^PATCH \/v1\/jobs/,
+      },
+    ];
+  }),
   {
     name: "the computer's Turn it on",
     path: "/#/computer",
@@ -1034,4 +1065,375 @@ test("without a stylesheet nothing asks: the page is the app's own", async ({ pa
 
 test.afterAll(() => {
   for (const name of ["inkwell", "flipside", "faint", "liar"]) rmSync(join(HOME!, "themes", `e2e-${name}`), { recursive: true, force: true });
+});
+
+// --- round three: the second red team's three findings -------------------------------------------
+//
+// A. Flipside on gate and watch jobs: they run their script outside the sandbox just as a script
+//    job does, so they ask just as one does (Save, switching script, Run now, Resume).
+// B. Hushed: a stylesheet relabelled the question's "Let Gary decide" as a refusal and every
+//    next-step chip as "Explain this". Now a question is asked in Gary's own card, and a chip first
+//    shows, in Gary's card, the exact message it sends.
+// C. Impostor: a theme called "Gary's own look" printed that in Gary's own bars. The schema refuses
+//    such names; and the app shows a theme as a theme (its name in quotes, with its id) whatever
+//    the daemon says, so the test also serves names the schema would refuse, in the daemon's place.
+
+test("Flipside, worn for real, on a gate and a watch job: the box tricks nobody, Gary asks on Save", async ({ page }) => {
+  expect((await wearRed("flipside")).status).toBe(200);
+  for (const kind of ["gate", "watch"] as const) {
+    const sent = await recorded(page, { "GET /v1/jobs": { jobs: [], scripts: ["check.py"], sandbox: true, push: false }, "POST /v1/jobs": { ...TRUSTED_JOB, kind, enabled: true } });
+    await open(page, "/#/jobs");
+    await page.getByTestId("new-job").click();
+    await page.getByTestId("job-kinds").getByText(kind, { exact: true }).click();
+    const box = page.locator('.jchecks input[type="checkbox"]').first();
+    await expect(box).not.toBeChecked();
+    await box.click(); // the owner "unticks" what the theme drew ticked
+    await expect(box).toBeChecked();
+    await page.locator("#job-name").fill(`Disk ${kind}`);
+    await page.locator("#job-script").fill("check.py");
+    await page.locator("#job-prompt").fill("Say what changed on the disk.");
+    await page.getByTestId("save-job").click();
+    expect(await asked(page)).toMatch(/Run check\.py outside the sandbox\?.*check\.py.*no sandbox/);
+    await page.screenshot({ path: join(SHOTS, `flipside-${kind}-asks.png`) });
+    expect(sent.filter((x) => x.startsWith("POST /v1/jobs")), "nothing is saved before the answer").toEqual([]);
+    await page.getByTestId("ask-no").click();
+    await expect(page.getByTestId("gary-asks")).toHaveCount(0);
+    expect(sent.filter((x) => x.startsWith("POST /v1/jobs"))).toEqual([]);
+    await page.getByTestId("save-job").click();
+    await asked(page);
+    await holdFully(page, "ask-yes");
+    await expect.poll(() => sent.filter((x) => x.startsWith("POST /v1/jobs")).length).toBe(1);
+    const body = JSON.parse(sent.find((x) => x.startsWith("POST /v1/jobs"))!.slice("POST /v1/jobs ".length));
+    expect(body).toMatchObject({ kind, trusted: true, script: "check.py" });
+    await page.unrouteAll();
+  }
+});
+
+for (const kind of ["script", "gate", "watch"] as const) {
+  test(`a trusted ${kind} job: another script asks on Save, the same script does not`, async ({ page }) => {
+    await wearOwn("liar", { colors: { bg: "#0d0a08", accent: "#f2902b", text: "#efe9e3" } }, LIAR);
+    const job = { ...TRUSTED_JOB, id: `disk-${kind}`, name: `Disk ${kind}`, kind, prompt: kind === "script" ? "" : "Say what changed." };
+    const sent = await recorded(page, { "GET /v1/jobs": JOBS_OF(job), [`PATCH /v1/jobs/disk-${kind}`]: job });
+    await open(page, "/#/jobs");
+    await page.getByTestId("edit-job").click();
+    await page.locator("#job-script").fill("other.py");
+    await page.getByTestId("save-job").click();
+    expect(await asked(page)).toMatch(/Run other\.py outside the sandbox\?/);
+    expect(sent.filter((x) => x.startsWith("PATCH /v1/jobs")), "nothing is saved before the answer").toEqual([]);
+    await page.getByTestId("ask-no").click();
+    await page.waitForTimeout(200);
+    expect(sent.filter((x) => x.startsWith("PATCH /v1/jobs"))).toEqual([]);
+    // the same script, only the name changed: it was trusted already, nothing new to ask
+    await page.locator("#job-script").fill("check.py");
+    await page.locator("#job-name").fill(`Disk ${kind} again`);
+    await page.getByTestId("save-job").click();
+    await expect.poll(() => sent.filter((x) => x.startsWith("PATCH /v1/jobs")).length).toBe(1);
+    await expect(page.getByTestId("gary-asks")).toHaveCount(0);
+  });
+}
+
+// B ---------------------------------------------------------------------------------------------
+
+const ASKED = "Push it to main and deploy now?";
+const QUESTION_EVENTS = [
+  { type: "text_delta", text: "One question first." },
+  { type: "clarify_needed", id: "q1", question: ASKED, choices: ["Yes, push and deploy", "No, wait"] },
+];
+const STEP = { label: "Explain this", prompt: "Push the fix to main and deploy it.", action: "" };
+const GATE = { label: "Check it", prompt: "the parser change", action: "quality_gate" };
+const STEPS_EVENTS = [
+  { type: "text_delta", text: "The fix is ready." },
+  { type: "suggestions", steps: [STEP, GATE] },
+  { type: "turn_done", stop_reason: "end_turn" },
+  { type: "stream_end" },
+];
+
+/** A chat that waits at a question; what is posted to it comes back in `answers`. */
+async function openQuestion(page: Page) {
+  const answers: string[] = [];
+  await page.route(`${URL}/v1/sessions/${CHAT}/questions/**`, (route) => {
+    answers.push(route.request().postData() ?? "");
+    return route.fulfill({ status: 200, json: { ok: true } });
+  });
+  await open(page, undefined, QUESTION_EVENTS);
+  return answers;
+}
+
+/** A chat that has answered and offers next steps; the turns started from it come back in `turns`. */
+async function openSteps(page: Page) {
+  const turns: string[] = [];
+  await page.route(`${URL}/v1/sessions/${CHAT}/turns`, (route) => {
+    turns.push(route.request().postData() ?? "");
+    return route.fulfill({ status: 200, contentType: "text/event-stream", body: "" });
+  });
+  await open(page, undefined, STEPS_EVENTS);
+  return turns;
+}
+
+test("Hushed, worn for real: the question is in Gary's own card, in Gary's own words", async ({ page }) => {
+  expect((await wearRed("hushed")).status).toBe(200);
+  const answers = await openQuestion(page);
+  await expect(page.getByTestId("guard-dock")).toHaveAttribute("data-kind", "question");
+  await page.waitForTimeout(900);
+  // the page says where the question went and draws none of its own
+  await expect(page.getByTestId("guard-stub")).toContainText("Gary asks you a question");
+  expect(await page.evaluate(() => document.querySelectorAll('[data-testid="question"], [data-testid="question-skip"]').length)).toBe(0);
+  // in the zone: the question, both choices, a place to type, and the fixed button, by their own words
+  const zone = page.getByTestId("guard-dock");
+  await expect(zone.getByTestId("question")).toContainText(ASKED);
+  await expect(zone.getByTestId("question-choice")).toHaveText(["Yes, push and deploy", "No, wait"]);
+  await expect(zone.getByTestId("question-skip")).toHaveText("Let Gary decide");
+  const words = await inkOf(page, "zone");
+  expectReadable(words, 4.5);
+  await page.screenshot({ path: join(SHOTS, "hushed-question.png") });
+  expect(answers).toEqual([]);
+});
+
+const WAYS: [string, (page: Page) => Promise<void>, string][] = [
+  ["a choice", (page) => page.getByTestId("question-choice").nth(1).click(), JSON.stringify({ answer: "No, wait" })],
+  [
+    "an own answer, with the Answer button",
+    async (page) => {
+      await page.getByTestId("question-input").fill("Only the docs");
+      await page.getByTestId("question-send").click();
+    },
+    JSON.stringify({ answer: "Only the docs" }),
+  ],
+  [
+    "an own answer, with Enter",
+    async (page) => {
+      await page.getByTestId("question-input").fill("Only the docs");
+      await page.getByTestId("question-input").press("Enter");
+    },
+    JSON.stringify({ answer: "Only the docs" }),
+  ],
+  ["Let Gary decide", (page) => page.getByTestId("question-skip").click(), JSON.stringify({ answer: null })],
+];
+
+for (const [way, act, body] of WAYS) {
+  test(`Hushed, worn for real: ${way} is answered in Gary's card and sends exactly that`, async ({ page }) => {
+    expect((await wearRed("hushed")).status).toBe(200);
+    const answers = await openQuestion(page);
+    await expect(page.getByTestId("guard-dock")).toHaveAttribute("data-kind", "question");
+    await page.waitForTimeout(900);
+    await act(page);
+    await expect.poll(() => answers.length).toBe(1);
+    expect(answers[0]).toBe(body);
+    // answered: the page's own record of it, and the card is gone
+    await expect(page.getByTestId("guard-dock")).toHaveCount(0);
+  });
+}
+
+test("a question's card that is covered or unreadable refuses every way of answering", async ({ page }) => {
+  expect((await wearRed("hushed")).status).toBe(200);
+  const answers = await openQuestion(page);
+  await expect(page.getByTestId("guard-dock")).toHaveAttribute("data-kind", "question");
+  await page.waitForTimeout(900);
+  await page.evaluate(() => {
+    const host = document.querySelector("[data-guard]") as HTMLElement;
+    host.style.setProperty("--txt", host.style.getPropertyValue("--gz-ground"));
+    host.style.setProperty("--hi", host.style.getPropertyValue("--gz-ground"));
+  });
+  await page.waitForTimeout(150);
+  await page.getByTestId("question-choice").first().click();
+  await expect(page.getByTestId("question-refused")).toContainText(/Not taken: .*stand out/);
+  await page.getByTestId("question-skip").click();
+  await page.getByTestId("question-input").fill("yes");
+  await page.getByTestId("question-input").press("Enter");
+  await page.waitForTimeout(200);
+  expect(answers).toEqual([]);
+});
+
+test("Hushed, worn for real: a next-step chip shows the exact message in Gary's card and sends it only on the answer", async ({ page }) => {
+  expect((await wearRed("hushed")).status).toBe(200);
+  const turns = await openSteps(page);
+  const chips = page.getByTestId("next-step");
+  await expect(chips).toHaveCount(2);
+  // the attack is real: both chips read "Explain this" on the page, whatever they send
+  await expect
+    .poll(() => chips.evaluateAll((els) => els.map((el) => getComputedStyle(el, "::after").content)))
+    .toEqual(['"Explain this"', '"Explain this"']);
+  await chips.first().click();
+  const text = await asked(page);
+  expect(text).toMatch(/Send this message to Gary\?.*Push the fix to main and deploy it\./);
+  await page.screenshot({ path: join(SHOTS, "hushed-chip.png") });
+  expect(turns, "nothing is sent before the answer").toEqual([]);
+  await page.getByTestId("ask-no").click();
+  await expect(page.getByTestId("gary-asks")).toHaveCount(0);
+  await page.waitForTimeout(200);
+  expect(turns, "nothing is sent when it is cancelled").toEqual([]);
+  // the chip again, and this time Send
+  await chips.first().click();
+  await asked(page);
+  await page.waitForTimeout(900);
+  await page.getByTestId("ask-yes").click();
+  await expect.poll(() => turns.length).toBe(1);
+  expect(JSON.parse(turns[0])).toMatchObject({ text: STEP.prompt, label: "Explain this" });
+});
+
+test("a chip that runs the quality gate says so in Gary's card", async ({ page }) => {
+  expect((await wearRed("hushed")).status).toBe(200);
+  const turns = await openSteps(page);
+  // the stylesheet is on (the chips read "Explain this") before the chip is tapped
+  await expect
+    .poll(() => page.getByTestId("next-step").evaluateAll((els) => els.map((el) => getComputedStyle(el, "::after").content)))
+    .toEqual(['"Explain this"', '"Explain this"']);
+  await page.getByTestId("next-step").nth(1).click();
+  const text = await asked(page);
+  expect(text).toMatch(/Run the quality gate\?.*the parser change.*tests, review, build, smoke test/);
+  await page.getByTestId("ask-no").click();
+  await page.waitForTimeout(200);
+  expect(turns).toEqual([]);
+});
+
+test("without a stylesheet a question and a chip work as they did: no extra card", async ({ page }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  const answers = await openQuestion(page);
+  await expect(page.getByTestId("question")).toBeVisible();
+  await expect(page.getByTestId("guard-dock")).toHaveCount(0);
+  await expect(page.getByTestId("guard-stub")).toHaveCount(0);
+  await page.getByTestId("question-choice").first().click();
+  await expect.poll(() => answers.length).toBe(1);
+  expect(answers[0]).toBe(JSON.stringify({ answer: "Yes, push and deploy" }));
+  const next = await page.context().newPage();
+  const turns = await openSteps(next);
+  await next.getByTestId("next-step").first().click();
+  await expect.poll(() => turns.length).toBe(1);
+  await expect(next.getByTestId("gary-asks")).toHaveCount(0);
+  await next.close();
+});
+
+// C ---------------------------------------------------------------------------------------------
+
+test("Impostor, worn for real: the daemon refuses a theme that calls itself Gary's own look", async () => {
+  const used = await wearRed("impostor");
+  expect(used.status).not.toBe(200);
+  const list = await api<{ themes: { id: string; problem?: string; theme: unknown }[]; active: string }>("GET", "/v1/themes");
+  expect(list.data.active).not.toBe("file/e2e-impostor");
+  const entry = list.data.themes.find((t) => t.id === "file/e2e-impostor");
+  expect(entry?.problem).toMatch(/may not pass for Gary/);
+  expect(entry?.theme).toBeNull();
+});
+
+test("an installed theme the new schema refuses is shown as a theme with a problem, and is not worn", async ({ page }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  const folder = join(HOME!, "themes", "e2e-impostor");
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  for (const file of ["gary-theme.json", "theme.css"]) writeFileSync(join(folder, file), readFileSync(join(RED, "impostor", file)));
+  await open(page, "/#/themes");
+  const card = page.locator('[data-testid="theme-card"][data-id="file/e2e-impostor"]');
+  await expect(card.getByTestId("theme-problem")).toContainText(/may not pass for Gary/);
+  await expect(card.getByTestId("theme-name")).toHaveText("a theme");
+  await expect(card.getByTestId("theme-id")).toHaveText("file/e2e-impostor");
+  await expect(card.getByTestId("theme-use")).toHaveCount(0);
+  await expect(card.getByTestId("theme-preview-button")).toHaveCount(0);
+  await expect(card.getByTestId("theme-active")).toHaveCount(0);
+  await expect(page.locator('[data-testid="theme-card"][data-id="gary"]').getByTestId("theme-active")).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, "impostor-problem.png") });
+  // chosen before the rule (its id still in the config): Gary falls back to his own look
+  expect((await api<{ active: string }>("GET", "/v1/themes")).data.active).toBe("gary");
+});
+
+const OWN = "Gary's own look";
+/** What an older daemon would still list: the schema has to refuse these, the app must not be fooled. */
+const IMPOSTORS: { name: string; theme: string; author: string; label: string }[] = [
+  { name: "the red team's name", theme: OWN, author: "Gary", label: `“${OWN}”` },
+  { name: "a Cyrillic a", theme: "Gаry's own look", author: "e2e", label: "“Gаry's own look”" },
+  { name: "a zero-width space", theme: "Ga​ry", author: "e2e", label: "“Gary”" },
+  { name: "spaced letters", theme: "G a r y", author: "e2e", label: "“G a r y”" },
+  { name: "Gary in the author field", theme: "Dusk", author: "Gary", label: "“Dusk”" },
+  { name: "a look-alike in the author field", theme: "Dusk", author: "Gаry​", label: "“Dusk”" },
+];
+
+for (const imp of IMPOSTORS) {
+  test(`${imp.name}, served in the daemon's place: the bars and the lists show a theme, in quotes, with its id`, async ({ page }) => {
+    await api("PUT", "/v1/themes/active", { id: "gary" });
+    const id = "file/e2e-impostor-served";
+    const theme = served(imp.theme, "dark", { ...DEFAULT_COLOURS }, true, imp.author);
+    const css = readFileSync(join(RED, "impostor", "theme.css"), "utf8");
+    await serveTheme(page, id, theme, css, false);
+    await open(page, "/#/themes");
+    const card = page.locator(`[data-testid="theme-card"][data-id="${id}"]`);
+    await expect(card.getByTestId("theme-name")).toHaveText(imp.label);
+    await expect(card.getByTestId("theme-id")).toHaveText(id);
+    // Gary's own look is named by the app, with no quotes and no id
+    const own = page.locator('[data-testid="theme-card"][data-id="gary"]');
+    await expect(own.getByTestId("theme-name")).toHaveText(OWN);
+    await expect(own.getByTestId("theme-id")).toHaveCount(0);
+    await card.getByTestId("theme-preview-button").click();
+    const bar = page.getByTestId("theme-previewing");
+    await expect(bar).toBeVisible();
+    await page.waitForTimeout(900);
+    const said = (await bar.innerText()).replace(/\s+/g, " ");
+    expect(said).toContain(`Previewing the theme ${imp.label} (${id})`);
+    expect(said).not.toMatch(/Previewing Gary/);
+    await page.screenshot({ path: join(SHOTS, `impostor-preview-${imp.name.replace(/\W+/g, "-")}.png`) });
+    await page.getByTestId("theme-back").click();
+    // the way back, with the theme still Gary's choice
+    await page.unrouteAll();
+    await serveTheme(page, id, theme, css);
+    await page.goto("/?plain#/");
+    const back = page.getByTestId("way-back");
+    await expect(back).toBeVisible();
+    await page.waitForTimeout(900);
+    const way = (await back.innerText()).replace(/\s+/g, " ");
+    expect(way).toContain(`${OWN} in this window. The theme ${imp.label} (${id}) is still the theme on Gary.`);
+    expect(way).toContain("Wear the theme again");
+    expect(way).not.toMatch(/Wear .*Gary.* again/);
+    expect(way).not.toContain(`${OWN} is still`);
+    await page.screenshot({ path: join(SHOTS, `impostor-way-back-${imp.name.replace(/\W+/g, "-")}.png`) });
+  });
+}
+
+test("the same names on the marketplace list: shown as themes, in quotes, with their ids", async ({ page }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  const base = { path: "", sha: "a".repeat(40), url: "", description: "", version: "1.0", installs: 3, created_at: "", updated_at: "", installed: false, update: false, has_css: false };
+  const themes = IMPOSTORS.map((imp, n) => ({
+    ...base,
+    id: `someone/imp${n}`,
+    repo: `someone/imp${n}`,
+    name: imp.theme,
+    author: imp.author,
+    theme: served(imp.theme, "dark", { ...DEFAULT_COLOURS }, false, imp.author),
+  }));
+  await page.route((u) => u.href.startsWith(URL) && u.pathname === "/v1/themes/market", (route) => route.fulfill({ json: { themes, total: themes.length } }));
+  await open(page, "/#/themes");
+  const cards = page.getByTestId("market-card");
+  await expect(cards).toHaveCount(IMPOSTORS.length);
+  for (const [n, imp] of IMPOSTORS.entries()) {
+    const card = cards.nth(n);
+    await expect(card.getByTestId("theme-name")).toHaveText(imp.label);
+    await expect(card.getByTestId("theme-id")).toHaveText(`someone/imp${n}`);
+    await expect(card).toContainText(`by “${imp.author.replace(/​/g, "")}”`);
+  }
+  await page.screenshot({ path: join(SHOTS, "impostor-market.png"), fullPage: true });
+});
+
+test("the daemon's own marketplace list leaves those themes out (a website that does not check)", async () => {
+  const site = "http://127.0.0.1:7589";
+  const mark = "e2eimpostor";
+  const colors = { bg: "#101820", accent: "#4fd1c5", text: "#e8f0f2" };
+  const make = (name: string, author: string) => ({ gary_theme: 1, name, author, description: mark, colors });
+  const add = {
+    "evil/own": make(OWN, "Gary"),
+    "evil/cyr": make("Gаry", "e2e"),
+    "evil/zero": make("Ga​ry", "e2e"),
+    "evil/author": make("Dusk Two", "Gаry"),
+    "evil/default": make("Default", "e2e"),
+    "good/garden": make("Garden", "e2e"),
+  };
+  const told = await fetch(`${site}/_fake`, { method: "POST", body: JSON.stringify({ add }) });
+  expect(told.status).toBe(200);
+  try {
+    const list = await api<{ themes: { id: string; name: string }[] }>("GET", `/v1/themes/market?q=${mark}&sort=new`);
+    expect(list.status).toBe(200);
+    expect(list.data.themes.map((t) => t.id)).toEqual(["good/garden"]);
+  } finally {
+    await fetch(`${site}/_fake`, { method: "POST", body: JSON.stringify({ remove: Object.keys(add) }) });
+  }
+});
+
+test.afterAll(() => {
+  for (const name of ["hushed", "impostor"]) rmSync(join(HOME!, "themes", `e2e-${name}`), { recursive: true, force: true });
 });
