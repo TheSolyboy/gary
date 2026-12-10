@@ -474,6 +474,13 @@ model says the outcome.
 
 With `read_only = false` a spoken turn has the tools a typed turn has, still on the voice model.
 
+In the desktop app and the web UI, Settings > Voice has all three (the model and effort pickers
+start with "Same as the chat", and "Voice may only read" has a switch with one line saying what it
+means), and a Gary below API level 28 gets a line saying it is too old for them. The voice panel
+says which model is talking and, when reading only is on, "Reads only"; while a subagent works for
+it, a strip names the subagent, the model it runs on and what it is doing, and the subagent's
+approval is the card over the visualizer, with its name.
+
 A spoken message is stored as you said it, with `meta.voice: true` (the notes are never stored).
 In a spoken turn every earlier spoken message gets the same notes again in the request, so each
 spoken turn starts exactly as the last one ended and the provider reads its prompt cache instead of

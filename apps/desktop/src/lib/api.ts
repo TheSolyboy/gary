@@ -39,6 +39,8 @@ export const VOICE_API = 25;
 export const THEME_FILES_API = 27;
 /** Voice mode in the apps: /v1/voice/usage, each voice's category and the default voice. */
 export const VOICE_USAGE_API = 26;
+/** Voice's own model and effort, and "Voice may only read" (`model`, `effort`, `read_only`). */
+export const VOICE_MODEL_API = 28;
 
 /** GET /v1/voice and `voice` in /v1/config (API 25). */
 export interface VoiceSettings {
@@ -52,6 +54,12 @@ export interface VoiceSettings {
   stt_model: string;
   /** A short language code; "" means the provider detects it. */
   language: string;
+  /** API 28: the model a spoken turn runs on (provider/model); "" means the chat's own. */
+  model?: string;
+  /** API 28: its effort (low ... max); "" means the chat's own. */
+  effort?: string;
+  /** API 28: a spoken turn may only read; harder jobs go to a subagent on the chat's model. */
+  read_only?: boolean;
 }
 
 export interface VoiceInfo {

@@ -24,6 +24,7 @@ import { QuiffFlight, type Flight } from "../components/QuiffFlight";
 import { AttachButtons, PendingFiles, usePendingFiles } from "../components/Attachments";
 import { MessageInput } from "../components/MessageInput";
 import { VoicePanel } from "../components/VoicePanel";
+import { firstApproval, whoTalks, workingChildren } from "../lib/voiceWho";
 import { GuardDock, waitingIn } from "../components/Guard";
 import { useLook } from "../lib/look";
 import type { SlashRow } from "../lib/compose";
@@ -73,7 +74,6 @@ import {
   answerQuestion,
   giveSecret,
   applyEvent,
-  pendingApprovals,
   approvalFailed,
   beforeRunningTurn,
   emptyTranscript,
@@ -763,6 +763,10 @@ export function Chat({
 
   const agent = agentOf(agents, id ? (session?.agent ?? session?.profile) : draftAgent);
   const model = session?.model ?? draftModel ?? (agent.model || status?.model) ?? "";
+  // voice mode: who talks, what waits for approval (also a subagent's), who works for it
+  const voiceWho = whoTalks(voiceSettings.data, health.api ?? 1, model);
+  const voiceApproval = useMemo(() => firstApproval(t), [t]);
+  const voiceHelpers = useMemo(() => workingChildren(t), [t]);
   const title = session ? sessionTitle(session.title, session.id) : id ? "…" : "New session";
   const blocks = groupBlocks(t.items);
   const waitingFirst = t.running && t.items[t.items.length - 1]?.kind === "user";
@@ -974,7 +978,10 @@ export function Chat({
             </div>
           ) : voiceOn ? (
             <VoicePanel
-              approval={pendingApprovals(t)[0] ?? null}
+              approval={voiceApproval}
+              who={voiceWho}
+              helpers={voiceHelpers}
+              chatModel={model}
               onAnswer={(approvalId, approved) => void answer(approvalId, approved)}
               onSettings={() => openSettings(go, "voice")}
               usage={voiceUsage}

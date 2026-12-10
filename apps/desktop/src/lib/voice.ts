@@ -19,7 +19,7 @@ import { EndOfSpeech, ENDING, TalkOver } from "./voiceEnd";
 import { getPref } from "./prefs";
 import { Mic, MicError, Speaker, silence, type Sound } from "./voiceAudio";
 import { OFF, VOICE_WORDS, listens, step, type Failure, type VoiceEvent, type VoiceState } from "./voiceLoop";
-import { Sentences, answerSoFar, nextChunk, speakable } from "./voiceSpeech";
+import { Sentences, answerSoFar, nextChunk, speakable, textClosed } from "./voiceSpeech";
 import { pendingApprovals, type Transcript } from "./transcript";
 
 /** What the chat lets voice mode do. */
@@ -203,11 +203,12 @@ export class VoiceMode {
     } else if (!wasRunning && t.running) {
       this.dispatch({ type: "turn-started" });
     }
-    // an approval: stop, say one line, and wait for it on screen
+    // an approval: say what was said before it, then one line, and wait for it on screen
     if (t.running && pendingApprovals(t).length + childApprovals(t) > 0) {
       if (this.state.phase !== "waiting") {
-        this.speaker?.hush();
-        this.waiting = [];
+        // what the model said before the call ("I will hand that to a helper.") plays out and is
+        // not cut off; what is yet to be said is not dropped either, the approval line follows it
+        if (phase === "thinking" || phase === "speaking") this.speakSoFar(t);
         this.stopListening();
         this.dispatch({ type: "approval" });
       }
@@ -223,9 +224,7 @@ export class VoiceMode {
     }
     const now = this.state.phase;
     if (now === "thinking" || now === "speaking") {
-      // what is new of the answer
-      const text = answerSoFar(t.items);
-      if (!this.state.muted) this.queue(t.running ? this.sentences.push(text) : this.sentences.end(text));
+      this.speakSoFar(t);
       // a question, with or without choices: read it out, his next words answer it
       const question = openQuestion(t);
       if (question && !this.asked.has(question.id)) {
@@ -235,6 +234,17 @@ export class VoiceMode {
       }
     }
     if (wasRunning && !t.running) this.dispatch({ type: "turn-ended" });
+  }
+
+  /**
+   * What is new of the answer, said. While the model still writes, a sentence waits for its end;
+   * when a tool call came after the text (a hand-over to a subagent, say) the text is complete,
+   * a last piece without a full stop included, and is said at once, not when the call is over.
+   */
+  private speakSoFar(t: Transcript): void {
+    if (this.state.muted) return;
+    const text = answerSoFar(t.items);
+    this.queue(t.running && !textClosed(t.items) ? this.sentences.push(text) : this.sentences.end(text));
   }
 
   subscribe = (listener: () => void): (() => void) => {

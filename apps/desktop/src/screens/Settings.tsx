@@ -31,7 +31,7 @@ import type {
   TrustEntry,
   VaultState,
 } from "../lib/api";
-import { ATTACH_API, MEMORY_EDIT_API, MIN_API, VOICE_USAGE_API, type VoiceInfo, type VoiceSettings, type VoiceUsage } from "../lib/api";
+import { ATTACH_API, MEMORY_EDIT_API, MIN_API, VOICE_MODEL_API, VOICE_USAGE_API, type VoiceInfo, type VoiceSettings, type VoiceUsage } from "../lib/api";
 import { useGary } from "../lib/context";
 import { cacheKey, invalidate, peek, put } from "../lib/cache";
 import { MOTION_SETTINGS, useBigMotionSetting, useMotion, useMotionSetting } from "../lib/motion";
@@ -569,14 +569,17 @@ function FallbackList({
 function Row({
   label,
   hint,
+  wide,
   children,
 }: {
   label: string;
   hint?: ReactNode;
+  /** A long hint: it wraps beside the control instead of pushing the control to its own line. */
+  wide?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="seg-row">
+    <div className={wide ? "seg-row seg-wide" : "seg-row"}>
       <span>
         {label}
         {hint ? (
@@ -835,6 +838,7 @@ function VoiceSection({
           )}
         </select>
       </Row>
+      <VoiceWho voice={voice} change={change} busy={busy} chatModel={config.model} />
       <h3 className="ssub">This app</h3>
       <div className="seg-row" data-testid="voice-visualizer-setting">
         <span>
@@ -863,6 +867,78 @@ function VoiceSection({
         </>
       )}
     </Section>
+  );
+}
+
+/** Who answers when you talk, and what they may do (API 28). */
+export function VoiceWho({
+  voice,
+  change,
+  busy,
+  chatModel,
+}: {
+  voice: VoiceSettings;
+  change: (changes: Record<string, unknown>) => Promise<void>;
+  busy: boolean;
+  chatModel: string;
+}) {
+  const { health } = useGary();
+  if ((health.api ?? 1) < VOICE_MODEL_API || voice.read_only === undefined) {
+    return (
+      <>
+        <h3 className="ssub">Who answers</h3>
+        <p className="fine" data-testid="voice-who-old">
+          This Gary is older than API level {VOICE_MODEL_API}. When you talk, the chat's own model answers and it may do
+          what a typed message may. Update Gary and restart gary serve to give voice its own model and keep it to reading.
+        </p>
+      </>
+    );
+  }
+  const model = voice.model ?? "";
+  const effort = voice.effort || null;
+  return (
+    <>
+      <h3 className="ssub">Who answers</h3>
+      <Row
+        label="Model"
+        hint={
+          model
+            ? "Answers when you talk. A typed message in the same chat uses the chat's own model."
+            : `Answers when you talk: the chat's own model (${modelLabel(chatModel)} for a new chat). A fast model is a good choice here.`
+        }
+      >
+        <ModelPicker
+          model={model}
+          unset="Same as the chat"
+          testId="voice-model-picker"
+          onPick={(picked) => void change({ voice: { model: picked } })}
+        />
+      </Row>
+      <Row
+        label="Effort"
+        hint={effort ? "How hard it thinks before it answers when you talk." : "The chat's own effort. Lower is faster."}
+      >
+        <EffortPicker
+          effort={effort}
+          unset="Same as the chat"
+          testId="voice-effort-picker"
+          onPick={(picked) => void change({ voice: { effort: picked ?? "" } })}
+        />
+      </Row>
+      <Row
+        label="Voice may only read"
+        wide
+        hint="While you talk, Gary can look but not change anything: no file, setting or memory. Harder jobs go to a subagent on the chat's model, and you approve what it does on screen."
+      >
+        <Switch
+          on={voice.read_only !== false}
+          disabled={busy}
+          label="Voice may only read"
+          onChange={(on) => void change({ voice: { read_only: on } })}
+          testId="voice-read-only"
+        />
+      </Row>
+    </>
   );
 }
 

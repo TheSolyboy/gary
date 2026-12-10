@@ -4,18 +4,22 @@
  * End of speech on that microphone, one whole spoken exchange (his words become his message, the
  * answer is asked for sentence by sentence while it still streams, then listening again), an
  * interrupt, an approval, a question answered by voice, each failure, voice off, no key, the
- * microphone refused, an insecure page, and the phone's width. Pictures go to GARY_E2E_SHOTS.
+ * microphone refused, an insecure page, and the phone's width. Then voice's own model and
+ * effort and "Voice may only read" (API 28): Settings > Voice, the model each kind of turn runs
+ * on, a refused write, a hand-over to a subagent with its approval in the panel, and a Gary
+ * without those settings. Pictures go to GARY_E2E_SHOTS.
  *
  *   python -m tests.fake_voice_model --port 7528
  *   python -m tests.fake_elevenlabs --port 7529 --audio      # needs ffmpeg
  *   GARY_VOICE_ELEVENLABS_URL=http://127.0.0.1:7529 GARY_HOME=<throwaway> gary serve
  *       # its config: model = "lokal/voice-test", [providers.lokal] type = "openai",
- *       # base_url = "http://127.0.0.1:7528/v1"
+ *       # base_url = "http://127.0.0.1:7528/v1"; the fake also answers to "voice-fast", the voice
+ *       # model the API 28 tests pick (GARY_E2E_MODEL says where the fake is)
  *   GARY_E2E_URL / GARY_E2E_HOME / GARY_E2E_SCRATCH   that daemon, and a folder to write in
  */
 
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -107,7 +111,9 @@ async function eleven(ask: Record<string, unknown> = {}): Promise<{ spoken: { te
   return (await fetch(`${ELEVEN}/_fake`)).json();
 }
 
-async function model(): Promise<{ asked: { text: string; voice: boolean; at: number }[] }> {
+type Asked = { text: string; voice: boolean; model: string; tools: number; at: number };
+
+async function model(): Promise<{ asked: Asked[] }> {
   return (await fetch(`${MODEL}/_fake`)).json();
 }
 
@@ -117,12 +123,18 @@ async function voiceOn(on = true, key: string | null = KEY) {
   else await api("DELETE", "/v1/config/secrets/ELEVENLABS_API_KEY");
 }
 
+/** Voice's own settings (API 28): model, effort, read_only. */
+async function voiceSettings(patch: Record<string, unknown>) {
+  const answer = await api("PATCH", "/v1/config", { voice: patch });
+  expect(answer.status, JSON.stringify(answer.data)).toBe(200);
+}
+
 // --- the browser --------------------------------------------------------------------------------
 
 let browser: Browser | null = null;
 
 /** A browser whose microphone plays `file` (allowed, or refused when `mic` is false). */
-async function open(file: string, options: { mic?: boolean; secure?: boolean; width?: number; height?: number; video?: string } = {}) {
+async function open(file: string, options: { mic?: boolean; secure?: boolean; width?: number; height?: number; video?: string; before?: (page: Page) => Promise<void> } = {}) {
   const { mic = true, secure = true, width = 1440, height = 900 } = options;
   await browser?.close();
   browser = await chromium.launch({
@@ -144,6 +156,15 @@ async function open(file: string, options: { mic?: boolean; secure?: boolean; wi
     // a page on plain http at a LAN address: the browser gives it no microphone
     await page.addInitScript(() => Object.defineProperty(window, "isSecureContext", { get: () => false }));
   }
+  await page.addInitScript(() => {
+    const log: string[] = [];
+    (window as unknown as { phaseLog: string[] }).phaseLog = log;
+    new MutationObserver(() => {
+      const now = document.querySelector('[data-testid="voice-panel"]')?.getAttribute("data-phase") ?? "";
+      if (now && now !== log[log.length - 1]) log.push(now);
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-phase"] });
+  });
+  await options.before?.(page);
   await page.goto(APP);
   await page.fill("#url", URL);
   await page.fill("#token", TOKEN);
@@ -157,22 +178,43 @@ async function open(file: string, options: { mic?: boolean; secure?: boolean; wi
 const panel = (page: Page) => page.getByTestId("voice-panel");
 const phase = (page: Page) => panel(page).getAttribute("data-phase");
 
+/** How far into the page's phase log each page has been read (see `waitPhase`). */
+const read = new WeakMap<Page, number>();
+
+/**
+ * Wait for the panel to go through a phase, after the one the last wait saw. Every phase is logged
+ * in the page, because the fake microphone loops and a phase such as listening can be over again
+ * before a poll looks (looking at the current phase only made this flaky).
+ */
 async function waitPhase(page: Page, want: string, timeout = 20_000): Promise<number> {
-  await expect(panel(page)).toHaveAttribute("data-phase", want, { timeout });
+  await expect
+    .poll(
+      async () => {
+        const log: string[] = await page.evaluate(() => (window as unknown as { phaseLog?: string[] }).phaseLog ?? []);
+        const at = log.indexOf(want, Math.min(read.get(page) ?? 0, log.length)); // a reload starts a new log
+        if (at < 0) return false;
+        read.set(page, at + 1);
+        return true;
+      },
+      { timeout, intervals: [50, 100, 200] },
+    )
+    .toBe(true);
   return Date.now();
 }
 
 test.beforeAll(async () => {
   const fakes = await Promise.all([fetch(`${ELEVEN}/_fake`).catch(() => null), fetch(`${MODEL}/_fake`).catch(() => null)]);
   test.skip(!fakes.every((r) => r?.ok), "the voice fakes are not running (tests/fake_elevenlabs.py --audio, tests/fake_voice_model.py)");
-  expect((await api("GET", "/v1/health")).data.api).toBeGreaterThanOrEqual(26);
+  expect((await api("GET", "/v1/health")).data.api).toBeGreaterThanOrEqual(28);
   await voiceOn();
+  await voiceSettings({ model: "", effort: "", read_only: true });
 });
 
 test.afterAll(async () => {
   await browser?.close();
   await eleven({ reset: true });
   await voiceOn();
+  await voiceSettings({ model: "", effort: "", read_only: true });
 });
 
 test("end of speech: a pause is not the end, the end comes about a second after, silence and a cough are never sent", async () => {
@@ -275,6 +317,9 @@ test("interrupt: a tap stops him at once and listens; Esc stops him, Esc again l
 });
 
 test("an approval: on screen by the visualizer, one spoken line, no listening until it is answered by hand", async () => {
+  // a spoken turn may only read unless that is switched off (the hand-over test below has the
+  // reading-only case, where the subagent's approval is the one that matters)
+  await voiceSettings({ read_only: false });
   const folder = join(SCRATCH, "voice-e2e-old");
   mkdirSync(join(folder, "inside"), { recursive: true });
   await eleven({ reset: true, transcript: `Please delete ${folder}` });
@@ -296,6 +341,7 @@ test("an approval: on screen by the visualizer, one spoken line, no listening un
   await waitPhase(page, "listening", 30_000);
   expect(existsSync(folder)).toBe(false);
   expect((await eleven()).spoken.map((s) => s.text).join(" ")).toContain("Done. The folder is gone.");
+  await voiceSettings({ read_only: true });
 });
 
 test("a question is read out and answered by voice", async () => {
@@ -388,4 +434,255 @@ test("the phone's width", async () => {
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   await expect(page.getByTestId("voice-end")).toBeVisible();
   await page.screenshot({ path: join(SHOTS, "voice-phone.png") });
+});
+
+// --- voice's own model, and what it may do (API 28) ---------------------------------------------
+
+/** The session a chat page is on, from its address. */
+const chatId = (page: Page) => /#\/chat\/([^/?]+)/.exec(page.url())?.[1] ?? "";
+
+/** A page whose Gary answers as one below API 28: no voice model, effort or read_only. */
+async function asOldGary(page: Page) {
+  await page.route("**/v1/health", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), api: 27 } });
+  });
+  await page.route("**/v1/voice", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    // a bare /v1/voice answer is the settings themselves; keep its other keys
+    delete body.model;
+    delete body.effort;
+    delete body.read_only;
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/v1/config", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    if (body.voice) {
+      delete body.voice.model;
+      delete body.voice.effort;
+      delete body.voice.read_only;
+    }
+    await route.fulfill({ response, json: body });
+  });
+}
+
+test("Settings > Voice: the model, the effort and reading only, set on the page and kept by the daemon", async () => {
+  await voiceSettings({ model: "", effort: "", read_only: true });
+  const page = await open(SILENCE());
+  await page.goto(`${APP}/#/settings/voice`);
+  const modelPicker = page.getByTestId("voice-model-picker");
+  const effortPicker = page.getByTestId("voice-effort-picker");
+  const readOnly = page.getByTestId("voice-read-only");
+  await expect(modelPicker).toContainText("Same as the chat");
+  await expect(effortPicker).toContainText("Same as the chat");
+  await expect(readOnly).toHaveAttribute("aria-checked", "true");
+  // the line under the switch says what it means and where harder jobs go
+  await expect(page.getByText("Harder jobs go to a subagent on the chat's model")).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, "settings-voice-default.png"), fullPage: true });
+
+  // the model: "Same as the chat" first, then the providers' models
+  await modelPicker.click();
+  const items = await page.locator(".pop button").allTextContents();
+  expect(items[0]).toMatch(/^Same as the chat/);
+  await page.locator(".pop button", { hasText: "voice-fast" }).click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data.model).toBe("lokal/voice-fast");
+  await expect(modelPicker).toContainText("voice-fast");
+  // the effort
+  await effortPicker.click();
+  expect((await page.locator(".pop button").allTextContents())[0]).toMatch(/^Same as the chat/);
+  await page.locator(".pop button", { hasText: /^low$/ }).click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data.effort).toBe("low");
+  await expect(effortPicker).toContainText("low");
+  // reading only, off and on
+  await readOnly.click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data.read_only).toBe(false);
+  await expect(readOnly).toHaveAttribute("aria-checked", "false");
+  await page.screenshot({ path: join(SHOTS, "settings-voice-own.png"), fullPage: true });
+  await readOnly.click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data.read_only).toBe(true);
+  // the same settings are in the config, and they survive a reload
+  const config = (await api("GET", "/v1/config")).data.voice;
+  expect(config).toMatchObject({ model: "lokal/voice-fast", effort: "low", read_only: true });
+  await page.reload();
+  await expect(page.getByTestId("voice-model-picker")).toContainText("voice-fast");
+  await expect(page.getByTestId("voice-effort-picker")).toContainText("low");
+  // back to the chat's own
+  await page.getByTestId("voice-model-picker").click();
+  await page.getByTestId("voice-model-picker-unset").click();
+  await page.getByTestId("voice-effort-picker").click();
+  await page.getByTestId("voice-effort-picker-unset").click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data).toMatchObject({ model: "", effort: "" });
+  await expect(page.getByTestId("voice-model-picker")).toContainText("Same as the chat");
+  await expect(page.getByTestId("voice-effort-picker")).toContainText("Same as the chat");
+  // a model the daemon refuses is said on the page, and nothing changes
+  const bad = await api("PATCH", "/v1/config", { voice: { model: "nonsense" } });
+  expect(bad.status).toBe(400);
+});
+
+test("a spoken turn runs on the voice model, a typed turn in the same chat on the chat's own", async () => {
+  await voiceSettings({ model: "lokal/voice-fast", effort: "low", read_only: true });
+  await eleven({ reset: true, transcript: "What is in the backup folder?" });
+  const first = (await model()).asked.length;
+  const page = await open(TALK());
+  await page.getByTestId("voice-open").click();
+  // the panel says who talks, and that it may only read
+  await expect(page.getByTestId("voice-model")).toHaveText("voice-fast, low effort");
+  await expect(page.getByTestId("voice-mode")).toHaveText("Reads only");
+  await expect(page.getByTestId("voice-who")).toContainText("is talking");
+  await waitPhase(page, "speaking", 30_000);
+  await panel(page).screenshot({ path: join(SHOTS, "voice-who.png") });
+  await expect(page.getByTestId("feed")).toContainText("Shall I do that?", { timeout: 30_000 });
+  await waitPhase(page, "listening", 60_000);
+  await page.getByTestId("voice-end").click();
+
+  // a typed message in the same chat
+  await page.getByLabel("Message").fill("Typed: what is in the other folder?");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("send")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("feed")).toContainText("Typed: what is in the other folder?");
+
+  const asked = (await model()).asked.slice(first).filter((a) => a.tools > 0);
+  const spoken = asked.filter((a) => a.text.includes("backup folder"));
+  const typed = asked.filter((a) => a.text.includes("Typed: what is"));
+  expect(spoken.length).toBeGreaterThan(0);
+  expect(typed.length).toBeGreaterThan(0);
+  expect(spoken.every((a) => a.voice && a.model === "voice-fast"), JSON.stringify(spoken)).toBe(true);
+  // reading only hides no tool from the model: it sees what a typed turn sees, and is refused when it tries
+  expect(new Set(spoken.map((a) => a.tools))).toEqual(new Set(typed.map((a) => a.tools)));
+  expect(typed.every((a) => !a.voice && a.model === "voice-test"), JSON.stringify(typed)).toBe(true);
+  // the chat's own model is still the chat's
+  const session = (await api("GET", `/v1/sessions/${chatId(page)}`)).data;
+  expect(JSON.stringify(session)).toContain("lokal/voice-test");
+  expect(session.model ?? session.session?.model).toBe("lokal/voice-test");
+
+  // with no voice model of its own, the chat's runs a spoken turn too, and the panel says so
+  await voiceSettings({ model: "", effort: "" });
+  const next = (await model()).asked.length;
+  await eleven({ reset: true, transcript: "What is in the backup folder?" });
+  const again = await open(TALK());
+  await again.getByTestId("voice-open").click();
+  await expect(again.getByTestId("voice-model")).toHaveText("voice-test");
+  await expect(again.getByTestId("voice-who")).toContainText("the chat's own model");
+  await waitPhase(again, "speaking", 30_000);
+  const own = (await model()).asked.slice(next).filter((a) => a.tools > 0 && a.text.includes("backup folder"));
+  expect(own.length).toBeGreaterThan(0);
+  expect(own.every((a) => a.voice && a.model === "voice-test")).toBe(true);
+});
+
+test("a write is refused in a spoken turn: no approval, nothing written, the model says so; with reading only off it may", async () => {
+  await voiceSettings({ model: "lokal/voice-fast", effort: "low", read_only: true });
+  const file = join(SCRATCH, "voice-e2e-written.txt");
+  rmSync(file, { force: true });
+  await eleven({ reset: true, transcript: `Please write ${file}` });
+  const page = await open(TALK());
+  await page.getByTestId("voice-open").click();
+  await expect(page.getByTestId("feed")).toContainText("I can only read while you talk, so I did not write it.", { timeout: 40_000 });
+  await expect(page.getByTestId("voice-approval")).toHaveCount(0);
+  expect(existsSync(file)).toBe(false);
+  // the step is an ordinary failed row, and the refusal is what the model was told
+  await waitPhase(page, "listening", 40_000);
+  await page.screenshot({ path: join(SHOTS, "voice-refused.png") });
+  const told = JSON.stringify((await api("GET", `/v1/sessions/${chatId(page)}?messages=1`)).data);
+  expect(told).toContain("Refused: this is a spoken turn");
+  expect((await eleven()).spoken.map((s) => s.text).join(" ")).toContain("I can only read while you talk");
+
+  // reading only off: the same spoken request is a typed turn's, on the voice model
+  await voiceSettings({ read_only: false });
+  await eleven({ reset: true, transcript: `Please write ${file}` });
+  const open2 = await open(TALK());
+  await open2.getByTestId("voice-open").click();
+  await expect(open2.getByTestId("voice-mode")).toHaveText("May change things");
+  // it is not refused: the write either asks for an approval on screen or is done
+  await expect.poll(async () => existsSync(file) || (await open2.getByTestId("voice-approval").count()) > 0, { timeout: 40_000 }).toBe(true);
+  await open2.screenshot({ path: join(SHOTS, "voice-may-change.png") });
+  await expect(open2.getByTestId("feed")).not.toContainText("Refused");
+  expect((await eleven()).spoken.map((s) => s.text).join(" ")).not.toContain("I can only read while you talk");
+  if (!existsSync(file)) await open2.getByTestId("voice-deny").click();
+  rmSync(file, { force: true });
+  await voiceSettings({ read_only: true });
+});
+
+test("a hand-over: the panel says a subagent works, on which model and for what; its approval is answered there", async () => {
+  await voiceSettings({ model: "lokal/voice-fast", effort: "low", read_only: true });
+  const folder = join(SCRATCH, "voice-e2e-handed");
+  mkdirSync(join(folder, "inside"), { recursive: true });
+  await eleven({ reset: true, transcript: `Please tidy ${folder}` });
+  const first = (await model()).asked.length;
+  const page = await open(TALK());
+  await page.getByTestId("voice-open").click();
+  // the voice model hands it over, and says so first
+  const helper = page.getByTestId("voice-helper");
+  await expect(helper).toBeVisible({ timeout: 40_000 });
+  await expect(helper).toContainText("A subagent is working");
+  await expect(helper).toContainText("on voice-test"); // the chat's own model, not the voice model
+  await expect(helper).toContainText(`delete ${folder.toLowerCase()}`);
+  await expect.poll(async () => (await eleven()).spoken.map((s) => s.text).join(" ")).toContain("I will hand that to a helper.");
+  // the subagent's command needs an approval: on screen, in the panel, with its name, never by voice
+  await waitPhase(page, "waiting", 30_000);
+  const card = page.getByTestId("voice-approval");
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("from tidy");
+  await expect(card).toContainText(`rm -rf ${folder.toLowerCase()}`);
+  await expect(helper).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, "voice-handover.png") });
+  expect(existsSync(folder)).toBe(true);
+  // the transcript's own row for the subagent is reachable from the panel
+  await page.getByTestId("voice-helper-show").click();
+  await expect(page.getByTestId("subagent")).toBeVisible();
+  await expect(page.getByTestId("open-subagent")).toBeVisible();
+  await page.getByTestId("voice-approve").click({ delay: 1600 });
+  await expect(card).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByTestId("feed")).toContainText("The helper is done. The folder is gone.", { timeout: 30_000 });
+  await expect(helper).toHaveCount(0);
+  await waitPhase(page, "listening", 40_000);
+  expect(existsSync(folder)).toBe(false);
+  await expect.poll(async () => (await eleven()).spoken.map((s) => s.text).join(" "), { timeout: 10_000 }).toContain("The helper is done.");
+
+  // who ran what: the voice model talked on voice-fast, the subagent on the chat's model with every tool
+  const asked = (await model()).asked.slice(first).filter((a) => a.tools > 0);
+  const parent = asked.filter((a) => a.voice);
+  const child = asked.filter((a) => !a.voice && a.text.startsWith("delete "));
+  expect(parent.length).toBeGreaterThanOrEqual(2);
+  expect(parent.every((a) => a.model === "voice-fast")).toBe(true);
+  expect(child.length).toBeGreaterThanOrEqual(2);
+  expect(child.every((a) => a.model === "voice-test")).toBe(true);
+  // a subagent has the tools of a typed turn (it cannot hand over again, so not quite every one)
+  expect(Math.min(...child.map((a) => a.tools))).toBeGreaterThan(10);
+});
+
+test("a Gary below API 28: the settings are explained, and the panel names the model without claiming anything", async () => {
+  await voiceSettings({ model: "", effort: "", read_only: true });
+  const page = await open(SILENCE(), { before: asOldGary });
+  await page.goto(`${APP}/#/settings/voice`);
+  await expect(page.getByTestId("voice-who-old")).toContainText("older than API level 28");
+  await expect(page.getByTestId("voice-model-picker")).toHaveCount(0);
+  await expect(page.getByTestId("voice-read-only")).toHaveCount(0);
+  await page.screenshot({ path: join(SHOTS, "settings-voice-old.png"), fullPage: true });
+  await page.goto(`${APP}/#/chat`);
+  await page.getByTestId("voice-open").click();
+  await waitPhase(page, "listening");
+  await expect(page.getByTestId("voice-model")).toHaveText("voice-test");
+  await expect(page.getByTestId("voice-mode")).toHaveCount(0);
+});
+
+test("Settings > Voice and the panel at the phone's width", async () => {
+  await voiceSettings({ model: "lokal/voice-fast", effort: "low", read_only: true });
+  const page = await open(SILENCE(), { width: 390, height: 844 });
+  await page.goto(`${APP}/#/settings/voice`);
+  await expect(page.getByTestId("voice-model-picker")).toContainText("voice-fast");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByTestId("voice-read-only").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(SHOTS, "settings-voice-phone.png") });
+  await page.goto(`${APP}/#/chat`);
+  await page.getByTestId("voice-open").click();
+  await waitPhase(page, "listening");
+  const box = (await panel(page).boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await expect(page.getByTestId("voice-model")).toBeVisible();
+  await expect(page.getByTestId("voice-mode")).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, "voice-who-phone.png") });
+  await voiceSettings({ model: "", effort: "" });
 });

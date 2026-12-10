@@ -140,7 +140,11 @@ whose ElevenLabs is `tests/fake_elevenlabs.py --audio` (real mp3 made with ffmpe
 then quiet). It checks end of speech on that microphone, one whole spoken exchange (the first
 sentence asked for before the answer is complete), an interrupt, an approval, a question answered
 by voice, each failure, voice off, no key, the microphone refused, an insecure page and the phone's
-width. No real model and no real ElevenLabs.
+width. With API 28: Settings > Voice (the model and effort pickers with "Same as the chat" first,
+"Voice may only read"), the model each kind of turn runs on (the fake model answers to
+`voice-test`, the chat's, and `voice-fast`, a voice model, and says which it was asked as), a
+refused write, a hand-over to a subagent with its approval answered in the voice panel, and a Gary
+that answers as API 27. No real model and no real ElevenLabs.
 
 ```bash
 python -m tests.fake_voice_model --port 7528

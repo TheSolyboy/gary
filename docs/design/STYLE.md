@@ -129,7 +129,12 @@ the iPhone app (GaryKit `Pixel.swift`, `TextFlight.swift` and `VoiceWave.swift`;
    each moment as tall as it was loud). Nothing pulses on a timer: a quiet room is a still, thin
    shape with a slow drift; with motion reduced the time stands still and only the level moves it.
    About thirty frames a second at most, nothing while the window is hidden. The captions (his last
-   words, the sentence Gary says) sit under it, never on it. The iPhone draws the same three
+   words, the sentence Gary says) sit under it, never on it. Over it a thin line says who talks
+   (the voice model, "Haiku 5.5, low effort is talking", or the chat's own) with a quiet chip,
+   "Reads only", when a spoken turn may only read; while a subagent works for the voice model a
+   strip under that line says so, on which model and what it does, with a button to the
+   transcript's own row, and the subagent's approval is the one card over the visualizer, with its
+   name. The iPhone draws the same three
    pictures cell for cell (GaryKit `Visualizers.swift`, `Components/VoicePanel.swift`), 4 pt cells,
    in the same tokens.
 

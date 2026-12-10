@@ -120,6 +120,8 @@ export function ModelPicker({
   className = "pill",
   up,
   label,
+  unset,
+  testId = "model-picker",
 }: {
   model: string;
   onPick: (model: string) => void;
@@ -127,6 +129,10 @@ export function ModelPicker({
   up?: boolean;
   /** Text on the button instead of the model's name ("Add a model"). */
   label?: string;
+  /** Adds a first choice that means no model of its own ("Same as the chat"); picking it calls
+   * `onPick("")`, and an empty `model` shows this text on the button. */
+  unset?: string;
+  testId?: string;
 }) {
   const { client } = useGary();
   const [open, setOpen] = useState(false);
@@ -151,11 +157,11 @@ export function ModelPicker({
         className={className}
         {...part("picker")}
         onClick={toggle}
-        title={model}
-        data-testid="model-picker"
+        title={model || unset}
+        data-testid={testId}
       >
         <i className="cd o" />
-        {label ?? modelLabel(model)}
+        {label ?? (model || !unset ? modelLabel(model) : unset)}
       </button>
       {open && (
         <Popover anchor={ref} panel={panel} up={up}>
@@ -163,6 +169,19 @@ export function ModelPicker({
             <div className="none">Asking the providers…</div>
           )}
           {error && <div className="none">{error}</div>}
+          {unset && (
+            <button
+              className={model === "" ? "cur" : ""}
+              onClick={() => {
+                setOpen(false);
+                if (model !== "") onPick("");
+              }}
+              data-testid={`${testId}-unset`}
+            >
+              <span>{unset}</span>
+              {model === "" && <em>current</em>}
+            </button>
+          )}
           {models?.providers.map((group) => (
             <div key={group.name}>
               <h4>
@@ -199,11 +218,16 @@ export function EffortPicker({
   onPick,
   className = "pill",
   up,
+  unset,
+  testId = "effort-picker",
 }: {
   effort: string | null;
   onPick: (effort: string | null) => void;
   className?: string;
   up?: boolean;
+  /** What no effort of its own is called ("Same as the chat"), instead of "Default (...)". */
+  unset?: string;
+  testId?: string;
 }) {
   const { client } = useGary();
   const [open, setOpen] = useState(false);
@@ -223,11 +247,11 @@ export function EffortPicker({
         className={className}
         {...part("picker")}
         onClick={toggle}
-        data-testid="effort-picker"
+        data-testid={testId}
         title="Reasoning effort"
       >
         <Icon name="bolt" small />
-        {effort ?? "default effort"}
+        {effort ?? unset ?? "default effort"}
       </button>
       {open && (
         <Popover anchor={ref} panel={panel} minWidth={200} up={up}>
@@ -238,9 +262,10 @@ export function EffortPicker({
               setOpen(false);
               if (effort !== null) onPick(null);
             }}
+            data-testid={`${testId}-unset`}
           >
             <span>
-              Default{fallback ? ` (${fallback})` : " (the model's own)"}
+              {unset ?? `Default${fallback ? ` (${fallback})` : " (the model's own)"}`}
             </span>
             {effort === null && <em>current</em>}
           </button>

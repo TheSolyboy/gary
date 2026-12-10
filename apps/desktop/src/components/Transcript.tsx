@@ -896,7 +896,7 @@ function Children({
             : "";
         return (
           <Fragment key={child.id}>
-            <div className={`kid ${child.state}`} data-testid="subagent" data-state={child.state}>
+            <div className={`kid ${child.state}`} data-testid="subagent" data-state={child.state} data-child={child.id}>
               <span className={`tic ${child.state === "done" ? "ok" : live ? "run" : child.state === "stopped" ? "stop" : "err"}`}>
                 {live ? <Spinner /> : <Icon name={child.state === "done" ? "check" : child.state === "stopped" ? "stop" : "x"} small />}
               </span>

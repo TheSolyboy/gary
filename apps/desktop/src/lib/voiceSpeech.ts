@@ -252,6 +252,19 @@ export function answerSoFar(items: readonly { kind: string; text?: string }[]): 
 }
 
 /**
+ * The answer's text so far is complete: after it came something that is not text (a tool call, a
+ * question), so the model has finished what it said before it, whatever its last character is.
+ */
+export function textClosed(items: readonly { kind: string }[]): boolean {
+  let after = false;
+  for (let i = items.length - 1; i >= 0 && items[i].kind !== "user"; i--) {
+    if (items[i].kind === "text") return after;
+    after = true;
+  }
+  return false;
+}
+
+/**
  * Pieces waiting to be spoken, joined so each request to the provider carries a good amount of
  * text: the first alone (so speech starts soon), then whatever has piled up, up to `most`
  * characters.

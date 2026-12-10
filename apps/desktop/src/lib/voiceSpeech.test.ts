@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LONGEST, ON_SCREEN, Sentences, answerSoFar, nextChunk, sentenceEnd, speakable } from "./voiceSpeech";
+import { LONGEST, ON_SCREEN, Sentences, answerSoFar, nextChunk, sentenceEnd, speakable, textClosed } from "./voiceSpeech";
 
 /** Everything spoken for `text` when it arrives `size` characters at a time, as it streams. */
 function streamed(text: string, size = 3): string[] {
@@ -165,5 +165,40 @@ describe("pieces per request", () => {
     expect(nextChunk(["One.", "Two."], true)).toEqual({ text: "One.", used: 1 });
     expect(nextChunk(["One.", "Two.", "Three."], false)).toEqual({ text: "One. Two. Three.", used: 3 });
     expect(nextChunk(["a".repeat(300), "b".repeat(150)], false)).toEqual({ text: "a".repeat(300), used: 1 });
+  });
+});
+
+describe("the text before a tool call is complete", () => {
+  const text = { kind: "text", text: "I will hand that to a helper." };
+  const tools = { kind: "tools" };
+  const user = { kind: "user", text: "x" };
+
+  it("is closed when a tool call, a question or the like came after the text", () => {
+    expect(textClosed([user, text, tools])).toBe(true);
+    expect(textClosed([user, text, { kind: "question" }])).toBe(true);
+    expect(textClosed([user, { kind: "recall" }, text, tools, tools])).toBe(true);
+  });
+
+  it("is open while the text is the last thing, or there is none", () => {
+    expect(textClosed([user, text])).toBe(false);
+    expect(textClosed([user, text, tools, text])).toBe(false);
+    expect(textClosed([user, tools])).toBe(false);
+    expect(textClosed([user])).toBe(false);
+    expect(textClosed([])).toBe(false);
+  });
+
+  it("only looks at the newest message's turn", () => {
+    expect(textClosed([text, tools, user, text])).toBe(false);
+    expect(textClosed([text, user, tools])).toBe(false);
+  });
+
+  it("lets the last sentence out: pushed while open it waits for more text, ended it is said", () => {
+    const sentences = new Sentences();
+    expect(sentences.push(text.text)).toEqual([]);
+    expect(new Sentences().end(text.text)).toEqual(["I will hand that to a helper."]);
+    // and what follows later (the outcome) is new text, not said twice
+    const again = new Sentences();
+    expect(again.end(text.text)).toEqual(["I will hand that to a helper."]);
+    expect(again.push(`${text.text}\n\nThe helper is done. The folder is gone.`)).toEqual(["The helper is done."]);
   });
 });

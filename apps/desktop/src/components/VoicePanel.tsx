@@ -9,16 +9,18 @@
  */
 
 import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
-import type { ToolRow } from "../lib/transcript";
+import type { ChildRow } from "../lib/transcript";
 import { visualizerId } from "../lib/visualizers";
 import { LOW_CREDITS, voice, useVoice } from "../lib/voice";
 import { phaseLabel } from "../lib/voiceLoop";
+import { goalLine, whoLine, type WaitingApproval, type Who } from "../lib/voiceWho";
+import { modelLabel } from "../lib/strings";
 import { usePref } from "../lib/prefs";
 import type { VoiceUsage } from "../lib/api";
 import { HoldButton } from "./HoldButton";
 import { GuardStub, useCardInk } from "./Guard";
 import { useLook } from "../lib/look";
-import { Icon } from "./Icons";
+import { Icon, Spinner } from "./Icons";
 import { approvalWhy } from "./Transcript";
 import { VoiceVisualizer } from "./VoiceVisualizer";
 import { part } from "../lib/parts";
@@ -28,19 +30,34 @@ const HOLD_MS = 280;
 
 const sample = () => voice.sample();
 
+/** Bring a subagent's row in the transcript into view (the transcript has its own Open). */
+function showInChat(child: ChildRow): void {
+  const row = document.querySelector(`[data-child="${CSS.escape(child.id)}"]`);
+  row?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
 export function VoicePanel({
   approval,
   onAnswer,
   onSettings,
   usage,
+  who,
+  helpers,
+  chatModel,
 }: {
-  /** A command waiting for approval in this chat. */
-  approval: ToolRow | null;
+  /** A command waiting for approval in this chat, the voice model's own or a subagent's. */
+  approval: WaitingApproval | null;
   onAnswer: (id: string, approved: boolean) => void;
   /** Open Settings > Voice. */
   onSettings: () => void;
   /** The provider's credits this period, when known. */
   usage: VoiceUsage | null;
+  /** Which model talks, and whether it may only read (API 28). */
+  who: Who;
+  /** The subagents that work for it now. */
+  helpers: ChildRow[];
+  /** The chat's own model: what a subagent runs on. */
+  chatModel: string;
 }) {
   const state = useVoice();
   const [kind] = usePref("visualizer");
@@ -118,6 +135,7 @@ export function VoicePanel({
   const { sheetOn } = useLook();
   const ink = useCardInk();
   const low = usage && usage.limit > 0 && usage.left / usage.limit < LOW_CREDITS;
+  const helping = helpers.length > 0;
   const hint =
     phase === "speaking" || phase === "thinking"
       ? "Tap, Space or Esc to stop him"
@@ -132,6 +150,53 @@ export function VoicePanel({
       data-phase={phase}
       {...part("voice")}
     >
+      {who.model && (
+        <div className="vtop" data-testid="voice-who">
+          <span className="vwho" title={who.own ? `Voice model ${who.model}; the chat's own is ${modelLabel(chatModel)}` : who.model}>
+            <Icon name="mic" small />
+            <b data-testid="voice-model">{whoLine(who)}</b>
+            <span className="vtalks"> is talking{who.own ? "" : ", the chat's own model"}</span>
+          </span>
+          {who.known && (
+            <span
+              className={`chip ${who.readOnly ? "idle" : "run"} vmode`}
+              data-testid="voice-mode"
+              data-read-only={who.readOnly}
+              title={
+                who.readOnly
+                  ? `Voice may only read. Anything that changes something goes to a subagent on ${modelLabel(chatModel)}, and you approve it here.`
+                  : "Voice may do what a typed message may. Commands still ask you first."
+              }
+            >
+              {who.readOnly ? "Reads only" : "May change things"}
+            </span>
+          )}
+        </div>
+      )}
+      {helping && (
+        <div className="vhelp" data-testid="voice-helpers" role="status">
+          {helpers.map((child) => (
+            <div className="vkid" key={child.id} data-testid="voice-helper" data-state={child.state}>
+              <Spinner />
+              <span className="vkn">
+                <span className="vkt">
+                  <b>A subagent is working</b>
+                  <span className="vkm">
+                    {" "}
+                    on {modelLabel(child.model || chatModel)}: {goalLine(child.goal || child.name)}
+                  </span>
+                </span>
+                <span className="vkd mono" data-testid="voice-helper-doing">
+                  {child.doing || "starting"}
+                </span>
+              </span>
+              <button {...part("button")} className="ab" onClick={() => showInChat(child)} data-testid="voice-helper-show">
+                Show in chat
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {approval && sheetOn && <GuardStub what="approval" />}
       {approval && !sheetOn && (
         <div
@@ -143,10 +208,11 @@ export function VoicePanel({
           <div className="why">
             <b>
               <Icon name="shield" small />
-              Approve this {approval.name === "terminal" ? "command" : "action"}?
+              Approve this {approval.name === "terminal" ? "command" : "action"}
+              {approval.from ? ` from ${approval.from}` : ""}?
             </b>
             <span className="mono vcmd">{approval.summary}</span>
-            <span>{approval.approval ? approvalWhy(approval.approval) : ""}</span>
+            <span>{approvalWhy(approval)}</span>
           </div>
           <button {...part("button", "button-danger")} className="ab danger" onClick={() => onAnswer(approval.id, false)} data-testid="voice-deny">
             Deny
@@ -204,7 +270,7 @@ export function VoicePanel({
           <div className="vm-bar">
             <span className="vstate" data-testid="voice-state">
               <i />
-              {phaseLabel(state)}
+              {helping && phase === "thinking" ? "A subagent is working" : phaseLabel(state)}
             </span>
             {(note || low) && (
               <span className={`vnote${note?.kind === "speech-failed" || note?.kind === "hearing-failed" ? " err" : ""}`} data-testid="voice-note">
