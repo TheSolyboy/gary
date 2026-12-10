@@ -421,6 +421,67 @@ is previewed from its JSON. The picture is kept on the phone with the theme's `r
 at launch. The share sheet wears the theme's colours but not its picture (it cannot read the app's
 files).
 
+### Gary's own cards on the iPhone
+
+The phone's approval (in the chat and in voice mode's panel), the Themes page's "Remove X from
+Gary?" and the preview bar (Keep and Back) are Gary's own cards, as on the desktop:
+
+- **Their ink is chosen, not inherited** (GaryKit `CardInk.swift`, the desktop's `lib/ink.ts` with
+  its test cases). They are drawn in the theme's colours only when every pair of words and ground
+  they use reads: the desktop's pairs, plus the phone's own (the title, the command in the light
+  accent, the reason, Deny on the ground its `buttons` choice gives, the hold, "Approved", a
+  refusal, Keep). Otherwise they wear Gary's own colours. Their ground is opaque, the panel colour
+  at 60 % over the ground, so no glass and no background picture shows through. Gary's own theme
+  and the eight website examples pass, so they keep their colours. In exactly Gary's own theme
+  the cards keep the warm glass they always had.
+- **The command is shown whole.** It wraps; past about a dozen lines it scrolls inside the card,
+  at most a third of the room the chat has, so the card fits at any text size.
+- **The phone checks before it takes an answer.** It checks when the hold starts and again when
+  it completes (`cardRefusal`): the ink once more, and whether the card's words are wholly where
+  the chat shows them, that is the scroll view less its bars, the composer and the keyboard. If
+  not, the card says "Not taken: ..." and sends nothing. Deny is never refused.
+- **The phone checks a theme's colours as the daemon does** (`checkTheme` runs schema.py's
+  colour checks word for word, and a theme's light or dark must follow its ground). A theme the
+  daemon would refuse never dresses the phone, whether it comes from an older Gary or from the
+  copy kept on the phone.
+
+### What protects each risky control, on the iPhone
+
+A theme on the phone is colours (checked as above), fonts from a list, corners, the structured
+choices and a background picture laid *under* everything. None of these can relabel a control
+or draw over one. What a theme can do is make words on glass hard to read against its picture,
+or put a decoy in the picture next to them. So the phone protects its risky controls this way:
+
+- **card**: Gary's own card, as above.
+- **iOS**: a dialog iOS draws, which no theme colour or picture reaches.
+- **asks**: an iOS dialog, but only while the theme lays a picture under the app (GaryKit
+  `themeAsksFirst`; the desktop asks only while a stylesheet is worn). Gary's own theme and the
+  colour-only themes are unchanged.
+- **guarded**: a page that never shows the picture.
+
+| where | control | what it does | protection |
+|---|---|---|---|
+| Chat, voice mode | Hold to approve, Deny | runs a tool call | card: hold, ink and place checked |
+| A notification | Approve, Deny | runs a tool call | iOS draws it; no theme reaches it |
+| Chat | a background task's Stop | kills the process | asks |
+| Chat | Send, a question's answer, next-step buttons, the turn's Stop, Compact now, `/compress`, a tap on voice mode's light | words to the model, or stopping a turn | none needed: what Gary then does goes through the approval card |
+| Side bar | a chat's Delete (swipe, menu) | deletes it | iOS |
+| Jobs | Run now, Resume (the list's swipe, the job's page) of a script job that runs outside the sandbox | runs it unsandboxed, now or on its schedule | asks; the job's page also says "no sandbox" |
+| Jobs | Run now, Resume, Pause of an agent job; Add, Save | unattended runs | none needed: no approval can be given in a job |
+| Jobs | Delete | deletes the job and its schedule | iOS |
+| Artifacts | Turn it on (the bar while they are off) | Gary makes artifacts again | asks |
+| Artifacts | Delete (the list, the viewer) | deletes it and every version | iOS |
+| Memory | Delete | Gary forgets it | iOS |
+| Memory | Edit | the owner's own words | none needed |
+| Learning | Undo | reverses a change; an undo cannot be undone | asks (and iOS always when the change has a warning) |
+| Learning | Dream now, Retire, Bring back, a lesson's Save | lessons are words in the prompt | none needed |
+| Themes | Remove | deletes the theme (a file theme's files for good) | card: Gary's question on its own ground |
+| Themes | Use, Install, Update, Preview | wears a theme | the theme is checked as the daemon checks it, and Gary's cards keep their ink whatever it says |
+| Every page | the preview bar's Keep and Back | keeps the theme, or the way back | card |
+| Settings and every page under it, the agent form, Connect | every control: dangerous actions, features, MCP servers, channels and who may reach Gary, providers and keys, the voice key, pairing, Forget the token | | guarded (removals also iOS) |
+| Share sheet | Send | words to the model | none needed; it never shows the picture |
+| Home, Skills, the memory picture | | read only | none needed |
+
 ## Config
 
 ```toml

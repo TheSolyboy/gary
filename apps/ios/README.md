@@ -104,6 +104,14 @@ read them in `body`, not into a stored constant.
   for density, and `ButtonGround` / `ButtonPart` behind `GaryButtonStyle` and `SmallButtonStyle`
   for the buttons' style and shape. A new button should use one of those styles, or
   `ButtonGround`, so it follows the theme. The stylesheet is not worn on the phone.
+- Gary's own cards (the approval, the Themes page's Remove question, the preview bar) draw in
+  `Look.card` (`CardPaint`; GaryKit `CardInk.swift`, the desktop's `lib/ink.ts`): the theme's
+  colours only when every word on them reads, else Gary's own, on an opaque ground of their own
+  (`garyCardGround`), and their buttons with `CardButtonStyle`. A new card that asks the owner
+  for something that matters should do the same, and add the pairs it draws to `inkPairs`. A tap
+  that lets Gary do more or destroys something asks first in an iOS dialog while
+  `Look.shared.asksFirst` (a theme's picture is worn); see docs/themes.md, "What protects each
+  risky control, on the iPhone".
 
 ## Fonts
 

@@ -2043,3 +2043,117 @@ Not verified: WebView2, WKWebView, WebKitGTK (no Tauri build here); `voice.spec.
 iPhone (not touched). In Gary's own theme the secret card in a phone-wide chat runs off its right
 edge (as before this fix; Gary's own look was kept pixel for pixel, so it is left for a change
 of its own).
+
+### Zone fix, the phone
+
+Done: the five steps of "What the iPhone app must do" above, and an audit of the phone's risky
+controls with what protects each (docs/themes.md, "What protects each risky control, on the
+iPhone"). Commits on `feat/themes-voice`, each pushed: `e6fc4ea` (a: GaryKit and its tests),
+`39c3865` (b: the app, three screenshot states) and the last one (docs and this note). Nothing
+under `apps/desktop` or `gary/` was touched.
+
+The five steps, as built:
+1. **GaryKit `checkTheme`** now runs schema.py's colour checks on the filled-in colours:
+   - the old `CONTRAST` too, so a theme the daemon refuses is refused on the phone, whichever
+     daemon sent it and also when it is the copy kept in the Keychain;
+   - the text going the other way from the ground;
+   - `CARD_CONTRAST` at 21 steps, mixed with Python's rounding (halves to even: `schemaMix`).
+   `colourErrors` returns schema.py's messages word for word. It also refuses a `scheme` that
+   the ground does not give (the daemon never sends one; the phone's light and dark text is made
+   from it).
+2. **GaryKit `CardInk.swift`** is `lib/ink.ts`: `cardGround`, `inkPairs` (the desktop's twelve
+   pairs, then the phone's own: the title, the command in the light accent, the reason, Deny on
+   the bare card, the faint fill and the panel, the hold, "Approved", the phone's refusal red,
+   Keep), `inkProblems` and `cardTheme`. The app holds `Look.card` (`CardPaint`), made once per
+   theme change.
+3. **The approval** (chat and voice mode) draws in that ink on the opaque card ground
+   (`garyCardGround`), with Deny in `CardButtonStyle` and the hold in the card's paint. The
+   command has no `lineLimit`: it wraps, and past 200 pt (scaled with the text size, at most a
+   third of the chat's visible height) it scrolls inside the card. The phone has no secret card
+   in the chat (`secret_needed` is not handled at all, see below). The Themes page's "Remove X
+   from Gary?" and the preview bar (Keep, Back) are Gary's cards too and use the same ink and
+   ground.
+4. **Refusing.** `HoldToApprove` takes `refuse` and asks it when the press starts and when the
+   hold completes. Completing includes VoiceOver's action. A press refused at its start cannot
+   complete. `cardRefusal` checks the ink again, that the card's words are there, and that
+   they are wholly inside the chat's visible area. ChatView hands that area down as `cardArea`:
+   the scroll view's frame less its safe area, which is the bars, the composer and the keyboard.
+   The card then shows "Not taken: ..." in the refusal red. In voice mode's panel only the words'
+   presence is checked (no area). Deny is never refused.
+5. **The picture.** Every Settings page (one `SettingsPageView`), the agent form and Connect
+   pass `garyScreen(guarded: true)`. The side bar and the share sheet never draw it. The other
+   risky controls on pages with the picture either go through an iOS dialog or, new, ask in one
+   while a picture is worn (below).
+
+Decided, and why:
+- **"Look as they do now" means the colours.** The approval and Gary's other cards keep the
+  theme's own colours in all eight examples (tested). In exactly Gary's own theme they keep
+  their glass and every colour as before. In any other theme the card now stands on an opaque
+  ground, as step 3 asks, so it is not the same pixels as before.
+- **The reason line** stays muted in Gary's own theme, and is the desktop's `txt-js` in any
+  other. Muted is small print, made to read at 3, and Paper's and Rose Quartz's muted is 3.6 on
+  their card, short of the 4.5 the note asks for the reason.
+- **Asks only while a picture is worn** (`themeAsksFirst`), the phone's form of the desktop's
+  "only while a stylesheet is worn". Without a picture every pixel of a page is the app's own,
+  in colours the schema now checks on the phone. A picture is the one thing a theme draws that
+  can sit next to a control and be read as its label. The questions are iOS's own dialogs, so no
+  theme reaches their ink. The asks: a process's Stop, a learning Undo (always when the change
+  carries a warning, as before), Artifacts' "Turn it on", and Run now / Resume of a script job
+  that runs outside the sandbox. GaryKit's `Job` now reads `kind` and `trusted`, and the job's
+  page shows a "no sandbox" chip.
+- Deletes already used iOS dialogs and are left as they were.
+- **Not changed, outside this fix** (found by the audit, not about themes): a push
+  notification's Approve answers with one tap (the phone must be unlocked), and a `gary://connect`
+  link connects at once and replaces the saved Gary. Also, the phone does not handle
+  `secret_needed`, so a chat that asks for a secret shows nothing on the phone.
+
+Compiled and tested here, on Linux (Swift 6.2), in the scratch package
+(`gary-work/themes-voice/r2/p10/kit.sh`, phase 9's script pointed at p10):
+- GaryKit and the GaryTests that need only GaryKit: `✔ Test run with 310 tests in 51 suites
+  passed` (290 before). New: `GaryTests/CardInkTests.swift`, with ink.test.ts's cases; the
+  schema's new cases with schema.py's error lists, generated from schema.py and compared word
+  for word; the phone's pairs, `cardRefusal`, `themeAsksFirst` and `Job`'s new fields.
+- `ThemeTests`' Paper fixture got a light theme's ok, wait, err and link colours (its old red
+  `#ff7a66` on paper is one the daemon refuses).
+- pytest `1588 passed, 2 skipped`; `ruff check gary tests` "All checks passed!";
+  `ruff format --check gary tests` "219 files already formatted".
+- Every changed app file passes `swiftc -parse` (syntax only).
+
+Written only, never compiled: everything under `apps/ios/Gary`. A second reader went through it
+for compile errors and found none certain.
+
+**Least sure to compile or to work**, file and line:
+1. `Gary/Screens/ChatView.swift:157-167`: a multi-statement `onGeometryChange` closure reading
+   `proxy.safeAreaInsets`, in a long modifier chain. If it is "too complex to type-check", move
+   it into a `static func` and pass `of: Self.readable`. **At runtime:** that the scroll view's
+   frame less its safe area really is the visible part of the chat. If it is not, every hold
+   says "part of the card is off screen". Check this first.
+2. `Gary/Components/TranscriptViews.swift:548`: `HoldToApprove(shown:onHeld:paint:refuse:onRefused:)`
+   with a trailing closure for `action`.
+3. `Gary/Components/TranscriptViews.swift:579-612`: `CommandLines` switches between plain text
+   and a `ScrollView` on a measured height (`onGeometryChange` setting `@State`).
+4. `Gary/App/Theme.swift:445` `func foreground(in:)` beside `var foreground`. Line 515:
+   `.frame(minHeight: small ? 36 : nil)`. Line 524: `CardAreaKey`. Line 540: `garyCardGround`,
+   with `.environment(\.colorScheme, ...)` in one branch.
+5. `Gary/Screens/JobsView.swift:333` and `:338`: two `confirmationDialog`s on the same view
+   (Delete and the new ask). Check at runtime that both open.
+6. `Gary/Screens/ThemesView.swift:205`: `.background { if !ink.glass { ... } }`.
+7. `Gary/Components/Pixel.swift:382-460`: the hold's `blocked` and `refuse` paths. Check that a
+   normal hold in Gary's own theme approves exactly as before.
+
+What to look at on the first screenshots:
+- Gary's own theme (05, 36, 37, 39) is unchanged, except that a long command is whole.
+- Paper (51), Blueprint (82, 98, 99 large type) and Folio (91): the approval on a solid card
+  ground (Blueprint's dark blue panel mix, not the drafting sheet), the reason in the text's
+  softer tone.
+- 97 shows Blueprint's Remove question on that ground.
+- The preview bar (41, 80) on the solid ground.
+
+Not verified:
+- Nothing of the app was compiled or run: no simulator, no screenshots.
+- How the iOS dialogs look in a light theme.
+- That a refusal is noticed by VoiceOver (the line appears; it is not announced).
+- The new asks were not tried, and neither was a hold with the card half under the navigation
+  bar.
+- The fake daemon's live approval has a short command, so the scrolling command is in no
+  screenshot.
