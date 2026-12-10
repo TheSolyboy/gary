@@ -8,6 +8,9 @@ import Foundation
 public let voiceAPI = 25
 /// Voice mode in the apps: /v1/voice/usage, each voice's category and the default voice.
 public let voiceUsageAPI = 26
+/// A spoken turn's own model and effort, and "Voice may only read" (`model`, `effort`,
+/// `read_only` in /v1/voice and /v1/config).
+public let voiceModelAPI = 28
 
 /// Whether this Gary has voice mode (API 25). Below that the composer has no voice mode button
 /// and Settings > Voice says why.
@@ -15,7 +18,12 @@ public func hasVoiceMode(_ api: Int?) -> Bool {
     (api ?? 1) >= voiceAPI
 }
 
-/// GET /v1/voice and `voice` in /v1/config (API 25).
+/// Whether this Gary has the spoken turn's own model, effort and read-only rule (API 28).
+public func hasVoiceModel(_ api: Int?) -> Bool {
+    (api ?? 1) >= voiceModelAPI
+}
+
+/// GET /v1/voice and `voice` in /v1/config (API 25; the last three fields from API 28).
 public struct VoiceSettings: Codable, Sendable, Equatable {
     public var enabled: Bool
     /// On, and the provider's key is set.
@@ -27,16 +35,24 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
     public var sttModel: String
     /// A short language code; "" means the provider detects it.
     public var language: String
+    /// The model a spoken turn runs on, "provider/model"; "" means the chat's own (API 28).
+    public var model: String
+    /// The effort a spoken turn runs on; "" means the chat's own (API 28).
+    public var effort: String
+    /// A spoken turn may only read; anything else goes to a subagent (API 28, on by default).
+    public var readOnly: Bool
 
     enum CodingKeys: String, CodingKey {
-        case enabled, ready, provider, voice, language
+        case enabled, ready, provider, voice, language, model, effort
         case ttsModel = "tts_model"
         case sttModel = "stt_model"
+        case readOnly = "read_only"
     }
 
     public init(
         enabled: Bool, ready: Bool, provider: String = "elevenlabs", voice: String = "",
-        ttsModel: String = "", sttModel: String = "", language: String = ""
+        ttsModel: String = "", sttModel: String = "", language: String = "",
+        model: String = "", effort: String = "", readOnly: Bool = true
     ) {
         self.enabled = enabled
         self.ready = ready
@@ -45,6 +61,9 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
         self.ttsModel = ttsModel
         self.sttModel = sttModel
         self.language = language
+        self.model = model
+        self.effort = effort
+        self.readOnly = readOnly
     }
 
     public init(from decoder: any Decoder) throws {
@@ -56,6 +75,9 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
         ttsModel = try c.decodeIfPresent(String.self, forKey: .ttsModel) ?? ""
         sttModel = try c.decodeIfPresent(String.self, forKey: .sttModel) ?? ""
         language = try c.decodeIfPresent(String.self, forKey: .language) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        effort = try c.decodeIfPresent(String.self, forKey: .effort) ?? ""
+        readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? true
     }
 }
 
