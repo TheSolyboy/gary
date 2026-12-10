@@ -201,7 +201,7 @@ const SETTINGS = [
 const SCREENS = {
   home: async (page) => {
     await page.goto(`${APP}#/`);
-    await page.getByTestId("sessions-table").first().waitFor();
+    await page.getByTestId("sessions-table").first().waitFor({ state: "attached" });
     await settle(page, 2500);
   },
   chat: async (page) => {
@@ -227,7 +227,7 @@ const SCREENS = {
   },
   palette: async (page) => {
     await page.goto(`${APP}#/`);
-    await page.getByTestId("sessions-table").first().waitFor();
+    await page.getByTestId("sessions-table").first().waitFor({ state: "attached" });
     await page.keyboard.press("Control+k");
     await page.getByTestId("palette").waitFor();
     await page.waitForTimeout(600);
@@ -264,7 +264,7 @@ const SCREENS = {
   // the keyboard's focus ring, on Home's first buttons
   focus: async (page) => {
     await page.goto(`${APP}#/`);
-    await page.getByTestId("sessions-table").first().waitFor();
+    await page.getByTestId("sessions-table").first().waitFor({ state: "attached" });
     await page.evaluate(() => document.activeElement?.blur?.());
     for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
     await page.waitForTimeout(300);
@@ -304,7 +304,7 @@ try {
       await context.close();
     }
     const { page, context } = await open(size);
-    await page.getByTestId("sessions-table").first().waitFor({ timeout: 20000 });
+    await page.getByTestId("sessions-table").first().waitFor({ state: "attached", timeout: 20000 });
     if (THEME && (!only.size || only.has("stored"))) {
       // the signed-out screens wear the theme the app kept from last time
       await settle(page, 800);

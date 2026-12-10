@@ -127,6 +127,7 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `nav-item` | One screen's button in the rail or in the bottom bar. |
 | `tabbar` | The bar of screens at the bottom (a narrow window or a phone). |
 | `topbar` | The bar at the top of a screen: where you are, the server, search. |
+| `server` | The server and whether it answers, in the top bar. |
 | `screen` | The screen shown (with one of the screen-* names below). |
 | `screen-home` | Home. |
 | `screen-chat` | A chat. |
@@ -139,7 +140,12 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `screen-computer` | Gary's computer. |
 | `screen-themes` | Themes. |
 | `screen-settings` | Settings (wears no stylesheet: only the theme's colours). |
-| `heading` | Home's big greeting. |
+| `home-columns` | Home's two columns: the composer with what is under it, and the side panel. |
+| `heading` | Home's big question. |
+| `greeting` | Home's small hello above it. |
+| `home-actions` | Home's quick actions under its composer. |
+| `home-memory` | Home's band about memory. |
+| `chat-columns` | A chat's columns, side by side: the list of chats, the chat, the side panel. |
 | `sessions` | The list of chats beside a chat. |
 | `session` | One chat in that list. |
 | `new-chat` | The New chat button. |
@@ -147,8 +153,10 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `message` | One message, from either side. |
 | `message-user` | Your message. |
 | `message-gary` | Gary's answer (the portrait and the words). |
+| `message-head` | The name and the model above an answer. |
 | `bubble` | The bubble your words are in. |
 | `avatar` | Gary's portrait beside an answer. |
+| `live` | Gary at work, under the newest answer: the mascot and what he is doing. |
 | `tool-group` | A run of tool calls, in one panel. |
 | `tool` | One tool call's row. |
 | `code` | A code block. |
@@ -159,8 +167,10 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `composer-mic` | Talk with Gary (voice mode). |
 | `composer-attach` | Attach a file. |
 | `picker` | The agent, model and effort pickers. |
-| `side-panel` | The column beside a chat: context, the session, processes, tools. |
+| `side-panel` | The column beside a chat (context, the session, processes, tools) and Home's (usage, agents). |
 | `card` | A panel of glass on a screen. |
+| `section-heading` | A section's heading row (its title, its filters, a link). |
+| `table` | A table of rows (recent sessions, jobs). |
 | `palette` | Ctrl K: go to a screen or a session. |
 | `menu` | A menu that pops up (the pickers', a session's). |
 | `button` | Any button of the app's kinds below. |

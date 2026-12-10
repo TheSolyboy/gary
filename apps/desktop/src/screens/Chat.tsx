@@ -853,6 +853,7 @@ export function Chat({
       <div
         ref={grid}
         className={`cgrid listed${listOpen ? " panes-open" : ""}${panel ? " art-on" : ""}`}
+        {...part("chat-columns")}
         style={panel ? ({ "--chat-fr": `${(1 - share).toFixed(3)}fr`, "--art-fr": `${share.toFixed(3)}fr` } as React.CSSProperties) : undefined}
       >
         <SessionPane current={id} go={go} onOpen={() => setListOpen(false)} />

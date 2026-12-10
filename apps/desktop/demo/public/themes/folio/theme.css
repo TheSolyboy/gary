@@ -1,0 +1,343 @@
+/* Folio: a theme for Gary. Warm paper, ink, a clay accent, a serif voice for Gary's words and
+   one calm column. Everything here hangs on Gary's named parts (docs/themes.md). */
+
+[data-part~="window"] {
+  --folio-paper: #faf9f5;
+  --folio-side: #f4f2eb;
+  --folio-soft: #efece3;
+  --folio-hover: rgba(31, 30, 29, 0.055);
+  --folio-line: rgba(31, 30, 29, 0.11);
+  --folio-line2: rgba(31, 30, 29, 0.18);
+  --folio-ink: #1f1e1d;
+  --folio-mute: #6f6d66;
+  --folio-clay: #c96442;
+  --folio-serif: "Tiempos Text", Charter, "Bitstream Charter", "Iowan Old Style", Georgia, Cambria, serif;
+  --folio-sans: Inter, "Segoe UI", -apple-system, system-ui, sans-serif;
+  background: var(--folio-paper);
+  font-family: var(--folio-sans);
+  color: var(--folio-ink);
+}
+
+/* no light behind the panels: plain paper */
+[data-part~="backdrop"] {
+  display: none;
+}
+
+/* --- the sidebar: the rail and the list of chats read as one quiet column --------------------- */
+[data-part~="nav"] {
+  background: var(--folio-side);
+  border-right: 1px solid var(--folio-line);
+  box-shadow: none;
+}
+[data-part~="window"]:has([data-part~="screen-chat"]) [data-part~="nav"] {
+  border-right-color: transparent;
+}
+[data-part~="nav"] button {
+  background: transparent;
+  box-shadow: none;
+  color: var(--folio-mute);
+  border-radius: 8px;
+}
+[data-part~="nav-item"][aria-current="page"],
+[data-part~="nav"] [data-part~="nav-item"]:hover {
+  background: var(--folio-hover);
+  color: var(--folio-ink);
+  box-shadow: none;
+}
+[data-part~="nav-item"][aria-current="page"]::before,
+[data-part~="nav-item"][aria-current="page"]::after {
+  display: none;
+}
+
+/* a wide window: the list of chats is the sidebar, the side panel goes (the narrow layout, 760px
+   and below, keeps Gary's drawer) */
+@media (min-width: 761px) {
+  [data-part~="screen-chat"] {
+    padding: 0 0 0 260px;
+  }
+  [data-part~="chat-columns"] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  [data-part~="screen-chat"] [data-part~="sessions"] {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 260px;
+    box-sizing: border-box;
+    padding-top: 14px;
+  }
+  [data-part~="screen-chat"] > [data-part~="topbar"] {
+    padding: 0 22px;
+  }
+}
+[data-part~="side-panel"] {
+  display: none;
+}
+[data-part~="sessions"] {
+  background: var(--folio-side);
+  border-right: 1px solid var(--folio-line);
+  padding: 10px 10px 18px;
+}
+[data-part~="sessions"] [data-part~="new-chat"] {
+  background: transparent;
+  color: var(--folio-ink);
+  box-shadow: none;
+  justify-content: flex-start;
+  font-weight: 500;
+  font-size: 14px;
+  padding-left: 8px;
+}
+[data-part~="sessions"] [data-part~="new-chat"] svg {
+  width: 22px;
+  height: 22px;
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--folio-clay);
+  color: #fff;
+}
+[data-part~="sessions"] [data-part~="new-chat"]:hover {
+  background: var(--folio-hover);
+  filter: none;
+}
+[data-part~="sessions"] label {
+  background: transparent;
+  box-shadow: none;
+}
+[data-part~="session"] > * {
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: var(--folio-ink);
+}
+[data-part~="session"] > *:hover,
+[data-part~="session"] [aria-current="true"] {
+  background: var(--folio-hover);
+  box-shadow: none;
+  color: var(--folio-ink);
+}
+
+/* --- the conversation: one column, Gary in serif, you in a soft bubble ------------------------ */
+[data-part~="transcript"] {
+  padding: 26px max(24px, calc((100% - 740px) / 2)) 30px;
+  gap: 26px;
+}
+[data-part~="message-gary"] {
+  max-width: none;
+}
+[data-part~="avatar"],
+[data-part~="message-head"] {
+  display: none;
+}
+[data-part~="message-gary"] p,
+[data-part~="message-gary"] li,
+[data-part~="message-gary"] td,
+[data-part~="message-gary"] th {
+  font-family: var(--folio-serif);
+  font-size: 16.5px;
+  line-height: 1.65;
+  color: var(--folio-ink);
+}
+[data-part~="transcript"] h2 {
+  font-family: var(--folio-serif);
+  font-weight: 400;
+  color: var(--folio-ink);
+}
+[data-part~="message-gary"] strong {
+  font-weight: 600;
+}
+[data-part~="message-gary"] code {
+  font-size: 0.86em;
+  background: var(--folio-soft);
+  border-radius: 5px;
+}
+[data-part~="bubble"] {
+  background: var(--folio-soft);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-radius: 16px;
+  padding: 10px 15px;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--folio-ink);
+  max-width: 78%;
+}
+[data-part~="tool-group"] {
+  background: transparent;
+  box-shadow: none;
+  border: 1px solid var(--folio-line);
+  border-radius: 12px;
+}
+[data-part~="tool"] {
+  border-color: var(--folio-line);
+  color: var(--folio-mute);
+}
+[data-part~="code"] {
+  background: #f5f3ec;
+  box-shadow: none;
+  border: 1px solid var(--folio-line);
+  border-radius: 12px;
+}
+[data-part~="message-gary"] table {
+  border-collapse: collapse;
+}
+[data-part~="message-gary"] th,
+[data-part~="message-gary"] td {
+  border-bottom: 1px solid var(--folio-line);
+  font-size: 15px;
+}
+
+/* --- the composer: a white card with a clay send button ---------------------------------------- */
+[data-part~="composer"] {
+  background: #fff;
+  border: 1px solid var(--folio-line2);
+  border-radius: 20px;
+  box-shadow: 0 4px 22px rgba(31, 30, 29, 0.05);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-part~="screen-chat"] [data-part~="composer"] {
+  width: min(740px, calc(100% - 40px));
+  margin: 0 auto;
+}
+[data-part~="composer-input"] {
+  font-family: var(--folio-sans);
+  font-size: 15.5px;
+  color: var(--folio-ink);
+}
+[data-part~="composer-input"]::placeholder {
+  color: #8f8c84;
+}
+[data-part~="composer-send"] {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  justify-content: center;
+  font-size: 0;
+  gap: 0;
+  border-radius: 10px;
+  background: var(--folio-clay);
+  color: #fff;
+  box-shadow: none;
+}
+[data-part~="composer-send"]:disabled {
+  background: #e6b8a5;
+  opacity: 1;
+}
+[data-part~="composer-send"] svg {
+  width: 17px;
+  height: 17px;
+}
+[data-part~="picker"],
+[data-part~="composer-mic"],
+[data-part~="composer-attach"],
+[data-part~="composer-stop"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--folio-line);
+  color: var(--folio-mute);
+  border-radius: 8px;
+}
+
+/* --- the top bar: the title, nothing loud ------------------------------------------------------ */
+[data-part~="topbar"] {
+  color: var(--folio-ink);
+}
+[data-part~="server"] {
+  display: none;
+}
+[data-part~="topbar"] [data-part~="button-icon"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* --- Home: a greeting in serif, the composer, a few chips -------------------------------------- */
+[data-part~="home-columns"] {
+  display: block;
+}
+[data-part~="home-columns"] > section:first-child {
+  max-width: 700px;
+  margin: 13vh auto 0;
+}
+[data-part~="greeting"],
+[data-part~="screen-home"] [data-part~="section-heading"],
+[data-part~="screen-home"] [data-part~="table"],
+[data-part~="home-memory"] {
+  display: none;
+}
+[data-part~="heading"] {
+  font-family: var(--folio-serif);
+  font-weight: 400;
+  font-size: 40px;
+  letter-spacing: -0.01em;
+  text-align: center;
+  color: var(--folio-ink);
+  margin-bottom: 26px;
+}
+[data-part~="heading"] br {
+  content: " ";
+}
+[data-part~="heading"] br::after {
+  content: " ";
+}
+[data-part~="screen-home"] [data-part~="composer-mic"] {
+  margin-left: auto;
+}
+[data-part~="home-actions"] {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+[data-part~="home-actions"] > button {
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--folio-line2);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-part~="home-actions"] > button span,
+[data-part~="home-actions"] > button > svg:last-child {
+  display: none;
+}
+[data-part~="home-actions"] > button > div:first-child {
+  width: auto;
+  height: auto;
+  background: none;
+  box-shadow: none;
+  color: var(--folio-clay);
+}
+[data-part~="home-actions"] b {
+  font-weight: 500;
+  color: var(--folio-ink);
+}
+
+/* --- everywhere else: white cards with a hairline, no glass ------------------------------------ */
+[data-part~="card"] {
+  background: #fff;
+  box-shadow: none;
+  border: 1px solid var(--folio-line);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-part~="button-primary"] {
+  background: var(--folio-clay);
+  color: #fff;
+  box-shadow: none;
+}
+[data-part~="tabbar"] {
+  background: #fff;
+  box-shadow: 0 -1px 0 var(--folio-line);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-part~="palette"],
+[data-part~="menu"] {
+  background: #fff;
+  border: 1px solid var(--folio-line2);
+  box-shadow: 0 12px 40px rgba(31, 30, 29, 0.12);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}

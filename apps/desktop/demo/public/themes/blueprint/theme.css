@@ -1,0 +1,206 @@
+/* Blueprint: a theme for Gary. A sheet of cobalt drafting paper: white line, dashed construction
+   edges, registration ticks on the cards, a red pencil for what matters, all in monospace and
+   upper case labels. Everything hangs on Gary's named parts (docs/themes.md). */
+
+[data-part~="window"] {
+  --bp-line: rgba(238, 245, 255, 0.55);
+  --bp-faint: rgba(238, 245, 255, 0.22);
+  --bp-pencil: #ff6b6b;
+  --bp-paper: rgba(12, 42, 91, 0.72);
+  --bp-mono: "JetBrains Mono", "IBM Plex Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  font-family: var(--bp-mono);
+  letter-spacing: 0.01em;
+}
+
+/* the sheet's edge: a double rule round the whole window */
+[data-part~="window"]::after {
+  content: "";
+  position: fixed;
+  inset: 6px;
+  border: 1px solid var(--bp-faint);
+  outline: 1px solid var(--bp-faint);
+  outline-offset: 3px;
+  pointer-events: none;
+  z-index: 50;
+}
+
+/* panels: see-through paper with a dashed construction edge and ticks at two corners */
+[data-part~="card"],
+[data-part~="tool-group"],
+[data-part~="code"],
+[data-part~="composer"],
+[data-part~="palette"],
+[data-part~="menu"] {
+  background: var(--bp-paper);
+  box-shadow: none;
+  border: 1px dashed var(--bp-line);
+  border-radius: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  position: relative;
+}
+[data-part~="card"]::before,
+[data-part~="composer"]::before,
+[data-part~="tool-group"]::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  width: 9px;
+  height: 9px;
+  border-top: 1px solid var(--bp-line);
+  border-left: 1px solid var(--bp-line);
+  pointer-events: none;
+}
+[data-part~="card"]::after,
+[data-part~="composer"]::after {
+  content: "";
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 9px;
+  height: 9px;
+  border-right: 1px solid var(--bp-line);
+  border-bottom: 1px solid var(--bp-line);
+  pointer-events: none;
+}
+
+/* labels in upper case, spaced like lettering on a drawing */
+[data-part~="topbar"] b,
+[data-part~="section-heading"] h2,
+[data-part~="card"] h2,
+[data-part~="card"] h3,
+[data-part~="message-head"] b {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-weight: 600;
+}
+
+/* --- the rail: a narrow strip of the title block --------------------------------------------- */
+[data-part~="nav"] {
+  background: rgba(8, 30, 68, 0.88);
+  border-right: 3px double var(--bp-line);
+  box-shadow: none;
+}
+[data-part~="nav-item"] {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+[data-part~="nav-item"][aria-current="page"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--bp-line);
+  color: var(--bp-pencil);
+}
+[data-part~="nav-item"][aria-current="page"]::before,
+[data-part~="nav-item"][aria-current="page"]::after {
+  display: none;
+}
+
+/* --- a chat: notes on a drawing, yours marked in red pencil ----------------------------------- */
+[data-part~="message"] {
+  border-left: 1px solid var(--bp-faint);
+  padding-left: 14px;
+}
+[data-part~="message-user"] {
+  border-left: 2px solid var(--bp-pencil);
+}
+[data-part~="message-user"]::before {
+  color: var(--bp-pencil);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 11px;
+}
+[data-part~="avatar"] {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--bp-line);
+}
+[data-part~="message-gary"] p,
+[data-part~="message-gary"] li {
+  line-height: 1.6;
+}
+[data-part~="message-gary"] table {
+  border: 1px solid var(--bp-line);
+}
+[data-part~="message-gary"] th {
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  border-bottom: 1px solid var(--bp-line);
+}
+[data-part~="tool"] {
+  border-color: var(--bp-faint);
+}
+[data-part~="code"] pre {
+  background: transparent;
+}
+
+/* --- the composer: a box to letter in, the send key in red pencil ---------------------------- */
+[data-part~="composer-send"] {
+  background: var(--bp-pencil);
+  color: #0c2a5b;
+  box-shadow: none;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+[data-part~="composer-send"]:disabled {
+  background: transparent;
+  color: var(--bp-line);
+  box-shadow: inset 0 0 0 1px var(--bp-faint);
+}
+[data-part~="picker"] {
+  border-radius: 0;
+}
+
+/* --- Home: the question as the drawing's title ------------------------------------------------- */
+[data-part~="heading"] {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 300;
+  font-size: 34px;
+  line-height: 1.15;
+}
+[data-part~="greeting"] {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--bp-line);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 10.5px;
+}
+[data-part~="home-actions"] > button {
+  border-radius: 0;
+}
+
+/* --- small things ------------------------------------------------------------------------------- */
+[data-part~="sessions"] [data-part~="new-chat"] {
+  background: transparent;
+  color: var(--bp-pencil);
+  box-shadow: inset 0 0 0 1px var(--bp-pencil);
+  filter: none;
+}
+[data-part~="sessions"] [data-part~="new-chat"]:hover {
+  background: rgba(255, 107, 107, 0.12);
+}
+[data-part~="button-primary"] {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+[data-part~="tabbar"] {
+  background: rgba(8, 30, 68, 0.94);
+  border-top: 3px double var(--bp-line);
+  border-radius: 0;
+  box-shadow: none;
+}
+[data-part~="server"] {
+  border-radius: 0;
+}
+/* what pops up over a page is solid paper, so the page under it does not read through */
+[data-part~="palette"],
+[data-part~="menu"] {
+  background: #0c2a5b;
+  border-style: solid;
+}
+[data-part~="topbar"] b {
+  letter-spacing: 0.06em;
+}

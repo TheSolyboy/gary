@@ -102,7 +102,7 @@ export function HomeMemory({
   if (on === null) return null; // not connected yet: nothing to say
   if (!on || error) {
     return (
-      <section className="hmem" data-testid="home-memory" aria-label="Memory">
+      <section className="hmem" data-testid="home-memory" aria-label="Memory" {...part("home-memory")}>
         <div {...part("card")} className="hm-note glass" data-testid="home-memory-note">
           <div className="qi">
             <Icon name="memory" />
@@ -119,8 +119,8 @@ export function HomeMemory({
 
   const pending = shown?.pending_consolidation ?? 0;
   return (
-    <section className="hmem" data-testid="home-memory" aria-label="Memory">
-      <div className="sh">
+    <section className="hmem" data-testid="home-memory" aria-label="Memory" {...part("home-memory")}>
+      <div className="sh" {...part("section-heading")}>
         <h2>Memory</h2>
         {banks.length > 0 ? (
           <BankPicker

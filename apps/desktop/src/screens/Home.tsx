@@ -124,9 +124,9 @@ export function Home({ go }: { go: (r: Route) => void }) {
     <>
       <TopBar crumbs={<b>Home</b>} />
       <div className="hscroll">
-        <div className="hgrid">
+        <div className="hgrid" {...part("home-columns")}>
           <section className="center">
-            <div className="greet">
+            <div className="greet" {...part("greeting")}>
               <i />
               {hello.hello}
             </div>
@@ -201,7 +201,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                 </button>
               </div>
             </div>
-            <div className="qa">
+            <div className="qa" {...part("home-actions")}>
               <button {...part("card")} className="qc glass" onClick={(e) => void send(CHECK_SERVER, false, e.currentTarget)}>
                 <div className="qi">
                   <Icon name="server" />
@@ -237,7 +237,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                 <Icon name="arrow" small className="mut" />
               </button>
             </div>
-            <div className="sh">
+            <div className="sh" {...part("section-heading")}>
               <h2>Recent sessions</h2>
               <div className="seg" role="tablist">
                 {(["all", "chats", "jobs"] as Filter[]).map((f) => (
@@ -258,7 +258,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
             </div>
             <SessionTable sessions={shown} loading={!sessions.data} go={go} compact />
           </section>
-          <section className="rcol">
+          <section className="rcol" {...part("side-panel")}>
             {usage.data?.plan && usage.data.plan.windows.length > 0 && (
               <PlanCard windows={usage.data.plan.windows} />
             )}
@@ -290,7 +290,7 @@ export function SessionTable({
 }) {
   if (compact) {
     return (
-      <div {...part("card")} className="tbl glass compact" data-testid="sessions-table">
+      <div {...part("card", "table")} className="tbl glass compact" data-testid="sessions-table">
         <div className="tr th">
           <span>Session</span>
           <span>Status</span>
@@ -320,7 +320,7 @@ export function SessionTable({
     );
   }
   return (
-    <div {...part("card")} className="tbl glass" data-testid="sessions-table">
+    <div {...part("card", "table")} className="tbl glass" data-testid="sessions-table">
       <div className="tr th">
         <span>Session</span>
         <span>Status</span>

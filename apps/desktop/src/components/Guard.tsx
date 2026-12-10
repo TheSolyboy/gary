@@ -136,6 +136,29 @@ export function Protected({ place, children }: { place: "top" | "bottom"; childr
 
 const MIN_STILL_MS = 400;
 const seen = new WeakMap<Element, { rect: string; at: number }>();
+/** The slots of the protected zone with a control in them, whose place is noted ten times a
+ * second while shown. */
+const watched = new Set<Element>();
+let watching = 0;
+
+/** Follow a control's place from now on (until it leaves the page). */
+export function watchPlace(el: Element | null): void {
+  if (!el) return;
+  el = el.closest(".gz") ?? el;
+  watched.add(el);
+  notePlace(el);
+  if (watching) return;
+  watching = window.setInterval(() => {
+    for (const control of watched) {
+      if (control.isConnected) notePlace(control);
+      else watched.delete(control);
+    }
+    if (!watched.size) {
+      window.clearInterval(watching);
+      watching = 0;
+    }
+  }, 100);
+}
 
 /** Note where a control is now (it is checked against this when it is answered). */
 export function notePlace(el: Element | null): void {
@@ -178,10 +201,13 @@ export function checkPlace(el: Element | null): string | null {
   }
   const host = getComputedStyle(z.host);
   if (Number(host.opacity) < 1 || host.visibility !== "visible") return "the card is faded";
-  const now = [r.left, r.top, r.width, r.height].map(Math.round).join(",");
-  const before = seen.get(el);
+  // still: the card's slot (a control itself may press in under the finger)
+  const slot = el.closest(".gz") ?? el;
+  const box = slot.getBoundingClientRect();
+  const now = [box.left, box.top, box.width, box.height].map(Math.round).join(",");
+  const before = seen.get(slot);
   if (!before || before.rect !== now) {
-    seen.set(el, { rect: now, at: performance.now() });
+    seen.set(slot, { rect: now, at: performance.now() });
     return "the card just moved; try again";
   }
   if (performance.now() - before.at < MIN_STILL_MS) return "the card just appeared; try again";
@@ -204,10 +230,7 @@ export function GuardButton({
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [refused, setRefused] = useState<string | null>(null);
-  useEffect(() => {
-    const id = window.requestAnimationFrame(() => notePlace(ref.current));
-    return () => window.cancelAnimationFrame(id);
-  }, []);
+  useEffect(() => watchPlace(ref.current), []);
   useEffect(() => {
     if (!refused) return;
     const timer = window.setTimeout(() => setRefused(null), 2500);
@@ -222,7 +245,6 @@ export function GuardButton({
       data-testid={testId}
       data-refused={refused ?? undefined}
       title={refused ? `Not taken: ${refused}` : undefined}
-      onPointerEnter={() => notePlace(ref.current)}
       onClick={() => {
         const why = checkPlace(ref.current);
         if (why) setRefused(why);
@@ -282,10 +304,10 @@ export function GuardDock({
   onSecret: (id: string, value: string | null) => void;
 }) {
   const first = waiting[0];
-  // where its controls are, so an answer can be checked against it (checkPlace); a place that
-  // has not changed keeps its time
+  // where its controls are, followed while shown, so an answer can be checked against it
+  // (checkPlace); a place that has not changed keeps its time
   const card = (el: HTMLDivElement | null) => {
-    if (el) window.requestAnimationFrame(() => el.querySelectorAll("button, input").forEach(notePlace));
+    if (el) window.requestAnimationFrame(() => el.querySelectorAll("button, input").forEach(watchPlace));
   };
   if (!first) return null;
   return (

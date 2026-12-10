@@ -34,7 +34,7 @@ export function Backdrop() {
         <div className="bgpic" />
         <DitherGlow />
       </div>
-      <div className="grain" />
+      <div className="grain" {...part("backdrop")} />
     </>
   );
 }
@@ -392,6 +392,7 @@ export function TopBar({
         {children}
         <div
           className="pill"
+          {...part("server")}
           title={online ? "Connected" : "Gary does not answer"}
           data-testid="server-pill"
         >

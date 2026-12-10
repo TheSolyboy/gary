@@ -40,6 +40,8 @@ let order: string[] = [];
 const artifacts = new Map<string, Json>(); // made in the demo: id -> detail
 const pending = new Map<string, (approved: boolean) => void>();
 let seq = 0;
+/** The browser's own fetch, for the demo's own files (a theme package's stylesheet and pictures). */
+let realFetch: typeof fetch = (...args) => fetch(...args);
 
 // --- times --------------------------------------------------------------------------------------
 
@@ -478,9 +480,9 @@ async function answer(method: string, url: URL, init?: RequestInit): Promise<Res
   seq += 1;
 
   if (path === "/v1/web/session") return json({ signed_in: true, csrf: "demo", expires: now() + 86400 });
-  // recorded at API 23: the demo has themes too (API 24), kept in this tab; voice (25, 26) is off:
-  // there is no daemon to listen or speak, so the mic button says so
-  if (path === "/v1/health") return json({ ...(fixture("GET /v1/health") as Json), api: 26 });
+  // recorded at API 23: the demo has themes too (API 24, packages 27), kept in this tab; voice
+  // (25, 26) is off: there is no daemon to listen or speak, so the mic button says so
+  if (path === "/v1/health") return json({ ...(fixture("GET /v1/health") as Json), api: 27 });
   if (parts[1] === "voice") {
     if (parts.length === 2 && method === "GET") return json(VOICE_OFF);
     return json({ error: "Voice is off in the demo." }, 409);
@@ -491,6 +493,16 @@ async function answer(method: string, url: URL, init?: RequestInit): Promise<Res
   if (parts[1] === "themes") {
     if (parts.length === 2 && method === "GET") return json(themes.themeList());
     if (parts[2] === "market") return json(themes.market(query.get("q") ?? "", query.get("sort") ?? "new"));
+    if (parts[2] === "asset" && method === "GET") {
+      const file = themes.assetOf(query.get("id") ?? "", query.get("name") ?? "");
+      if (!file) return json({ error: "That theme has no such file." }, 404);
+      const got = await realFetch(new URL(file.path, document.baseURI));
+      if (!got.ok) return json({ error: "The demo is missing that file." }, 404);
+      return new Response(await got.arrayBuffer(), {
+        status: 200,
+        headers: { "content-type": file.type, "x-content-type-options": "nosniff" },
+      });
+    }
     if (parts[2] === "active" && method === "PUT") {
       const list = themes.chooseTheme(String((await body(init)).id ?? ""));
       return list ? json(list) : json({ error: "That theme is not installed." }, 404);
@@ -631,6 +643,8 @@ export async function installDemo(): Promise<void> {
   loadSessions();
 
   const real = globalThis.fetch.bind(globalThis);
+  realFetch = real;
+  themes.startWith(new URLSearchParams(location.search).get("theme"));
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const href = input instanceof Request ? input.url : String(input);
     const url = new URL(href, location.href);

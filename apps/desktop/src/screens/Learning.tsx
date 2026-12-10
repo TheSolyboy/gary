@@ -103,7 +103,7 @@ export function Learning({ go }: { go: (r: Route) => void }) {
       </TopBar>
       <div className="hgrid lgrid">
         <section className="center">
-          <div className="sh">
+          <div className="sh" {...part("section-heading")}>
             <h2>Log</h2>
             <span className="mut">Every change live learning and dreaming made, newest first</span>
           </div>

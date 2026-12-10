@@ -65,13 +65,13 @@ export function Jobs({ go }: { go: (r: Route) => void }) {
       </TopBar>
       <div className="hgrid jgrid">
         <section className="center">
-          <div className="sh">
+          <div {...part("section-heading")} className="sh">
             <h2>Scheduled</h2>
             <span className="mut">
               {list.length ? `${list.length} ${list.length === 1 ? "job" : "jobs"}` : ""}
             </span>
           </div>
-          <div {...part("card")} className="tbl glass jtbl" data-testid="jobs-table">
+          <div {...part("card", "table")} className="tbl glass jtbl" data-testid="jobs-table">
             <div className="tr th">
               <span>Job</span>
               <span>Schedule</span>
@@ -130,7 +130,7 @@ export function Jobs({ go }: { go: (r: Route) => void }) {
 
           {selected && (
             <>
-              <div className="sh" style={{ marginTop: 20 }}>
+              <div {...part("section-heading")} className="sh" style={{ marginTop: 20 }}>
                 <h2>Runs</h2>
                 <span className="mut">{selected.name}</span>
               </div>

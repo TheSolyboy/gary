@@ -151,7 +151,7 @@ export function GaryBlock({
         />
       </div>
       <div className="gcol">
-        <div className="gw">
+        <div className="gw" {...part("message-head")}>
           <b data-testid="answer-agent">{agent?.name ?? "Gary"}</b>
           <span className="mut">{label}</span>
           {answeredBy(items) && (
@@ -318,7 +318,7 @@ export function LiveQuiff({
   slot?: Ref<HTMLSpanElement>;
 }) {
   return (
-    <div className={`tq-live${hidden ? " tq-wait" : ""}`} data-testid="live-quiff">
+    <div className={`tq-live${hidden ? " tq-wait" : ""}`} data-testid="live-quiff" {...part("live")}>
       <span
         ref={slot}
         className={`tquiff tq-full${hidden ? " tq-hide" : ""}`}

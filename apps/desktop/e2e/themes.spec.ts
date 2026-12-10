@@ -29,6 +29,9 @@ mkdirSync(SHOTS, { recursive: true });
 const ROSE = "gary-themes/rose-quartz";
 const TEAL = "gary-themes/teal-night";
 const BROKEN = "someone/low-ink";
+/** Two packages (a stylesheet; a stylesheet and a picture): examples/folio and examples/blueprint. */
+const FOLIO = "gary-themes/folio";
+const BLUEPRINT = "gary-themes/blueprint";
 /** Words no earlier run asked for: the daemon keeps each answer of the website for 5 minutes. */
 const RUN = Date.now().toString(36);
 
@@ -65,14 +68,14 @@ test.beforeAll(async () => {
   const site = await fetch(`${SITE}/api/themes`).catch(() => null);
   test.skip(!site?.ok, "the theme fakes are not running");
   await api("PUT", "/v1/themes/active", { id: "gary" });
-  for (const id of [ROSE, TEAL, BROKEN]) await api("DELETE", `/v1/themes/${encodeURIComponent(id)}`);
+  for (const id of [ROSE, TEAL, BROKEN, FOLIO, BLUEPRINT]) await api("DELETE", `/v1/themes/${encodeURIComponent(id)}`);
 });
 
 test.afterAll(async () => {
   await fake({ status: null });
   await api("PATCH", "/v1/config", { themes: { market: SITE } });
   await api("PUT", "/v1/themes/active", { id: "gary" });
-  for (const id of [ROSE, TEAL, BROKEN]) await api("DELETE", `/v1/themes/${encodeURIComponent(id)}`);
+  for (const id of [ROSE, TEAL, BROKEN, FOLIO, BLUEPRINT]) await api("DELETE", `/v1/themes/${encodeURIComponent(id)}`);
   if (HOME) rmSync(join(HOME, "themes", "e2e-broken.json"), { force: true });
 });
 
@@ -253,4 +256,41 @@ test("Settings shows the worn theme and the marketplace switch; Ctrl K has Theme
   await expect(page.getByTestId("palette").locator("button.on")).toContainText("Themes");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/#\/themes$/);
+});
+
+test("a package: Install starts a preview, Keep wears its stylesheet; Preview of one not installed, then Back, removes it", async ({ page }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  await connect(page);
+  await page.goto("/#/themes");
+  const folio = card(page, "market", FOLIO);
+  await expect(folio.getByTestId("market-restyles")).toBeVisible();
+  await folio.getByTestId("theme-install").click();
+  // installed, and worn as a preview: the stylesheet and the bar in the protected zone
+  await expect(page.getByTestId("theme-previewing")).toContainText("Folio");
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-theme-css"))).toBe(true);
+  expect((await api<{ active: string }>("GET", "/v1/themes")).data.active).toBe("gary");
+  await page.screenshot({ path: join(SHOTS, "themes-package-preview.png") });
+  await page.getByTestId("theme-keep").click();
+  await expect(card(page, "installed", FOLIO).getByTestId("theme-active")).toBeVisible();
+  expect((await api<{ active: string }>("GET", "/v1/themes")).data.active).toBe(FOLIO);
+  await expect(card(page, "installed", FOLIO).getByTestId("theme-restyles")).toBeVisible();
+  // the stylesheet is there again at the next start, from what the app kept
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-theme-css"))).toBe(true);
+
+  // Blueprint, not installed: Preview installs it to wear it (its picture comes from Gary) ...
+  const blueprint = card(page, "market", BLUEPRINT);
+  await blueprint.getByTestId("market-preview").click();
+  await expect(page.getByTestId("theme-previewing")).toContainText("Blueprint");
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-bgpic"))).toBe(true);
+  const picture = await page.evaluate(() => document.documentElement.style.getPropertyValue("--bg-picture"));
+  expect(picture).toMatch(/^url\("blob:/);
+  await page.screenshot({ path: join(SHOTS, "themes-package-try.png") });
+  // ... and Back takes it off and removes it again
+  await page.getByTestId("theme-back").click();
+  await expect(page.getByTestId("theme-previewing")).toHaveCount(0);
+  await expect.poll(async () => (await api<{ themes: { id: string }[] }>("GET", "/v1/themes")).data.themes.map((t) => t.id)).not.toContain(BLUEPRINT);
+  expect(await page.evaluate(() => document.documentElement.hasAttribute("data-bgpic"))).toBe(false);
+  expect((await api<{ active: string }>("GET", "/v1/themes")).data.active).toBe(FOLIO);
+  await api("PUT", "/v1/themes/active", { id: "gary" });
 });

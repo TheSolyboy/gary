@@ -145,9 +145,11 @@ phone).
 A theme ([docs/themes.md](../themes.md)) is data: twelve colours, fonts from a fixed list, the
 glass's opacity and blur, two radii and how strong the dithered light is. The apps build the
 rest of the look from it. A schema 2 theme is a package that can also carry a background picture,
-a few structured choices (message style, density, button style and shape) and a stylesheet; the
-apps' side of those (and the zone no stylesheet can touch) is not built yet, so they wear only
-what this section describes.
+a few structured choices (message style, density, button style and shape) and, in the desktop app
+and the web UI, a stylesheet that can restyle the layout through the named parts
+(`lib/parts.ts`). The choices are the app's own rules, keyed on attributes of the root element
+(`data-messages`, `data-density`, `data-buttons`, `data-shape`, `data-bgfit`, `data-bgpic`), set
+only when a choice is not Gary's, so his own look has none of them.
 
 - **What a theme changes:** the twelve colours (`--bg`, `--o`, `--o2`, `--txt`, `--mut`, `--dim`,
   `--ok`, `--wait`, `--err`, `--link`, `--panel`, `--glow`); everything derived from them (about
@@ -166,6 +168,14 @@ what this section describes.
   things are fixed on purpose and marked `/* fixed: ... */` in `styles.css`: an artifact's page
   is white like a page in a browser, video and pictures sit on black, a white highlight on a
   button's top edge.
+- **What a stylesheet cannot touch:** the protected zone (`components/Guard.tsx`): an approval
+  or a secret waiting in a chat, the preview bar and the way back, drawn by Gary over everything
+  in his own design and the theme's checked colours. Settings, the Vault, Connect and the sign-in
+  never wear a stylesheet. Gary's own theme has no stylesheet, so there the approval stays in the
+  transcript as always.
+- **New UI:** give a region a theme author would want a named part (`part()` from `lib/parts.ts`,
+  and a row in the table of docs/themes.md; a test holds them together). Never rename one. A new
+  `.ab`, `.gen` or `.tb` button gets `button` and its kind.
 - **New UI:** write it with tokens and look at it in a light theme too (`e2e/shoot-themes.mjs`
   with `GARY_SHOOT_THEME`). A canvas reads colours with `colour()` / `rgba()` from `lib/theme.ts`
   and draws again when `useThemeStamp()` (`lib/hooks.ts`) changes.

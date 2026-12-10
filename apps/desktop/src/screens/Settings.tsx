@@ -2910,7 +2910,7 @@ function AppearanceSection() {
               disabled={busy}
               data-testid="appearance-own"
             >
-              <Icon name="shield" small /> Wear Gary's own look
+              <Icon name="shield" small /> Gary's own look
             </button>
           )}
           {problem && <span className="fine err">{problem}</span>}

@@ -1,13 +1,19 @@
 /**
- * Themes in the demo: Gary's own and three of the website's example themes in the marketplace,
+ * Themes in the demo: Gary's own and some of the website's example themes in the marketplace,
  * installed and chosen in this tab only (like everything else the visitor changes). Nothing is
- * downloaded: the themes are here as the daemon would have checked them.
+ * downloaded from elsewhere: the themes are here as the daemon would have checked them, and the
+ * two packages (a stylesheet and pictures, packages.ts) have their files in the demo's own folder
+ * (demo/public/themes/), handed out as GET /v1/themes/asset would.
+ *
+ * `?theme=<name>` in the demo's address (the website's "Try it" on a card) installs that example
+ * and makes it the one worn, in this tab.
  */
 
 import { DEFAULT_THEME, type ThemeEntry, type ThemeList } from "../lib/theme";
 import type { MarketTheme } from "../lib/api";
+import { PACKAGES } from "./packages";
 
-type Listed = Omit<MarketTheme, "installed" | "update">;
+export type Listed = Omit<MarketTheme, "installed" | "update">;
 
 const MARKET: Listed[] = [
   {
@@ -165,7 +171,8 @@ const MARKET: Listed[] = [
     "installs": 65,
     "created_at": "2026-11-03T12:00:00Z",
     "updated_at": "2026-11-03T12:00:00Z"
-  }
+  },
+  ...PACKAGES.map((p) => p.listed),
 ] as Listed[];
 
 const installed = new Map<string, ThemeEntry>();
@@ -173,7 +180,7 @@ let active = "gary";
 
 export function themeList(): ThemeList {
   const own: ThemeEntry = { id: "gary", source: "builtin", theme: DEFAULT_THEME };
-  return { active, schema: 1, themes: [own, ...installed.values()] };
+  return { active, schema: 2, themes: [own, ...installed.values()] };
 }
 
 export function chooseTheme(id: string): ThemeList | null {
@@ -193,6 +200,7 @@ export function installTheme(id: string): { theme: ThemeEntry } | null {
     path: listed.path,
     sha: listed.sha,
     installed_at: new Date().toISOString(),
+    ...(PACKAGES.find((p) => p.listed.id === id) ? { rev: PACKAGES.find((p) => p.listed.id === id)!.rev } : {}),
   };
   installed.set(id, entry);
   return { theme: entry };
@@ -210,4 +218,20 @@ export function market(q: string, sort: string): { themes: MarketTheme[]; total:
   if (sort === "top") found = [...found].sort((a, b) => b.installs - a.installs);
   const themes = found.map((t) => ({ ...t, installed: installed.has(t.id), update: false }));
   return { themes, total: themes.length };
+}
+
+/** A file of an installed package: where it is in the demo's folder and its type, or null. */
+export function assetOf(id: string, name: string): { path: string; type: string } | null {
+  const pkg = PACKAGES.find((p) => p.listed.id === id);
+  if (!pkg || !installed.has(id) || !Object.prototype.hasOwnProperty.call(pkg.files, name)) return null;
+  return { path: `themes/${pkg.folder}/${name}`, type: pkg.files[name] };
+}
+
+/** `?theme=<name>`: the example of that name installed and worn in this tab. */
+export function startWith(name: string | null): void {
+  if (!name || !/^[a-z0-9-]{1,40}$/.test(name)) return;
+  const listed = MARKET.find((t) => t.id === `gary-themes/${name}`);
+  if (!listed) return;
+  installTheme(listed.id);
+  chooseTheme(listed.id);
 }
