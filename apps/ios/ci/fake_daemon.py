@@ -28,10 +28,12 @@ fake_theme_files/ with the real route's headers and refusals.
 `POST /v1/_fake {"market": "down" | "up"}` makes the website unreachable (502 with the list from
 before) or answer again; the screenshot script uses it.
 
-Voice (API 25, 26): switched off, as a fresh gary serve has it. `POST /v1/_fake {"voice": "on" |
+Voice (API 25, 26, 28): switched off, as a fresh gary serve has it. `POST /v1/_fake {"voice": "on" |
 "off" | "nokey"}` switches it on with a key, off, or on without a key. On, the voices, the credits,
 a transcription and a short clip of audio answer in the real daemon's JSON (captured from a gary
-serve with tests/fake_elevenlabs.py behind it), and the refusals are the daemon's words.
+serve with tests/fake_elevenlabs.py behind it), and the refusals are the daemon's words. API 28
+adds the spoken turn's own `model`, `effort` ("" is the chat's) and `read_only` (on) to `voice`;
+PATCH checks them in the daemon's words.
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 27
+API = 28
 
 # A 1x1 orange PNG, for attachment thumbnails.
 PNG = base64.b64decode(
@@ -244,7 +246,7 @@ CONFIG = {
     # API 24 and 25, as a real gary serve answers them
     "appearance": {"theme": "gary"}, "themes": {"market": "https://gary-agent.space"},
     "voice": {"enabled": False, "ready": False, "provider": "elevenlabs", "voice": "", "tts_model": "eleven_flash_v2_5",
-              "stt_model": "scribe_v3", "language": ""},
+              "stt_model": "scribe_v3", "language": "", "model": "", "effort": "", "read_only": True},
 }
 RESTART_KEYS = {"memory", "mcp_servers", "serve"}
 
@@ -272,6 +274,34 @@ VOICE_CLIP = base64.b64decode(
 def voice_ready():
     """`ready` is on and the key set, as the daemon works it out."""
     CONFIG["voice"]["ready"] = CONFIG["voice"]["enabled"] and CONFIG["secrets"].get("ELEVENLABS_API_KEY", False)
+
+
+VOICE_KEYS = {"enabled", "voice", "tts_model", "stt_model", "language", "model", "effort", "read_only"}
+
+
+def check_voice(value):
+    """The daemon's checks of PATCH /v1/config {voice: {...}} (gary/configedit.py _voice)."""
+    if not isinstance(value, dict) or not value or set(value) - VOICE_KEYS:
+        return f"voice takes any of {', '.join(sorted(VOICE_KEYS))}"
+    for key in ("enabled", "read_only"):
+        if key in value and not isinstance(value[key], bool):
+            return f"voice {key} must be true or false"
+    for key in ("model", "effort"):
+        if key not in value:
+            continue
+        given = value[key]
+        if given is None or (isinstance(given, str) and not given.strip()):
+            continue
+        if not isinstance(given, str):
+            return f"voice {key} must be text, or null for the chat's own"
+        if key == "model" and "/" not in given:
+            return "the voice model must be written provider/model"
+        if key == "effort" and given.strip() not in EFFORTS:
+            return f"voice effort must be one of {', '.join(EFFORTS)}, or null"
+    for key in ("voice", "tts_model", "stt_model", "language"):
+        if key in value and not isinstance(value[key], str):
+            return f"voice {key} must be text"
+    return None
 
 
 def merge(into, changes):
@@ -303,6 +333,16 @@ def merge(into, changes):
             if problem:
                 return problem
             into[key].update(value)
+        elif key == "voice":
+            problem = check_voice(value)
+            if problem:
+                return problem
+            for field, given in value.items():
+                if field in ("model", "effort"):
+                    given = (given or "").strip()
+                elif isinstance(given, str):
+                    given = given.strip()
+                into[key][field] = given
         elif isinstance(value, dict) and isinstance(into.get(key), dict):
             into[key].update(value)
         else:
