@@ -10,6 +10,8 @@ struct JobsView: View {
     @State private var problem: String?
     @State private var loaded = false
     @State private var adding = false
+    /// A Run now or Resume that asks first.
+    @State private var asking: JobAsk?
 
     var body: some View {
         List {
@@ -26,7 +28,11 @@ struct JobsView: View {
                 .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14))
                 .swipeActions(edge: .trailing) {
                     Button {
-                        Task { await toggle(job) }
+                        if JobAsk.needed(job, run: false) {
+                            asking = JobAsk(job: job, run: false)
+                        } else {
+                            Task { await toggle(job) }
+                        }
                     } label: {
                         Label(job.enabled ? "Pause" : "Resume", systemImage: job.enabled ? "pause" : "play")
                     }
@@ -34,7 +40,11 @@ struct JobsView: View {
                 }
                 .swipeActions(edge: .leading) {
                     Button {
-                        Task { await run(job) }
+                        if JobAsk.needed(job, run: true) {
+                            asking = JobAsk(job: job, run: true)
+                        } else {
+                            Task { await run(job) }
+                        }
                     } label: {
                         Label("Run now", systemImage: "bolt")
                     }
@@ -78,6 +88,19 @@ struct JobsView: View {
             JobDetail(id: id, jobs: $jobs)
         }
         .garyScreen(covered: adding)
+        .confirmationDialog(
+            asking?.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+            titleVisibility: .visible, presenting: asking
+        ) { ask in
+            Button(ask.run ? "Run now" : "Resume") {
+                asking = nil
+                Task {
+                    if ask.run { await run(ask.job) } else { await toggle(ask.job) }
+                }
+            }
+        } message: { _ in
+            Text(JobAsk.message)
+        }
     }
 
     private func load() async {
@@ -115,6 +138,27 @@ struct JobsView: View {
         } catch {
             problem = (error as? ApiError)?.message ?? error.localizedDescription
         }
+    }
+}
+
+/// A Run now or Resume that asks first, in a dialog iOS draws: the job runs a script outside the
+/// sandbox, and a theme's picture lies under the app (Look.asksFirst; docs/themes.md, "What
+/// protects each risky control").
+struct JobAsk {
+    let job: Job
+    /// Run now; else Resume.
+    let run: Bool
+
+    var title: String {
+        run ? "Run \(job.name) outside the sandbox now?" : "Resume \(job.name) outside the sandbox?"
+    }
+
+    static let message = "Its script runs on this computer with nothing around it to stop what it does."
+
+    /// Whether this tap asks first: Run now, or Resume of a paused job, of a job that runs
+    /// unsandboxed, while a theme's picture is worn. Pause never asks.
+    static func needed(_ job: Job, run: Bool) -> Bool {
+        job.runsUnsandboxed && (run || !job.enabled) && Look.shared.asksFirst
     }
 }
 
@@ -173,6 +217,8 @@ struct JobDetail: View {
     @State private var started = 0
     @State private var editing = false
     @State private var deleting = false
+    /// A Run now or Resume that asks first.
+    @State private var asking: JobAsk?
     @Environment(\.dismiss) private var dismiss
 
     private var job: Job? { jobs.first { $0.id == id } }
@@ -187,6 +233,7 @@ struct JobDetail: View {
                             Chip(text: job.schedule, tone: .planned)
                             if let next = job.nextRunAt, job.enabled { Chip(text: "next \(until(next))") }
                             if !job.enabled { Chip(text: "paused") }
+                            if job.runsUnsandboxed { Chip(text: "no sandbox", tone: .error) }
                         }
                         if let model = job.model { Text(modelLabel(model)).font(Typeface.chip).foregroundStyle(Palette.dim) }
                         if !job.cwd.isEmpty { Text(job.cwd).font(Typeface.chip).foregroundStyle(Palette.dim) }
@@ -198,13 +245,21 @@ struct JobDetail: View {
 
                     HStack(spacing: 10) {
                         Button {
-                            Task { await runNow() }
+                            if JobAsk.needed(job, run: true) {
+                                asking = JobAsk(job: job, run: true)
+                            } else {
+                                Task { await runNow() }
+                            }
                         } label: {
                             Label("Run now", systemImage: "bolt.fill").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(GaryButtonStyle(kind: .orange))
                         Button {
-                            Task { await toggle() }
+                            if JobAsk.needed(job, run: false) {
+                                asking = JobAsk(job: job, run: false)
+                            } else {
+                                Task { await toggle() }
+                            }
                         } label: {
                             Label(job.enabled ? "Pause" : "Resume", systemImage: job.enabled ? "pause" : "play")
                                 .frame(maxWidth: .infinity)
@@ -279,6 +334,19 @@ struct JobDetail: View {
             Button("Delete", role: .destructive) { Task { await remove() } }
         } message: {
             Text("The job and its schedule go. Its past sessions stay in the chats.")
+        }
+        .confirmationDialog(
+            asking?.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+            titleVisibility: .visible, presenting: asking
+        ) { ask in
+            Button(ask.run ? "Run now" : "Resume") {
+                asking = nil
+                Task {
+                    if ask.run { await runNow() } else { await toggle() }
+                }
+            }
+        } message: { _ in
+            Text(JobAsk.message)
         }
         .task { await loadRuns() }
         .refreshable { await loadRuns() }

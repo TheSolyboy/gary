@@ -156,6 +156,11 @@ struct CardRefusalTests {
         #expect(cardRefusal(ink: .gary, words: words, area: screen)?.hasPrefix("Not taken: part of the card is off screen") == true, "\(why)")
     }
 
+    @Test func aCardTallerThanTheRoomSaysSo() {
+        let words = ScreenBox(x: 26, y: 90, width: 330, height: 640)
+        #expect(cardRefusal(ink: .gary, words: words, area: screen)?.hasPrefix("Not taken: the card is taller than the room") == true)
+    }
+
     @Test func aCardThatIsNotThereIsRefused() {
         #expect(cardRefusal(ink: .gary, words: nil, area: screen) == "Not taken: the card is not on screen.")
         #expect(cardRefusal(ink: .gary, words: ScreenBox(x: 0, y: 200, width: 330, height: 0), area: nil) == "Not taken: the card is not on screen.")
@@ -232,5 +237,34 @@ struct ThemeColourCheckTests {
         // 0x01 and 0x02 halfway: 1.5 rounds to 2, 2.5 (0x02 and 0x03) to 2
         #expect(schemaMix(RGB(1, 2, 0), RGB(2, 3, 0), 0.5) == RGB(2, 2, 0))
         #expect(RGB(2, 0, 0).mixed(with: RGB(3, 0, 0), 0.5) == RGB(3, 0, 0))
+    }
+}
+
+@Suite("Risky controls: when the phone asks first")
+struct AsksFirstTests {
+    @Test func onlyWhileAPictureLiesUnderTheApp() {
+        #expect(themeAsksFirst(.gary) == false)
+        for example in examples { #expect(themeAsksFirst(example) == false, "\(example.name)") }
+        var blueprint = examples[7]
+        blueprint.look.assets = ["sheet.webp"]
+        blueprint.look.image = "sheet.webp"
+        #expect(themeAsksFirst(blueprint))
+        // a stylesheet alone is not worn on the phone
+        var folio = examples[6]
+        folio.look.css = "theme.css"
+        #expect(themeAsksFirst(folio) == false)
+    }
+
+    @Test func aJobSaysWhenItRunsOutsideTheSandbox() throws {
+        func job(_ text: String) throws -> Job { try JSONDecoder().decode(Job.self, from: Data(text.utf8)) }
+        let script = try job(#"{"id": "j1", "name": "Backup", "kind": "script", "script": "backup.sh", "trusted": true}"#)
+        #expect(script.runsUnsandboxed)
+        #expect(try job(#"{"id": "j2", "kind": "script", "trusted": false}"#).runsUnsandboxed == false)
+        // an agent job's approvals are refused in a job; "trusted" means nothing there
+        #expect(try job(#"{"id": "j3", "kind": "agent", "trusted": true}"#).runsUnsandboxed == false)
+        // an older Gary sends neither
+        let old = try job(#"{"id": "j4", "name": "Morning"}"#)
+        #expect(old.kind == "agent")
+        #expect(old.trusted == false)
     }
 }

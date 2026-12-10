@@ -65,12 +65,13 @@ struct LearningView: View {
             }
         }
         .confirmationDialog(
-            "Undo anyway?", isPresented: Binding(get: { sure != nil }, set: { if !$0 { sure = nil } }),
+            sure?.undoState.note == nil ? "Undo this change?" : "Undo anyway?",
+            isPresented: Binding(get: { sure != nil }, set: { if !$0 { sure = nil } }),
             titleVisibility: .visible, presenting: sure
         ) { entry in
             Button("Undo", role: .destructive) { undo(entry) }
         } message: { entry in
-            Text(entry.undoState.note ?? "")
+            Text(entry.undoState.note ?? "An undo cannot be undone.")
         }
     }
 
@@ -212,7 +213,8 @@ struct LearningView: View {
             }
             ForEach(entries) { entry in
                 EntryRow(entry: entry, busy: busy == "undo\(entry.id)", open: open) {
-                    if entry.undoState.note != nil { sure = entry } else { undo(entry) }
+                    // with a theme's picture under the app every undo asks first (it cannot be undone)
+                    if entry.undoState.note != nil || Look.shared.asksFirst { sure = entry } else { undo(entry) }
                 }
             }
             if data.log.count >= 50, let last = entries.last {

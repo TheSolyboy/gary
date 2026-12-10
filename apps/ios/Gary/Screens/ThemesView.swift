@@ -175,19 +175,38 @@ struct ThemesView: View {
         .accessibilityIdentifier("theme-card-\(entry.id)")
     }
 
+    /// Gary's question before a theme is removed (a file theme's files go for good): in the ink
+    /// of Gary's own cards (Look.card), on an opaque ground of its own in any theme but his.
     private func removeAsk(_ entry: ThemeEntry) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let ink = Look.shared.card
+        return VStack(alignment: .leading, spacing: 8) {
             Text("Remove \(entry.name) from Gary?").font(Typeface.callout)
+                .foregroundStyle(ink.paint.text)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                actionButton("Remove", id: entry.id, danger: true, identifier: "theme-remove-yes") { await remove(entry.id) }
+                Button {
+                    Task { await remove(entry.id) }
+                } label: {
+                    HStack(spacing: 6) {
+                        if busy == entry.id { ProgressView().controlSize(.mini).tint(ink.paint.orange) }
+                        Text("Remove")
+                    }
+                }
+                .buttonStyle(CardButtonStyle(paint: ink.paint, part: .danger, small: true))
+                .disabled(busy != nil)
+                .accessibilityIdentifier("theme-remove-yes")
                 Button("Cancel") { asking = nil }
-                    .buttonStyle(SmallButtonStyle())
+                    .buttonStyle(CardButtonStyle(paint: ink.paint, small: true))
                 Spacer(minLength: 0)
             }
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: Corners.of(10)).fill(Palette.error.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: Corners.of(10)).strokeBorder(Palette.error.opacity(0.3), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Corners.of(10)).fill(ink.paint.error.opacity(0.08)))
+        .background {
+            if !ink.glass { RoundedRectangle(cornerRadius: Corners.of(10)).fill(ink.ground) }
+        }
+        .overlay(RoundedRectangle(cornerRadius: Corners.of(10)).strokeBorder(ink.paint.error.opacity(0.3), lineWidth: 1))
+        .environment(\.colorScheme, ink.scheme)
         .accessibilityIdentifier("theme-remove-ask")
     }
 
@@ -590,7 +609,8 @@ struct SmallButtonStyle: ButtonStyle {
 }
 
 /// The bar while a theme is previewed: its name, Keep (install it if needed, and use it) and
-/// Back. Over every page, so the whole app can be seen in it.
+/// Back. Over every page, so the whole app can be seen in it. It is one of Gary's own cards (the
+/// way back): in their ink, on an opaque ground of its own in any theme but his (Look.card).
 struct PreviewBar: View {
     @Environment(AppModel.self) private var app
     @State private var busy = false
@@ -598,13 +618,15 @@ struct PreviewBar: View {
 
     var body: some View {
         let id = Look.shared.previewing ?? ""
+        let ink = Look.shared.card
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Image(systemName: "eye").font(.system(size: 13)).foregroundStyle(Palette.orange)
+                Image(systemName: "eye").font(.system(size: 13)).foregroundStyle(ink.paint.orange)
                 Text("Previewing \(Text(Look.shared.theme.name).bold())")
                     .font(Typeface.callout).lineLimit(1)
+                    .foregroundStyle(ink.paint.text)
                 if Look.shared.pictureLoading {
-                    ProgressView().controlSize(.mini).tint(Palette.orange)
+                    ProgressView().controlSize(.mini).tint(ink.paint.orange)
                         .accessibilityLabel("Its picture is on its way")
                 }
                 Spacer(minLength: 4)
@@ -612,28 +634,28 @@ struct PreviewBar: View {
                     Task { await keep(id) }
                 } label: {
                     HStack(spacing: 6) {
-                        if busy { ProgressView().controlSize(.mini).tint(ButtonPart.main.foreground) }
+                        if busy { ProgressView().controlSize(.mini).tint(ButtonPart.main.foreground(in: ink.paint)) }
                         Text("Keep")
                     }
                 }
-                .buttonStyle(SmallButtonStyle(main: true))
+                .buttonStyle(CardButtonStyle(paint: ink.paint, part: .main, small: true))
                 .disabled(busy)
                 .accessibilityIdentifier("theme-keep")
                 Button("Back") {
                     Task { await back() }
                 }
-                    .buttonStyle(SmallButtonStyle())
+                    .buttonStyle(CardButtonStyle(paint: ink.paint, small: true))
                     .disabled(busy)
                     .accessibilityIdentifier("theme-back")
             }
             if let problem {
-                Text(problem).font(Typeface.small).foregroundStyle(Palette.error)
+                Text(problem).font(Typeface.small).foregroundStyle(ink.refusal)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .garyGlass(16)
+        .garyCardGround(ink, 16, tint: ink.paint.orange, strength: 0.08)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
         .accessibilityElement(children: .contain)

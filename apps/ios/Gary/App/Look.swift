@@ -27,6 +27,9 @@ final class Look: @unchecked Sendable {
     private(set) var paint = Paint(.gary)
     /// Goes up with every change of the paint: a UIKit view or a web view compares it.
     private(set) var stamp = 0
+    /// The ink of Gary's own cards (the approval, Gary's own questions, the preview bar), made
+    /// with the paint.
+    private(set) var card = CardPaint(.gary)
 
     /// The theme's background picture, ready to draw; nil without one (or while it comes).
     private(set) var picture: UIImage?
@@ -53,6 +56,7 @@ final class Look: @unchecked Sendable {
         start.restore(keep.load())
         wear = start
         paint = Paint(start.theme)
+        card = CardPaint(start.theme)
         // the picture kept with the theme: there in the first frame, no request
         if let wanted = start.picture, let kept = KeptPicture.decode(Look.readKept()), kept.key == wanted.key {
             picture = Look.image(kept.data)
@@ -62,6 +66,9 @@ final class Look: @unchecked Sendable {
 
     var theme: Theme { wear.theme }
     var previewing: String? { wear.previewing }
+    /// A tap that lets Gary do more or destroys something asks first, in a dialog iOS draws:
+    /// while the theme lays a picture under the app (GaryKit themeAsksFirst).
+    var asksFirst: Bool { themeAsksFirst(wear.theme) }
 
     /// Wear what Gary's list says (a preview in progress is left alone unless `ending`: Use,
     /// Keep and Remove end it).
@@ -115,6 +122,7 @@ final class Look: @unchecked Sendable {
         wear = next
         if next.theme != themeBefore {
             paint = Paint(next.theme)
+            card = CardPaint(next.theme)
             stamp += 1
         }
         let kept = next.keptData
@@ -295,6 +303,37 @@ struct Paint {
     var flatGlass: Bool { theme.glassBlur == 0 }
     /// The lower stop of a card's gradient: .5 where the upper one is .55, as on the desktop.
     var glassLow: Double { theme.glassOpacity == Theme.gary.glassOpacity ? 0.5 : theme.glassOpacity * 0.5 / 0.55 }
+}
+
+/// The ink of Gary's own cards (GaryKit CardInk.swift, the desktop's lib/ink.ts): drawn in the
+/// worn theme's colours only when every word on them reads in it, else in Gary's own, on an
+/// opaque ground of their own, so no theme colour, glass or picture decides whether they read.
+/// In exactly Gary's own theme they keep the glass they always had.
+struct CardPaint {
+    /// The theme the card's words are drawn in (GaryKit cardTheme).
+    let theme: Theme
+    let paint: Paint
+    /// The app wears exactly Gary's own theme: the card keeps its warm glass.
+    let glass: Bool
+    /// The card's opaque ground: the panel colour at 60 % over the ground.
+    let ground: Color
+    /// The approval's reason line.
+    let reason: Color
+    /// What a refusal is written in.
+    let refusal: Color
+    let scheme: ColorScheme
+
+    init(_ worn: Theme) {
+        let own = cardTheme(worn)
+        let paint = Paint(own)
+        theme = own
+        self.paint = paint
+        glass = worn.looksLikeGary
+        ground = Color(rgb: cardGround(own))
+        reason = paint.colour(cardReasonToken(own))
+        refusal = paint.error
+        scheme = own.isLight ? .light : .dark
+    }
 }
 
 extension Color {

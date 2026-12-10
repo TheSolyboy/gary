@@ -69,6 +69,8 @@ struct ChatScreen: View {
     @State private var choosing = false
     /// The artifact a card opened, in a sheet over the chat.
     @State private var artifact: ArtifactRef?
+    /// Where a card of Gary's in the transcript can be read now (the approval checks it).
+    @State private var readArea: CGRect?
 
     var body: some View {
         let blocks = chatBlocks(chat.transcript.items)
@@ -150,6 +152,19 @@ struct ChatScreen: View {
         // the screen's glow keeps out of the transcript, and holds its frame under a sheet
         .garyCalm()
         .garyCalmCovered(artifact != nil || choosing)
+        // where a card in the transcript can be read: the scroll view less its bars, the composer
+        // and the keyboard (they are its safe area), in the screen's coordinates
+        .onGeometryChange(for: CGRect.self) { proxy in
+            let frame = proxy.frame(in: .global)
+            let inset = proxy.safeAreaInsets
+            return CGRect(
+                x: frame.minX + inset.leading, y: frame.minY + inset.top,
+                width: max(0, frame.width - inset.leading - inset.trailing),
+                height: max(0, frame.height - inset.top - inset.bottom))
+        } action: { area in
+            readArea = area
+        }
+        .environment(\.cardArea, readArea)
         .overlay(alignment: .bottomTrailing) {
             if !atBottom && !chat.transcript.items.isEmpty {
                 Button {

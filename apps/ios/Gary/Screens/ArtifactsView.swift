@@ -554,6 +554,8 @@ struct ArtifactsView: View {
     @State private var problem: String?
     @State private var deleting: ArtifactSummary?
     @State private var turningOn = false
+    /// "Turn it on" asks first (while a theme's picture is worn).
+    @State private var askingOn = false
 
     private var pinned: [ArtifactSummary] { (list ?? []).filter(\.pinned) }
     private var others: [ArtifactSummary] { (list ?? []).filter { !$0.pinned } }
@@ -639,6 +641,14 @@ struct ArtifactsView: View {
         return "Nothing yet. Ask Gary for a page, a drawing, a document or a script, and it lands here."
     }
 
+    private func turnOn() {
+        Task {
+            turningOn = true
+            await app.changeConfig(["artifacts": .object(["enabled": .bool(true)])])
+            turningOn = false
+        }
+    }
+
     private var offBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Artifacts are off", systemImage: "power")
@@ -647,17 +657,19 @@ struct ArtifactsView: View {
                 .font(Typeface.small)
                 .foregroundStyle(Palette.muted)
             Button {
-                Task {
-                    turningOn = true
-                    await app.changeConfig(["artifacts": .object(["enabled": .bool(true)])])
-                    turningOn = false
-                }
+                // Gary makes artifacts again: with a theme's picture under the app, iOS asks first
+                if Look.shared.asksFirst { askingOn = true } else { turnOn() }
             } label: {
                 Text(turningOn ? "Turning on…" : "Turn it on")
             }
             .buttonStyle(GaryButtonStyle(kind: .orange))
             .disabled(turningOn)
             .accessibilityIdentifier("artifacts-turn-on")
+            .confirmationDialog("Turn artifacts on?", isPresented: $askingOn, titleVisibility: .visible) {
+                Button("Turn them on") { turnOn() }
+            } message: {
+                Text("Gary makes artifacts again.")
+            }
             if let failed = app.configProblem {
                 NoteRow(icon: "exclamationmark.triangle", text: failed, error: true)
             }

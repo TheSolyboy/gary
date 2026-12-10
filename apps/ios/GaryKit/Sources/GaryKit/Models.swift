@@ -574,9 +574,13 @@ public struct Job: Decodable, Sendable, Equatable, Identifiable {
     public var nextRunAt: Double?
     public var lastRunAt: Double?
     public var lastRun: JobRun?
+    /// agent, script, gate or watch (a job made on the desktop or with `gary jobs`).
+    public var kind: String
+    /// A script job that runs outside the sandbox.
+    public var trusted: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id, name, schedule, prompt, model, enabled, cwd
+        case id, name, schedule, prompt, model, enabled, cwd, kind, trusted
         case nextRunAt = "next_run_at"
         case lastRunAt = "last_run_at"
         case lastRun = "last_run"
@@ -594,7 +598,12 @@ public struct Job: Decodable, Sendable, Equatable, Identifiable {
         nextRunAt = try c.decodeIfPresent(Double.self, forKey: .nextRunAt)
         lastRunAt = try c.decodeIfPresent(Double.self, forKey: .lastRunAt)
         lastRun = try c.decodeIfPresent(JobRun.self, forKey: .lastRun)
+        kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "agent"
+        trusted = (try? c.decodeIfPresent(Bool.self, forKey: .trusted)) ?? false
     }
+
+    /// It runs a script outside the sandbox when it runs.
+    public var runsUnsandboxed: Bool { kind == "script" && trusted }
 }
 
 public struct MemoryStats: Decodable, Sendable, Equatable {

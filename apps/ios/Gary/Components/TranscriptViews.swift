@@ -485,15 +485,28 @@ struct ToolLine: View {
 
 /// Approve or deny a tool call. Deny is a tap; Approve is a hold (HoldToApprove), since what
 /// waits here is something Gary can't take back.
+///
+/// Gary's own card (docs/themes.md, "Gary's own cards"): its words are drawn in the card's ink
+/// (Look.card: the theme's colours only when every word reads in them, else Gary's own), on an
+/// opaque ground of its own, the command whole. As the hold starts and as it completes the card
+/// is checked again (GaryKit cardRefusal: the ink, and its words wholly on screen); a card that
+/// fails says why and takes no answer. In exactly Gary's own theme it keeps its glass.
 struct ApprovalCard: View {
     let row: ToolRow
     let reason: String
     var onAnswer: ((ToolRow, Bool) -> Void)?
     @Environment(AppModel.self) private var app
+    /// Where a card in the transcript can be read (ChatView); nil in voice mode's panel.
+    @Environment(\.cardArea) private var area
     /// The hold was kept to the end and the answer is on its way: Deny is off.
     @State private var held = false
+    /// Where the card's words are on screen, for the check before an answer.
+    @State private var words: CGRect?
+    /// Why the last hold was not taken.
+    @State private var refused: String?
 
     var body: some View {
+        let ink = Look.shared.card
         VStack(alignment: .leading, spacing: 12) {
             // no Quiff here: the one by the composer already says it waits for you
             HStack(alignment: .top, spacing: 12) {
@@ -503,12 +516,23 @@ struct ApprovalCard: View {
                         systemImage: "checkmark.shield"
                     )
                     .font(Typeface.sans(15, .semibold, relativeTo: .headline))
-                    Text(reason).font(Typeface.small).foregroundStyle(Palette.muted)
-                    Text(row.summary)
-                        .font(Typeface.mono(12, relativeTo: .footnote))
-                        .foregroundStyle(Palette.orangeLight)
-                        .lineLimit(3)
+                    .foregroundStyle(ink.paint.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Text(reason).font(Typeface.small).foregroundStyle(ink.reason)
+                        .fixedSize(horizontal: false, vertical: true)
+                    // at most a third of the room the chat has, so the words fit it at any text size
+                    CommandLines(text: row.summary, colour: ink.paint.orangeLight, room: area.map { $0.height / 3 })
                 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                    words = rect
+                }
+            }
+            if let refused {
+                Text(refused)
+                    .font(Typeface.small)
+                    .foregroundStyle(ink.refusal)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("approval-refused")
             }
             if let onAnswer {
                 HStack(spacing: 10) {
@@ -518,17 +542,72 @@ struct ApprovalCard: View {
                         // as wide as its word: the hold takes the rest of the row
                         Text("Deny").fixedSize().frame(minHeight: 22)
                     }
-                    .buttonStyle(GaryButtonStyle(kind: .quiet))
+                    .buttonStyle(CardButtonStyle(paint: ink.paint))
                     .disabled(held)
                     .accessibilityIdentifier("deny")
-                    HoldToApprove(shown: app.launch.demo == "hold" ? 0.62 : nil, onHeld: { held = $0 }) {
+                    HoldToApprove(
+                        shown: app.launch.demo == "hold" ? 0.62 : nil,
+                        onHeld: { held = $0 },
+                        paint: ink.paint,
+                        refuse: { check() },
+                        onRefused: { refused = $0 }
+                    ) {
+                        refused = nil
                         onAnswer(row, true)
                     }
                 }
             }
         }
         .padding(14)
-        .garyGlass(14, tint: Palette.orange, strength: 0.18)
+        .garyCardGround(ink, 14, tint: ink.paint.orange)
+    }
+
+    /// Why an answer may not be taken now, or nil.
+    private func check() -> String? {
+        cardRefusal(ink: Look.shared.card.theme, words: words.map(screenBox), area: area.map(screenBox))
+    }
+}
+
+/// A rectangle on screen for GaryKit.
+func screenBox(_ rect: CGRect) -> ScreenBox {
+    ScreenBox(x: Double(rect.minX), y: Double(rect.minY), width: Double(rect.width), height: Double(rect.height))
+}
+
+/// A command shown whole on Gary's card: it wraps, and past about a dozen lines it scrolls inside
+/// the card instead of making the card taller than the screen. Its height grows with the text
+/// size, up to `room`.
+private struct CommandLines: View {
+    let text: String
+    let colour: Color
+    /// The most it may take (nil: no limit but its own).
+    var room: CGFloat? = nil
+    @ScaledMetric(relativeTo: .footnote) private var most: CGFloat = 200
+    /// How tall its lines are, measured.
+    @State private var tall: CGFloat = 0
+
+    private var cap: CGFloat { max(60, min(most, room ?? most)) }
+
+    var body: some View {
+        if tall > cap {
+            ScrollView {
+                lines
+            }
+            .frame(height: cap)
+            .scrollIndicators(.visible)
+        } else {
+            lines
+        }
+    }
+
+    private var lines: some View {
+        Text(text)
+            .font(Typeface.mono(12, relativeTo: .footnote))
+            .foregroundStyle(colour)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                tall = height
+            }
     }
 }
 

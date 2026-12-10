@@ -292,11 +292,14 @@ extension View {
 /// fine checker to solid orange as the hold reaches it.
 private struct HoldBar: View {
     let progress: Double
+    /// The paint of the card it is on (nil: the app's).
+    var paint: Paint? = nil
 
     var body: some View {
         let filled = progress
-        let empty = Palette.hi.opacity(0.045)
-        let lit = Palette.orange
+        let p = paint ?? Look.shared.paint
+        let empty = p.hi.opacity(0.045)
+        let lit = p.orange
         Canvas { context, size in
             let inset: CGFloat = 5
             let gap: CGFloat = 3
@@ -357,6 +360,13 @@ struct HoldToApprove: View {
     /// True when the hold was kept to the end (the action follows after the sweep); false when
     /// the button is ready again because the answer did not go through.
     var onHeld: ((Bool) -> Void)? = nil
+    /// The paint of Gary's card it is on (CardPaint; nil: the app's).
+    var paint: Paint? = nil
+    /// Why the answer may not be taken now (GaryKit cardRefusal), asked as the hold starts and
+    /// again as it completes; nil when it may.
+    var refuse: (() -> String?)? = nil
+    /// The hold was refused, and why.
+    var onRefused: ((String) -> Void)? = nil
     let action: @MainActor () -> Void
 
     @Environment(\.garyMotion) private var motion
@@ -368,27 +378,30 @@ struct HoldToApprove: View {
     @State private var turn = 0
     @State private var ticks = 0
     @State private var done = 0
+    /// This press was refused as it started: its end does not approve.
+    @State private var blocked = false
 
     var body: some View {
+        let p = paint ?? Look.shared.paint
         let shape = RoundedRectangle(cornerRadius: Corners.of(10))
         TimelineView(.animation(paused: !animating)) { timeline in
             ZStack {
-                HoldBar(progress: max(shown ?? 0, hold.value(at: timeline.date.timeIntervalSinceReferenceDate)))
+                HoldBar(progress: max(shown ?? 0, hold.value(at: timeline.date.timeIntervalSinceReferenceDate)), paint: paint)
                 Label(hold.completed ? "Approved" : "Hold to approve", systemImage: "checkmark")
                     .font(Typeface.sans(15, .semibold, relativeTo: .callout))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .foregroundStyle(hold.completed ? Palette.onButton : Palette.text)
-                    .shadow(color: hold.completed ? .clear : Palette.shade.opacity(0.7), radius: 4, y: 1)
+                    .foregroundStyle(hold.completed ? p.onButton : p.text)
+                    .shadow(color: hold.completed ? .clear : p.shade.opacity(0.7), radius: 4, y: 1)
                     .padding(.horizontal, 12)
             }
         }
         .frame(maxWidth: .infinity)
         .frame(height: max(44, height))
-        .background(shape.fill(Palette.hi.opacity(0.06)))
+        .background(shape.fill(p.hi.opacity(0.06)))
         .clipShape(shape)
-        .overlay(shape.strokeBorder(hold.completed ? Palette.orange : Palette.line2, lineWidth: 1))
-        .pixelSweep(trigger: done, color: Palette.done.opacity(0.6))
+        .overlay(shape.strokeBorder(hold.completed ? p.orange : p.tint.opacity(0.13), lineWidth: 1))
+        .pixelSweep(trigger: done, color: p.done.opacity(0.6))
         .clipShape(shape)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: seconds, maximumDistance: 44) {
@@ -423,6 +436,12 @@ struct HoldToApprove: View {
 
     private func begin() {
         guard !hold.completed else { return }
+        blocked = false
+        if let why = refuse?() {
+            blocked = true
+            onRefused?(why)
+            return
+        }
         hold.fill = seconds
         hold.press(at: now)
         animating = true
@@ -439,6 +458,7 @@ struct HoldToApprove: View {
     }
 
     private func end() {
+        blocked = false
         guard !hold.completed, hold.pressing else { return }
         hold.release(at: now)
         turn += 1
@@ -453,7 +473,15 @@ struct HoldToApprove: View {
     }
 
     private func complete() {
-        guard !hold.completed else { return }
+        guard !hold.completed, !blocked else { return }
+        // asked again as it completes: the card may have moved, or its ink changed, meanwhile
+        if let why = refuse?() {
+            hold.reset()
+            turn += 1
+            animating = false
+            onRefused?(why)
+            return
+        }
         hold.complete()
         turn += 1
         animating = false

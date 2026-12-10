@@ -75,6 +75,9 @@ public func inkPairs(_ theme: Theme) -> [InkPair] {
     add("Deny", "txt", [quiet, p["panel"]!, g])
     add("the phone's hold", "txt", [quiet, over("hi", 0.045, quiet)])
     add("Approved", "on-btn", [p["o"]!], inkLeastFine)
+    // a refusal or a problem on the phone's cards, in its error red; the preview bar's Keep
+    add("the phone's refusal", "err-ui", [g], inkLeastFine)
+    add("the phone's Keep", "on-btn", ramp("o2", "o-end"), inkLeastFine)
     return pairs
 }
 
@@ -123,7 +126,18 @@ public func cardRefusal(ink: Theme, words: ScreenBox?, area: ScreenBox?) -> Stri
     if !inkProblems(ink).isEmpty { return "Not taken: words on the card do not stand out from it." }
     guard let words, words.width >= 1, words.height >= 1 else { return "Not taken: the card is not on screen." }
     if let area, !words.isInside(area) {
+        if words.height > area.height + 1 {
+            return "Not taken: the card is taller than the room the chat has for it. A smaller text size lets it fit."
+        }
         return "Not taken: part of the card is off screen. Scroll until all of it shows, then answer."
     }
     return nil
+}
+
+/// Whether a tap on the phone that lets Gary do more or destroys something asks first, in a
+/// dialog iOS draws (docs/themes.md, "What protects each risky control"): while the theme lays a
+/// picture under the app. The desktop asks while a stylesheet is worn; the phone wears none, and
+/// without a picture every pixel of a page is the app's own, in colours the checks made readable.
+public func themeAsksFirst(_ theme: Theme) -> Bool {
+    !theme.look.image.isEmpty
 }

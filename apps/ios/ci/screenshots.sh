@@ -144,6 +144,9 @@ shot 86-blueprint-settings 5 "${GARY[@]}" -garyPage settings
 shot 87-blueprint-settings-appearance 5 "${GARY[@]}" -garyPage settings-appearance
 shot 88-blueprint-themes 7 "${GARY[@]}" -garyPage themes
 shot 89-blueprint-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
+# Gary's own cards in a theme with a picture: an opaque ground of their own, in their own ink
+shot 97-blueprint-themes-remove-asked 7 "${GARY[@]}" -garyPage themes -garyDemo theme-remove
+shot 98-blueprint-voice-approval 10 "${GARY[@]}" -garySession s-live -garyDemo voice-waiting
 fake POST /v1/themes/install '{"id": "gary-themes/folio"}'
 fake PUT /v1/themes/active '{"id": "gary-themes/folio"}'
 shot 90-folio-new-chat 6 "${GARY[@]}"
@@ -169,6 +172,7 @@ fake POST /v1/_fake '{"voice": "off"}'
 fake PUT /v1/themes/active '{"id": "gary-themes/blueprint"}'
 shot 95-large-type-blueprint-chat 6 "${GARY[@]}" -garySession s-tools
 shot 96-large-type-blueprint-themes 7 "${GARY[@]}" -garyPage themes
+shot 99-large-type-blueprint-approval 10 "${GARY[@]}" -garySession s-live
 fake PUT /v1/themes/active '{"id": "gary"}'
 xcrun simctl ui "$UDID" content_size large
 

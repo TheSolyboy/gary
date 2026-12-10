@@ -7,6 +7,8 @@ import SwiftUI
 struct ProcessStrip: View {
     let chat: ChatModel
     @State private var open = false
+    /// The task whose Stop asks first (while a theme's picture is worn: Look.asksFirst).
+    @State private var stopping: BackgroundProcess?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -32,6 +34,18 @@ struct ProcessStrip: View {
                 .garyCard(12, selected: false)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
+        }
+        // stopping a task cannot be taken back: with a theme's picture under the app, iOS asks
+        .confirmationDialog(
+            "Stop this task?", isPresented: Binding(get: { stopping != nil }, set: { if !$0 { stopping = nil } }),
+            titleVisibility: .visible, presenting: stopping
+        ) { process in
+            Button("Stop", role: .destructive) {
+                stopping = nil
+                Task { await chat.killProcess(process) }
+            }
+        } message: { process in
+            Text(process.command)
         }
     }
 
@@ -76,7 +90,11 @@ struct ProcessStrip: View {
                 .foregroundStyle(process.failed ? Palette.error : Palette.dim)
             if process.running {
                 Button {
-                    Task { await chat.killProcess(process) }
+                    if Look.shared.asksFirst {
+                        stopping = process
+                    } else {
+                        Task { await chat.killProcess(process) }
+                    }
                 } label: {
                     Image(systemName: "stop.fill").font(.system(size: 10))
                 }

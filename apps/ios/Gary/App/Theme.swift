@@ -438,51 +438,114 @@ enum ButtonPart {
 
     /// The colour of its words in the theme's `buttons.style` (the desktop's .ab, .gen rules).
     var foreground: Color {
-        let dress = buttonDress(Look.shared.paint.theme)
+        foreground(in: Look.shared.paint)
+    }
+
+    /// The same in a given paint (Gary's own cards draw in theirs: CardPaint).
+    func foreground(in paint: Paint) -> Color {
+        let dress = buttonDress(paint.theme)
         switch self {
-        case .main: return dress == .outline ? Palette.orangeLight : Palette.onButton
-        case .white: return dress == .outline ? Palette.text : Palette.onWhite
-        case .quiet: return Palette.text
-        case .danger: return Palette.error
+        case .main: return dress == .outline ? paint.orangeLight : paint.onButton
+        case .white: return dress == .outline ? paint.text : paint.onWhite
+        case .quiet: return paint.text
+        case .danger: return paint.error
         }
     }
 }
 
 /// A button's ground in the theme: Gary's own (glass: the gradients and the faint fill with an
 /// edge), solid (the panel colour; the main one the flat accent) or outline (an edge only), with
-/// the corners `buttons.shape` asks for (round: the theme's radius, pill, square).
+/// the corners `buttons.shape` asks for (round: the theme's radius, pill, square). `paint`: the
+/// paint of Gary's own card it is on (nil: the app's).
 struct ButtonGround: View {
     let part: ButtonPart
     /// The corner in Gary's own theme.
     var corner: CGFloat = 10
+    var paint: Paint? = nil
 
     var body: some View {
-        let theme = Look.shared.paint.theme
+        let p = paint ?? Look.shared.paint
+        let theme = p.theme
+        let line2 = p.tint.opacity(0.13)
         let shape = RoundedRectangle(cornerRadius: CGFloat(buttonCorner(Double(corner), theme)))
         switch buttonDress(theme) {
         case .glass:
             switch part {
-            case .main: shape.fill(Palette.orangeButton)
-            case .white: shape.fill(Palette.whiteButton)
+            case .main:
+                shape.fill(LinearGradient(colors: [p.orangeLight, p.buttonEnd], startPoint: .top, endPoint: .bottom))
+            case .white:
+                shape.fill(LinearGradient(colors: [p.hi, p.whiteEnd], startPoint: .top, endPoint: .bottom))
             case .quiet:
-                shape.fill(Palette.hi.opacity(0.06))
-                    .overlay(shape.strokeBorder(Palette.line2, lineWidth: 1))
+                shape.fill(p.hi.opacity(0.06))
+                    .overlay(shape.strokeBorder(line2, lineWidth: 1))
             case .danger:
-                shape.fill(Palette.error.opacity(0.06))
-                    .overlay(shape.strokeBorder(Palette.error.opacity(0.35), lineWidth: 1))
+                shape.fill(p.error.opacity(0.06))
+                    .overlay(shape.strokeBorder(p.error.opacity(0.35), lineWidth: 1))
             }
         case .solid:
             switch part {
-            case .main: shape.fill(Palette.orange)
-            case .white: shape.fill(Palette.hi)
-            case .quiet, .danger: shape.fill(Look.shared.paint.panel)
+            case .main: shape.fill(p.orange)
+            case .white: shape.fill(p.hi)
+            case .quiet, .danger: shape.fill(p.panel)
             }
         case .outline:
             switch part {
-            case .main: shape.strokeBorder(Palette.orange, lineWidth: 1.5)
-            case .white, .quiet: shape.strokeBorder(Palette.text.opacity(0.3), lineWidth: 1)
-            case .danger: shape.strokeBorder(Palette.error.opacity(0.35), lineWidth: 1)
+            case .main: shape.strokeBorder(p.orange, lineWidth: 1.5)
+            case .white, .quiet: shape.strokeBorder(p.text.opacity(0.3), lineWidth: 1)
+            case .danger: shape.strokeBorder(p.error.opacity(0.35), lineWidth: 1)
             }
+        }
+    }
+}
+
+/// A button on Gary's own card (the approval's Deny, the preview bar, the Remove question): the
+/// app's button in the card's ink. In Gary's own theme it is exactly GaryButtonStyle (or the
+/// Themes page's small one, `small`).
+struct CardButtonStyle: ButtonStyle {
+    let paint: Paint
+    var part: ButtonPart = .quiet
+    var small = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(Typeface.sans(small ? 14 : 15, .semibold, relativeTo: .callout))
+            .foregroundStyle(part.foreground(in: paint))
+            .padding(.horizontal, small ? 13 : 16)
+            .padding(.vertical, small ? 0 : 11)
+            .frame(minHeight: small ? 36 : nil)
+            .background { ButtonGround(part: part, corner: small ? 9 : 10, paint: paint) }
+            .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+/// Where a card of Gary's in the chat's transcript can be read now, in the screen's (global)
+/// coordinates: the scroll view less its bars, the composer and the keyboard (ChatView). Nil
+/// where a card is not in a scrolling list (voice mode's panel).
+private struct CardAreaKey: EnvironmentKey {
+    static var defaultValue: CGRect? { nil }
+}
+
+extension EnvironmentValues {
+    var cardArea: CGRect? {
+        get { self[CardAreaKey.self] }
+        set { self[CardAreaKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// The ground of Gary's own card: the warm glass it always had while the app wears exactly
+    /// Gary's own theme, else an opaque ground of its own (no glass, no picture through it) with
+    /// a hairline edge, and the card's light or dark for what iOS draws in it.
+    @ViewBuilder
+    func garyCardGround(_ ink: CardPaint, _ radius: CGFloat = 14, tint: Color, strength: Double = 0.18) -> some View {
+        let corner = Corners.of(radius)
+        if ink.glass {
+            self.garyGlass(radius, tint: tint, strength: strength)
+        } else {
+            self
+                .background(RoundedRectangle(cornerRadius: corner).fill(ink.ground))
+                .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(ink.paint.tint.opacity(0.13), lineWidth: 1))
+                .environment(\.colorScheme, ink.scheme)
         }
     }
 }
