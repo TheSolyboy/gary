@@ -373,12 +373,79 @@ public func checkTheme(_ value: JSONValue?) -> Theme? {
         else { return nil }
         numbers[group + "." + key] = n
     }
+    // a theme the daemon would refuse for its colours is refused here too, and the scheme must be
+    // the one its ground gives (the anchors the app's own text is made from follow it)
+    guard colourErrors(clean).isEmpty, scheme == (RGB(hex: clean.bg).luminance > 0.4 ? "light" : "dark") else {
+        return nil
+    }
     return Theme(
         name: name, author: author, description: description, version: version, scheme: scheme, colors: clean,
         sans: chosen["sans"] ?? "jakarta", mono: chosen["mono"] ?? "geist", display: chosen["display"] ?? "doto",
         glassOpacity: numbers["glass.opacity"] ?? 0.55, glassBlur: numbers["glass.blur"] ?? 22,
         radiusControl: numbers["radius.control"] ?? 10, radiusCard: numbers["radius.card"] ?? 14,
         pixelsGlow: numbers["pixels.glow"] ?? 1, schema: Int(schema), look: look)
+}
+
+// --- the colours' own checks (gary/themes/schema.py) -------------------------------------------------
+
+/// Text must stay readable on the window's ground (schema.py CONTRAST): (front, back, least).
+public let themeContrast: [(front: String, back: String, least: Double)] = [
+    ("text", "bg", 4.5), ("muted", "bg", 3.0), ("accent", "bg", 2.5), ("err", "bg", 3.0),
+]
+/// ... and on every card's ground: `panel` over `bg` at every twentieth (schema.py CARD_CONTRAST).
+public let cardContrast: [(front: String, least: Double)] = [
+    ("text", 4.5), ("muted", 3.0), ("accent", 2.5), ("accent2", 3.0), ("err", 3.0),
+]
+public let cardSteps = 20
+
+/// `share` of b into a, rounded as schema.py's mix rounds (Python's round: halves to even).
+public func schemaMix(_ a: RGB, _ b: RGB, _ share: Double) -> RGB {
+    func mix(_ x: Int, _ y: Int) -> Int {
+        Int((Double(x) * (1 - share) + Double(y) * share).rounded(.toNearestOrEven))
+    }
+    return RGB(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b))
+}
+
+/// What schema.py's validate says about a theme's filled-in colours, word for word, in its order
+/// ([] when they pass): each colour on the window's ground, the text going the other way from
+/// the ground, and each colour on every card's ground.
+public func colourErrors(_ colors: Theme.Colors) -> [String] {
+    func rgb(_ key: String) -> RGB { RGB(hex: colors[key]) }
+    func number(_ value: Double) -> String { String(format: "%.1f", value) }
+    var errors: [String] = []
+    for (front, back, least) in themeContrast {
+        let ratio = rgb(front).contrast(rgb(back))
+        if ratio < least {
+            errors.append(
+                "colors.\(front): too close to colors.\(back) to read (contrast \(number(ratio)), needs \(least))")
+        }
+    }
+    let light = rgb("bg").luminance > 0.4
+    let textLighter = rgb("text").luminance > rgb("bg").luminance
+    if textLighter == light {
+        errors.append(
+            light
+                ? "colors.text: must be darker than colors.bg on a light ground"
+                : "colors.text: must be lighter than colors.bg on a dark ground")
+    }
+    for (front, least) in cardContrast {
+        var worst = Double.infinity
+        var worstStep = 0
+        for step in 0...cardSteps {
+            let ground = schemaMix(rgb("bg"), rgb("panel"), Double(step) / Double(cardSteps))
+            let ratio = rgb(front).contrast(ground)
+            if ratio < worst {
+                worst = ratio
+                worstStep = step
+            }
+        }
+        if worst < least {
+            errors.append(
+                "colors.\(front): too close to a card's ground (colors.panel at \(worstStep * 100 / cardSteps)% over "
+                    + "colors.bg) to read (contrast \(number(worst)), needs \(least))")
+        }
+    }
+    return errors
 }
 
 /// Whether a theme carries files the app has to fetch (a stylesheet or a background picture),

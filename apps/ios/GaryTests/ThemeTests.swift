@@ -11,11 +11,12 @@ private func json(_ text: String) -> JSONValue {
     try! JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
 }
 
-/// Paper, as themeApply.test.ts has it: a light theme.
+/// Paper, as themeApply.test.ts has it: a light theme (with the ok, wait, err and link colours
+/// schema.py gives a light theme, so it passes the daemon's colour checks the phone runs too).
 private let paperJSON = """
     {"gary_theme": 1, "name": "Paper", "author": "Gary", "description": "", "version": "1.0", "scheme": "light",
      "colors": {"bg": "#f4efe6", "accent": "#b4541a", "accent2": "#87401a", "text": "#2a211b", "muted": "#6e6660",
-       "dim": "#928a84", "ok": "#5bd68a", "wait": "#8f78f0", "err": "#ff7a66", "link": "#6cb1ff",
+       "dim": "#928a84", "ok": "#1f8f4d", "wait": "#5b45c9", "err": "#c8321e", "link": "#1f6fd0",
        "panel": "#e9e3dc", "glow": "#c97f53"},
      "fonts": {"sans": "jakarta", "mono": "geist", "display": "doto"},
      "glass": {"opacity": 0.7, "blur": 12}, "radius": {"control": 8, "card": 12}, "pixels": {"glow": 0.5}}
