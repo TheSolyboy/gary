@@ -434,6 +434,8 @@ struct VoiceBlockedNote: View {
         .foregroundStyle(Palette.text)
         .padding(8)
         .background(RoundedRectangle(cornerRadius: Corners.of(9)).fill(Palette.orange.opacity(0.1)))
+        // a container: without this its identifier replaces the Settings button's own
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("voice-blocked")
     }
 }
