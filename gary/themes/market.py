@@ -10,6 +10,7 @@ address comes from the config only.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
@@ -32,6 +33,7 @@ LIST_TTL = 300.0  # seconds a marketplace answer is kept
 LIST_KEPT = 32  # answers kept, by query
 LIST_LIMIT = 100  # themes asked for in one list
 LIST_MAX_BYTES = 2 * 1024 * 1024
+PACKAGE_SECONDS = 60.0  # all of a theme's files together
 SORTS = ("new", "top")
 USER_AGENT = f"gary-agent/{__version__} (themes)"
 
@@ -133,6 +135,51 @@ async def fetch_theme(tid: ThemeId, sha: str) -> Any:
         raise MarketError(422, str(exc)) from exc
 
 
+async def fetch_package(tid: ThemeId, sha: str) -> tuple[Any, dict[str, bytes]]:
+    """`gary-theme.json` and every file it lists (the stylesheet, the pictures), all at ``sha``.
+    The JSON is checked before any other file is asked for, and each file is read only up to
+    its cap. Returns (the JSON as published, {name: bytes}); ThemeInvalid when the JSON fails
+    or a file is missing or too big. The files are not checked here, store.save_market does."""
+    data = await fetch_theme(tid, sha)
+    theme, errors = schema.validate(data)
+    if theme is None:
+        raise ThemeInvalid(errors)
+    folder = f"{tid.folder}/" if tid.folder else ""
+    files: dict[str, bytes] = {}
+    total = 0
+    try:
+        async with asyncio.timeout(PACKAGE_SECONDS):
+            for name in schema.package_files(theme):
+                is_css = name == theme["css"]
+                cap = schema.CSS_MAX_BYTES if is_css else schema.ASSET_MAX_BYTES
+                url = f"{github_raw()}/{tid.owner}/{tid.repo}/{sha}/{folder}{name}"
+                try:
+                    files[name] = await _get(url, limit=cap, kind="github")
+                except MarketError as exc:
+                    if exc.status == 404:
+                        raise ThemeInvalid(
+                            [f"{name}: the theme lists it, but the repository has no such file"]
+                        ) from exc
+                    if exc.status == 422:
+                        raise ThemeInvalid(
+                            [
+                                f"{name}: larger than {cap // 1024} KB"
+                                if is_css
+                                else f"{name}: larger than {cap // (1024 * 1024)} MB"
+                            ]
+                        ) from exc
+                    raise
+                if not is_css:
+                    total += len(files[name])
+                    if total > schema.ASSETS_MAX_TOTAL:
+                        raise ThemeInvalid(
+                            [f"assets: over {schema.ASSETS_MAX_TOTAL // (1024 * 1024)} MB in all"]
+                        )
+    except TimeoutError as exc:
+        raise MarketError(502, t("themes.github_slow")) from exc
+    return data, files
+
+
 # the website --------------------------------------------------------------------------------
 
 
@@ -182,6 +229,7 @@ def clean_listing(item: Any) -> dict[str, Any] | None:
         "description": full["description"],
         "version": full["version"],
         "theme": full,
+        "has_css": bool(full.get("css")),
         "installs": _count(item.get("installs")),
         "created_at": _text(item.get("created_at"), 40),
         "updated_at": _text(item.get("updated_at"), 40),

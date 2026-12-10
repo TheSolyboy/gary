@@ -342,8 +342,9 @@ def test_artifacts_are_in_the_real_daemons_shape(fake, api, provider, daemon):
     _, status = call(fake, "GET", "/v1/status")
     assert "artifacts" in status and "artifacts" in api.get("/v1/status").json()
     _, health = call(fake, "GET", "/v1/health")
-    # the fake speaks the real daemon's level (the phase that teaches the app a new level raises it)
-    assert health["api"] == api.get("/v1/health").json()["api"]
+    # the fake speaks the real daemon's level, or an older one while the phase that teaches the
+    # app the newer level (apps/ios, phase 9 for API 27) has not raised it: never a newer one
+    assert health["api"] <= api.get("/v1/health").json()["api"]
 
 
 def test_the_artifact_chat_is_stored_like_the_daemon_stores_it(fake):
@@ -539,7 +540,8 @@ def test_themes_are_the_real_daemons(fake, api, home):
     real = api.get("/v1/themes").json()
     _, faked = call(fake, "GET", "/v1/themes")
     assert set(faked) == set(real) == {"active", "schema", "themes"}
-    assert faked["schema"] == real["schema"] and faked["active"] == real["active"] == "gary"
+    # the fake keeps the schema the app knows (1) until phase 9 teaches the phone schema 2
+    assert faked["schema"] <= real["schema"] and faked["active"] == real["active"] == "gary"
     by_id = {e["id"]: e for e in real["themes"]}
     fake_by_id = {e["id"]: e for e in faked["themes"]}
     # Gary's own, exactly

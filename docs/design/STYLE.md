@@ -144,7 +144,10 @@ phone).
 
 A theme ([docs/themes.md](../themes.md)) is data: twelve colours, fonts from a fixed list, the
 glass's opacity and blur, two radii and how strong the dithered light is. The apps build the
-rest of the look from it.
+rest of the look from it. A schema 2 theme is a package that can also carry a background picture,
+a few structured choices (message style, density, button style and shape) and a stylesheet; the
+apps' side of those (and the zone no stylesheet can touch) is not built yet, so they wear only
+what this section describes.
 
 - **What a theme changes:** the twelve colours (`--bg`, `--o`, `--o2`, `--txt`, `--mut`, `--dim`,
   `--ok`, `--wait`, `--err`, `--link`, `--panel`, `--glow`); everything derived from them (about

@@ -693,6 +693,11 @@ EN: dict[str, str] = {
     "themes.github_unreachable": "Could not reach GitHub.",
     "themes.github_redirect": "GitHub sent the request somewhere else, which Gary does not follow.",
     "themes.github_sha": "GitHub did not answer with a commit id.",
+    "themes.both_forms": "Both {name}.json and a folder called {name} are in the themes folder. "
+    "Keep one of them.",
+    "themes.github_slow": "GitHub took too long to send the theme's files.",
+    "themes.no_file": "That theme has no such file.",
+    "themes.file_args": "Say which theme and which of its files: ?id=...&name=...",
     "themes.market_error": "The marketplace answered with error {status}.",
     "themes.market_unreachable": "The marketplace could not be reached.",
     "themes.market_bad": "The marketplace answered in a way Gary does not understand.",

@@ -152,12 +152,16 @@ def _sha(raw: bytes) -> str:
 
 def stock(hub: FakeGitHub, web: FakeSite, examples: Path) -> None:
     """Every ``<examples>/<name>/gary-theme.json`` as the repo ``gary-themes/<name>`` on the fake
-    GitHub, and listed on the fake site the way the website lists it (newest first)."""
+    GitHub, with the stylesheet and pictures next to it, and listed on the fake site the way the
+    website lists it (newest first)."""
     for n, folder in enumerate(sorted(p for p in examples.iterdir() if (p / FILE).is_file())):
         raw = (folder / FILE).read_bytes()
         theme = json.loads(raw)
-        repo, sha = f"gary-themes/{folder.name}", _sha(raw)
-        hub.put(repo, sha, FILE, raw)
+        parts = sorted(p for p in folder.iterdir() if p.is_file())
+        sha = _sha(b"".join(p.name.encode() + p.read_bytes() for p in parts))
+        repo = f"gary-themes/{folder.name}"
+        for part in parts:
+            hub.put(repo, sha, part.name, part.read_bytes(), head=part.name == FILE)
         web.listing.insert(0, _entry(repo, sha, theme, installs=(n * 37) % 120, day=n + 1))
 
 
@@ -195,8 +199,12 @@ def control(hub: FakeGitHub, web: FakeSite, request: Request) -> Response:
         version = f"{float(entry['theme'].get('version', '1.0')) + 1:.1f}"
         theme = {**entry["theme"], "version": version}
         raw = json.dumps(theme).encode()
+        old = entry["sha"]
         entry.update(sha=_sha(raw), theme=theme, version=theme["version"])
         hub.put(entry["repo"], entry["sha"], FILE, raw)
+        for (repo, sha, path), body in list(hub.files.items()):  # the stylesheet and pictures stay
+            if (repo, sha) == (entry["repo"].lower(), old) and path != FILE:
+                hub.files[(repo, entry["sha"], path)] = body
     if ask.get("broken"):
         repo = ask["broken"]
         colors = {"bg": "#101010", "accent": "#f2902b", "text": "#eeeeee"}

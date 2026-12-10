@@ -156,23 +156,33 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   {ok, push}: whether this Gary sends any
     DELETE /v1/devices/{token}
     GET  /v1/themes                               {active, schema, themes: [{id, source: builtin |
-                                                  market | file, theme (the whole theme),
-                                                  repo?, path?, sha?, installed_at?, problem?}]},
-                                                  Gary's own first; a stored theme that no longer
-                                                  passes the checks has `problem` and a null theme
+                                                  market | file, theme (the whole theme: schema 2
+                                                  in full, a schema 1 theme in its own shape),
+                                                  rev? (when it has a stylesheet or pictures: it
+                                                  changes when they do), repo?, path?, sha?,
+                                                  installed_at?, problem?}]}, Gary's own first; a
+                                                  stored theme that no longer passes the checks,
+                                                  its files included, has `problem` and a null
+                                                  theme
+    GET  /v1/themes/asset?id=&name=               one file of an installed theme: its stylesheet
+                                                  (text/css) or a picture (image/png, jpeg or
+                                                  webp), only a name the theme's own JSON lists,
+                                                  checked again as it is read; 404 no such theme
+                                                  or file, 409 it no longer passes
     PUT  /v1/themes/active                        {id} -> like GET (404 unknown, 409 broken)
     POST /v1/themes/install                       {id: owner/repo[/folder], sha?} -> {theme}: the
-                                                  daemon fetches gary-theme.json from GitHub at
-                                                  that commit (the head when sha is left out) and
-                                                  checks it itself; 422 {error, errors} when it
-                                                  does not pass
-    DELETE /v1/themes/{id}                        a market or file theme (the id url-encoded); the
-                                                  active one falls back to `gary`; `gary` is 409
+                                                  daemon fetches gary-theme.json and the files it
+                                                  lists from GitHub at that commit (the head when
+                                                  sha is left out) and checks them itself; 422
+                                                  {error, errors} when they do not pass
+    DELETE /v1/themes/{id}                        a market or file theme with its files (the id
+                                                  url-encoded); the active one falls back to
+                                                  `gary`; `gary` is 409
     GET  /v1/themes/market?q=&sort=new|top        the website's list, each theme checked again
-                                                  here, with `installed` and `update`; `off` when
-                                                  [themes] market is empty; 502 {error} when the
-                                                  website is down (with the last list and `stale`
-                                                  when there is one)
+                                                  here, with `installed`, `update` and `has_css`;
+                                                  `off` when [themes] market is empty; 502 {error}
+                                                  when the website is down (with the last list and
+                                                  `stale` when there is one)
     GET  /v1/voice                                {enabled, ready (on and the key is set), provider,
                                                   voice, tts_model, stt_model, language}
     GET  /v1/voice/voices                         {voices: [{id, name, labels?, preview_url?,
@@ -259,7 +269,7 @@ from gary.themes import schema as theme_schema
 from gary.themes.ids import BUILTIN as BUILTIN_THEME
 from gary.themes.ids import SHA as COMMIT_SHA
 from gary.themes.ids import ThemeIdError, parse_id
-from gary.themes.store import ThemeInvalid, ThemeStore, active_id
+from gary.themes.store import ThemeFileMissing, ThemeInvalid, ThemeStore, active_id
 from gary.voice import VoiceError
 from gary.voice import service as voice_service
 
@@ -401,7 +411,11 @@ USAGE_DAYS_MAX = 366
 # 26: voice mode in the apps: GET /v1/voice/usage (the provider's characters used and the
 #     limit), `default` and each voice's `category` in /v1/voice/voices; with no voice chosen
 #     the first stock ("premade") voice speaks, not the account's first.
-API_LEVEL = 26
+# 27: themes are packages (schema 2, docs/themes.md): a stylesheet and pictures next to
+#     gary-theme.json, `background`, `layout` and `buttons` in the theme, GET /v1/themes/asset
+#     for an installed theme's files, `rev` on entries that have files, `has_css` in the
+#     marketplace list.
+API_LEVEL = 27
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -945,6 +959,8 @@ class App:
             return await self._theme_install(request.json())
         if route == ["market"] and method == "GET":
             return await self._theme_market(request)
+        if route == ["asset"] and method == "GET":
+            return await self._theme_asset(request)
         if route and method == "DELETE":
             # the id comes from the path as the client wrote it, not from its split-up pieces
             tid = self._theme_id(request.path.partition("/v1/themes/")[2])
@@ -975,8 +991,9 @@ class App:
                 raise HttpError(400, t("themes.bad_sha"))
         try:
             sha = sha or await theme_market.head_commit(tid)
-            data = await theme_market.fetch_theme(tid, sha)
-            entry, first = self.themes.save_market(tid, sha, data)
+            data, files = await theme_market.fetch_package(tid, sha)
+            # checking the stylesheet and the pictures takes a moment: not on the daemon's loop
+            entry, first = await asyncio.to_thread(self.themes.save_market, tid, sha, data, files)
         except theme_market.MarketError as exc:
             raise HttpError(exc.status, str(exc)) from exc
         except ThemeInvalid as exc:
@@ -989,6 +1006,28 @@ class App:
             self._theme_tasks.add(task)
             task.add_done_callback(self._theme_tasks.discard)
         return Response(200, {"theme": entry})
+
+    async def _theme_asset(self, request: Request) -> Response:
+        name = request.query.get("name")
+        if not name or "id" not in request.query:
+            raise HttpError(400, t("themes.file_args"))
+        tid = self._theme_id(request.query["id"])
+        try:
+            raw, kind = await asyncio.to_thread(self.themes.read_file, tid, name)
+        except ThemeFileMissing as exc:
+            raise HttpError(404, t("themes.no_file")) from exc
+        except ThemeInvalid as exc:
+            raise HttpError(409, t("themes.broken", problem=exc.errors[0])) from exc
+        return Response(
+            200,
+            body=raw,
+            headers={
+                "content-type": kind,
+                "content-security-policy": "sandbox",
+                "x-content-type-options": "nosniff",
+                "cache-control": "private, no-cache",
+            },
+        )
 
     async def _theme_market(self, request: Request) -> Response:
         market = self.runtime.config.themes.market

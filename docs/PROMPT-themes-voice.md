@@ -1504,3 +1504,123 @@ Next: the owner's agent compiles the app (the list above first), runs the UI tes
 `ci/screenshots.sh` (64-79 are new), then tries voice mode on the phone with a real key: one
 exchange on the loudspeaker, one with AirPods, an approval, a call coming in, and the app sent to
 the background.
+
+### Phase 6: the schema and the daemon (themes API 27)
+
+Done: schema 2, package install, the file route, folder themes, the marketplace's `has_css`, the CSP
+guard test and the docs, with tests. No file under `apps/` was touched. New or changed code:
+`gary/themes/schema.py` (schema 2, `check_css`, the picture checks, `validate_package`),
+`gary/themes/store.py` (folders, `read_file`, a check kept per package), `gary/themes/market.py`
+(`fetch_package`, `has_css`), `gary/server/app.py` (`GET /v1/themes/asset`, API 27), strings,
+`docs/themes.md`, `docs/config.md`, a sentence in `docs/design/STYLE.md`. Tests:
+`tests/test_theme_packages.py` (new, 239 cases), `tests/test_theme_csp.py` (new, 5),
+`tests/fake_themes.py` (`--examples` now carries a theme's stylesheet and pictures too, and
+`bump` keeps them), and two lines relaxed in `tests/test_ios_fake_daemon.py` (below).
+
+**`schema.py` changed, so the website's copy must follow, byte for byte** (phase 8). It still
+uses only the standard library. New public names: `SCHEMA = 2`, `SCHEMAS = (1, 2)`,
+`validate(data)` (the JSON alone, as before), `validate_package(data, files)` (the JSON plus
+`{name: bytes}`; every listed file must be there and pass), `check_css(text, assets)`,
+`check_image(name, raw)`, `check_file(theme, name, raw)`, `package_files(theme)`, `sniff_image`,
+`image_size`, and the caps `CSS_MAX_BYTES` 256 KB, `ASSET_MAX_COUNT` 20, `ASSET_MAX_BYTES` 2 MB,
+`ASSETS_MAX_TOTAL` 8 MB. The website cannot store files, so for a submission it should fetch the
+JSON, run `validate`, fetch each listed file from GitHub at the commit with those caps, and run
+`validate_package`.
+
+Shapes the next phases can rely on:
+- **The theme** (`entry.theme`, and `theme` in the marketplace list). A theme written as
+  `"gary_theme": 1` comes out exactly as in round one (no new keys, `gary_theme: 1`; Gary's own
+  theme too), so the apps already built keep working. A theme written as 2 comes out in full,
+  `gary_theme: 2`, with the round-one keys plus: `background: {image, fit, dim, blur}` (`image` is
+  `""` for none; defaults `cover`, 0, 0), `layout: {messages, density}` (defaults `bubbles`,
+  `normal`), `buttons: {style, shape}` (defaults `glass`, `round`), `css` (a file name, `""` for
+  none), `assets` (a list of names, `[]`). **The apps' `checkTheme` (desktop `lib/theme.ts`,
+  GaryKit `Themes.swift`) require `gary_theme === 1` and reject a 2**, so today's apps cannot wear
+  a schema 2 theme at all (they fall back to Gary's own); phases 7 and 9 must accept 1 and 2 and
+  treat the new keys as absent on a 1. The full theme validates again as it is (minus `scheme`).
+- `GET /v1/themes` -> `schema: 2`. A theme with a stylesheet or pictures has `rev` (16 hex chars):
+  it changes when the JSON or any file does; use it to keep what you fetched. `problem` now also
+  comes from the files, with `theme: null` as before: first problem only, e.g. `theme.css: line 3:
+  @import loads another stylesheet` or `bg.png: the file is not there`.
+- **`GET /v1/themes/asset?id=<id>&name=<file name>`** (signed in, `id` url-encoded as a query
+  value, which avoids the slashes of an id): the stylesheet as `text/css; charset=utf-8`, a
+  picture as `image/png`, `image/jpeg` or `image/webp`, all with `x-content-type-options: nosniff`,
+  `content-security-policy: sandbox`, `cache-control: private, no-cache`. `400` for a missing
+  argument or a bad id, `404` for no such theme, a theme without files, or a name the theme's JSON
+  does not list (`gary-theme.json` included; the name is never a path), `409` when the theme or
+  file no longer passes. The app fetches with its token and turns the bytes into its own data
+  (blob or `data:`), which the CSP allows.
+- Marketplace items gain `has_css: bool`. `theme` there is the JSON validated (no files).
+- Install: the same `POST /v1/themes/install`; the daemon fetches `gary-theme.json`, validates it
+  (a bad JSON costs no other request), then asks for `theme.css` and each picture in turn from the
+  same folder at the same commit, 60 s for all. Every failure of the theme is `422 {error, errors}`
+  with a line per problem, `<file>: ...`; a file GitHub has no copy of is `422` too (`the theme
+  lists it, but the repository has no such file`), GitHub trouble is `502`. Nothing is kept
+  unless the whole package passes.
+- On disk: `market/<owner>~<repo>[~dir].json` (the record, as before) and
+  `market/<owner>~<repo>[~dir].files/` (the files by their names). A file theme is
+  `~/.gary/themes/<name>.json` or a folder `~/.gary/themes/<name>/gary-theme.json` + files.
+
+Decided, and why:
+- **`layout.messages` defaults to `bubbles`.** The brief gives `plain / bubbles` and says defaults
+  leave Gary's own theme as it is; Gary's own transcript puts your messages in glass bubbles and
+  Gary's answers plain, so `bubbles` is "as today" and `plain` is "no bubbles at all". Phase 7
+  should check that against what it draws.
+- **A schema 1 theme goes on in the round-one shape, a schema 2 theme in full** (not everything in
+  the newest shape), so already-built apps and the captured phone fixtures do not change.
+- **A schema 1 theme may not carry any new key** (`css: needs gary_theme 2`), so a round-one file
+  cannot smuggle a stylesheet past an app that never looks.
+- **Picture size caps beyond the brief:** at most 8192 px on a side and 36 million pixels, read
+  from the file's own header (PNG, JPEG, both kinds of WebP). A 2 MB picture can decode to
+  something that freezes the renderer; the owner's own way back is a restart. Animated WebP is
+  refused. A picture whose header cannot be read is refused.
+- **`check_css` is strict on purpose** (it is the second line, so over-refusing is cheap): it also
+  refuses brackets that do not match, a comment, string or `url(` that is not closed, `</` and `<!`
+  anywhere, control characters, `@font-face`, `@namespace`, `@document`, `attr()` with a url or a
+  type, and the loader functions `image-set`, `src`, `image`, `cross-fade`, `element`, `paint`.
+  It allows `@media`, `@supports`, `@layer`, `@container`, `@keyframes` and custom properties.
+  Note for phase 7: **a stylesheet can set the app's own custom properties** (`--bg`, `--o`, ...),
+  so the protected zone must not take its colours from properties a stylesheet can write.
+  A `data:` picture in a stylesheet is allowed up to 8 KB decoded and must really be that picture.
+  Measured: 256 KB of typical or hostile CSS (escapes, open brackets, unclosed strings, bad urls)
+  takes 10 to 160 ms to check.
+- **A folder theme and a `<name>.json` of the same name is a problem entry, not a guess.** A
+  folder called `market` is never a theme. Links (to a folder or a file in it) are not followed.
+  Deleting a theme made by hand removes the files in its folder and leaves a folder inside it.
+- **The package check is kept per package** (keyed on the files' size, mtime and inode and the
+  JSON) so listing does not read every picture each time; reading one file through the route
+  checks that file again regardless.
+- **Install checks and writes in a thread** (`asyncio.to_thread`), the 60 s limit is
+  `PACKAGE_SECONDS` in `market.py`.
+- **The brief's ports 7547 to 7549** were used for the hand run below. The pytest fakes still use
+  7528/7529 as in round one (fixed in `tests/test_themes.py`, which my new tests reuse).
+
+Different from the brief: `tests/test_ios_fake_daemon.py` asserted the phone's fake daemon speaks
+the real API level and schema exactly. The fake lives in `apps/ios/ci` (not touched), still says
+API 26 and schema 1, so those two checks are now `fake <= real`. **Phase 9 must raise the fake**
+(API 27, schema 2, the asset route, `has_css`, `rev`) and restore the equality.
+
+Verified (tool output, this machine):
+- `pytest --ignore=tests/test_push.py`: `1579 passed, 2 skipped in 219.67s (0:03:39)`;
+  `ruff check gary tests` "All checks passed!", `ruff format --check gary tests` "219 files
+  already formatted".
+- A hand run: a real `gary serve` on 7547 (throwaway home in the scratch dir) with the fakes on
+  7548/7549 and a package of real files made with ffmpeg (a 1920x1080 WebP, a PNG, a JPEG, a
+  stylesheet). Install: 200, four files stored; the three pictures and the stylesheet come back
+  from `/v1/themes/asset` with the right types and byte for byte (`cmp`); `gary-theme.json` and
+  `../../x` are 404; no token is 401. A second package with `@import` and an external `url()`
+  was refused 422 with a line each and left nothing on disk. A folder theme dropped into
+  `themes/` listed with a `rev`, was made active, and after an `@import` was appended to its
+  stylesheet the list showed its problem and `active` fell back to `gary`; delete left only
+  `themes/market/` empty. Everything started was stopped.
+- The three picture parsers were checked against real files from ffmpeg (PNG, baseline JPEG,
+  lossy and lossless WebP); the tests build the same headers by hand and add an extended WebP
+  (VP8X), an animated one and forged giant sizes.
+
+Not verified: progressive JPEG and other WebP variants with real files (the parser reads the
+frame header the same way for every SOF, but only baseline came from a real encoder); nothing was
+run against the real GitHub or website; memory use of an 8 MB install was not measured (the
+files are held in memory once, then written); the apps do not use any of this yet.
+
+Next: phase 7 (desktop and web). Start from `GET /v1/themes/asset`, `rev`, and the shapes above.
+The website (phase 8) copies `schema.py` and teaches submissions the file checks.

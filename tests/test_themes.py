@@ -716,8 +716,9 @@ def test_the_market_list_is_passed_on_with_installed_and_update(themed, github, 
     assert (first["name"], first["author"], first["installs"]) == ("Dusk", "someone", 7)
     assert set(first) == {
         "id", "repo", "path", "sha", "url", "name", "author", "description", "version",
-        "theme", "installs", "created_at", "updated_at", "installed", "update",
+        "theme", "installs", "created_at", "updated_at", "installed", "update", "has_css",
     }  # fmt: skip
+    assert first["has_css"] is False
     asked = [r for r in site.seen("/api/themes") if r.method == "GET"][0]
     assert asked.query == {"q": "dus k", "sort": "top", "limit": "100", "offset": "0"}
 

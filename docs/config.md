@@ -9,7 +9,7 @@ Gary keeps everything personal outside the repo, in `~/.gary/` (set `GARY_HOME` 
 | `gary.db` | sessions, messages and token usage (SQLite) |
 | `history` | what you have typed in the chat, for arrow up (mode 0600) |
 | `models.json` | the models each provider said it offers, for the model picker |
-| `themes/` | themes you installed from the marketplace (`market/`) and theme files you made by hand |
+| `themes/` | themes you installed from the marketplace (`market/`, each with its stylesheet and pictures) and themes you made by hand (a `.json` file, or a folder with the files next to it) |
 
 Gary runs without a `config.toml`. With `ANTHROPIC_API_KEY` in `~/.gary/.env` or in the
 environment, `gary` starts a chat on the default model.
@@ -333,10 +333,10 @@ once; memory and MCP servers when `gary serve` restarts, which the page says. Pr
 
 ## Themes
 
-The apps (desktop, web UI, and later the phone) take their colours from a theme. A theme is one
-JSON file of named colours, a few numbers and font choices from a fixed list: data, never CSS or
-code (see [themes.md](themes.md) for what is in one and why). The daemon holds the choice, so
-every app follows it.
+The apps (desktop, web UI and the phone) take their look from a theme. A theme is a small package:
+one JSON file of named colours, numbers and choices from fixed lists, and optionally a stylesheet
+and some pictures next to it (see [themes.md](themes.md) for what is in one and why that is safe).
+The daemon holds the choice, so every app follows it.
 
 ```toml
 [appearance]
@@ -347,25 +347,34 @@ market = "https://gary-agent.space"  # the marketplace's website; "" turns the m
 ```
 
 Theme ids: `gary` (built in, never removed), `owner/repo` or `owner/repo/folder` (a marketplace
-theme: `gary-theme.json` in that public GitHub repo, lower case), and `file/<name>` (a file you
-put in `~/.gary/themes/<name>.json` yourself, to try a theme before you publish it). A theme that
-is chosen but gone, or no longer passes the checks, shows as `gary` until it is fixed.
+theme: `gary-theme.json` in that public GitHub repo, lower case), and `file/<name>` (a file
+`~/.gary/themes/<name>.json`, or a folder `~/.gary/themes/<name>/` with `gary-theme.json`, the
+stylesheet and the pictures in it, that you made yourself to try a theme before you publish it; a
+folder called `market` is not a theme). A theme that is chosen but gone, or no longer passes the
+checks (its stylesheet and pictures included), shows as `gary` until it is fixed.
 `[appearance] theme` is set by `PUT /v1/themes/active`; `[themes] market` by `PATCH /v1/config`
 (`{"themes": {"market": "..."}}`). Both are checked when the config is loaded: a bad id or an
 address that is not http(s) is a config error.
 
 The daemon installs a theme itself: it asks GitHub for the repo's head commit (or takes the
-`sha` it is given), downloads `gary-theme.json` at that commit and checks it with the same code
-the marketplace uses, whatever the website listed. Requests to GitHub never follow a redirect,
-take at most 6 seconds and read at most 16 KB. `GARY_THEMES_GITHUB_API` and
-`GARY_THEMES_GITHUB_RAW` point the daemon at another host (for tests).
+`sha` it is given), downloads `gary-theme.json` at that commit, checks it with the same code the
+marketplace uses, whatever the website listed, and only then downloads the stylesheet and the
+pictures it names (at most 20 pictures, 2 MB each and 8 MB together, a stylesheet of at most
+256 KB) and checks those. Requests to GitHub never follow a redirect and take at most 6 seconds
+each (60 for all the files of one theme). A theme is kept in `~/.gary/themes/market/` as a record
+(`<owner>~<repo>.json`) and a folder with its files (`<owner>~<repo>.files/`); deleting it removes
+both. `GARY_THEMES_GITHUB_API` and `GARY_THEMES_GITHUB_RAW` point the daemon at another host (for
+tests).
 
-Routes (API level 24, all behind the usual token): `GET /v1/themes` lists the built-in theme,
-the installed ones and your files, with `active`; `PUT /v1/themes/active` `{id}` chooses one;
-`POST /v1/themes/install` `{id, sha?}` installs or updates one; `DELETE /v1/themes/{id}` (the id
-url-encoded) removes one; `GET /v1/themes/market?q=&sort=new|top` is the website's list, each
-theme checked again and marked `installed` and `update`, kept in memory for 5 minutes. The list
-is in `gary/server/app.py`. Gary's own tools may read themes but cannot change them.
+Routes (API level 24, 27 for the package, all behind the usual token): `GET /v1/themes` lists the
+built-in theme, the installed ones and your files, with `active`; `PUT /v1/themes/active` `{id}`
+chooses one; `POST /v1/themes/install` `{id, sha?}` installs or updates one; `DELETE
+/v1/themes/{id}` (the id url-encoded) removes one with its files; `GET
+/v1/themes/asset?id=&name=` is one file of an installed theme, its stylesheet (`text/css`) or a
+picture (`image/png`, `image/jpeg` or `image/webp`), only by a name its JSON lists and checked
+again as it is read; `GET /v1/themes/market?q=&sort=new|top` is the website's list, each theme
+checked again and marked `installed`, `update` and `has_css`, kept in memory for 5 minutes. The
+list is in `gary/server/app.py`. Gary's own tools may read themes but cannot change them.
 
 ## Voice
 
