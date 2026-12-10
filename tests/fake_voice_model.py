@@ -7,12 +7,18 @@ Words in the newest user message pick what it does:
 - "delete <folder>": says one sentence, then a `terminal` call `rm -rf <folder>` (which waits for
   an approval), then a short answer after the tool result.
 - "choose": a `clarify` question with two choices, then an answer naming the choice.
+- "write <file>": says one sentence, then a `write_file` call (a spoken turn that may only read is
+  refused), then says whether it could.
+- "tidy <folder>": says it hands the job over, then a `delegate` call with one task, "delete
+  <folder>", which the subagent (this same fake, a request that starts with that goal) does with a
+  `terminal` call that waits for an approval, then says the helper is done.
 - anything else: a long answer of several sentences, a code block and a list, streamed a word at
   a time (`--pause` seconds apart), so the app can be seen speaking the start of it while the
   rest is still on its way.
 
-`GET /_fake` answers what it was asked: each request's newest user text and whether the voice
-note was on it. A request without tools (a title) gets a short answer.
+`GET /_fake` answers what it was asked: each request's newest user text, the model the request
+named (`lokal/voice-test` is the chat's, `lokal/voice-fast` a voice model), how many tools it had
+and whether the voice note was on it. A request without tools (a title) gets a short answer.
 """
 
 from __future__ import annotations
@@ -62,12 +68,38 @@ class Model:
         messages = request["messages"]
         said = last_user(messages)
         self.asked.append(
-            {"text": said.split("\n[")[0][:200], "voice": VOICE_NOTE in said, "at": time.time()}
+            {
+                "text": said.split("\n[")[0][:200],
+                "voice": VOICE_NOTE in said,
+                "model": str(request.get("model", "")),
+                "tools": len(request.get("tools") or []),
+                "at": time.time(),
+            }
         )
         if not request.get("tools"):
             return "A spoken chat", None, ""
         low = said.lower()
         done = after_user(messages)
+        results = [str(m.get("content")) for m in done if m["role"] == "tool"]
+        if "tidy" in low:
+            folder = re.search(r"tidy\s+(\S+)", low)
+            path = folder.group(1).strip(".,!?") if folder else "/tmp/gary-voice-nothing"
+            if not results:
+                call = {
+                    "name": "delegate",
+                    "arguments": {"tasks": [{"name": "tidy", "goal": f"delete {path}"}]},
+                }
+                return "I will hand that to a helper.", call, ""
+            return "The helper is done. The folder is gone.", None, ""
+        if low.startswith("write ") or " write " in f" {low}":
+            target = re.search(r"write\s+(\S+)", low)
+            path = target.group(1).strip(".,!?") if target else "/tmp/gary-voice-nothing.txt"
+            if not results:
+                call = {"name": "write_file", "arguments": {"path": path, "content": "hello\n"}}
+                return "Writing it.", call, ""
+            if results[0].lower().startswith("refused"):
+                return "I can only read while you talk, so I did not write it.", None, ""
+            return "Written.", None, ""
         if "delete" in low and not any(m["role"] == "tool" for m in done):
             folder = re.search(r"delete\s+(\S+)", low)
             path = folder.group(1).strip(".,!?") if folder else "/tmp/gary-voice-nothing"
@@ -111,7 +143,7 @@ def serve(port: int, pause: float) -> ThreadingHTTPServer:
             if self.path == "/_fake":
                 self.json({"asked": model.asked})
             else:
-                self.json({"data": [{"id": "voice-test"}]})
+                self.json({"data": [{"id": "voice-test"}, {"id": "voice-fast"}]})
 
         def send(self, chunk: dict[str, Any]) -> None:
             self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())

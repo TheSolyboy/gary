@@ -167,6 +167,18 @@ def make_mp3(seconds: float = 30.0) -> bytes:
             return fh.read()
 
 
+def cut_at_frame(mp3: bytes, size: int) -> bytes:
+    """The start of ``mp3`` up to the last whole frame that fits in ``size`` bytes. A clip cut in
+    the middle of a frame cannot be followed by another in a browser's buffer (a decode error)."""
+    first, second, third = mp3[0], mp3[1], mp3[2] & 0xFD  # the padding bit differs per frame
+    at = min(size, len(mp3)) - 4
+    while at > 0:
+        if mp3[at] == first and mp3[at + 1] == second and (mp3[at + 2] & 0xFD) == third:
+            return mp3[:at]
+        at -= 1
+    return mp3[:size]
+
+
 class SpeakingFake(FakeElevenLabs):
     """The fake with real audio: each clip is as long as the text would take to say (about 60 ms
     a character), streamed in small chunks ``delay`` apart, and ``POST /_fake`` steers it."""
@@ -182,7 +194,7 @@ class SpeakingFake(FakeElevenLabs):
             text = str(request.json().get("text", ""))
             self.spoken.append({"text": text, "voice": voice, "at": time.time()})
             seconds = min(12.0, max(0.8, len(text) * 0.06))
-            clip = self.mp3[: int(seconds * MP3_BYTES_PER_SECOND)]
+            clip = cut_at_frame(self.mp3, int(seconds * MP3_BYTES_PER_SECOND))
             self.chunks = [clip[i : i + 4096] for i in range(0, len(clip), 4096)]
         return super()._tts(request, voice)
 
