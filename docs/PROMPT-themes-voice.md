@@ -519,6 +519,143 @@ side bar, Liquid Glass is on, one Quiff on screen).
 - Handoff note at the bottom, as the other phases did: commits, what was compiled and tested
   here, what was only written, the least-sure list, what you decided.
 
+## Themes, second round (phases 6 to 9): a theme can change everything
+
+The owner tested the first round and said (translated):
+
+> The themes are too simple: they only change the colours and such. I want people to be able
+> to change layouts, buttons and so on, including their own background picture. It should be
+> so customizable that people can make Gary look like Claude. If this breaks something else,
+> like security, just tell me.
+
+Decision (the owner's agent; do not reopen it, but say so if building proves a wall wrong):
+**a theme is now a small package: the JSON from round one, plus a stylesheet and pictures.**
+The stylesheet is free CSS for the desktop app and the web UI. CSS cannot run code, so the
+danger is not "malware"; it is two narrower things, and each gets a wall that does not depend
+on reading the CSS correctly:
+
+1. **Sending out what is on screen** (a stylesheet can ask for a URL that encodes what it
+   matched). Wall: the Content-Security-Policy both builds already send (`img-src 'self' data:
+   blob:`, `font-src 'self' data:`, `style-src 'self' 'unsafe-inline'`) lets a stylesheet load
+   nothing from anywhere but the app itself. That policy is now load-bearing: a test must fail
+   if it is loosened, in the web UI's headers and in `tauri.conf.json`. A theme's pictures are
+   downloaded once by the daemon, at the pinned commit, and reach the page as the app's own
+   data; nothing is fetched from the internet while a theme is worn.
+2. **Lying about what is on screen** in an app that approves shell commands (hiding the
+   command, dressing Deny as Approve, laying an invisible approval under the pointer, making
+   "turn the sandbox off" look like "OK"). Wall: **a protected zone no theme's CSS can touch,
+   cover or move**: the approval card, a secret being asked for, the theme preview bar and the
+   way back to Gary's own theme are drawn where page CSS cannot reach them and nothing can be
+   laid over them, and they take only the theme's checked colours; and on the pages where a
+   click changes what Gary may do or who may reach him (all of Settings, the Vault, Connect and
+   the web sign-in) the theme's stylesheet is switched off entirely and only its colours
+   apply. A protected control checks that it is really visible, in place and uncovered before
+   it accepts an answer.
+
+On top of the walls, as a second line only: the daemon and the website refuse a stylesheet
+with anything that tries to load from elsewhere (`@import`, a `url()` that is not one of the
+theme's own listed pictures or a small `data:` image, and the older script hooks), and the app
+puts the stylesheet in through the browser's own parser, rule by rule, into a cascade layer of
+its own, so no theme text can break out of its place or outrank the app's guards.
+
+What a theme cannot do, and the owner has been told: the iPhone app is native, CSS does not
+exist there, so on the phone a theme gives its colours, fonts, corners, its background picture
+and the handful of structured choices below. No downloaded fonts in this round (licences, and
+font files are a real attack surface on the phone). And a theme written against today's screens
+can break when the app changes: so themes get **named parts** to hang on, a stable list, and
+class names stay private.
+
+### The format (schema 2; a round-one theme is still valid)
+
+In the repo, next to each other: `gary-theme.json`, and optionally one stylesheet and pictures.
+
+```json
+{"gary_theme": 2, "name": "...", "author": "...", "colors": {...}, "fonts": {...},
+ "glass": {...}, "radius": {...}, "pixels": {...},
+ "background": {"image": "bg.webp", "fit": "cover", "dim": 0.35, "blur": 0},
+ "layout": {"messages": "bubbles", "density": "roomy"},
+ "buttons": {"style": "solid", "shape": "pill"},
+ "css": "theme.css",
+ "assets": ["bg.webp", "mark.png"]}
+```
+
+- `background`: `image` is one of `assets`; `fit` cover / contain / tile; `dim` 0 to 0.9 (a
+  veil of the ground colour, so text stays readable); `blur` 0 to 40.
+- `layout.messages`: plain / bubbles. `layout.density`: compact / normal / roomy.
+- `buttons.style`: glass / solid / outline. `buttons.shape`: round / pill / square.
+  These structured choices work everywhere, the phone included, without any CSS.
+- `css`: a file name; at most 256 kB. `assets`: at most 20 files, PNG, JPEG or WebP by their
+  first bytes (no SVG), each at most 2 MB, 8 MB together, names of `[a-z0-9._-]`, no folders.
+  In the stylesheet a picture is written `url("bg.webp")`, a listed name and nothing else.
+- Defaults leave Gary's own theme exactly as it is today.
+
+### Phase 6: the schema and the daemon (API 27)
+
+`gary/themes/schema.py` to schema 2 (it is still the one contract, standard library only, and
+the website copies it byte for byte; the stylesheet check lives there too, so both use the same
+one), install fetches and checks the whole package at the pinned commit with the caps above
+and stores it, the routes give the apps the stylesheet and the pictures of an installed theme
+(signed in only, nothing a path could escape through), the marketplace list says which themes
+carry a stylesheet, a file theme dropped in the themes folder can be a folder with the same
+three kinds of file, deleting removes everything, and the docs follow. Tests against the fakes
+for every cap, every refusal, a picture that is not what its name says, a stylesheet with each
+kind of loader, traversal in names, and the CSP guard test. Ports 7547 to 7549. No work under
+`apps/`. The handoff gives the exact shapes for the next phases.
+
+### Phase 7: the desktop app and the web UI
+
+- **The engine:** the active theme's stylesheet and pictures are worn at once and at launch
+  (kept like the colours are), in the two builds, through the walls above. How pictures reach
+  the page in the Tauri build (which talks to the daemon through its HTTP plugin, not from
+  the page) is yours to solve inside the CSP.
+- **The protected zone**, exactly as decided above, with tests that try to break it from a
+  hostile stylesheet: hide, move, cover, shrink, fade, scale, re-layer, outrank with
+  `!important` and layers, fake look-alikes, an invisible approval under the pointer, a theme
+  that hides the way back. Every attempt either fails or leaves the control refusing input.
+  Gary's own look of these parts does not change.
+- **The way back:** a shortcut, a URL flag and a control no theme can style take the app back
+  to Gary's own theme; installing or using a theme with a stylesheet always starts as a
+  preview with Keep or Back.
+- **Named parts:** every region a theme author would want (the window, the navigation, the
+  session list, the transcript, a message from each side, a tool row, the composer and its
+  buttons, cards, the top bar, each screen's root, buttons by kind) carries a stable name a
+  stylesheet can select, documented with a picture or a table in `docs/themes.md`, with a test
+  that the list in the docs is the list in the app.
+- **The structured choices** (`background`, `layout`, `buttons`) work without any CSS.
+- **The Themes screen** shows which themes restyle the layout, what a theme may and may not
+  touch in one plain line, and previews a full theme by wearing it.
+- **The proof the owner asked for: two example themes** (in the website worktree's
+  `examples/`, each a full package). One makes Gary look like Claude's own app: the layout,
+  the warm paper ground, the serif voice, the composer, the sidebar; an original theme with its
+  own name, no logo, no artwork and no font files from Anthropic. One is as far from both as
+  you can take it, with a background picture you draw yourself in code. Shoot every screen in
+  both, at both sizes, look at the pictures, and iterate until the first one is recognisably
+  "that looks like Claude" and nothing in either is broken or unreadable. If a named part is
+  missing for something these two need, the part list was too small: extend it.
+- Everything round one proved still holds: Gary's own theme pixel for pixel
+  (`e2e/shoot-themes.mjs`, `e2e/diff-shots.mjs` against the phase 3 pictures), the specs,
+  Vitest, the demo, `build:web` committed, the voice visualizer in a full theme.
+- Ports 7557 to 7559 and 1421. Ports 7517, 3079 and 3089 are the owner's test instance.
+
+### Phase 8: the website (the gary-site repo, its own worker)
+
+The marketplace takes packages: the copied `theme_schema.py` (schema 2), a submission checks
+the JSON, the stylesheet and that each listed picture is there and within the caps (fetched
+from GitHub at the commit, never stored: the site still keeps one row per theme), cards show
+the background picture and mark themes that restyle the layout, the guide teaches the whole
+format (the named parts, what a stylesheet may not do and why, the protected zone, the phone's
+limits), and the two example packages from phase 7 are listed with the others. If the demo at
+`/demo/` can wear a theme from its card ("Try it"), build it; if not, say what stops it.
+
+### Phase 9: the iPhone app
+
+Schema 2 on the phone: the background picture, `layout` and `buttons`, natively, in every
+screen; a theme with a stylesheet is installed and worn with what the phone can show, and the
+Themes page says in one line that its layout changes are for the desktop and the web. Same
+rules as phases 4 and 5 (GaryKit and tests on Linux, the fake daemon in the real shapes, the
+screenshots list, the least-sure list). This time the app is compiled for you: the owner's
+agent builds the branch on Codemagic after your handoff.
+
 ## Handoff notes
 
 (Each phase appends here.)
