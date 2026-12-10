@@ -72,12 +72,14 @@ struct ChatScreen: View {
     /// Where a card of Gary's in the transcript can be read now (the approval checks it).
     @State private var readArea: CGRect?
 
-    var body: some View {
+    /// The transcript in its scroll view, with what follows the scrolling. Apart from `body`
+    /// so each of the two is small enough for the compiler to type-check.
+    private var scroller: some View {
         let blocks = chatBlocks(chat.transcript.items)
         // next-step buttons under the last answer only, and not while a turn runs
         let stepsIn = chat.transcript.running ? nil : blocks.last?.id
         let newest = blocks.last(where: { $0.user != nil })?.id
-        ScrollView {
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: CGFloat(spaced(22, .messages, Look.shared.paint.theme))) {
                 if chat.isNew && chat.transcript.items.isEmpty {
                     NewChatHeader(chat: chat)
@@ -155,16 +157,15 @@ struct ChatScreen: View {
         // where a card in the transcript can be read: the scroll view less its bars, the composer
         // and the keyboard (they are its safe area), in the screen's coordinates
         .onGeometryChange(for: CGRect.self) { proxy in
-            let frame = proxy.frame(in: .global)
-            let inset = proxy.safeAreaInsets
-            return CGRect(
-                x: frame.minX + inset.leading, y: frame.minY + inset.top,
-                width: max(0, frame.width - inset.leading - inset.trailing),
-                height: max(0, frame.height - inset.top - inset.bottom))
+            readableArea(proxy)
         } action: { area in
             readArea = area
         }
         .environment(\.cardArea, readArea)
+    }
+
+    var body: some View {
+        scroller
         .overlay(alignment: .bottomTrailing) {
             if !atBottom && !chat.transcript.items.isEmpty {
                 Button {
@@ -825,4 +826,15 @@ struct Composer: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composer-box")
     }
+}
+
+/// Where a card in the transcript can be read: the scroll view less its bars, the composer and
+/// the keyboard (they are its safe area), in the screen's coordinates.
+private func readableArea(_ proxy: GeometryProxy) -> CGRect {
+    let frame = proxy.frame(in: .global)
+    let inset = proxy.safeAreaInsets
+    return CGRect(
+        x: frame.minX + inset.leading, y: frame.minY + inset.top,
+        width: max(0, frame.width - inset.leading - inset.trailing),
+        height: max(0, frame.height - inset.top - inset.bottom))
 }
