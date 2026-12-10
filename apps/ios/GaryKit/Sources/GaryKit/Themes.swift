@@ -145,6 +145,11 @@ public struct Theme: Sendable, Equatable {
     public var radiusControl: Double
     public var radiusCard: Double
     public var pixelsGlow: Double
+    /// 1: the first round (JSON only); 2: a package (`look` filled in from the theme).
+    public var schema = 1
+    /// What schema 2 adds: the background picture, the structured choices, the stylesheet and
+    /// pictures. Gary's own on a round-one theme.
+    public var look = ThemeLook.gary
 
     public var isLight: Bool { scheme == "light" }
 
@@ -173,28 +178,81 @@ public struct Theme: Sendable, Equatable {
     ]
 
     /// The theme as JSON again, in the daemon's shape (for the memory picture and the phone's
-    /// own copy).
+    /// own copy): a round-one theme exactly as in round one, a schema 2 theme in full.
     public var json: JSONValue {
         var colours: [String: JSONValue] = [:]
         for key in Colors.keys { colours[key] = .string(colors[key]) }
-        return .object([
-            "gary_theme": 1, "name": .string(name), "author": .string(author),
+        var object: [String: JSONValue] = [
+            "gary_theme": .number(Double(schema)), "name": .string(name), "author": .string(author),
             "description": .string(description), "version": .string(version), "scheme": .string(scheme),
             "colors": .object(colours),
             "fonts": .object(["sans": .string(sans), "mono": .string(mono), "display": .string(display)]),
             "glass": .object(["opacity": .number(glassOpacity), "blur": .number(glassBlur)]),
             "radius": .object(["control": .number(radiusControl), "card": .number(radiusCard)]),
             "pixels": .object(["glow": .number(pixelsGlow)]),
-        ])
+        ]
+        if schema == 2 {
+            object["background"] = .object([
+                "image": .string(look.image), "fit": .string(look.fit), "dim": .number(look.dim),
+                "blur": .number(look.blur),
+            ])
+            object["layout"] = .object(["messages": .string(look.messages), "density": .string(look.density)])
+            object["buttons"] = .object(["style": .string(look.buttonStyle), "shape": .string(look.buttonShape)])
+            object["css"] = .string(look.css)
+            object["assets"] = .array(look.assets.map { .string($0) })
+        }
+        return .object(object)
     }
 
-    /// Everything that changes the look is Gary's own (his exact colours are used then).
+    /// Everything that changes the look is Gary's own (his exact colours are used then). The
+    /// desktop's sameAsDefault: schema 2's part counts too.
     public var looksLikeGary: Bool {
         let d = Theme.gary
         return scheme == d.scheme && colors == d.colors && sans == d.sans && mono == d.mono && display == d.display
             && glassOpacity == d.glassOpacity && glassBlur == d.glassBlur && radiusControl == d.radiusControl
-            && radiusCard == d.radiusCard && pixelsGlow == d.pixelsGlow
+            && radiusCard == d.radiusCard && pixelsGlow == d.pixelsGlow && look == .gary
     }
+}
+
+/// What schema 2 adds to a theme (docs/themes.md, the desktop's ThemeLook): a background picture
+/// under a veil of the ground colour, the structured choices, the stylesheet and the pictures.
+/// The phone wears the picture and the choices; the stylesheet is for the desktop and the web.
+public struct ThemeLook: Sendable, Equatable {
+    /// The background picture's file name (one of `assets`), "" for none.
+    public var image = ""
+    /// cover, contain or tile.
+    public var fit = "cover"
+    /// The veil of the ground colour over the picture, 0 to 0.9.
+    public var dim = 0.0
+    /// How much the picture is blurred, 0 to 40.
+    public var blur = 0.0
+    /// plain or bubbles (your messages in glass bubbles: Gary's own).
+    public var messages = "bubbles"
+    /// compact, normal or roomy.
+    public var density = "normal"
+    /// glass, solid or outline.
+    public var buttonStyle = "glass"
+    /// round (the theme's corners), pill or square.
+    public var buttonShape = "round"
+    /// The stylesheet's file name, "" for none.
+    public var css = ""
+    /// The pictures' file names.
+    public var assets: [String] = []
+
+    public init() {}
+
+    /// Gary's own look for everything schema 2 adds.
+    public static let gary = ThemeLook()
+
+    /// Schema 2's choices, each (group, key, options), the default first only where Gary's own is
+    /// the first (the desktop's CHOICES).
+    public static let choices: [(group: String, key: String, options: [String])] = [
+        ("background", "fit", ["cover", "contain", "tile"]),
+        ("layout", "messages", ["plain", "bubbles"]),
+        ("layout", "density", ["compact", "normal", "roomy"]),
+        ("buttons", "style", ["glass", "solid", "outline"]),
+        ("buttons", "shape", ["round", "pill", "square"]),
+    ]
 }
 
 /// Text of at most `most` characters (counted as JavaScript counts them), or nil.
@@ -209,11 +267,85 @@ private func isHexColour(_ value: String) -> Bool {
     return scalars.dropFirst().allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) || ("A"..."F").contains($0) }
 }
 
+/// A file of a package: lower case, no folders, nothing hidden (schema.py's file names, the
+/// desktop's FILE_NAME), never the theme's own JSON.
+public func isThemeFileName(_ value: String) -> Bool {
+    let scalars = Array(value.unicodeScalars)
+    guard (1...64).contains(scalars.count), !value.contains(".."), value != "gary-theme.json" else { return false }
+    func plain(_ c: Unicode.Scalar) -> Bool { ("a"..."z").contains(c) || ("0"..."9").contains(c) }
+    return plain(scalars[0]) && scalars.dropFirst().allSatisfy { plain($0) || $0 == "." || $0 == "_" || $0 == "-" }
+}
+
+/// A picture's file name: PNG, JPEG or WebP by its ending (no SVG).
+private func isPictureName(_ value: String) -> Bool {
+    isThemeFileName(value)
+        && (value.hasSuffix(".png") || value.hasSuffix(".jpg") || value.hasSuffix(".jpeg") || value.hasSuffix(".webp"))
+}
+
+/// A value that is there and not null (JavaScript's `value ?? fallback`).
+private func given(_ value: JSONValue?) -> JSONValue? {
+    guard let value, !value.isNull else { return nil }
+    return value
+}
+
+/// Schema 2's part of a theme, checked; nil when anything in it is off (the desktop's
+/// checkLook: a choice not on the list, a key it does not know, a number out of range, a
+/// background picture not among the assets, a stylesheet or picture name that is not a plain file).
+func checkLook(_ value: JSONValue) -> ThemeLook? {
+    let assetValues = given(value["assets"]) ?? .array([])
+    guard let assetList = assetValues.arrayValue, assetList.count <= 20 else { return nil }
+    var assets: [String] = []
+    for item in assetList {
+        guard let name = item.stringValue, isPictureName(name), !assets.contains(name) else { return nil }
+        assets.append(name)
+    }
+    guard let css = (given(value["css"]) ?? .string("")).stringValue else { return nil }
+    if !css.isEmpty && !(isThemeFileName(css) && css.hasSuffix(".css")) { return nil }
+    var look = ThemeLook()
+    look.css = css
+    look.assets = assets
+    for group in ["background", "layout", "buttons"] {
+        guard let fields = (given(value[group]) ?? .object([:])).objectValue else { return nil }
+        for (key, choice) in fields {
+            if let options = ThemeLook.choices.first(where: { $0.group == group && $0.key == key })?.options {
+                guard let picked = choice.stringValue, options.contains(picked) else { return nil }
+                switch key {
+                case "fit": look.fit = picked
+                case "messages": look.messages = picked
+                case "density": look.density = picked
+                case "style": look.buttonStyle = picked
+                default: look.buttonShape = picked
+                }
+            } else if group == "background" && (key == "dim" || key == "blur") {
+                let high = key == "dim" ? 0.9 : 40
+                // a bool is not a number here, as in JavaScript's typeof
+                guard case .number(let n) = choice, n.isFinite, n >= 0, n <= high else { return nil }
+                if key == "dim" { look.dim = n } else { look.blur = n }
+            } else if group == "background" && key == "image" {
+                guard let picture = choice.stringValue, picture.isEmpty || assets.contains(picture) else { return nil }
+                look.image = picture
+            } else {
+                return nil
+            }
+        }
+    }
+    return look
+}
+
 /// A theme as the daemon sends it, checked for shape: every colour a hex colour, every number a
-/// finite number in its range, every font from the list. Returns a clean copy, or nil. The same
-/// rules as the desktop's checkTheme().
+/// finite number in its range, every font from the list, and for a schema 2 theme its package
+/// part (checkLook). Returns a clean copy, or nil. The same rules as the desktop's checkTheme().
 public func checkTheme(_ value: JSONValue?) -> Theme? {
-    guard let value, value.objectValue != nil, value["gary_theme"]?.numberValue == 1 else { return nil }
+    guard let value, value.objectValue != nil, let schema = value["gary_theme"]?.numberValue,
+        schema == 1 || schema == 2
+    else { return nil }
+    let look: ThemeLook
+    if schema == 2 {
+        guard let checked = checkLook(value) else { return nil }
+        look = checked
+    } else {
+        look = .gary
+    }
     let missingOrNull = { (key: String) -> JSONValue? in
         guard let found = value[key], !found.isNull else { return nil }
         return found
@@ -246,7 +378,47 @@ public func checkTheme(_ value: JSONValue?) -> Theme? {
         sans: chosen["sans"] ?? "jakarta", mono: chosen["mono"] ?? "geist", display: chosen["display"] ?? "doto",
         glassOpacity: numbers["glass.opacity"] ?? 0.55, glassBlur: numbers["glass.blur"] ?? 22,
         radiusControl: numbers["radius.control"] ?? 10, radiusCard: numbers["radius.card"] ?? 14,
-        pixelsGlow: numbers["pixels.glow"] ?? 1)
+        pixelsGlow: numbers["pixels.glow"] ?? 1, schema: Int(schema), look: look)
+}
+
+/// Whether a theme carries files the app has to fetch (a stylesheet or a background picture),
+/// the desktop's hasFiles.
+public func hasFiles(_ theme: Theme?) -> Bool {
+    guard let theme else { return false }
+    return !theme.look.css.isEmpty || !theme.look.image.isEmpty
+}
+
+/// Whether a theme restyles the layout (it has a stylesheet): the desktop and the web UI wear
+/// that, the phone does not.
+public func restyles(_ theme: Theme?) -> Bool {
+    !(theme?.look.css.isEmpty ?? true)
+}
+
+/// The structured choices that are not Gary's own, by the desktop's root attribute names
+/// (lib/theme.ts rootAttributes): what the phone draws differently for this theme.
+public func changedChoices(_ theme: Theme) -> [String: String] {
+    let look = theme.look
+    let d = ThemeLook.gary
+    var out: [String: String] = [:]
+    if look.messages != d.messages { out["data-messages"] = look.messages }
+    if look.density != d.density { out["data-density"] = look.density }
+    if look.buttonStyle != d.buttonStyle { out["data-buttons"] = look.buttonStyle }
+    if look.buttonShape != d.buttonShape { out["data-shape"] = look.buttonShape }
+    if !look.image.isEmpty && look.fit != d.fit { out["data-bgfit"] = look.fit }
+    return out
+}
+
+/// The choices a theme makes, in words for its card ("plain messages · compact · outline
+/// buttons · square buttons · a background picture"), or "" when it makes none.
+public func choicesLine(_ theme: Theme) -> String {
+    let look = theme.look
+    var words: [String] = []
+    if !look.image.isEmpty { words.append("a background picture") }
+    if look.messages != ThemeLook.gary.messages { words.append(look.messages + " messages") }
+    if look.density != ThemeLook.gary.density { words.append(look.density) }
+    if look.buttonStyle != ThemeLook.gary.buttonStyle { words.append(look.buttonStyle + " buttons") }
+    if look.buttonShape != ThemeLook.gary.buttonShape { words.append(look.buttonShape + " buttons") }
+    return words.joined(separator: " · ")
 }
 
 // --- the palette ---------------------------------------------------------------------------------
@@ -536,10 +708,13 @@ public struct ThemeEntry: Decodable, Sendable, Equatable, Identifiable {
     public var sha: String?
     public var installedAt: String?
     public var problem: String?
+    /// A theme with a stylesheet or pictures (API 27): changes when the JSON or any file does,
+    /// so a picture kept on the phone is known to be current.
+    public var rev: String?
 
     public init(
         id: String, source: String, theme: Theme?, repo: String? = nil, path: String? = nil, sha: String? = nil,
-        installedAt: String? = nil, problem: String? = nil
+        installedAt: String? = nil, problem: String? = nil, rev: String? = nil
     ) {
         self.id = id
         self.source = source
@@ -549,10 +724,11 @@ public struct ThemeEntry: Decodable, Sendable, Equatable, Identifiable {
         self.sha = sha
         self.installedAt = installedAt
         self.problem = problem
+        self.rev = rev
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, source, theme, repo, path, sha, problem
+        case id, source, theme, repo, path, sha, problem, rev
         case installedAt = "installed_at"
     }
 
@@ -566,6 +742,7 @@ public struct ThemeEntry: Decodable, Sendable, Equatable, Identifiable {
         sha = try? c.decodeIfPresent(String.self, forKey: .sha)
         installedAt = try? c.decodeIfPresent(String.self, forKey: .installedAt)
         problem = try? c.decodeIfPresent(String.self, forKey: .problem)
+        rev = try? c.decodeIfPresent(String.self, forKey: .rev)
     }
 
     /// The theme that can be applied: none with a `problem`, whatever `theme` says.
@@ -596,9 +773,9 @@ public struct ThemeList: Decodable, Sendable, Equatable {
     }
 
     /// The theme the list says to wear: its active entry when that can be applied, else nil.
-    public var worn: (id: String, theme: Theme)? {
+    public var worn: (id: String, theme: Theme, rev: String)? {
         guard let entry = themes.first(where: { $0.id == active }), let theme = entry.usable else { return nil }
-        return (entry.id, theme)
+        return (entry.id, theme, entry.rev ?? "")
     }
 }
 
@@ -617,9 +794,12 @@ public struct MarketTheme: Decodable, Sendable, Equatable, Identifiable {
     public var installs: Int
     public var installed: Bool
     public var update: Bool
+    /// It carries a stylesheet: it restyles the layout on the desktop and the web (API 27).
+    public var hasCss: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, repo, path, sha, url, name, author, description, version, theme, installs, installed, update
+        case hasCss = "has_css"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -637,7 +817,12 @@ public struct MarketTheme: Decodable, Sendable, Equatable, Identifiable {
         installs = (try? c.decodeIfPresent(Int.self, forKey: .installs)) ?? 0
         installed = (try? c.decodeIfPresent(Bool.self, forKey: .installed)) ?? false
         update = (try? c.decodeIfPresent(Bool.self, forKey: .update)) ?? false
+        hasCss = (try? c.decodeIfPresent(Bool.self, forKey: .hasCss)) ?? false
     }
+
+    /// It changes the layout on the desktop and the web: a stylesheet, as the marketplace says or
+    /// its JSON names one.
+    public var restylesLayout: Bool { hasCss || restyles(theme) }
 
     /// A link to the theme on GitHub: the website's when it is a github.com one, else one made
     /// from the parts.
@@ -773,12 +958,21 @@ public func themeSourceLine(_ entry: ThemeEntry) -> String {
 
 // --- wearing a theme ---------------------------------------------------------------------------
 
+/// A theme's rev as the desktop takes it (hex, at most 64), else "".
+public func cleanRev(_ rev: String?) -> String {
+    guard let rev, (1...64).contains(rev.count), rev.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) })
+    else { return "" }
+    return rev
+}
+
 /// The theme the phone wears, the one being previewed, and what is kept for the next launch.
 /// The desktop's applyTheme / followList / endPreview / resetTheme as a value (Look in the app
 /// holds one and draws with it).
 public struct ThemeWear: Sendable, Equatable {
     public private(set) var id = defaultThemeID
     public private(set) var theme = Theme.gary
+    /// The worn theme's rev (its files' version), "" when it has none.
+    public private(set) var rev = ""
     /// The id being previewed (the whole app wears it until Keep or Back), or nil.
     public private(set) var previewing: String? = nil
     /// What was worn before the preview began.
@@ -789,6 +983,7 @@ public struct ThemeWear: Sendable, Equatable {
     public struct Kept: Sendable, Equatable {
         public var id: String
         public var theme: Theme
+        public var rev = ""
     }
 
     public init() {}
@@ -796,15 +991,17 @@ public struct ThemeWear: Sendable, Equatable {
     /// Wear `theme` (kept for the next launch unless it is a preview). Answers whether the look
     /// changed.
     @discardableResult
-    public mutating func apply(_ id: String, _ theme: Theme, preview: Bool = false) -> Bool {
-        let same = id == self.id && theme == self.theme
+    public mutating func apply(_ id: String, _ theme: Theme, rev: String? = nil, preview: Bool = false) -> Bool {
+        let rev = cleanRev(rev)
+        let same = id == self.id && theme == self.theme && rev == self.rev
         let was = previewing
-        if preview, previewing == nil { before = Kept(id: self.id, theme: self.theme) }
+        if preview, previewing == nil { before = Kept(id: self.id, theme: self.theme, rev: self.rev) }
         previewing = preview ? id : nil
         if !preview { before = nil }
         self.id = id
         self.theme = theme
-        if !preview { kept = Kept(id: id, theme: theme) }
+        self.rev = rev
+        if !preview { kept = Kept(id: id, theme: theme, rev: rev) }
         return !same || was != previewing
     }
 
@@ -818,7 +1015,7 @@ public struct ThemeWear: Sendable, Equatable {
             before = nil
         }
         guard let list, previewing == nil else { return false }
-        if let worn = list.worn { return apply(worn.id, worn.theme) }
+        if let worn = list.worn { return apply(worn.id, worn.theme, rev: worn.rev) }
         return apply(defaultThemeID, .gary)
     }
 
@@ -830,7 +1027,7 @@ public struct ThemeWear: Sendable, Equatable {
         previewing = nil
         before = nil
         if let list { return follow(list) }
-        if let back { return apply(back.id, back.theme) }
+        if let back { return apply(back.id, back.theme, rev: back.rev) }
         return apply(defaultThemeID, .gary)
     }
 
@@ -848,14 +1045,24 @@ public struct ThemeWear: Sendable, Equatable {
             stored["v"]?.numberValue == 1, let id = stored["id"]?.stringValue, !id.isEmpty,
             let theme = checkTheme(stored["theme"])
         else { return }
-        apply(id, theme)
+        apply(id, theme, rev: stored["rev"]?.stringValue)
     }
 
-    /// What to keep on the phone for the next launch (nil: nothing, Gary's own).
+    /// What to keep on the phone for the next launch (nil: nothing, Gary's own). The rev only
+    /// when there is one, so a round-one theme is kept exactly as before.
     public var keptData: Data? {
         guard let kept else { return nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return try? encoder.encode(JSONValue.object(["v": 1, "id": .string(kept.id), "theme": kept.theme.json]))
+        var object: [String: JSONValue] = ["v": 1, "id": .string(kept.id), "theme": kept.theme.json]
+        if !kept.rev.isEmpty { object["rev"] = .string(kept.rev) }
+        return try? encoder.encode(JSONValue.object(object))
+    }
+
+    /// The background picture the phone should show now: the theme's file and the key it is kept
+    /// under, or nil (no picture in this theme).
+    public var picture: ThemePictureWanted? {
+        guard !theme.look.image.isEmpty else { return nil }
+        return ThemePictureWanted(id: id, rev: rev, name: theme.look.image)
     }
 }

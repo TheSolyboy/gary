@@ -342,9 +342,8 @@ def test_artifacts_are_in_the_real_daemons_shape(fake, api, provider, daemon):
     _, status = call(fake, "GET", "/v1/status")
     assert "artifacts" in status and "artifacts" in api.get("/v1/status").json()
     _, health = call(fake, "GET", "/v1/health")
-    # the fake speaks the real daemon's level, or an older one while the phase that teaches the
-    # app the newer level (apps/ios, phase 9 for API 27) has not raised it: never a newer one
-    assert health["api"] <= api.get("/v1/health").json()["api"]
+    # the fake speaks the real daemon's level
+    assert health["api"] == api.get("/v1/health").json()["api"]
 
 
 def test_the_artifact_chat_is_stored_like_the_daemon_stores_it(fake):
@@ -493,7 +492,10 @@ def test_a_tapped_step_is_taken_and_stored_like_the_daemon(fake, api, provider):
 # An installed marketplace theme and a marketplace entry, as a real gary serve answers them
 # (captured with tests/fake_themes.py standing in for GitHub and the website: see fake_themes.json).
 REAL_INSTALLED_KEYS = {"id", "source", "theme", "repo", "path", "sha", "installed_at"}
+# a package (a stylesheet or pictures) also has `rev` (API 27)
+REAL_PACKAGE_KEYS = REAL_INSTALLED_KEYS | {"rev"}
 REAL_MARKET_KEYS = {
+    "has_css",
     "id",
     "repo",
     "path",
@@ -540,8 +542,7 @@ def test_themes_are_the_real_daemons(fake, api, home):
     real = api.get("/v1/themes").json()
     _, faked = call(fake, "GET", "/v1/themes")
     assert set(faked) == set(real) == {"active", "schema", "themes"}
-    # the fake keeps the schema the app knows (1) until phase 9 teaches the phone schema 2
-    assert faked["schema"] <= real["schema"] and faked["active"] == real["active"] == "gary"
+    assert faked["schema"] == real["schema"] == 2 and faked["active"] == real["active"] == "gary"
     by_id = {e["id"]: e for e in real["themes"]}
     fake_by_id = {e["id"]: e for e in faked["themes"]}
     # Gary's own, exactly
@@ -552,6 +553,12 @@ def test_themes_are_the_real_daemons(fake, api, home):
     assert fake_by_id["file/mine"]["theme"] == by_id["file/mine"]["theme"]
     assert fake_by_id["file/broken"] == by_id["file/broken"]
     assert set(fake_by_id["gary-themes/paper"]) == REAL_INSTALLED_KEYS
+    blueprint = fake_by_id["gary-themes/blueprint"]
+    assert set(blueprint) == REAL_PACKAGE_KEYS and len(blueprint["rev"]) == 16
+    assert (
+        blueprint["theme"]["gary_theme"] == 2
+        and blueprint["theme"]["background"]["image"] == "sheet.webp"
+    )
     # the same refusals, in the same words
     for method, path, body in (
         ("PUT", "/v1/themes/active", {"id": "nope/nope"}),
@@ -593,12 +600,89 @@ def test_themes_are_the_real_daemons(fake, api, home):
     assert call(fake, "GET", "/v1/voice") == (200, api.get("/v1/voice").json())
 
 
+FILES = REPO / "apps/ios/ci/fake_theme_files/gary-themes~blueprint"
+
+
+def raw_get(base: str, path: str, token: str = TOKEN) -> tuple[int, dict[str, str], bytes]:
+    """GET as it comes: the status, the headers (lower case) and the body."""
+    request = urllib.request.Request(base + path)
+    request.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as answer:
+            return answer.status, {k.lower(): v for k, v in answer.headers.items()}, answer.read()
+    except urllib.error.HTTPError as error:
+        return error.code, {k.lower(): v for k, v in error.headers.items()}, error.read()
+
+
+def test_a_themes_files_come_like_the_daemons(fake, api, home):
+    """GET /v1/themes/asset: the fake serves Blueprint's files as a real gary serve serves the same
+    package (here a folder theme made of the same files): the bytes, the headers, every refusal."""
+    folder = home / "themes" / "blueprint"
+    folder.mkdir(parents=True)
+    _, listed = call(fake, "GET", "/v1/themes")
+    theme = next(e for e in listed["themes"] if e["id"] == "gary-themes/blueprint")["theme"]
+    # the daemon's full theme is a valid file again without `scheme`, which it works out itself
+    (folder / "gary-theme.json").write_text(
+        json.dumps({k: v for k, v in theme.items() if k != "scheme"})
+    )
+    for name in ("sheet.webp", "theme.css"):
+        (folder / name).write_bytes((FILES / name).read_bytes())
+    real_list = api.get("/v1/themes").json()
+    real_entry = next(e for e in real_list["themes"] if e["id"] == "file/blueprint")
+    assert real_entry.get("problem") is None and len(real_entry["rev"]) == 16
+    real_base = str(api.base_url).rstrip("/")
+    real_token = api.headers["Authorization"].removeprefix("Bearer ")
+    for name in ("sheet.webp", "theme.css"):
+        status, headers, body = raw_get(
+            fake, f"/v1/themes/asset?id=gary-themes%2Fblueprint&name={name}"
+        )
+        r_status, r_headers, r_body = raw_get(
+            real_base, f"/v1/themes/asset?id=file%2Fblueprint&name={name}", real_token
+        )
+        assert (status, body) == (r_status, r_body) == (200, (FILES / name).read_bytes())
+        for key in (
+            "content-type",
+            "content-security-policy",
+            "x-content-type-options",
+            "cache-control",
+        ):
+            assert headers[key] == r_headers[key], key
+    for fake_query, real_query in (
+        ("id=gary-themes%2Fblueprint", "id=file%2Fblueprint"),
+        ("name=sheet.webp", "name=sheet.webp"),
+        ("id=bad%20id&name=sheet.webp", "id=bad%20id&name=sheet.webp"),
+        ("id=nope%2Fnope&name=sheet.webp", "id=nope%2Fnope&name=sheet.webp"),
+        (
+            "id=gary-themes%2Fblueprint&name=gary-theme.json",
+            "id=file%2Fblueprint&name=gary-theme.json",
+        ),
+        ("id=gary-themes%2Fblueprint&name=..%2F..%2Fx", "id=file%2Fblueprint&name=..%2F..%2Fx"),
+        ("id=gary-themes%2Fblueprint&name=other.png", "id=file%2Fblueprint&name=other.png"),
+        ("id=gary-themes%2Fpaper&name=bg.png", "id=file%2Fmine&name=bg.png"),
+        ("id=gary&name=bg.png", "id=gary&name=bg.png"),
+    ):
+        status, _, body = raw_get(fake, f"/v1/themes/asset?{fake_query}")
+        r_status, _, r_body = raw_get(real_base, f"/v1/themes/asset?{real_query}", real_token)
+        assert (status, json.loads(body)) == (r_status, json.loads(r_body)), fake_query
+    assert (
+        raw_get(fake, "/v1/themes/asset?id=gary-themes%2Fblueprint&name=sheet.webp", "nope")[0]
+        == 401
+    )
+
+
 def test_the_marketplace_and_installs_answer_like_the_daemon(fake):
     _, market = call(fake, "GET", "/v1/themes/market?sort=new")
     assert set(market) == {"themes", "total"}
     assert market["total"] == len(market["themes"]) >= 6
     assert all(set(t) == REAL_MARKET_KEYS for t in market["themes"])
     paper = next(t for t in market["themes"] if t["id"] == "gary-themes/paper")
+    # the packages: Folio restyles the layout (a stylesheet), Blueprint too, with a picture
+    by_id = {t["id"]: t for t in market["themes"]}
+    assert by_id["gary-themes/folio"]["has_css"] and by_id["gary-themes/blueprint"]["has_css"]
+    assert not paper["has_css"]
+    assert (
+        by_id["gary-themes/blueprint"]["installed"] and not by_id["gary-themes/blueprint"]["update"]
+    )
     # installed at another commit than the website lists now: an update
     assert paper["installed"] and paper["update"]
     _, top = call(fake, "GET", "/v1/themes/market?sort=top")

@@ -1,5 +1,5 @@
 {
- "_about": "Answers of a real gary serve (API 26, this worktree, with tests/fake_themes.py --examples of the website's examples) captured on 2026-12-09, for fake_daemon.py's theme routes. Paper is installed at an older commit than the website lists, so it offers Update.",
+ "_about": "Answers of a real gary serve (API 27, this worktree, with tests/fake_themes.py --examples of the website's examples) captured on 2026-12-10, for fake_daemon.py's theme routes. Paper is installed at an older commit than the website lists, so it offers Update. Blueprint is a package (a stylesheet and a background picture, served from fake_theme_files/); Folio carries a stylesheet only.",
  "market": [
   {
    "id": "someone/low-ink",
@@ -49,6 +49,7 @@
      "glow": 1.0
     }
    },
+   "has_css": false,
    "installs": 0,
    "created_at": "2026-11-28T12:00:00Z",
    "updated_at": "2026-11-28T12:00:00Z"
@@ -57,7 +58,7 @@
    "id": "gary-themes/violet-hour",
    "repo": "gary-themes/violet-hour",
    "path": "",
-   "sha": "8cc57456c24c2bfa4505104256579caa9fd1016a",
+   "sha": "fe2ebd8cc1044d69c96d46b64c13208dae8d013a",
    "url": "https://github.com/gary-themes/violet-hour",
    "name": "Violet Hour",
    "author": "Gary",
@@ -101,15 +102,16 @@
      "glow": 1.0
     }
    },
-   "installs": 65,
-   "created_at": "2026-11-06T12:00:00Z",
-   "updated_at": "2026-11-06T12:00:00Z"
+   "has_css": false,
+   "installs": 19,
+   "created_at": "2026-11-08T12:00:00Z",
+   "updated_at": "2026-11-08T12:00:00Z"
   },
   {
    "id": "gary-themes/terminal",
    "repo": "gary-themes/terminal",
    "path": "",
-   "sha": "4bd26dc39c84f523217b1fea256ce369984f1978",
+   "sha": "462cd0dff33105b556c4fb4e63ea33965e1e5e10",
    "url": "https://github.com/gary-themes/terminal",
    "name": "Terminal",
    "author": "Gary",
@@ -153,15 +155,16 @@
      "glow": 0.8
     }
    },
-   "installs": 28,
-   "created_at": "2026-11-05T12:00:00Z",
-   "updated_at": "2026-11-05T12:00:00Z"
+   "has_css": false,
+   "installs": 102,
+   "created_at": "2026-11-07T12:00:00Z",
+   "updated_at": "2026-11-07T12:00:00Z"
   },
   {
    "id": "gary-themes/teal-night",
    "repo": "gary-themes/teal-night",
    "path": "",
-   "sha": "3017bbb8c016a9d38e243bc947e1f90ef3eb82a2",
+   "sha": "ffe0256fb8d36ef492edc91d42d0129b009c6f6a",
    "url": "https://github.com/gary-themes/teal-night",
    "name": "Teal Night",
    "author": "Gary",
@@ -205,15 +208,16 @@
      "glow": 1.0
     }
    },
-   "installs": 111,
-   "created_at": "2026-11-04T12:00:00Z",
-   "updated_at": "2026-11-04T12:00:00Z"
+   "has_css": false,
+   "installs": 65,
+   "created_at": "2026-11-06T12:00:00Z",
+   "updated_at": "2026-11-06T12:00:00Z"
   },
   {
    "id": "gary-themes/rose-quartz",
    "repo": "gary-themes/rose-quartz",
    "path": "",
-   "sha": "81834fc051778e28fee2e09fd5fb1f5314e14d2a",
+   "sha": "dbdfd09f547b4332e5a576149f3b5769d07abf0e",
    "url": "https://github.com/gary-themes/rose-quartz",
    "name": "Rose Quartz",
    "author": "Gary",
@@ -257,26 +261,27 @@
      "glow": 0.7
     }
    },
-   "installs": 74,
-   "created_at": "2026-11-03T12:00:00Z",
-   "updated_at": "2026-11-03T12:00:00Z"
+   "has_css": false,
+   "installs": 28,
+   "created_at": "2026-11-05T12:00:00Z",
+   "updated_at": "2026-11-05T12:00:00Z"
   },
   {
    "id": "gary-themes/paper",
    "repo": "gary-themes/paper",
    "path": "",
-   "sha": "5ffff746e59ddfc5792c86724f2a0a3ba180df0b",
+   "sha": "741f72ea6128fdbc8c9ef56010ed58600f46916a",
    "url": "https://github.com/gary-themes/paper",
    "name": "Paper",
    "author": "Gary",
    "description": "A light theme: warm paper, ink text, a burnt orange accent.",
-   "version": "1.0",
+   "version": "2.0",
    "theme": {
     "gary_theme": 1,
     "name": "Paper",
     "author": "Gary",
     "description": "A light theme: warm paper, ink text, a burnt orange accent.",
-    "version": "1.0",
+    "version": "2.0",
     "scheme": "light",
     "colors": {
      "bg": "#f4efe6",
@@ -309,15 +314,16 @@
      "glow": 0.5
     }
    },
-   "installs": 37,
-   "created_at": "2026-11-02T12:00:00Z",
-   "updated_at": "2026-11-02T12:00:00Z"
+   "has_css": false,
+   "installs": 111,
+   "created_at": "2026-11-04T12:00:00Z",
+   "updated_at": "2026-11-04T12:00:00Z"
   },
   {
    "id": "gary-themes/ink",
    "repo": "gary-themes/ink",
    "path": "",
-   "sha": "e3d5cf25317baf00860fcef117137982451a5aad",
+   "sha": "373f8c39323ba525e5019433571f48aa61865b48",
    "url": "https://github.com/gary-themes/ink",
    "name": "Ink",
    "author": "Gary",
@@ -361,12 +367,218 @@
      "glow": 0.15
     }
    },
+   "has_css": false,
+   "installs": 74,
+   "created_at": "2026-11-03T12:00:00Z",
+   "updated_at": "2026-11-03T12:00:00Z"
+  },
+  {
+   "id": "gary-themes/folio",
+   "repo": "gary-themes/folio",
+   "path": "",
+   "sha": "5fcf63181ef0a1c2fb00ff022246b1b5dc92ace7",
+   "url": "https://github.com/gary-themes/folio",
+   "name": "Folio",
+   "author": "Gary",
+   "description": "Warm paper, a calm serif voice, one column and a quiet sidebar. A full layout theme.",
+   "version": "1.0",
+   "theme": {
+    "gary_theme": 2,
+    "name": "Folio",
+    "author": "Gary",
+    "description": "Warm paper, a calm serif voice, one column and a quiet sidebar. A full layout theme.",
+    "version": "1.0",
+    "scheme": "light",
+    "colors": {
+     "bg": "#faf9f5",
+     "accent": "#c96442",
+     "accent2": "#a9502f",
+     "text": "#1f1e1d",
+     "muted": "#6f6d66",
+     "dim": "#9a978e",
+     "ok": "#3d7a4f",
+     "wait": "#6b5cc4",
+     "err": "#b8432f",
+     "link": "#2f62c4",
+     "panel": "#ffffff",
+     "glow": "#e7c3ae"
+    },
+    "fonts": {
+     "sans": "system",
+     "mono": "system",
+     "display": "sans"
+    },
+    "glass": {
+     "opacity": 1.0,
+     "blur": 0.0
+    },
+    "radius": {
+     "control": 8.0,
+     "card": 14.0
+    },
+    "pixels": {
+     "glow": 0.0
+    },
+    "background": {
+     "image": "",
+     "fit": "cover",
+     "dim": 0.0,
+     "blur": 0
+    },
+    "layout": {
+     "messages": "bubbles",
+     "density": "roomy"
+    },
+    "buttons": {
+     "style": "solid",
+     "shape": "round"
+    },
+    "css": "theme.css",
+    "assets": []
+   },
+   "has_css": true,
+   "installs": 37,
+   "created_at": "2026-11-02T12:00:00Z",
+   "updated_at": "2026-11-02T12:00:00Z"
+  },
+  {
+   "id": "gary-themes/blueprint",
+   "repo": "gary-themes/blueprint",
+   "path": "",
+   "sha": "342fd57dbfa11167f30a92dae87cf7e317d06359",
+   "url": "https://github.com/gary-themes/blueprint",
+   "name": "Blueprint",
+   "author": "Gary",
+   "description": "Cobalt drafting paper, white line, a red pencil. Square, monospace and compact.",
+   "version": "1.0",
+   "theme": {
+    "gary_theme": 2,
+    "name": "Blueprint",
+    "author": "Gary",
+    "description": "Cobalt drafting paper, white line, a red pencil. Square, monospace and compact.",
+    "version": "1.0",
+    "scheme": "dark",
+    "colors": {
+     "bg": "#0c2a5b",
+     "accent": "#ff6b6b",
+     "accent2": "#ffb0a8",
+     "text": "#eef5ff",
+     "muted": "#a9bfe3",
+     "dim": "#7590bf",
+     "ok": "#7ef0b0",
+     "wait": "#c9b2ff",
+     "err": "#ffb36b",
+     "link": "#9fe6ff",
+     "panel": "#0f3672",
+     "glow": "#3f6fb8"
+    },
+    "fonts": {
+     "sans": "mono",
+     "mono": "system",
+     "display": "mono"
+    },
+    "glass": {
+     "opacity": 0.55,
+     "blur": 0.0
+    },
+    "radius": {
+     "control": 0.0,
+     "card": 0.0
+    },
+    "pixels": {
+     "glow": 0.0
+    },
+    "background": {
+     "image": "sheet.webp",
+     "fit": "cover",
+     "dim": 0.15,
+     "blur": 0.0
+    },
+    "layout": {
+     "messages": "plain",
+     "density": "compact"
+    },
+    "buttons": {
+     "style": "outline",
+     "shape": "square"
+    },
+    "css": "theme.css",
+    "assets": [
+     "sheet.webp"
+    ]
+   },
+   "has_css": true,
    "installs": 0,
    "created_at": "2026-11-01T12:00:00Z",
    "updated_at": "2026-11-01T12:00:00Z"
   }
  ],
  "installed": [
+  {
+   "id": "gary-themes/blueprint",
+   "source": "market",
+   "theme": {
+    "gary_theme": 2,
+    "name": "Blueprint",
+    "author": "Gary",
+    "description": "Cobalt drafting paper, white line, a red pencil. Square, monospace and compact.",
+    "version": "1.0",
+    "scheme": "dark",
+    "colors": {
+     "bg": "#0c2a5b",
+     "accent": "#ff6b6b",
+     "accent2": "#ffb0a8",
+     "text": "#eef5ff",
+     "muted": "#a9bfe3",
+     "dim": "#7590bf",
+     "ok": "#7ef0b0",
+     "wait": "#c9b2ff",
+     "err": "#ffb36b",
+     "link": "#9fe6ff",
+     "panel": "#0f3672",
+     "glow": "#3f6fb8"
+    },
+    "fonts": {
+     "sans": "mono",
+     "mono": "system",
+     "display": "mono"
+    },
+    "glass": {
+     "opacity": 0.55,
+     "blur": 0.0
+    },
+    "radius": {
+     "control": 0.0,
+     "card": 0.0
+    },
+    "pixels": {
+     "glow": 0.0
+    },
+    "background": {
+     "image": "sheet.webp",
+     "fit": "cover",
+     "dim": 0.15,
+     "blur": 0.0
+    },
+    "layout": {
+     "messages": "plain",
+     "density": "compact"
+    },
+    "buttons": {
+     "style": "outline",
+     "shape": "square"
+    },
+    "css": "theme.css",
+    "assets": [
+     "sheet.webp"
+    ]
+   },
+   "repo": "gary-themes/blueprint",
+   "path": "",
+   "sha": "342fd57dbfa11167f30a92dae87cf7e317d06359",
+   "installed_at": "2026-12-10T11:52:14Z",
+   "rev": "c9d73bc301173b05"
+  },
   {
    "id": "gary-themes/paper",
    "source": "market",
@@ -410,8 +622,8 @@
    },
    "repo": "gary-themes/paper",
    "path": "",
-   "sha": "0f4c1d2e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d",
-   "installed_at": "2026-12-09T22:25:49Z"
+   "sha": "e729e34cb1841d247ee7bc24460372343d0952a2",
+   "installed_at": "2026-12-10T11:52:14Z"
   },
   {
    "id": "file/broken",

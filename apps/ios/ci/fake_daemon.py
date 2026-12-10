@@ -18,9 +18,12 @@ Review after build and next steps (API 20, shapes from gary/agent/loop.py and ga
 next-step buttons under the last answer; a message with "coupon" in it runs a review live, and a
 tapped step (POST /turns with `label`, and `action` for the quality gate) is stored with its label.
 
-Themes (API 24): the installed themes and the marketplace answer with the real daemon's JSON,
-captured from a throwaway gary serve in fake_themes.json. Installed: Gary's own, Paper (the
-marketplace has a newer commit, so it offers Update), a file theme and a broken file theme.
+Themes (API 24, packages from 27): the installed themes and the marketplace answer with the real
+daemon's JSON, captured from a throwaway gary serve in fake_themes.json. Installed: Gary's own,
+Blueprint (a package: a stylesheet and a background picture, `rev`), Paper (the marketplace has a
+newer commit, so it offers Update), a file theme and a broken file theme. Folio in the marketplace
+carries a stylesheet only (`has_css`). `GET /v1/themes/asset` serves Blueprint's files from
+fake_theme_files/ with the real route's headers and refusals.
 `someone/low-ink` fails the checks on install (422 with the checker's list), like the real one.
 `POST /v1/_fake {"market": "down" | "up"}` makes the website unreachable (502 with the list from
 before) or answer again; the screenshot script uses it.
@@ -47,7 +50,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 26
+API = 27
 
 # A 1x1 orange PNG, for attachment thumbnails.
 PNG = base64.b64decode(
@@ -474,6 +477,10 @@ FAILS_CHECKS = {
     ]
 }
 THEME_STATE = {"market_down": False}
+THEME_FILES = Path(__file__).with_name("fake_theme_files")
+# the stored package of each theme with files, by its id (`owner/repo` as `owner~repo`)
+ASSET_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+               ".css": "text/css; charset=utf-8"}
 THEME_ID = re.compile(r"^(file/[A-Za-z0-9._-]{1,60}|[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,60}){0,4})$")
 
 
@@ -482,7 +489,15 @@ def theme_list():
     entry = next((e for e in INSTALLED if e["id"] == active), None)
     if entry is None or entry.get("problem"):
         active = "gary"
-    return {"active": active, "schema": 1, "themes": INSTALLED}
+    return {"active": active, "schema": 2, "themes": INSTALLED}
+
+
+def package_rev(theme_id, sha):
+    """The rev of a package as the fixture has it, or one made up for another commit (16 hex)."""
+    kept = next((e for e in _THEMES["installed"] if e["id"] == theme_id and e.get("sha") == sha), None)
+    if kept and kept.get("rev"):
+        return kept["rev"]
+    return hashlib.sha1(f"{theme_id}@{sha}".encode()).hexdigest()[:16]
 
 
 def market_answer(query):
@@ -908,6 +923,31 @@ class Handler(BaseHTTPRequestHandler):
 
     # artifacts --------------------------------------------------------------------------------
 
+    def theme_asset(self, query):
+        """GET /v1/themes/asset?id=&name=: a file of an installed theme by a name its JSON lists,
+        with the real route's headers and words."""
+        theme_id, name = query.get("id", ""), query.get("name", "")
+        if not theme_id or not name:
+            return self.send_json({"error": "Say which theme and which of its files: ?id=...&name=..."}, 400)
+        if not THEME_ID.match(theme_id) and theme_id != "gary":
+            return self.send_json(
+                {"error": "That is not a theme id. Use owner/repo, owner/repo/folder or file/name."}, 400)
+        entry = next((e for e in INSTALLED if e["id"] == theme_id), None)
+        theme = (entry or {}).get("theme") or {}
+        listed = [theme.get("css") or "", *theme.get("assets", [])]
+        path = THEME_FILES / theme_id.replace("/", "~") / name
+        if entry is None or not name or name not in listed or "/" in name or not path.is_file():
+            return self.send_json({"error": "That theme has no such file."}, 404)
+        raw = path.read_bytes()
+        self.send_response(200)
+        self.send_header("content-type", ASSET_TYPES.get(path.suffix, "application/octet-stream"))
+        self.send_header("content-length", str(len(raw)))
+        self.send_header("content-security-policy", "sandbox")
+        self.send_header("x-content-type-options", "nosniff")
+        self.send_header("cache-control", "private, no-cache")
+        self.end_headers()
+        self.wfile.write(raw)
+
     def themes(self, method, route, query, body):
         """GET /v1/themes, PUT /v1/themes/active, POST /v1/themes/install, DELETE /v1/themes/{id}
         and GET /v1/themes/market, with gary serve's answers and errors."""
@@ -939,6 +979,8 @@ class Handler(BaseHTTPRequestHandler):
             entry = {"id": theme_id, "source": "market", "theme": listed["theme"], "repo": listed["repo"],
                      "path": listed["path"], "sha": sha or listed["sha"],
                      "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            if listed["theme"].get("css") or listed["theme"].get("assets"):
+                entry["rev"] = package_rev(theme_id, entry["sha"])
             at = next((i for i, e in enumerate(INSTALLED) if e["id"] == theme_id), None)
             if at is None:
                 files = next((i for i, e in enumerate(INSTALLED) if e["source"] == "file"), len(INSTALLED))
@@ -946,6 +988,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 INSTALLED[at] = entry
             return self.send_json({"theme": entry})
+        if method == "GET" and route == ["asset"]:
+            return self.theme_asset(query)
         if method == "GET" and route == ["market"]:
             if not CONFIG["themes"]["market"]:
                 return self.send_json({"themes": [], "off": True})

@@ -572,6 +572,22 @@ public final class GaryClient: Sendable {
         return answer.theme
     }
 
+    /// A file of an installed theme (API 27) by the name its JSON lists: its stylesheet or one of
+    /// its pictures, the bytes as Gary sent them. Nothing is ever fetched from GitHub by the phone.
+    public func themeFile(_ id: String, name: String) async throws -> Data {
+        try await send("GET", "/v1/themes/asset?id=\(percentEncode(id))&name=\(percentEncode(name))")
+    }
+
+    /// A theme's background picture, checked: the picture its first bytes say (PNG, JPEG or WebP)
+    /// and no larger than a theme may carry, or a ThemeProblem.
+    public func themePicture(_ id: String, name: String) async throws -> Data {
+        let data = try await themeFile(id, name: name)
+        guard themePictureType(data) != nil else {
+            throw ThemeProblem("\(name) is not the picture the theme says.")
+        }
+        return data
+    }
+
     /// Remove a marketplace or file theme (the active one makes Gary's own active again).
     public func removeTheme(_ id: String) async throws -> ThemeList {
         try await themeCall("DELETE", "/v1/themes/\(percentEncode(id))")

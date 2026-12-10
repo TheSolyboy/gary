@@ -19,6 +19,11 @@ final class FakeTransport: Transport, @unchecked Sendable {
         lock.withLock { answers[route] = (status, Data(json.utf8)) }
     }
 
+    /// Answer `METHOD /path` with bytes (a picture).
+    func answer(_ route: String, status: Int = 200, data: Data) {
+        lock.withLock { answers[route] = (status, data) }
+    }
+
     /// The next stream opened gets these parts, then ends (or fails with `error`).
     func stream(_ parts: [StreamPart], error: (any Error)? = nil) {
         lock.withLock {

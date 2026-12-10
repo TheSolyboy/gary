@@ -150,7 +150,7 @@ struct ThemeShapeTests {
         ("a number as text", paperWith("pixels", ["glow": "1"])),
         ("a font not on the list", paperWith("fonts", ["sans": "Comic Sans", "mono": "geist", "display": "doto"])),
         ("a font that is css", paperWith("fonts", ["sans": "jakarta", "mono": "x; background: url(y)", "display": "doto"])),
-        ("another schema", paperWith("gary_theme", 2)),
+        ("another schema", paperWith("gary_theme", 3)),
         ("another scheme", paperWith("scheme", "dim")),
         ("a schema that is true", paperWith("gary_theme", true)),
         ("a name too long", paperWith("name", .string(String(repeating: "a", count: 41)))),
