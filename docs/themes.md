@@ -45,6 +45,35 @@ on every card, which is `panel` laid over `bg` at any strength, so each is check
 darker than a light one (the apps work out their brightest text from that). These are a second
 line only: the apps make sure of Gary's own cards themselves (below). A key the schema does not know is an error. The JSON is at most 16 KB.
 
+**Names.** A theme is a stranger's work and Gary's own bars print its name, so `name` and `author`
+may not pass themselves off as Gary or as the built-in look. The schema refuses a name or an
+author that, once *folded*, either
+
+- **contains `gary`**: "Gary", "Gary's own look", "GARY", "Gäry", "G a r y", "G.A.R.Y", "Ga-ry",
+  "Gаry" with a Cyrillic а, "Gαry" with a Greek alpha, "Ｇａｒｙ", "𝐆𝐚𝐫𝐲", "Ga" + a zero-width space
+  + "ry", "G4ry", "G@ry", "Mega Ryan" and "Margaryta" are all refused; or
+- **is made only of words that name the built-in look**: `default`, `built-in`, `original`,
+  `official`, `standard`, `system`, `stock`, `factory` and `own` (with `look`, `theme`, `the`, `a`,
+  `of` and `in` beside them, never those alone). "Default", "Own look", "The Original", "Official
+  Theme", "Built-in", "System" and "D e f a u l t" are refused; "Default Dark", "Original Sin",
+  "Look" and "Theme" are not, because each has a word of its own.
+
+Folding means: compatibility forms are decomposed (fullwidth and mathematical letters, ligatures,
+superscripts); accents and every other combining mark go; so do spaces, control and format
+characters (zero-width ones, bidirectional marks, soft hyphens, filler letters that draw nothing)
+and punctuation; case is folded; the look-alike letters of other alphabets become the Latin
+letter they imitate (Latin letters with a stroke, a hook or a small capital by their Unicode
+names, and a table for Cyrillic, Greek, Armenian and Cherokee); and a digit or sign standing in
+for a letter is read as the letter (4 and @ for a, 3 e, 0 o, 5 and $ for s, 7 t, 8 b, 6 and 9 g,
+1 as l or i). Judged on purpose: "Garden" (g-a-r-d), "Gray Day" (g-r-a-y), "Gravy" and "Garrison"
+are allowed; "Margaryta" and "Mega Ryan" are refused, because folding spacing and the rest makes
+them contain `gary`, and a rule that let them through would let "Gary" hide in any longer word. A
+real name that is caught can be spelled another way. Typo-squats that are not the word ("Garry",
+"Gaary") are allowed: the apps do not rely on this rule alone (below). Only `name` and `author`
+are looked at, not the description, and Gary's own theme is the one exempt. An installed theme
+that an older schema took and this one refuses is listed with a problem and is never worn (Gary
+falls back to his own look), like any other theme that no longer passes.
+
 `"gary_theme": 1` (the first round: JSON only, none of the keys below) is still valid, and the
 daemon hands it on in its round-one shape. A schema 1 theme may not carry the new keys.
 
@@ -327,6 +356,20 @@ theme can change and what stays fixed.
   Gary's own exactly gets the same ink on them (set on the card), an opaque ground, the command
   in the card itself (the tool row above is in the theme's colours), and the same `checkInk`
   before an answer. Gary's own theme is untouched.
+- **Gary's questions, and the next-step buttons.** A question from Gary (`clarify`: the
+  question, its choices, an own answer, "Let Gary decide") is asked, while a stylesheet is worn,
+  in Gary's own card in the zone, the way an approval is (the transcript says where it went), and
+  answered with the same checks. A next-step button under an answer first shows, in Gary's own
+  card, the exact message it will send (for the quality gate: that it runs the gate, and the
+  words that go with it), and sends only on the answer there. Without a stylesheet nothing
+  changes: a button's words cannot be changed by colours.
+- **A theme is always shown as a theme.** Gary's own look is named by the app ("Gary's own
+  look", plain, no id), and a theme is never named in a way that reads like it: the preview bar
+  says `Previewing the theme "Name" (id)`, the way back `... The theme "Name" (id) is still the
+  theme on Gary` and "Wear the theme again", and the Themes screen and Settings show the name in
+  quotes with the id (the repo it came from, or `file/<name>`) beside it, and the author in
+  quotes. Quotes, brackets and invisible characters are taken out of the name first. This holds
+  whatever the daemon says, so a Gary that is older than the schema rule is not fooled.
 - **Gary asks** (`askGary` in `components/Guard.tsx`). While a stylesheet is worn, a control of
   the audit below asks in a card of the zone before it acts: what will happen, in words from the
   app's own state (the job's name and script, the chat's title, the command of a process), with
@@ -359,12 +402,14 @@ that nothing reaches the daemon before the answer or after Cancel.
 | Chat | a secret's Send / Cancel | gives Gary a value once | zone: click, place and ink checked |
 | Chat | a chat's Delete | deletes it, its subagents' chats, uploads; stops its processes | asks (click) |
 | Chat | a process's Stop | kills a background process | asks (click) |
-| Chat | Send, a question's answer, next-step buttons, Home's quick actions | words to the model | none needed: what Gary then does goes through approvals in the zone |
+| Chat | a question's answer (a choice, an own answer, "Let Gary decide") | words to the model, and a refusal turned into consent if a button is relabelled | zone: the question is asked in Gary's own card, click, place and ink checked |
+| Chat | a next-step button | sends the step's prompt as the owner's message | asks (click): Gary's card shows the exact message first |
+| Chat | Send, Home's quick actions | words to the model | none needed: the owner types the words, or the action is fixed and harmless. Only commands on the dangerous list (`gary/agent/approval.py`) ask for approval afterwards; a plain `git push`, a message or a file write does not, which is why the two rows above are protected |
 | Chat, Home | agent and model pickers | which agent and model answer | none needed: agents differ in tools and steps, never in approvals or the sandbox (global, in Settings); every model is one configured in Settings |
 | Chat | Compact now, `/compress` | summarises the model's working context | none needed: the messages stay in the database |
 | Chat, Home | attach, the mic | a file, the microphone | the browser's own picker and permission prompt |
-| Jobs | Save with "Trusted (no sandbox)" on (a new script, or another script) | runs a script outside the sandbox | asks (hold) |
-| Jobs | Run now, Resume, of a trusted script job | runs it outside the sandbox now, or on its schedule again | asks (hold) |
+| Jobs | Save with "Trusted (no sandbox)" on (a new script, or another script), of a script, gate or watch job | runs a script outside the sandbox | asks (hold) |
+| Jobs | Run now, Resume, of a trusted job that runs a script (script, gate, watch) | runs it outside the sandbox now, or on its schedule again | asks (hold) |
 | Jobs | Delete | deletes the job and its schedule | asks (click) |
 | Jobs | Save of an agent job, Push to iPhone, Run now of others | unattended runs (approvals are refused in jobs); the output's first line to the owner's own phones | none needed: no approval can be given in a job, and a push goes only to phones paired with this Gary |
 | Computer | Turn it on | gives Gary a browser of his own | asks (hold) |
@@ -379,12 +424,18 @@ that nothing reaches the daemon before the answer or after Cancel.
 | Memory | Edit | replaces the text with what the owner typed | none needed: the owner's own words |
 | Learning | Undo | reverses a change; an undo cannot be undone | asks (click) |
 | Learning | Dream now, a lesson's Edit, Retire, Bring back | lessons are words in the prompt | none needed: they cannot change approvals or the sandbox; every change is logged and can be undone |
-| Themes | Use, Install, Update, Preview of a theme with a stylesheet | wears it | starts as a preview; Keep is in the zone, checked |
+| Themes | Use, Install, Update, Preview of a theme with a stylesheet | wears it | starts as a preview; Keep is in the zone, checked; the bar names the theme as a theme |
 | Themes | Remove | deletes the theme (a file theme's files for good) | asks (click) |
-| Shell | the way back, Wear X again | Gary's own look, the theme again | zone (Wear again checked) |
+| Shell | the way back, Wear the theme again | Gary's own look, the theme again | zone (Wear again checked); the theme is named as a theme |
 | Shell | Update now (the update banner) | installs a release | none needed: signed with Gary's release key |
 | Settings, Vault, Connect, sign-in | every control (sandbox, who may reach Gary, approvals, keys, secrets) | | guarded |
 | Skills, Home's memory band, the memory picture | | read only | none needed |
+
+Which jobs ask is decided by whether the kind runs a script, as the daemon does (`gary/jobs/runner.py`
+`check`: every kind but `agent` needs one; `lib/jobkind.ts` in the app): a script, a gate and a
+watch job run theirs the same way, outside the sandbox when the job is trusted. A kind the app
+does not know yet counts as one that runs a script, so a new kind asks once too often, never too
+rarely, and `tests/test_jobs.py` fails when the daemon's kinds and that rule part.
 
 Not covered, on purpose: text outside Gary's cards can still be restyled to say something
 untrue (Flipside relabels a job's "trusted" as "sandboxed" in the list); what protects the owner
