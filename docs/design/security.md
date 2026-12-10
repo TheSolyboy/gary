@@ -376,6 +376,18 @@ The payment rule is not a setting: it is shown on the Security page as locked.
   `GARY_SANDBOX=1` and `GARY_SECRET_*` it was given.
 - `[security] sandbox = true` by default where Landlock works (kernel ABI >= 1). Elsewhere it is off
   and Settings > Security says so in one line.
+- **Reading mode** (a spoken turn with `[voice] read_only`, gary/agent/voice.py): the spec's
+  `reading` makes the launcher grant only read and execute (plus `/dev/null` and a scratch folder
+  made for the command), refuse TCP (ABI >= 4), drop every capability, and install a seccomp
+  filter (`reading_filter`, x86_64 and aarch64, numbers checked against the kernel headers by a
+  test) that refuses sockets other than netlink, signals to others except 0, SIGCHLD, SIGURG and
+  SIGWINCH, ptrace and `process_vm_*`, chmod/chown/utimes/xattrs/truncate (Landlock does not cover
+  metadata), SysV IPC and POSIX queues, io_uring, namespaces (`clone3` answers ENOSYS so libc
+  falls back to `clone`), keyrings, bpf, perf, mounts, time, modules, swap, reboot, `setsid` and
+  `setpgid`, priorities and limits of other processes, `F_SETOWN`/`F_SETSIG`/`F_SETLEASE`,
+  `FIOSETOWN`/`SIOCSPGRP`/`TIOCSTI` and an exclusive `flock`. It is used whatever `[security]
+  sandbox` says; where it cannot be built the terminal is refused in such a turn. When the command
+  ends its process group is killed. `tests/test_voice_read_only.py` has the list of attempts.
 
 ## 6. Gary's computer (Phase D)
 

@@ -178,7 +178,9 @@ is the same app served by `gary serve`, so it works on any machine and on your p
 can **talk with Gary**: press the mic in a chat and speak; he answers out loud, hands free, turn
 after turn, with a pixel visualizer that follows your voice and his. ElevenLabs only listens and
 speaks (your key stays on the daemon); Gary's own model, memory and approvals do the rest, and an
-approval still waits for your hand on screen. **The
+approval still waits for your hand on screen. Voice mode can have its own fast model, and by
+default it may only read: anything that changes something goes to a subagent on the chat's model.
+**The
 iPhone app** is native SwiftUI, with push for finished jobs and questions, approve from the
 notification, a share sheet to send photos and files into a new chat, and the same voice mode:
 tap the waveform in an empty message box and talk.

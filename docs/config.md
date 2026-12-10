@@ -391,6 +391,9 @@ voice = ""                         # a voice id; empty: the first stock ("premad
 tts_model = "eleven_flash_v2_5"    # text to speech
 stt_model = "scribe_v3"            # speech to text
 language = ""                      # a short code like en or no; empty: the provider detects it
+model = ""                         # a spoken turn's own model, provider/model; empty: the chat's
+effort = ""                        # its effort (low ... max); empty: the chat's
+read_only = true                   # "Voice may only read" (below)
 ```
 
 The key is the secret `ELEVENLABS_API_KEY` in `.env`. Settings sets it with `PUT
@@ -419,6 +422,63 @@ is read aloud, so answer in short spoken sentences, in the language you spoke, w
 lists, code, links or emoji unless you ask. The instruction is added to the request only. It is
 not stored with your message, not in the memory, and not in the system prompt, so the prompt cache
 and the history are as they were.
+
+### The voice model, and what it may do (API level 28)
+
+A spoken turn runs on `model` and `effort` when they are set, and on the chat's own model and
+effort when they are empty (the effort of the chat is the one chosen for it, else the top-level
+`effort`). A typed turn in the same chat runs on the chat's own as always; the chat's model is
+never changed by a spoken turn. The point is a fast model for talking. Usage is counted under the
+model that ran. A voice model that cannot be used (its provider is not set up) ends the spoken
+turn with a sentence that says so and points to Settings > Voice.
+
+With `read_only = true` (the default, "Voice may only read" in Settings) nothing the voice model
+does itself in a spoken turn can change a file, a process, a setting, a memory or anything outside
+the machine. Gary enforces it for every call, before approvals and the trust check; the model is
+told so up front. A call runs only when Gary knows it only reads:
+
+- tools marked read-only: `read_file`, `search_files`, `web_search`, `web_fetch`, `vault_list`
+  (names only), `memory_recall`, `skill_view`, `mcp_describe`; `process` and `artifact` for list
+  and read;
+- an MCP tool its server marks `readOnlyHint` (the server's word; a tool without it is refused);
+- an agent's own tool with `read_only = true`;
+- the computer's `screenshot`, `page` and `wait` (opening a page runs its scripts with Gary's
+  logins, so it is refused);
+- the turn's own tools: the task list, a question to you, next-step buttons, `send_file` and
+  `delegate`;
+- the terminal, held to reading by the system (below).
+
+Everything else is refused, including `write_file`, `patch_file`, `memory_retain`,
+`memory_reflect` (it may keep an opinion it forms), learning, skill changes and any tool that does
+not say it only reads. A refused call answers the model that it may only read and should hand the
+job over; you see it as a failed step.
+
+**The terminal** in a read-only spoken turn starts through the sandbox launcher in a reading mode,
+whatever `[security] sandbox` says: the kernel lets the command read and run programs but write
+only to `/dev/null` and a scratch folder made for that one command (`TMPDIR`, removed when it
+ends); it cannot open a socket (no network, no D-Bus, no Docker or ssh-agent, not Gary's own
+API), signal another process, trace one, change a file's owner, mode or times, use shared memory
+or message queues, make namespaces, mount, or leave its process group, and it has no
+capabilities, so sudo does nothing. Gary's protected files stay out of reach as in every command.
+So redirection, `tee`, `sed -i`, `git commit`, `git push`, `curl -X POST`, an interpreter or a
+script all fail where they would change something, and `cat`, `grep`, `git log`, `ps` and the like
+work. It needs Linux with Landlock on x86_64 or aarch64; elsewhere the terminal is refused in a
+read-only spoken turn. Background commands and Vault secrets are refused in it too.
+
+**Harder jobs go to a subagent.** For anything that changes something, or needs more than a
+quick look, the voice model says in a sentence that it hands it over and calls `delegate`. In a
+spoken turn the subagent always runs on the chat's own model and effort, whatever model the voice
+model asks for, with every tool and the approval rules of a typed turn; an approval it needs is
+shown on screen as always (never answered by voice). The spoken turn waits for it and the voice
+model says the outcome.
+
+With `read_only = false` a spoken turn has the tools a typed turn has, still on the voice model.
+
+When the two models differ, each keeps its own prompt cache (the system prompt and the tools are
+the same for both), so switching costs one cache write of the messages the other model has not
+seen. Thinking blocks stay with the model that wrote them: a spoken turn on another model does not
+get the chat's earlier thinking, and the chat's model never gets the voice model's (the stored
+messages keep it all).
 
 ## Attachments
 
