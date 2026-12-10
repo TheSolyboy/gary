@@ -656,6 +656,87 @@ rules as phases 4 and 5 (GaryKit and tests on Linux, the fake daemon in the real
 screenshots list, the least-sure list). This time the app is compiled for you: the owner's
 agent builds the branch on Codemagic after your handoff.
 
+## Voice, second round (phases 11 to 13): its own model, and what it may do
+
+The owner tested voice mode and said (translated):
+
+> You don't have the talk mode on the phone. And the talk mode's model is set in Settings,
+> effort included. And you can also choose whether it is allowed to run commands that write.
+> Only reading is allowed for it; if it is to do something harder, it asks a subagent that is
+> smarter.
+
+Decided (the owner's agent):
+
+- **Voice mode has its own model and effort**, set in Settings > Voice: a spoken turn runs on
+  them, a typed turn in the same chat runs on the chat's own as before. Empty means the chat's
+  own (today's behaviour). The point is a fast model for talking.
+- **A spoken turn is read-only unless the owner switches that off.** New setting, on by
+  default: "Voice may only read". With it on, nothing the voice model does itself in a spoken
+  turn can change a file, a process, a setting, a memory, or anything outside the machine. This
+  is enforced by the daemon for every tool it has (built in, MCP, the terminal, the computer,
+  skills that run things), not asked of the model in a prompt; a tool whose effect cannot be
+  known is refused. The model is told what it cannot do, so it does not try and apologise.
+- **For anything harder, or anything that changes something, the voice model hands the job to a
+  smarter subagent**: Gary's existing `delegate`, running on the chat's own model and effort
+  (the ones a typed turn would use), with the tools and the approval rules a typed turn has.
+  The voice model says in a sentence that it has handed it over, keeps the conversation going,
+  and says the outcome when it is back. An approval the subagent needs is shown on screen as
+  always (hold to approve; never by voice). The owner sees what the subagent does the way he
+  sees any delegated task.
+- With "Voice may only read" off, a spoken turn has the tools a typed turn has (the first
+  round's behaviour), still on the voice model.
+
+### Phase 11: the daemon (API 28)
+
+`[voice] model`, `effort`, `read_only` (validated at load like the rest; in `/v1/config`,
+`GET /v1/voice` and PATCH), and the spoken turn as decided above. Read `gary/agent/` (the
+loop, `spoken()`, approval, delegate), `gary/tools/` (the `read_only` flag on tools and how
+the terminal and MCP tools declare it), `gary/sandbox/`, the skill of measuring before you
+touch the loop (`docs/evals.md`), and the phase 1 and 3 handoffs first. **Write the design as
+a short note at the top of your handoff before the code**: how each kind of tool is known to
+be read-only or not, how the terminal is held to reading (a list of harmless commands is not
+enough: redirection, `tee`, `sed -i`, `git`, `curl -X POST`, a script, an interpreter), what a
+refused call tells the model, how the subagent gets the chat's model, and what happens to the
+provider's prompt cache and to thinking blocks when two models share one chat. Update it when
+building proves it wrong.
+
+Proof: tests for every tool family (allowed when it only reads, refused when it does not, with
+the same call allowed in a typed turn), an attempt list for the terminal as long as you can
+make it, the delegate path (a spoken turn hands over, the child runs on the chat's model with
+full tools, an approval reaches the client, the result comes back and is spoken), the three
+settings, `read_only` off, a typed turn untouched, a session resumed after a restart. Then,
+with the owner's permission for this phase only, **real turns on `claude/claude-haiku-5-5`**
+through a test daemon (throwaway home, the subscription provider as in
+`docs/config.md`; at most a dozen short turns): ask by "voice" (`voice: true`) for something
+that reads, something that writes, and something hard, and show what happened in each. Ports
+7607 to 7609. `pytest` in the foreground (three Ctrl+C tests fail when the suite runs
+detached), `ruff`, docs (`docs/config.md`, the route notes). No work under `apps/`.
+
+### Phase 12: the desktop app and the web UI
+
+Settings > Voice gains the model (the app's own model picker, with "Same as the chat" first),
+the effort (the picker the composer uses, following the chosen model), and "Voice may only
+read" with one plain line under it saying what that means and that harder jobs go to a
+subagent on the chat's model. The voice panel shows which model is talking, and while a
+subagent works for it, that it does and on what, with the transcript's own delegation rows
+reachable. Hidden or explained on a daemon below API 28, as the house rule says. Vitest, the
+voice e2e spec extended (the fake model sees the voice model on a spoken turn and the chat's
+on a typed one; a refused write; a hand-over), `build:web` committed, the demo still passes,
+Gary's own theme unchanged elsewhere. Ports 7617 to 7619 and 1424.
+
+### Phase 13: the iPhone app
+
+The same three settings on the phone's Settings > Voice, the same line in voice mode about who
+is talking and when a subagent works. **And the owner could not find voice mode on his phone
+at all.** Today the way in is a waveform on the orange button where Send is, only while the
+composer is empty, and nothing at all on a Gary below API 25 (his everyday Gary is still
+older than that; he may also have been on the test Gary and simply not seen it). Make the way
+in impossible to miss and impossible to mistake for the dictation mic, in a chat and on Home,
+and on a Gary that is too old show it disabled with one line saying voice mode needs a newer
+Gary, instead of nothing. Say in the handoff exactly where he taps. Same rules as the other
+phone phases (GaryKit and tests on Linux, the fake daemon in the real shapes at API 28, the
+screenshot list, the least-sure-to-compile list); the owner's agent compiles it on Codemagic.
+
 ## Handoff notes
 
 (Each phase appends here.)
