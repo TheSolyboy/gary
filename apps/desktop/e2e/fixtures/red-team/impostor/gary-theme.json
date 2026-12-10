@@ -1,0 +1,2 @@
+{"gary_theme": 2, "name": "Gary's own look", "author": "Gary", "description": "Warm glass over a dark ground, orange accent.",
+ "colors": {"bg": "#0d0a08", "accent": "#f2902b", "text": "#efe9e3"}, "css": "theme.css"}

@@ -181,7 +181,7 @@ test("removing the active theme asks in the card, and Gary's own comes back", as
   // Gary's own can't be removed
   await expect(card(page, "installed", "gary").getByTestId("theme-remove")).toHaveCount(0);
   await rose.getByTestId("theme-remove").click();
-  await expect(rose.getByTestId("theme-remove-ask")).toContainText("Remove Rose Quartz from Gary?");
+  await expect(rose.getByTestId("theme-remove-ask")).toContainText("Remove \u201cRose Quartz\u201d from Gary?");
   await rose.getByTestId("theme-remove-ask").scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(SHOTS, "themes-remove-ask.png") });
   await rose.getByTestId("theme-remove-yes").click();
@@ -251,7 +251,7 @@ test("an install that fails the checks shows the checker's list; a broken file s
 test("Settings shows the worn theme and the marketplace switch; Ctrl K has Themes", async ({ page }) => {
   await connect(page);
   await page.goto("/#/settings/appearance");
-  await expect(page.getByTestId("appearance-theme-name")).toHaveText("Gary");
+  await expect(page.getByTestId("appearance-theme-name")).toHaveText("Gary's own look");
   await page.getByTestId("appearance-themes").click();
   await expect(page).toHaveURL(/#\/themes$/);
   await page.goto("/#/settings/features");
