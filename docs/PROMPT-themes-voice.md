@@ -2644,3 +2644,120 @@ Limits worth knowing:
 
 Next: phase 12 (desktop and web) can use the shapes above as they are; phase 13 (the phone) the
 same, plus the fake daemon's API 28.
+
+### Phase 12: the desktop app and the web UI (voice, second round)
+
+Done: all of it, as the brief lists it, with the differences below. Commits on `feat/themes-voice`,
+each pushed: `3f32b85` (the two fakes), `33786f5` (the app, its tests and the e2e spec),
+`ed675b0` (`build:web`), and the last one (this note). No daemon code changed.
+
+What it does (API 28; every setting is read from `GET /v1/voice`, `voice` in `/v1/config`):
+- **Settings > Voice, "Who answers"** (after Listening): the model (`ModelPicker` with a first
+  choice "Same as the chat", which sends `model: ""`), the effort (`EffortPicker`, first choice
+  "Same as the chat", sends `effort: ""`) and the switch "Voice may only read" with one line: "While
+  you talk, Gary can look but not change anything: no file, setting or memory. Harder jobs go to a
+  subagent on the chat's model, and you approve what it does on screen." Both pickers got an
+  `unset` text and a `testId` (`components/Pickers.tsx`); `Row` got `wide` for a long hint (the
+  switch stays beside it). On a Gary below API 28, or one that leaves the three fields out, the
+  block is one line saying it is too old and what voice does there (`voice-who-old`); nothing
+  that does nothing is shown.
+- **The voice panel** (`components/VoicePanel.tsx`, `lib/voiceWho.ts`): a thin line over the
+  visualizer, "Haiku 5.5, low effort is talking" (or "..., the chat's own model" with no voice
+  model) and a chip "Reads only" / "May change things" (API 28 only; below it only the model is
+  named and nothing is claimed about reading). While a subagent works for the turn, a strip says "A
+  subagent is working on <the chat's model>: <its goal>" with what it does now (the delegate row's
+  own `subagent_update`) and "Show in chat", which scrolls to the transcript's own subagent row
+  (`data-child`; that row has its own Open). The state word says "A subagent is working" while the
+  loop is thinking. **A subagent's approval is now the card in the panel** (it was only in the
+  transcript): "Approve this command from tidy?", Deny and the hold button, answered through the
+  chat's own session as the transcript's card does; the voice model's own call still comes first.
+  The model shown is the one the settings say (voice model, else the chat's); I did not read it
+  from `step_usage.model`.
+- **Speech around a tool call** (`lib/voice.ts`, `lib/voiceSpeech.ts`): found by the hand-over e2e.
+  An approval used to `hush()` the speaker and drop what was queued, so "I will hand that to a
+  helper." was never heard when the subagent's approval came at once (it was heard only after
+  the call otherwise). Now what was asked for plays out, and what the model wrote before a tool
+  call is said at once (`textClosed`: something that is not text came after it, a last piece
+  without a full stop included) and the approval line follows it. Own-call approvals behave the
+  same way, so "Deleting it now." is now spoken before "I need your approval on screen." (it was
+  cut; no test depended on it).
+- The demo (`src/demo/mock.ts`) answers API 28 with the three fields (voice still off); `api.ts`
+  has `VOICE_MODEL_API = 28`.
+
+Proof (tool output, this machine, headless Chromium, ports 7617 to 7619 and 1424, throwaway home):
+- Vitest: `Test Files  59 passed (59)`, `Tests  581 passed (581)` (new: `voiceWho` 12,
+  `VoicePanel` 10, `VoiceSettings` 8, `textClosed` 4 in `voiceSpeech`); `tsc --noEmit` clean.
+- `e2e/voice.spec.ts`: `15 passed (3.8m)`. The nine of round one (one of them changed: "an approval"
+  now turns reading only off first, since a spoken `rm -rf` is held to reading and cannot delete)
+  and six new: Settings > Voice (pickers, "Same as the chat" first, the daemon keeps each, a reload,
+  back to the chat's own, a bad model is a 400); the model each turn ran on (the fake model sees
+  `voice-fast` and `voice:true` on the spoken turn, `voice-test` and no note on the typed one in
+  the same chat, the same tool list in both, the session's model still the chat's; then with no
+  voice model the spoken turn is on `voice-test`); a refused write (no approval card, nothing
+  written, the model told "Refused: this is a spoken turn", it says so; with reading only off the
+  same request asks for approval); a hand-over (the strip appears on `voice-test` with the goal,
+  "I will hand that to a helper." is spoken, the subagent's approval is the panel's card "from
+  tidy", the folder stays until a hold approves it, the voice model's requests are on
+  `voice-fast` and the subagent's on `voice-test` with 14 tools and no voice note, "The helper is
+  done." is spoken); a Gary answering as API 27 (explained, no pickers, the panel names the model
+  and has no chip); Settings and the panel at 390 px (no sideways scroll).
+  The spec waits for phases through a log kept in the page (`waitPhase`): the fake microphone
+  loops, and polling for "listening" had made "one whole spoken exchange" fail when the loop
+  started the next turn before a poll looked.
+- `pytest --ignore=tests/test_push.py -q`: `1687 passed, 2 skipped in 252.85s (0:04:12)` in the
+  foreground; `tests/test_push.py` `15 passed`; `ruff check gary tests` "All checks passed!";
+  `ruff format --check gary tests` "223 files already formatted".
+- `npm run build:web` + `check-web.mjs`: "web UI: 54 files, 2277 kB, with chat, no updater",
+  committed. `check-demo.mjs` (demo build served on 1424): "no problems". The iPhone's
+  `memory-stage.html` was rebuilt (`api.ts` is a source; only its hash changed) and
+  `tests/test_memory_stage.py` passes.
+- **Gary's own theme elsewhere**: `shoot-themes.mjs` + `diff-shots.mjs` of the commit this phase
+  started from (built from `git archive`, fresh throwaway home) against this build (fresh home, same
+  seeds). 0 pixels on Artifacts (1100, the demo's chart), Computer, Connect, Jobs, Learning, Memory,
+  Sign-in, Skills, Settings (General, Features, Agents, Providers, Memory, Learning, Tools,
+  Channels, Trust log, Appearance, Keyboard, Connection, Updates, About) and the new chat's
+  Sessions and menu; Settings > Voice differs (the new block, as it should). What else differed was
+  noise, shown by shooting the old build twice: Home (the Gary card's uptime and the 3D memory band;
+  the heading and composer are identical), Focus, Settings > Security wide (492 to 2546 pixels in
+  one line of text), the palette (17 pixels) and Vault phone, whose unlock row was 1 px higher in
+  two runs of the new build and equal in three later ones. Pictures: `gary-work/themes-voice/v2/p12/shots/themes-diff`.
+
+Pictures (scratch, looked at): `shots/s1/{gary,paper}-{1440,390}-{settings-who,settings-model-menu,
+panel-listening,handover}.png` (Gary's theme and Paper, wide and phone) and the spec's own in
+`shots/` (`voice-who`, `voice-refused`, `voice-handover`, `voice-may-change`, `settings-voice-*`).
+Looked at each: the chip and line fit at 390 px, the strip clamps a long goal to two lines, the
+switch stays beside its hint, Paper is legible. Fixed by looking: the switch had wrapped under the
+long hint.
+
+Different from the brief, and why:
+- **The effort does not follow the model.** The daemon has one list of efforts for every model
+  (`GET /v1/models` `efforts`), so the picker is the composer's, with "Same as the chat" in place of
+  "Default (...)". Nothing to follow.
+- **The voice panel shows the model from the settings**, not from the events (a `step_usage.model`
+  of the turn would show it once the first step is in, and the settings are what the daemon uses).
+- **Own-call approvals no longer cut speech** (above); this changes phase 3's behaviour a little.
+- **The fake ElevenLabs cut clips in the middle of an mp3 frame** (`cut_at_frame` now). The first
+  hand-over run failed with the browser's buffer in "ended" after a decode error on the second
+  clip; real ElevenLabs clips end at whole frames, so this was the fake's fault, but it shows that
+  the e2e's audio is a stand-in.
+
+Not verified, or open:
+- No real ElevenLabs or model call (not allowed here); the Linux/macOS/Windows desktop shells were
+  not built, only the web build in Chromium. The panel and settings are the same React code in
+  every shell. Nothing on iPhone Safari.
+- How soon the subagent's approval comes after the hand-over sentence with a real model (here it is
+  immediate); the sentence now plays out either way.
+- `e2e/settings.spec.ts` needs a daemon with memory on (it clicks `memory-auto`); not run here
+  (memory off in the throwaway home). `e2e/themes.spec.ts`, `web.spec.ts` (real model turns) not run.
+- RAM and frame rate were not re-measured: the panel adds a few DOM nodes and no timer or canvas.
+- **For the daemon's owner (phase 11, not changed):** in a reading-only spoken turn a command such
+  as `rm -rf` still asks for an approval and then fails in the sandbox, so the person is asked to
+  approve something that cannot work. Refusing it before the approval would be kinder.
+- The voice panel and the transcript both show a pending approval (as before, "the transcript's own
+  card is there too").
+
+Next: phase 13 (the iPhone app): the same three settings, the same two lines in voice mode (who
+talks and "Reads only"; a strip while a subagent works, with its approval answered in the voice
+view), and the fake daemon at API 28 with the three fields (`tests/test_ios_fake_daemon.py` still
+expects level 27 and the fields missing, see phase 11's note). The fake model (`tests/fake_voice_model.py`)
+now has `write <file>` and `tidy <folder>` for a hand-over.
