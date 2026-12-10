@@ -169,10 +169,15 @@ only when a choice is not Gary's, so his own look has none of them.
   is white like a page in a browser, video and pictures sit on black, a white highlight on a
   button's top edge.
 - **What a stylesheet cannot touch:** the protected zone (`components/Guard.tsx`): an approval
-  or a secret waiting in a chat, the preview bar and the way back, drawn by Gary over everything
-  in his own design and the theme's checked colours. Settings, the Vault, Connect and the sign-in
-  never wear a stylesheet. Gary's own theme has no stylesheet, so there the approval stays in the
-  transcript as always.
+  or a secret waiting in a chat, the preview bar, the way back and Gary's own questions, drawn
+  by Gary over everything in his own design, on an opaque ground, in the theme's colours only
+  when every word reads in them (`lib/ink.ts`), else in Gary's own. Settings, the Vault, Connect
+  and the sign-in never wear a stylesheet. Gary's own theme has no stylesheet, so there the
+  approval stays in the transcript as always.
+- **New risky control:** a control outside Settings and the Vault whose effect lets Gary do more
+  without asking, reach more, or destroys what cannot be brought back calls `askGary` (from
+  `components/Guard.tsx`) before it acts, with what will really happen in its words, and gets a
+  row in the audit in docs/themes.md and a case in `e2e/protect.spec.ts`.
 - **New UI:** give a region a theme author would want a named part (`part()` from `lib/parts.ts`,
   and a row in the table of docs/themes.md; a test holds them together). Never rename one. A new
   `.ab`, `.gen` or `.tb` button gets `button` and its kind.

@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
+import { askGary } from "../components/Guard";
 import { Icon, Spinner } from "../components/Icons";
 import { TopBar } from "../components/Shell";
 import { ApiError, type Learning as LearningData, type Lesson, type LogEntry } from "../lib/api";
@@ -130,7 +131,17 @@ export function Learning({ go }: { go: (r: Route) => void }) {
                 key={entry.id}
                 entry={entry}
                 busy={busy === `undo${entry.id}`}
-                onUndo={() => void act(`undo${entry.id}`, () => client.undoEntry(entry.id))}
+                onUndo={() =>
+                  void act(`undo${entry.id}`, async () => {
+                    const yes = await askGary({
+                      title: "Undo this change?",
+                      lines: [`${entry.action} ${entry.target}`, "An undo cannot itself be undone."],
+                      yes: "Undo it",
+                      danger: true,
+                    });
+                    return yes ? client.undoEntry(entry.id) : (data as LearningData);
+                  })
+                }
                 onSession={openSession}
               />
             ))}

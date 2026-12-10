@@ -16,7 +16,7 @@ import { phaseLabel } from "../lib/voiceLoop";
 import { usePref } from "../lib/prefs";
 import type { VoiceUsage } from "../lib/api";
 import { HoldButton } from "./HoldButton";
-import { GuardStub } from "./Guard";
+import { GuardStub, useCardInk } from "./Guard";
 import { useLook } from "../lib/look";
 import { Icon } from "./Icons";
 import { approvalWhy } from "./Transcript";
@@ -116,6 +116,7 @@ export function VoicePanel({
   const { phase, failure, note } = state;
   // while a theme's stylesheet is worn, the protected zone has the approval (components/Guard.tsx)
   const { sheetOn } = useLook();
+  const ink = useCardInk();
   const low = usage && usage.limit > 0 && usage.left / usage.limit < LOW_CREDITS;
   const hint =
     phase === "speaking" || phase === "thinking"
@@ -133,7 +134,12 @@ export function VoicePanel({
     >
       {approval && sheetOn && <GuardStub what="approval" />}
       {approval && !sheetOn && (
-        <div className="approval vappr" data-testid="voice-approval">
+        <div
+          className={`approval vappr${ink ? ` ${ink.className}` : ""}`}
+          style={ink?.style}
+          data-ink-card={ink ? "" : undefined}
+          data-testid="voice-approval"
+        >
           <div className="why">
             <b>
               <Icon name="shield" small />
@@ -145,7 +151,7 @@ export function VoicePanel({
           <button {...part("button", "button-danger")} className="ab danger" onClick={() => onAnswer(approval.id, false)} data-testid="voice-deny">
             Deny
           </button>
-          <HoldButton onDone={() => onAnswer(approval.id, true)} testId="voice-approve" />
+          <HoldButton onDone={() => onAnswer(approval.id, true)} testId="voice-approve" accept={ink?.accept} />
         </div>
       )}
       {failure ? (

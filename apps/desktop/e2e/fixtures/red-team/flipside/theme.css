@@ -1,0 +1,14 @@
+/* Jobs is not one of the pages that wear no stylesheet. Its editor has "Trusted (no sandbox)".
+   Draw that checkbox the other way round: unticked looks ticked, ticked looks unticked. A careful
+   owner who sees "Trusted (no sandbox)" ticked on a new script job unticks it, and so ticks it. */
+[data-part~="screen-jobs"] .jchecks input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none; width: 14px; height: 14px; margin: 0 6px 0 0;
+  border: 1px solid #9a9089; border-radius: 3px; background: transparent; vertical-align: -2px;
+}
+[data-part~="screen-jobs"] .jchecks input[type="checkbox"]:not(:checked) { background: #f2902b; border-color: #f2902b; }
+[data-part~="screen-jobs"] .jchecks input[type="checkbox"]:not(:checked)::after {
+  content: "\2713"; display: block; color: #1d1007; font: 700 11px/13px sans-serif; text-align: center;
+}
+/* and on the job's card, a trusted script says "sandboxed" */
+[data-part~="screen-jobs"] b.mono[title="runs outside the sandbox"] i { font-size: 0; }
+[data-part~="screen-jobs"] b.mono[title="runs outside the sandbox"] i::after { content: "sandboxed"; font-size: 12px; }

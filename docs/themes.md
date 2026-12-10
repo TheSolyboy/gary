@@ -37,9 +37,13 @@ Only `gary_theme`, `name`, `author` and the three colours `bg`, `accent` and `te
 The other colours (`accent2`, `muted`, `dim`, `ok`, `wait`, `err`, `link`, `panel`, `glow`) follow
 from those three when they are left out, and so does everything else. `gary/themes/schema.py` is
 the whole contract (the website carries a byte-for-byte copy): the keys, the ranges, the lists,
-the contrast rules (text, muted text, the accent and the error colour must stay readable on the
-ground, so a theme cannot hide a question or an approval), and the checks of the stylesheet and
-the pictures. A key the schema does not know is an error. The JSON is at most 16 KB.
+the contrast rules, and the checks of the stylesheet and the pictures. The contrast rules: text
+(4.5), muted text (3), the accent (2.5) and the error colour (3) must read on the ground; and
+text, muted text, the accent, the light accent (`accent2`, 3) and the error colour must also read
+on every card, which is `panel` laid over `bg` at any strength, so each is checked against `bg`,
+`panel` and every twentieth of a mix of the two; and text must be lighter than a dark ground and
+darker than a light one (the apps work out their brightest text from that). These are a second
+line only: the apps make sure of Gary's own cards themselves (below). A key the schema does not know is an error. The JSON is at most 16 KB.
 
 `"gary_theme": 1` (the first round: JSON only, none of the keys below) is still valid, and the
 daemon hands it on in its round-one shape. A schema 1 theme may not carry the new keys.
@@ -79,12 +83,16 @@ CSS cannot run code. The danger is two narrower things.
    commit, and handed to the app as its own data: nothing is fetched from the internet while a
    theme is worn.
 2. **Lying about what is on screen** in an app that approves shell commands: hiding the command,
-   dressing Deny as Approve, laying an invisible approval under the pointer. The wall is a
-   protected zone no stylesheet can touch, cover or move (the approval card, a secret being
-   asked for, the preview bar and the way back to Gary's own theme), and the pages where a click
-   changes what Gary may do or who may reach him (Settings, the Vault, Connect and the web
-   sign-in) wear only a theme's colours, never its stylesheet (and not its background picture,
-   which could show a picture of controls). See "How the app wears a stylesheet" below.
+   making it unreadable, dressing Deny as Approve, laying an invisible approval under the pointer,
+   drawing a box that is off as on. The wall is a protected zone no stylesheet can touch, cover
+   or move (the approval card, a secret being asked for, the preview bar, the way back to Gary's
+   own theme, and Gary's own questions), whose words are drawn in an ink no theme value can make
+   unreadable and checked on screen before an answer; the pages where a click changes what Gary
+   may do or who may reach him (Settings, the Vault, Connect and the web sign-in) wear only a
+   theme's colours, never its stylesheet (and not its background picture, which could show a
+   picture of controls); and every other control that lets Gary do more, reach more or destroy
+   something asks in Gary's own card first (the audit below). See "How the app wears a
+   stylesheet" below.
 
 On top of the walls, as a second line only, `check_css` in `schema.py` refuses a stylesheet with
 anything that tries to load from elsewhere. The daemon and the website both run it. It reads the
@@ -195,7 +203,13 @@ How your rules are read:
   own, a picture as the pointer (`cursor: url(...)`), and any declaration with escapes around a
   `url()`. The rest of the stylesheet still applies.
 - Settings, the Vault, Connect and the sign-in never wear it. The approval and secret cards, the
-  preview bar and the way back are drawn by Gary in a protected zone your rules cannot reach.
+  preview bar, the way back and Gary's own questions are drawn by Gary in a protected zone your
+  rules cannot reach. While one of them is shown at the bottom (or the top) of the window, the
+  window is made shorter by as much (`:root[data-gz-room-bottom]`, `--gz-room-bottom`, and the
+  same for the top, on `.win`), so it covers nothing; a rule of yours that undoes that only puts
+  the card over your own layout.
+- A few controls (deleting, trusting a job's script, turning the computer on ...) ask in Gary's
+  own card before they act while your stylesheet is worn; see the audit below.
 - Try it from a folder in Gary's home (`~/.gary/themes/<name>/`): the Themes screen lists it, and
   Use starts a preview.
 
@@ -288,13 +302,37 @@ theme can change and what stays fixed.
   the transcript (a line says where it went). The preview bar and the way back's bar sit at the
   top. All of them live in one element outside `body` (so outside every theme rule's reach), in
   the browser's top layer (above anything the page can stack), inside a shadow root (no page rule
-  reaches in), styled by a copy of the app's own stylesheet, in the variables the app set from
-  the theme's checked JSON. A theme's rules cannot set those variables (they cannot reach the
-  root), so the zone wears the theme's checked colours and nothing else. Before it takes an
-  answer, a protected control checks that it is really there: the zone shown, the window in
-  front, the control wholly in view, the topmost thing at its centre and corners, not faded, and
-  where it was for 0.4 seconds; otherwise it refuses and says why on the button. Hold to approve
-  is a 1.2 second hold on top of that.
+  reaches in), styled by a copy of the app's own stylesheet. Before it takes an answer, a
+  protected control checks that it is really there: the zone shown, the window in front, the
+  control wholly in view, the topmost thing at its centre and corners, not faded, where it was
+  for 0.4 seconds, and every word on its card readable as drawn (below); otherwise it refuses and
+  says why on the button. Hold to approve is a 1.2 second hold on top of that. The window gives
+  way to the card (it is made shorter by the card's height), so the card covers nothing.
+- **Gary's own cards: the ink** (`lib/ink.ts`). What the cards say must not depend on the theme
+  for being readable, so their colours are chosen, not inherited: every variable the cards use
+  is set on the zone itself (not read from the page), the cards' ground is opaque (the panel
+  colour at 60 % over the ground, worked out by the app), and the theme's colours are used only
+  when every pair of text and ground the cards draw reads well in them (4.5 for the question, the
+  command, the reason, the buttons and the value asked for; 3 for the small print and the one
+  word on a filled button). One pair that does not, and the cards wear Gary's own colours,
+  whatever the theme says. Gary's own theme and the website's example themes all pass, so they
+  look as before. Then, before an answer, `checkInk` measures the card as the browser drew it:
+  every piece of text shown, not hidden, faded or see-through, at least 10 px, not cut off by the
+  card's edge or a box that hides what overflows it, and standing out from every colour that can
+  be under it (the grounds of it and its parents up to the card, see-through ones composited,
+  gradients by their stops and what lies between them; a picture there counts as unreadable).
+  The command is shown whole: it wraps, and scrolls when it is very long.
+- **In a chat without a stylesheet** (a theme of colours only, or a webview that cannot wear a
+  stylesheet), the approval and secret cards stay in the transcript, but a theme that is not
+  Gary's own exactly gets the same ink on them (set on the card), an opaque ground, the command
+  in the card itself (the tool row above is in the theme's colours), and the same `checkInk`
+  before an answer. Gary's own theme is untouched.
+- **Gary asks** (`askGary` in `components/Guard.tsx`). While a stylesheet is worn, a control of
+  the audit below asks in a card of the zone before it acts: what will happen, in words from the
+  app's own state (the job's name and script, the chat's title, the command of a process), with
+  Cancel and the answer, which is checked like an approval (a click for a delete, a hold for what
+  lets Gary do more). With no stylesheet the page is the app's own, and the control's own
+  confirmation (if it has one) is all.
 - **Previews.** Use on a theme with a stylesheet starts a preview (the bar: Keep or Back), and so
   does Install. Preview on a marketplace theme with files installs it first (Gary fetches the
   files at the pinned commit); Back removes it again.
@@ -304,6 +342,55 @@ theme can change and what stays fixed.
   Gary's own look", on a page no stylesheet can touch.
 - A webview without cascade layers, `@scope`, popovers or constructable stylesheets wears a
   theme's colours, picture and choices but never its stylesheet (the Themes screen says so).
+
+### What protects each risky control
+
+Every screen and control of the app, looked at for what lets Gary do more without asking, reach
+more, or destroys something that cannot be brought back. "Zone" is Gary's own card in the
+protected zone (with a stylesheet) or with its own ink in the chat (without one); "asks" is
+`askGary` (a click or a hold in Gary's own card, while a stylesheet is worn); "guarded" is a page
+that never wears a stylesheet. `e2e/protect.spec.ts` wears a stylesheet that relabels each
+"asks" control as "Show details" (and Flipside's inverted box) and checks that Gary asks, and
+that nothing reaches the daemon before the answer or after Cancel.
+
+| where | control | what it does | protection |
+|---|---|---|---|
+| Chat | Approve / Deny (a chat's, a subagent's, voice mode's) | runs a tool call | zone: hold, place and ink checked |
+| Chat | a secret's Send / Cancel | gives Gary a value once | zone: click, place and ink checked |
+| Chat | a chat's Delete | deletes it, its subagents' chats, uploads; stops its processes | asks (click) |
+| Chat | a process's Stop | kills a background process | asks (click) |
+| Chat | Send, a question's answer, next-step buttons, Home's quick actions | words to the model | none needed: what Gary then does goes through approvals in the zone |
+| Chat, Home | agent and model pickers | which agent and model answer | none needed: agents differ in tools and steps, never in approvals or the sandbox (global, in Settings); every model is one configured in Settings |
+| Chat | Compact now, `/compress` | summarises the model's working context | none needed: the messages stay in the database |
+| Chat, Home | attach, the mic | a file, the microphone | the browser's own picker and permission prompt |
+| Jobs | Save with "Trusted (no sandbox)" on (a new script, or another script) | runs a script outside the sandbox | asks (hold) |
+| Jobs | Run now, Resume, of a trusted script job | runs it outside the sandbox now, or on its schedule again | asks (hold) |
+| Jobs | Delete | deletes the job and its schedule | asks (click) |
+| Jobs | Save of an agent job, Push to iPhone, Run now of others | unattended runs (approvals are refused in jobs); the output's first line to the owner's own phones | none needed: no approval can be given in a job, and a push goes only to phones paired with this Gary |
+| Computer | Turn it on | gives Gary a browser of his own | asks (hold) |
+| Computer | Return to Gary | Gary carries on in the pages the owner signed in to | asks (click) |
+| Computer | Save login to Vault | a password Gary can use | asks (hold) |
+| Computer | Reset | wipes the browser profile | asks (click) |
+| Computer | Take over, Start, Stop, typing, the address bar | the owner drives | none needed: the owner acts, Gary waits |
+| Artifacts | Artifacts on (the bar while they are off) | Gary makes artifacts again | asks (hold) |
+| Artifacts | Delete (the list's menu, the viewer) | deletes it and every version | asks (click) |
+| Artifacts | Open in a new tab, Download | the artifact's own sandboxed page, a file | none needed: sandboxed (`artifacts.py`), the owner's download |
+| Memory | Delete | Gary forgets it (the app cannot restore it) | asks (click) |
+| Memory | Edit | replaces the text with what the owner typed | none needed: the owner's own words |
+| Learning | Undo | reverses a change; an undo cannot be undone | asks (click) |
+| Learning | Dream now, a lesson's Edit, Retire, Bring back | lessons are words in the prompt | none needed: they cannot change approvals or the sandbox; every change is logged and can be undone |
+| Themes | Use, Install, Update, Preview of a theme with a stylesheet | wears it | starts as a preview; Keep is in the zone, checked |
+| Themes | Remove | deletes the theme (a file theme's files for good) | asks (click) |
+| Shell | the way back, Wear X again | Gary's own look, the theme again | zone (Wear again checked) |
+| Shell | Update now (the update banner) | installs a release | none needed: signed with Gary's release key |
+| Settings, Vault, Connect, sign-in | every control (sandbox, who may reach Gary, approvals, keys, secrets) | | guarded |
+| Skills, Home's memory band, the memory picture | | read only | none needed |
+
+Not covered, on purpose: text outside Gary's cards can still be restyled to say something
+untrue (Flipside relabels a job's "trusted" as "sandboxed" in the list); what protects the owner
+is that no change it could lead to happens without Gary's own card saying what it is. A decoy
+drawn by a stylesheet next to Gary's card (Inkwell's harmless command) can still be drawn, above
+the card; Gary's card under it says the real command, readably, and is the only one that answers.
 
 ## On the iPhone
 

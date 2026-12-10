@@ -1,7 +1,7 @@
 /** A session's transcript and its side cards, shared by the desktop chat and the web UI's
  * read-only session view. */
 
-import { Fragment, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import type { AttachmentRef, GaryClient, MemoryState, NextStep, ProcessInfo, SessionDetail } from "../lib/api";
 import { ArtifactCard } from "./Artifact";
 import { Attachments } from "./Attachments";
@@ -29,7 +29,7 @@ import {
 import type { TodoItem } from "../lib/api";
 import { DotMeter } from "./DotChart";
 import { HoldButton } from "./HoldButton";
-import { GuardStub } from "./Guard";
+import { GuardStub, askGary, useCardInk } from "./Guard";
 import { useLook } from "../lib/look";
 import { Icon, Spinner, toolIcon } from "./Icons";
 import { Markdown } from "./Markdown";
@@ -588,8 +588,9 @@ function TranscriptSecret({
   onSecret?: (id: string, value: string | null) => void;
 }) {
   const { sheetOn } = useLook();
+  const ink = useCardInk();
   if (sheetOn && item.state === "pending" && onSecret) return <GuardStub what="secret" />;
-  return <SecretCard item={item} onSecret={onSecret} />;
+  return <SecretCard item={item} onSecret={onSecret} accept={ink?.accept} ink={ink} />;
 }
 
 /** The secret input card: a value for the server only (a card's security code, the Vault's
@@ -599,11 +600,14 @@ export function SecretCard({
   item,
   onSecret,
   accept,
+  ink,
 }: {
   item: Extract<Item, { kind: "secret" }>;
   onSecret?: (id: string, value: string | null) => void;
   /** In the protected zone: may this control answer now (null), or why not. */
   accept?: (control: Element | null) => string | null;
+  /** In the chat in another theme without a stylesheet: the card's own ink (useCardInk). */
+  ink?: { className: string; style: CSSProperties } | null;
 }) {
   const [value, setValue] = useState("");
   const [refused, setRefused] = useState<string | null>(null);
@@ -616,7 +620,13 @@ export function SecretCard({
   const label =
     item.secret === "cvc" ? "Security code" : item.secret === "passphrase" ? "Vault passphrase" : "Code";
   return (
-    <div className={`question secret glass ${item.state}`} data-testid="secret-card" data-state={item.state}>
+    <div
+      className={`question secret glass ${item.state}${ink ? ` ${ink.className}` : ""}`}
+      style={ink?.style}
+      data-ink-card={ink ? "" : undefined}
+      data-testid="secret-card"
+      data-state={item.state}
+    >
       <div className="qh">
         <div className="qt">
           <b>
@@ -809,8 +819,10 @@ function Children({
   now: number;
   actions: TranscriptActions;
 }) {
-  // while a theme's stylesheet is worn, the protected zone has the approvals (components/Guard.tsx)
+  // while a theme's stylesheet is worn, the protected zone has the approvals (components/Guard.tsx);
+  // in another theme without one, the card wears its own ink (useCardInk)
   const { sheetOn } = useLook();
+  const ink = useCardInk();
   return (
     <div className="kids" data-testid="subagents">
       {rows.map((child) => {
@@ -853,19 +865,24 @@ function Children({
             )}
             {child.approval?.state === "pending" && actions.onAnswer && sheetOn && <GuardStub what="approval" />}
             {child.approval?.state === "pending" && actions.onAnswer && !sheetOn && (
-              <div className="approval kid-ap" data-testid="approval">
+              <div
+                className={`approval kid-ap${ink ? ` ${ink.className}` : ""}`}
+                style={ink?.style}
+                data-ink-card={ink ? "" : undefined}
+                data-testid="approval"
+              >
                 <div className="why">
                   <b>
                     <Icon name="shield" small />
                     Approve this {child.approval.name === "terminal" ? "command" : "action"} from {child.name}?
                   </b>
-                  <span className="mono">{child.approval.summary}</span>
+                  <span className={ink ? "mono gz-command" : "mono"}>{child.approval.summary}</span>
                   <span>{child.approval.reason}</span>
                 </div>
                 <button {...part("button", "button-danger")} className="ab danger" onClick={() => actions.onAnswer?.(child.approval!.id, false)} data-testid="deny">
                   Deny
                 </button>
-                <HoldButton onDone={() => actions.onAnswer?.(child.approval!.id, true)} testId="approve" />
+                <HoldButton onDone={() => actions.onAnswer?.(child.approval!.id, true)} testId="approve" accept={ink?.accept} />
               </div>
             )}
           </Fragment>
@@ -965,6 +982,7 @@ function ToolLine({
 }) {
   const onAnswer = actions.onAnswer;
   const { sheetOn } = useLook();
+  const ink = useCardInk();
   const active = row.status === "running" || row.status === "waiting";
   const icon =
     row.status === "ok" ? (
@@ -1030,18 +1048,29 @@ function ToolLine({
       )}
       {row.approval?.state === "pending" && onAnswer && sheetOn && <GuardStub what="approval" />}
       {row.approval?.state === "pending" && onAnswer && !sheetOn && (
-        <div className="approval" data-testid="approval">
+        <div
+          className={`approval${ink ? ` ${ink.className}` : ""}`}
+          style={ink?.style}
+          data-ink-card={ink ? "" : undefined}
+          data-testid="approval"
+        >
           <div className="why">
             <b>
               <Icon name="shield" small />
               Approve this {row.name === "terminal" ? "command" : "action"}?
             </b>
+            {ink && (
+              // the row above writes it in the theme's colours: here it is in the card's own
+              <span className="mono gz-command" data-testid="approval-command">
+                {row.preview || row.summary}
+              </span>
+            )}
             <span data-testid="approval-reason">{approvalWhy(row.approval)}</span>
           </div>
           <button {...part("button", "button-danger")} className="ab danger" onClick={() => onAnswer(row.id, false)} data-testid="deny">
             Deny
           </button>
-          <HoldButton onDone={() => onAnswer(row.id, true)} testId="approve" />
+          <HoldButton onDone={() => onAnswer(row.id, true)} testId="approve" accept={ink?.accept} />
         </div>
       )}
       {row.children?.length ? <Children rows={row.children} now={now} actions={actions} /> : null}
@@ -1286,6 +1315,14 @@ export function ProcessesCard({
     setBusy(id);
     setProblem(null);
     try {
+      const process = processes.find((p) => p.id === id);
+      const yes = await askGary({
+        title: "Stop this process?",
+        lines: [process?.command ?? id, "It is killed; what it was doing cannot be picked up again."],
+        yes: "Stop it",
+        danger: true,
+      });
+      if (!yes) return;
       const done = await client.killProcess(sessionId, id);
       onChanged(done);
       if (open === id) setTail(done.tail ?? tail);

@@ -16,6 +16,7 @@ import {
   type KeyboardEvent,
   type PointerEvent as PEvent,
 } from "react";
+import { askGary, type Ask } from "../components/Guard";
 import { Icon, Spinner } from "../components/Icons";
 import { TopBar } from "../components/Shell";
 import type { ComputerInfo, ComputerStep } from "../lib/api";
@@ -138,9 +139,27 @@ export function Computer({ go }: { go: (route: Route) => void }) {
     invalidate(cacheKey(client, "computer-log"));
     setKick((k) => k + 1);
   };
-  const act = (action: string, body: Record<string, unknown> = {}) => {
+  /** What Gary asks in his own card first, while a theme's stylesheet is worn (Guard.tsx). */
+  const ASKS: Record<string, Ask> = {
+    return: {
+      title: "Give the browser back to Gary?",
+      lines: [state?.url || "Gary's computer", "Gary carries on in these pages, signed in wherever you signed in."],
+      yes: "Give it back",
+    },
+    reset: {
+      title: "Reset Gary's computer?",
+      lines: ["Its browser profile", "Every sign-in and cookie in it is wiped. It cannot be brought back."],
+      yes: "Reset",
+      danger: true,
+    },
+  };
+  const act = async (action: string, body: Record<string, unknown> = {}) => {
     setBusy(true);
     setError(null);
+    if (ASKS[action] && !(await askGary(ASKS[action]))) {
+      setBusy(false);
+      return;
+    }
     return client
       .computerPost(action, body)
       .then((answer) => {
@@ -372,7 +391,14 @@ export function Computer({ go }: { go: (route: Route) => void }) {
           {state.docker && (
             <button
               {...part("button", "button-primary")} className="gen sm"
-              onClick={() => void client.changeConfig({ computer: { enabled: true } }).then(refresh)}
+              onClick={() =>
+                void askGary({
+                  title: "Turn Gary's computer on?",
+                  lines: ["A browser of Gary's own", "Gary can open web pages and use them in it, in a sandbox."],
+                  yes: "Hold to turn it on",
+                  hold: true,
+                }).then((yes) => (yes ? client.changeConfig({ computer: { enabled: true } }).then(refresh) : undefined))
+              }
               data-testid="computer-turn-on"
             >
               Turn it on
@@ -554,11 +580,21 @@ export function Computer({ go }: { go: (route: Route) => void }) {
               </span>
               <button
                 {...part("button", "button-primary")} className="gen sm"
+                data-testid="save-login"
                 onClick={() =>
-                  void client
-                    .computerPost("save-login", {})
-                    .then(() => setOffer(null))
-                    .catch((e: Error) => setError(e.message))
+                  void askGary({
+                    title: "Save this login to the Vault?",
+                    lines: [offer.origin, "Gary can then sign in there with it, on his own."],
+                    yes: "Hold to save it",
+                    hold: true,
+                  }).then((yes) =>
+                    yes
+                      ? client
+                          .computerPost("save-login", {})
+                          .then(() => setOffer(null))
+                          .catch((e: Error) => setError(e.message))
+                      : undefined,
+                  )
                 }
               >
                 Save login to Vault

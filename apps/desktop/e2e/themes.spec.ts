@@ -140,6 +140,11 @@ test("preview and back, preview and keep", async ({ page }) => {
   // Keep installs it and makes it active
   await page.goto("/#/themes");
   await card(page, "market", TEAL).getByTestId("market-preview").click();
+  // Keep wears the theme, so it is checked like an approval: a click the moment the bar
+  // appears is refused (it could have appeared under the pointer), one a moment later is taken
+  await page.getByTestId("theme-keep").click();
+  await expect(page.getByTestId("theme-keep")).toHaveAttribute("data-refused", /just/);
+  await page.waitForTimeout(500);
   await page.getByTestId("theme-keep").click();
   await expect(page.getByTestId("theme-previewing")).toHaveCount(0);
   await expect(card(page, "installed", TEAL).getByTestId("theme-active")).toBeVisible();
@@ -270,6 +275,8 @@ test("a package: Install starts a preview, Keep wears its stylesheet; Preview of
   await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-theme-css"))).toBe(true);
   expect((await api<{ active: string }>("GET", "/v1/themes")).data.active).toBe("gary");
   await page.screenshot({ path: join(SHOTS, "themes-package-preview.png") });
+  // Keep is checked like an approval: not in the first moment it is shown
+  await page.waitForTimeout(500);
   await page.getByTestId("theme-keep").click();
   await expect(card(page, "installed", FOLIO).getByTestId("theme-active")).toBeVisible();
   expect((await api<{ active: string }>("GET", "/v1/themes")).data.active).toBe(FOLIO);

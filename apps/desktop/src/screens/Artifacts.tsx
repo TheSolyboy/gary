@@ -8,6 +8,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArtifactThumb, ArtifactViewer } from "../components/Artifact";
+import { askGary } from "../components/Guard";
+import { deleteAsk } from "../components/Artifact";
 import { Icon, Spinner } from "../components/Icons";
 import { TopBar } from "../components/Shell";
 import { ARTIFACTS_API, type ArtifactSummary, type ConfigState } from "../lib/api";
@@ -139,6 +141,7 @@ function ArtifactList({ go }: { go: (route: Route) => void }) {
   const remove = async (artifact: ArtifactSummary) => {
     setProblem(null);
     try {
+      if (!(await askGary(deleteAsk(artifact.title)))) return;
       await client.deleteArtifact(artifact.id);
       setAsking(null);
       changed();
@@ -238,10 +241,19 @@ function ArtifactList({ go }: { go: (route: Route) => void }) {
             what="Gary doesn't make new ones. The ones below stay."
             on={false}
             onChange={(on) =>
-              void client.changeConfig({ artifacts: { enabled: on } }).then((next) => {
-                put(configKey, next, { persist: true });
-                invalidate(configKey);
-              })
+              void askGary({
+                title: "Turn artifacts on?",
+                lines: ["Artifacts", "Gary can make pages, pictures and files of his own again, shown here."],
+                yes: "Hold to turn them on",
+                hold: true,
+              }).then((yes) =>
+                yes
+                  ? client.changeConfig({ artifacts: { enabled: on } }).then((next) => {
+                      put(configKey, next, { persist: true });
+                      invalidate(configKey);
+                    })
+                  : undefined,
+              )
             }
             testId="artifacts-on"
           />

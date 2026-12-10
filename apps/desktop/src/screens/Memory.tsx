@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConstellationHandle } from "../components/Constellation";
 import { MemoryView, useMotion, useViewPreference, webglWorks } from "../components/MemoryView";
+import { askGary } from "../components/Guard";
 import { Icon, Spinner } from "../components/Icons";
 import { TopBar } from "../components/Shell";
 import { BankPicker } from "../components/Pickers";
@@ -760,6 +761,16 @@ function Detail({
     setBusy(true);
     setProblem(null);
     try {
+      const yes = await askGary({
+        title: "Delete this memory?",
+        lines: [memory.text.length > 160 ? `${memory.text.slice(0, 160)}...` : memory.text, "Gary forgets it. The app cannot bring it back."],
+        yes: "Delete",
+        danger: true,
+      });
+      if (!yes) {
+        setBusy(false);
+        return;
+      }
       await client.deleteMemory(memory.id, bank);
       remembered(client, null, memory.id);
       onDeleted(memory.id);

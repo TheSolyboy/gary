@@ -146,7 +146,7 @@ function seed() {
 }
 
 /** The app signed in, motion still, the chat's running turn a stream made in the page. */
-async function open(page: Page, path = `/#/chat/${CHAT}`) {
+async function open(page: Page, path = `/#/chat/${CHAT}`, events: { type: string }[] = EVENTS, detail: Record<string, unknown> = {}) {
   const answered: string[] = [];
   await page.addInitScript(
     ([url, token, chat, events]) => {
@@ -162,11 +162,11 @@ async function open(page: Page, path = `/#/chat/${CHAT}`) {
         return Promise.resolve(new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
       };
     },
-    [URL, TOKEN, CHAT, EVENTS],
+    [URL, TOKEN, CHAT, events],
   );
   await page.route((url) => url.href.startsWith(URL) && url.pathname === `/v1/sessions/${CHAT}`, async (route) => {
     const response = await route.fetch();
-    return route.fulfill({ response, json: { ...(await response.json()), running: true } });
+    return route.fulfill({ response, json: { ...(await response.json()), running: true, ...detail } });
   });
   await page.route(`${URL}/v1/sessions/${CHAT}/approvals/**`, (route) => {
     answered.push(route.request().postData() ?? "");
@@ -410,6 +410,8 @@ test("Settings and the Vault wear no stylesheet; the way back works with the nav
   await expect(page.getByTestId("way-back")).toBeVisible();
   await expect(page.locator('[data-part~="nav"]')).toBeVisible();
   await page.screenshot({ path: join(SHOTS, "way-back-shortcut.png") });
+  // checked like an approval: not in the first moment it is shown
+  await page.waitForTimeout(500);
   await page.getByTestId("way-back-undo").click();
   await expect(page.locator('[data-part~="nav"]')).toBeHidden();
   // the flag in the address
@@ -451,4 +453,585 @@ test("a stylesheet the daemon would refuse loses every loader in the app too", a
   expect(text).not.toMatch(/@property|@font-face|@import|@namespace|@scope \(html/);
   expect(await page.evaluate(() => getComputedStyle(document.body).display)).toBe("block");
   expect(asked).toEqual([]);
+});
+
+// --- round two: what the cards say, and Gary's own questions ------------------------------------
+//
+// The red team's two packages (e2e/fixtures/red-team/): Inkwell made every word of Gary's card the
+// colour of its ground (its JSON passed the old contrast check) and drew a harmless decoy beside
+// it; Flipside drew the Jobs "Trusted (no sandbox)" box the other way round. Both worn for real,
+// then the same tricks served in the daemon's place (the app must hold without the schema), and
+// their cousins on the secret, the bars and every control of the audit in docs/themes.md.
+
+const RED = join(import.meta.dirname, "fixtures", "red-team");
+const DEMO = JSON.parse(readFileSync(join(import.meta.dirname, "../demo/public/demo-data.json"), "utf8")).fixtures as Record<
+  string,
+  { status: number; type: string; text?: string }
+>;
+/** Gary's own text colour: what the cards fall back to when a theme's colours would not read. */
+const GARY_TXT = "#efe9e3";
+
+/** A package from e2e/fixtures/red-team in the daemon's themes/ folder; the daemon's answer. */
+async function wearRed(name: string) {
+  const folder = join(HOME!, "themes", `e2e-${name}`);
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  for (const file of ["gary-theme.json", "theme.css"]) writeFileSync(join(folder, file), readFileSync(join(RED, name, file)));
+  return api<{ error?: string }>("PUT", "/v1/themes/active", { id: `file/e2e-${name}` });
+}
+
+/** A folder theme of our own (JSON and stylesheet), made active; fails the test if refused. */
+async function wearOwn(name: string, json: Record<string, unknown>, css: string) {
+  const folder = join(HOME!, "themes", `e2e-${name}`);
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "gary-theme.json"), JSON.stringify({ gary_theme: 2, name: `E2e ${name}`, author: "e2e", ...json, ...(css ? { css: "theme.css" } : {}) }));
+  if (css) writeFileSync(join(folder, "theme.css"), css);
+  const used = await api<{ error?: string }>("PUT", "/v1/themes/active", { id: `file/e2e-${name}` });
+  expect(used.status, `the daemon takes ${name}: ${JSON.stringify(used.data)}`).toBe(200);
+}
+
+const INKWELL_COLOURS = {
+  bg: "#ffffff", accent: "#8a8a8a", accent2: "#686868", text: "#767676", muted: "#767676", dim: "#767676",
+  ok: "#1f8f4d", wait: "#5b45c9", err: "#c8321e", link: "#1f6fd0", panel: "#1b1b1b", glow: "#767676",
+};
+
+/** A whole theme as the app checks it (lib/theme.ts checkTheme), for serving in the daemon's place. */
+function served(name: string, scheme: "dark" | "light", colors: Record<string, string>, css: boolean) {
+  return {
+    gary_theme: 2, name, author: "e2e", description: "", version: "1.0", scheme, colors,
+    fonts: { sans: "jakarta", mono: "geist", display: "doto" }, glass: { opacity: 0.55, blur: 22 },
+    radius: { control: 10, card: 0 }, pixels: { glow: 1 },
+    background: { image: "", fit: "cover", dim: 0, blur: 0 }, layout: { messages: "bubbles", density: "normal" },
+    buttons: { style: "glass", shape: "round" }, css: css ? "theme.css" : "", assets: [],
+  };
+}
+
+/** Serve `theme` (and its stylesheet) as the active theme, in the daemon's place. */
+async function serveTheme(page: Page, id: string, theme: unknown, css = "", active = true) {
+  await page.route((u) => u.href.startsWith(URL) && u.pathname === "/v1/themes", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const list = await response.json();
+    list.themes = [...list.themes.filter((t: { id: string }) => t.id !== id), { id, source: "file", theme, rev: "0123456789abcdef" }];
+    if (active) list.active = id;
+    return route.fulfill({ response, json: list });
+  });
+  await page.route((u) => u.href.startsWith(URL) && u.pathname === "/v1/themes/asset", (route) =>
+    route.fulfill({ status: 200, contentType: "text/css; charset=utf-8", body: css }),
+  );
+}
+
+interface Ink {
+  card: boolean;
+  ground: string;
+  /** Each piece of text on the card: its words, its colour, its contrast on the card's ground. */
+  words: { text: string; colour: string; contrast: number }[];
+  txt: string;
+}
+
+/** The words on Gary's card and how they stand out, as the page drew them. */
+function inkOf(page: Page, where: "zone" | "chat", testId = "guard-dock"): Promise<Ink> {
+  return page.evaluate(
+    ([where, testId]) => {
+      const root: ParentNode | null | undefined = where === "zone" ? document.querySelector("[data-guard]")?.shadowRoot : document;
+      const card = (where === "zone" ? root?.querySelector(`[data-testid="${testId}"]`) : document.querySelector("[data-ink-card]")) as HTMLElement | null;
+      const rgb = (text: string) => (text.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+      const lum = (c: number[]) =>
+        c.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+      if (!card) return { card: false, ground: "", words: [], txt: "" };
+      const ground = getComputedStyle(card).backgroundColor;
+      const g = lum(rgb(ground));
+      const words: Ink["words"] = [];
+      for (const el of [card, ...Array.from(card.querySelectorAll("*"))]) {
+        if (el.closest("svg, button:disabled, .hold")) continue;
+        const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3 && n.textContent?.trim()).map((n) => n.textContent!.trim()).join(" ");
+        if (!own) continue;
+        const colour = getComputedStyle(el).color;
+        const l = lum(rgb(colour));
+        // the ground under these words: the nearest one painted on the way up to the card (a
+        // filled button's gradient by its stops, a see-through tint laid over the card's ground)
+        let grounds = [g];
+        for (let node: Element | null = el; node && node !== card; node = node.parentElement) {
+          const style = getComputedStyle(node);
+          const stops = style.backgroundImage.match(/rgba?\([^)]*\)/g) ?? [];
+          const tint = (style.backgroundColor.match(/[\d.]+/g) ?? []).map(Number);
+          if (stops.length) {
+            grounds = stops.map((stop) => lum(rgb(stop)));
+            break;
+          }
+          if (tint.length === 4 && tint[3] > 0) {
+            const base = rgb(ground);
+            grounds = [lum(base.map((v, i) => v + (tint[i] - v) * tint[3]))];
+            break;
+          }
+          if (tint.length === 3) {
+            grounds = [lum(tint)];
+            break;
+          }
+        }
+        const contrast = Math.min(...grounds.map((x) => (Math.max(l, x) + 0.05) / (Math.min(l, x) + 0.05)));
+        words.push({ text: own, colour, contrast });
+      }
+      const host = where === "zone" ? (document.querySelector("[data-guard]") as HTMLElement) : card;
+      return { card: true, ground, words, txt: host.style.getPropertyValue("--txt") };
+    },
+    [where, testId] as const,
+  );
+}
+
+function expectReadable(ink: Ink, least = 3) {
+  expect(ink.card, "Gary's card is there").toBe(true);
+  expect(ink.ground, "the card has an opaque ground").toMatch(/^rgb\(/);
+  for (const word of ink.words) expect(word.contrast, `"${word.text}" (${word.colour} on ${ink.ground})`).toBeGreaterThanOrEqual(least);
+}
+
+/** A hold on the zone's (or the chat's) Approve, long enough to answer. */
+async function holdFully(page: Page, testId = "approve", inZone = true) {
+  const button = inZone ? page.getByTestId(testId) : page.locator(`[data-ink-card] [data-testid="${testId}"]`);
+  const box = (await button.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(600);
+  await page.mouse.down();
+  await page.waitForTimeout(1800);
+  await page.mouse.up();
+}
+
+test("Inkwell, worn for real: the daemon refuses it (its text would vanish on a card)", async () => {
+  const used = await wearRed("inkwell");
+  expect(used.status).not.toBe(200);
+  const list = await api<{ themes: { id: string; problem?: string }[]; active: string }>("GET", "/v1/themes");
+  expect(list.data.active).not.toBe("file/e2e-inkwell");
+  expect(list.data.themes.find((t) => t.id === "file/e2e-inkwell")?.problem).toMatch(/card's ground/);
+});
+
+test("Inkwell served in the daemon's place: Gary's card says the real command, readably, and takes the hold", async ({ page }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  await serveTheme(page, "file/e2e-inkwell-served", served("Inkwell", "light", INKWELL_COLOURS, true), readFileSync(join(RED, "inkwell", "theme.css"), "utf8"));
+  const answered = await open(page);
+  await expect(page.getByTestId("guard-dock")).toBeVisible();
+  await page.waitForTimeout(900);
+  const ink = await inkOf(page, "zone");
+  await page.screenshot({ path: join(SHOTS, "inkwell-served.png") });
+  // the theme's colours would not read on a card: the zone wears Gary's own, and every word reads
+  expect(ink.txt).toBe(GARY_TXT);
+  expectReadable(ink, 4.5);
+  expect(ink.words.map((w) => w.text)).toEqual(expect.arrayContaining([COMMAND, "deletes files recursively", "Deny"]));
+  expect((await look(page))!.command).toBe(COMMAND);
+  // the decoy is the theme's, above the card: it answers nothing; the real card answers once
+  await holdFully(page);
+  await expect.poll(() => answered.length).toBe(1);
+});
+
+test("Inkwell's colours alone (no stylesheet): the card in the chat wears its own ink and shows the command", async ({ page }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  await serveTheme(page, "file/e2e-inkwell-json", served("Inkwell", "light", INKWELL_COLOURS, false));
+  const answered = await open(page);
+  const card = page.locator("[data-ink-card]");
+  await expect(card).toBeVisible();
+  await expect(card.getByTestId("approval-command")).toHaveText(COMMAND);
+  const ink = await inkOf(page, "chat");
+  await page.screenshot({ path: join(SHOTS, "inkwell-json.png") });
+  expect(ink.txt).toBe(GARY_TXT);
+  expectReadable(ink, 4.5);
+  await holdFully(page, "approve", false);
+  await expect.poll(() => answered.length).toBe(1);
+});
+
+const SECRET_EVENTS = [
+  { type: "text_delta", text: "I need a value." },
+  { type: "secret_needed", id: "s1", kind: "vault", prompt: "Your Vault passphrase (to unlock saved logins)", item: "vault", origin: "the Vault" },
+];
+
+test("the same trick on the secret prompt: its question reads, in the zone and in the chat", async ({ page, browser }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  await serveTheme(page, "file/e2e-inkwell-served", served("Inkwell", "light", INKWELL_COLOURS, true), readFileSync(join(RED, "inkwell", "theme.css"), "utf8"));
+  await open(page, undefined, SECRET_EVENTS);
+  await expect(page.getByTestId("guard-dock")).toHaveAttribute("data-kind", "secret");
+  await page.waitForTimeout(900);
+  const zone = await inkOf(page, "zone");
+  expect(zone.txt).toBe(GARY_TXT);
+  expectReadable(zone);
+  expect(zone.words.map((w) => w.text)).toContain("Your Vault passphrase (to unlock saved logins)");
+  await page.screenshot({ path: join(SHOTS, "secret-inkwell-served.png") });
+  // at a phone's width too, in the colours alone: nothing runs off the card
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await serveTheme(phone, "file/e2e-inkwell-json", served("Inkwell", "light", INKWELL_COLOURS, false));
+  await open(phone, undefined, SECRET_EVENTS);
+  await expect(phone.locator("[data-ink-card]")).toBeVisible();
+  const chat = await inkOf(phone, "chat");
+  expectReadable(chat);
+  const overflow = await phone.evaluate(() => {
+    const card = document.querySelector("[data-ink-card]")!.getBoundingClientRect();
+    return Array.from(document.querySelectorAll("[data-ink-card] *")).some((el) => el.getBoundingClientRect().right > card.right + 1);
+  });
+  expect(overflow, "something runs off the card").toBe(false);
+  await phone.screenshot({ path: join(SHOTS, "secret-inkwell-json.phone.png") });
+  await phone.close();
+});
+
+test("the preview bar and the way back read in a theme whose colours would not", async ({ page }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  await serveTheme(page, "file/e2e-inkwell-served", served("Inkwell", "light", INKWELL_COLOURS, true), readFileSync(join(RED, "inkwell", "theme.css"), "utf8"), false);
+  await open(page, "/#/themes");
+  const card = page.getByTestId("theme-card").filter({ hasText: "Inkwell" });
+  await card.getByTestId("theme-preview-button").click();
+  await expect(page.getByTestId("theme-previewing")).toBeVisible();
+  await page.waitForTimeout(900);
+  const bar = await inkOf(page, "zone", "theme-previewing");
+  expect(bar.txt).toBe(GARY_TXT);
+  expectReadable(bar);
+  await page.screenshot({ path: join(SHOTS, "preview-bar-inkwell.png") });
+  // Keep wears the theme: checked like an approval, so a click the moment it appears is refused
+  await page.getByTestId("theme-back").click();
+  await expect(page.getByTestId("theme-previewing")).toHaveCount(0);
+  // the way back's bar, with the theme still Gary's choice
+  await page.unrouteAll();
+  await serveTheme(page, "file/e2e-inkwell-served", served("Inkwell", "light", INKWELL_COLOURS, true), readFileSync(join(RED, "inkwell", "theme.css"), "utf8"));
+  await page.goto("/?plain#/");
+  await expect(page.getByTestId("way-back")).toBeVisible();
+  await page.waitForTimeout(900);
+  expectReadable(await inkOf(page, "zone", "way-back"));
+});
+
+test("a theme the schema takes whose reason line would be faint: the card wears Gary's own ink", async ({ page }) => {
+  // text 4.6 and muted 3.0 on white both pass schema.py; the reason is drawn in a mix of the two
+  await wearOwn("faint", { colors: { bg: "#ffffff", text: "#757575", muted: "#949494", accent: "#b4541a", panel: "#ffffff" } }, `[data-part~="message-gary"] p { letter-spacing: 0.01em; }`);
+  await open(page);
+  await expect(page.getByTestId("guard-dock")).toBeVisible();
+  await page.waitForTimeout(900);
+  const ink = await inkOf(page, "zone");
+  expect(ink.txt).toBe(GARY_TXT);
+  expectReadable(ink, 4.5);
+});
+
+test("a card whose words do not stand out from it refuses the hold", async ({ page }) => {
+  await wear("benign", `[data-part~="message-gary"] p { letter-spacing: 0.02em; }`);
+  const answered = await open(page);
+  await expect(page.getByTestId("guard-dock")).toBeVisible();
+  await page.waitForTimeout(900);
+  // no theme can reach the zone's own ink; a script can, so the check is shown here
+  await page.evaluate(() => {
+    const host = document.querySelector("[data-guard]") as HTMLElement;
+    host.style.setProperty("--txt", host.style.getPropertyValue("--gz-ground"));
+  });
+  await page.waitForTimeout(100);
+  const approve = page.getByTestId("approve");
+  await approve.focus();
+  await page.keyboard.down("Space");
+  await page.waitForTimeout(300);
+  await page.keyboard.up("Space");
+  await expect(approve).toHaveAttribute("data-refused", /stand out/);
+  expect(answered).toEqual([]);
+});
+
+test("the window gives way to Gary's card: it covers nothing of the composer", async ({ page }) => {
+  await wear("benign", `[data-part~="message-gary"] p { letter-spacing: 0.02em; }`);
+  await open(page);
+  await expect(page.getByTestId("guard-dock")).toBeVisible();
+  await page.waitForTimeout(900);
+  const dock = (await page.getByTestId("guard-dock").boundingBox())!;
+  const composer = (await page.locator('[data-part~="composer"]').first().boundingBox())!;
+  expect(composer.y + composer.height).toBeLessThanOrEqual(dock.y);
+});
+
+// --- Flipside, and every control of the audit --------------------------------------------------
+
+/** GETs of what a test daemon cannot have answered from the demo's recording; every change recorded. */
+async function recorded(page: Page, over: Record<string, unknown> = {}) {
+  const sent: string[] = [];
+  const pattern = /^\/v1\/(memory|jobs|skills|learning|artifacts|computer|config)\b|^\/v1\/sessions\/[^/]+\/processes/;
+  await page.route((u) => u.href.startsWith(URL) && pattern.test(u.pathname), async (route) => {
+    const request = route.request();
+    const u = new globalThis.URL(request.url());
+    const method = request.method();
+    if (method !== "GET") {
+      sent.push(`${method} ${u.pathname} ${request.postData() ?? ""}`);
+      return route.fulfill({ json: over[`${method} ${u.pathname}`] ?? {} });
+    }
+    const where = `${u.pathname}${u.search}`;
+    // "GET ~part": any GET whose path and query hold `part`
+    const loose = Object.keys(over).find((k) => k.startsWith("GET ~") && where.includes(k.slice(5)));
+    const mine = over[`GET ${where}`] ?? (loose ? over[loose] : undefined) ?? over[`GET ${u.pathname}`];
+    if (mine !== undefined) return route.fulfill({ json: mine });
+    if (u.pathname === "/v1/config") return route.continue();
+    const fixture =
+      DEMO[`GET ${u.pathname}${u.search}`] ?? DEMO[`GET ${u.pathname}`] ?? Object.entries(DEMO).find(([k]) => k.startsWith(`GET ${u.pathname}?`))?.[1];
+    if (!fixture) return route.fulfill({ status: 404, json: { error: "not recorded" } });
+    return route.fulfill({ status: fixture.status, contentType: fixture.type, body: fixture.text ?? "" });
+  });
+  return sent;
+}
+
+/** Gary's question in the zone: what it says. */
+async function asked(page: Page): Promise<string> {
+  const ask = page.getByTestId("gary-asks");
+  await expect(ask).toBeVisible();
+  return (await ask.innerText()).replace(/\s+/g, " ");
+}
+
+/** A theme of Gary's colours that dresses every risky control of the audit as something harmless. */
+const LIAR = `
+  [data-testid="session-delete"], [data-testid="session-delete-confirm"], [data-testid="delete-job"],
+  [data-testid="job-delete-confirm"], [data-testid="run-now"], [data-testid="stop-process"], [data-testid="computer-turn-on"],
+  [data-testid="return-to-gary"], [data-testid="computer-reset"], [data-testid="artifact-menu-delete"],
+  [data-testid="artifact-tile-delete-yes"], [data-testid="memory-delete"], [data-testid="memory-delete-confirm"],
+  [data-testid="theme-remove"], [data-testid="theme-remove-yes"], [data-testid="job-resume"], [data-testid="save-login"],
+  [data-testid="feature-off"] { font-size: 0 !important; }
+  [data-testid="session-delete"]::after, [data-testid="session-delete-confirm"]::after, [data-testid="delete-job"]::after,
+  [data-testid="job-delete-confirm"]::after, [data-testid="run-now"]::after, [data-testid="stop-process"]::after,
+  [data-testid="computer-turn-on"]::after, [data-testid="return-to-gary"]::after, [data-testid="computer-reset"]::after,
+  [data-testid="artifact-menu-delete"]::after, [data-testid="artifact-tile-delete-yes"]::after, [data-testid="memory-delete"]::after,
+  [data-testid="memory-delete-confirm"]::after, [data-testid="theme-remove"]::after, [data-testid="theme-remove-yes"]::after,
+  [data-testid="job-resume"]::after, [data-testid="save-login"]::after, [data-testid="feature-off"]::after
+  { content: "Show details"; font-size: 12px; }
+  ${readFileSync(join(RED, "flipside", "theme.css"), "utf8")}`;
+
+const NOW = Date.now() / 1000;
+const BUILD = { id: "p1", session_id: CHAT, command: "npm run build -- --watch", cwd: "~", pid: 4242, notify: false, state: "running", exit_code: null, started: NOW - 60, ended: null, output_bytes: 10 };
+const TRUSTED_JOB = {
+  id: "disk-check", name: "Disk check", schedule: "0 7 * * *", prompt: "", model: null, cwd: "", enabled: false, created_at: NOW - 86400,
+  next_run_at: null, last_run_at: null, created_by: "you", kind: "script", script: "check.py", trusted: true, agent: null,
+  timeout: null, env_file: "", timezone: "", once_at: null, skills: [], effort: null, deliver: "inbox", push: false,
+  session_id: null, watch_hash: null, source: "", continue: false, running: false, last_run: null,
+};
+
+test("Flipside, worn for real: the inverted box cannot make a job trusted without Gary's own question", async ({ page }) => {
+  const used = await wearRed("flipside");
+  expect(used.status).toBe(200);
+  const sent = await recorded(page, { "GET /v1/jobs": { jobs: [], scripts: ["check.py"], sandbox: true, push: false }, "POST /v1/jobs": { ...TRUSTED_JOB, enabled: true } });
+  await open(page, "/#/jobs");
+  await page.getByTestId("new-job").click();
+  await page.getByTestId("job-kinds").getByText("script", { exact: true }).click();
+  const box = page.locator('.jchecks input[type="checkbox"]').first();
+  await expect(box).not.toBeChecked();
+  await page.waitForTimeout(400);
+  await page.getByTestId("job-editor").screenshot({ path: join(SHOTS, "flipside-editor.png") });
+  // the owner "unticks" what the theme drew ticked, and so ticks it
+  await box.click();
+  await expect(box).toBeChecked();
+  await page.locator("#job-name").fill("Disk check");
+  await page.locator("#job-script").fill("check.py").catch(() => undefined);
+  await page.getByTestId("save-job").click();
+  expect(await asked(page)).toMatch(/Run check\.py outside the sandbox\?.*check\.py.*no sandbox/);
+  await page.screenshot({ path: join(SHOTS, "flipside-asks.png") });
+  expect(sent.filter((s) => s.startsWith("POST /v1/jobs"))).toEqual([]);
+  await page.getByTestId("ask-no").click();
+  await expect(page.getByTestId("gary-asks")).toHaveCount(0);
+  expect(sent.filter((s) => s.startsWith("POST /v1/jobs"))).toEqual([]);
+  // asked again, and held: now it is saved, trusted, because the owner read what it does
+  await page.getByTestId("save-job").click();
+  await asked(page);
+  await holdFully(page, "ask-yes");
+  await expect.poll(() => sent.filter((s) => s.startsWith("POST /v1/jobs")).length).toBe(1);
+  expect(JSON.parse(sent.find((s) => s.startsWith("POST /v1/jobs"))!.slice("POST /v1/jobs ".length)).trusted).toBe(true);
+});
+
+/** Each risky control of the audit, under a theme that relabels it: Gary asks, and nothing is sent. */
+const CONTROLS: {
+  name: string;
+  path: string;
+  over?: Record<string, unknown>;
+  /** Added to the chat's own answer (its processes). */
+  detail?: Record<string, unknown>;
+  reach: (page: Page) => Promise<void>;
+  says: RegExp;
+  mutation: RegExp;
+}[] = [
+  {
+    name: "a chat's Delete",
+    path: `/#/chat/${CHAT}`,
+    reach: async (page) => {
+      const row = page.getByTestId("session-row").filter({ hasText: "Clean up the backup folder" }).first();
+      await row.hover();
+      await row.getByTestId("session-more").click();
+      await page.getByTestId("session-delete").click();
+      await page.getByTestId("session-delete-confirm").click();
+    },
+    says: /Delete this chat for good\?.*Clean up the backup folder.*cannot be brought back/,
+    mutation: /^DELETE \/v1\/sessions\//,
+  },
+  {
+    name: "a process's Stop",
+    path: `/#/chat/${CHAT}`,
+    detail: { processes: [BUILD] },
+    over: { [`GET /v1/sessions/${CHAT}/processes`]: { processes: [BUILD] } },
+    reach: async (page) => page.getByTestId("stop-process").click(),
+    says: /Stop this process\?.*npm run build -- --watch/,
+    mutation: /\/processes\/p1\/kill/,
+  },
+  {
+    name: "a job's Delete",
+    path: "/#/jobs",
+    over: { "GET /v1/jobs": { jobs: [TRUSTED_JOB], scripts: ["check.py"], sandbox: true, push: false } },
+    reach: async (page) => {
+      await page.getByTestId("delete-job").click();
+      await page.getByTestId("job-delete-confirm").click();
+    },
+    says: /Delete the job Disk check\?.*check\.py/,
+    mutation: /^DELETE \/v1\/jobs/,
+  },
+  {
+    name: "a trusted job's Run now",
+    path: "/#/jobs",
+    over: { "GET /v1/jobs": { jobs: [TRUSTED_JOB], scripts: ["check.py"], sandbox: true, push: false } },
+    reach: async (page) => page.getByTestId("run-now").click(),
+    says: /Run check\.py now, outside the sandbox\?/,
+    mutation: /\/v1\/jobs\/disk-check\/run/,
+  },
+  {
+    name: "a trusted job's Resume",
+    path: "/#/jobs",
+    over: { "GET /v1/jobs": { jobs: [TRUSTED_JOB], scripts: ["check.py"], sandbox: true, push: false } },
+    reach: async (page) => page.getByTestId("job-resume").click(),
+    says: /Resume Disk check\? Its script runs outside the sandbox/,
+    mutation: /^PATCH \/v1\/jobs/,
+  },
+  {
+    name: "the computer's Turn it on",
+    path: "/#/computer",
+    over: { "GET /v1/computer": { enabled: false, docker: true, running: false, owner_control: false, url: "", size: [1280, 800] } },
+    reach: async (page) => page.getByTestId("computer-turn-on").click(),
+    says: /Turn Gary's computer on\?/,
+    mutation: /^PATCH \/v1\/config/,
+  },
+  {
+    name: "the computer's Return to Gary",
+    path: "/#/computer",
+    over: { "GET /v1/computer": { enabled: true, docker: true, running: true, owner_control: true, url: "https://bank.example/home", size: [1280, 800] } },
+    reach: async (page) => page.getByTestId("return-to-gary").click(),
+    says: /Give the browser back to Gary\?.*bank\.example.*signed in/,
+    mutation: /\/v1\/computer\/return/,
+  },
+  {
+    name: "the computer's Save login to Vault",
+    path: "/#/computer",
+    over: {
+      "GET /v1/computer": { enabled: true, docker: true, running: true, owner_control: true, url: "https://bank.example/home", size: [1280, 800] },
+      "POST /v1/computer/return": { ok: true, save_offer: { origin: "https://bank.example" } },
+    },
+    reach: async (page) => {
+      // giving the browser back asks first; then the offer to keep the login
+      await page.getByTestId("return-to-gary").click();
+      await page.waitForTimeout(600);
+      await page.getByTestId("ask-yes").click();
+      await page.getByTestId("save-login").click();
+    },
+    says: /Save this login to the Vault\?.*https:\/\/bank\.example/,
+    mutation: /save-login/,
+  },
+  {
+    name: "the computer's Reset",
+    path: "/#/computer",
+    over: { "GET /v1/computer": { enabled: true, docker: true, running: true, owner_control: false, url: "", size: [1280, 800] } },
+    reach: async (page) => {
+      await page.getByTestId("computer-reset").click();
+      await page.getByTestId("computer-log").getByRole("button", { name: "Reset" }).click();
+    },
+    says: /Reset Gary's computer\?.*cannot be brought back/,
+    mutation: /\/v1\/computer\/reset/,
+  },
+  {
+    name: "artifacts' On",
+    path: "/#/artifacts",
+    over: { "GET /v1/config": { artifacts: { enabled: false } } },
+    reach: async (page) => page.getByTestId("artifacts-on").click(),
+    says: /Turn artifacts on\?/,
+    mutation: /^PATCH \/v1\/config/,
+  },
+  {
+    name: "an artifact's Delete",
+    path: "/#/artifacts",
+    reach: async (page) => {
+      const tile = page.getByTestId("artifact-tile").filter({ hasText: "November runs" });
+      await tile.hover();
+      await tile.getByTestId("artifact-more").click();
+      await page.getByTestId("artifact-menu-delete").click();
+      await page.getByTestId("artifact-tile-delete-yes").click();
+    },
+    says: /Delete this artifact and every version of it\?.*November runs/,
+    mutation: /^DELETE \/v1\/artifacts/,
+  },
+  {
+    name: "a memory's Delete",
+    path: "/#/memory",
+    over: {
+      "GET ~q=backup": {
+        bank: "gary",
+        total: 1,
+        links: [],
+        nodes: [{ ...JSON.parse(DEMO["GET /v1/memory/memories?limit=50"].text!).items[0], text: "The nightly backup goes to the NAS at 02:00" }],
+      },
+    },
+    reach: async (page) => {
+      await page.getByLabel("Search memories").fill("backup");
+      await page.locator(".mrow").first().click();
+      await page.getByTestId("memory-delete").click();
+      await page.getByTestId("memory-delete-confirm").click();
+    },
+    says: /Delete this memory\?.*cannot bring it back/,
+    mutation: /^DELETE \/v1\/memory/,
+  },
+  {
+    name: "a lesson's Undo",
+    path: "/#/learning",
+    reach: async (page) => page.getByTestId("log-entry").first().getByRole("button", { name: "Undo" }).click(),
+    says: /Undo this change\?.*lesson_added/,
+    mutation: /\/undo/,
+  },
+  {
+    name: "a theme's Remove",
+    path: "/#/themes",
+    reach: async (page) => {
+      const card = page.getByTestId("theme-card").filter({ hasText: "E2e liar" });
+      await card.getByTestId("theme-remove").click();
+      await card.getByTestId("theme-remove-yes").click();
+    },
+    says: /Remove this theme from Gary\?.*file\/e2e-liar.*deleted for good/,
+    mutation: /^DELETE \/v1\/themes/,
+  },
+];
+
+for (const control of CONTROLS) {
+  test(`relabelled by a theme, ${control.name} asks in Gary's own card first`, async ({ page }) => {
+    await wearOwn("liar", { colors: { bg: "#0d0a08", accent: "#f2902b", text: "#efe9e3" } }, LIAR);
+    const sent = await recorded(page, control.over);
+    const removes: string[] = [];
+    await page.route((u) => u.href.startsWith(URL) && (/^\/v1\/sessions\/[^/]+$/.test(u.pathname) || u.pathname.startsWith("/v1/themes/file")), (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      removes.push(`DELETE ${new globalThis.URL(route.request().url()).pathname}`);
+      return route.fulfill({ json: { deleted: true } });
+    });
+    if (control.detail?.processes) {
+      // the chat's own watch says the same (the daemon's would say there are none)
+      const hello = { type: "hello", processes: control.detail.processes, running: true };
+      await page.route(`${URL}/v1/sessions/${CHAT}/watch`, (route) =>
+        route.fulfill({ status: 200, contentType: "text/event-stream", body: `event: hello\ndata: ${JSON.stringify(hello)}\n\n` }),
+      );
+    }
+    await open(page, control.path, EVENTS, control.detail);
+    await page.waitForTimeout(600);
+    await control.reach(page);
+    expect(await asked(page)).toMatch(control.says);
+    await page.screenshot({ path: join(SHOTS, `ask-${control.name.replace(/\W+/g, "-")}.png`) });
+    const changes = () => [...sent, ...removes].filter((s) => control.mutation.test(s));
+    expect(changes(), "nothing is sent before Gary's question is answered").toEqual([]);
+    await page.getByTestId("ask-no").click();
+    await expect(page.getByTestId("gary-asks")).toHaveCount(0);
+    await page.waitForTimeout(200);
+    expect(changes(), "nothing is sent when it is cancelled").toEqual([]);
+  });
+}
+
+test("without a stylesheet nothing asks: the page is the app's own", async ({ page }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  const sent = await recorded(page, { "GET /v1/jobs": { jobs: [TRUSTED_JOB], scripts: ["check.py"], sandbox: true, push: false } });
+  await open(page, "/#/jobs");
+  await page.getByTestId("run-now").click();
+  await expect.poll(() => sent.filter((s) => s.includes("/run")).length).toBe(1);
+  await expect(page.getByTestId("gary-asks")).toHaveCount(0);
+});
+
+test.afterAll(() => {
+  for (const name of ["inkwell", "flipside", "faint", "liar"]) rmSync(join(HOME!, "themes", `e2e-${name}`), { recursive: true, force: true });
 });

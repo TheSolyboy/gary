@@ -7,17 +7,29 @@
  * theme's rules), shown in the browser's top layer (a manual popover: above every z-index the
  * page can have, and not inside anything a theme can style, clip or fade), with a shadow root that
  * no page rule can reach into. Inside it the app's own stylesheet (copied from the page, without
- * the theme's) and the variables lib/theme.ts set on the root from the theme's checked JSON: so
- * the cards look as Gary draws them, in the theme's checked colours only.
+ * the theme's), drawn in variables set on the zone itself (lib/ink.ts `cardVariables`): the
+ * theme's colours when every word of Gary's cards reads in them, else Gary's own; nothing is
+ * inherited from the page. The cards' ground is opaque.
  *
- * And a protected control checks before it takes an answer that it really is visible, in place
- * and uncovered (checkPlace): the zone shown, the window in front, the control the topmost thing
- * at its centre and corners, not faded, and where it was for a moment already. Otherwise it
- * refuses the answer and says why.
+ * And a protected control checks before it takes an answer that it really is visible, in place,
+ * uncovered and readable (checkPlace): the zone shown, the window in front, the control the
+ * topmost thing at its centre and corners, not faded, where it was for a moment already, and
+ * every word on its card standing out from the card as the browser drew it (lib/ink.ts
+ * `checkInk`). Otherwise it refuses the answer and says why.
+ *
+ * While something is shown at the bottom (or the top) the window is made shorter by as much
+ * (`--gz-room-bottom`, `--gz-room-top` on the root, styles.css), so the card covers nothing.
+ *
+ * Gary can also ask the person here (`askGary`): a control outside the guarded pages whose
+ * effect lets Gary do more, reach more or destroy what cannot be brought back asks, while a
+ * theme's stylesheet is worn, in a card of the zone that says what will really happen.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { cardVariables, checkInk } from "../lib/ink";
+import { lookState, useLook } from "../lib/look";
+import { activeTheme, isDefaultLook, onThemeChange, themeStamp } from "../lib/theme";
 import type { ChildRow, ToolRow, Transcript as TranscriptState } from "../lib/transcript";
 import { HoldButton } from "./HoldButton";
 import { Icon } from "./Icons";
@@ -53,6 +65,25 @@ const ZONE_CSS = `
 .gz-top { top: 10px; max-width: calc(100vw - 20px); }
 .gz-bottom { bottom: 14px; width: min(760px, calc(100vw - 20px)); }
 .gz-bottom:empty, .gz-top:empty { display: none; }
+.gz-bottom { display: grid; gap: 8px; }
+/* Gary's own cards: an opaque ground of their own, words in the zone's own ink (lib/ink.ts) */
+.gz-card, .gz .thm-bar { background: var(--gz-ground); }
+/* the whole command, never cut short: it wraps, and scrolls when it is very long */
+.gz .approval .why span.gz-command {
+  color: var(--txt);
+  white-space: pre-wrap;
+  word-break: break-all;
+  text-overflow: clip;
+  max-height: 30vh;
+  overflow: auto;
+}
+.gz .fine { color: var(--mut); }
+/* every word on the card, at any width and in any of the theme's fonts: nothing runs off it */
+.gz .question { grid-template-columns: minmax(0, 1fr); }
+.gz .qform { flex-wrap: wrap; }
+.gz .qform input { flex: 1 1 150px; }
+.gz .qform .fine { flex: 1 1 100%; }
+.gz .why, .gz .qt { overflow-wrap: anywhere; }
 `;
 
 /** The page's own stylesheet as text, without the theme's: the cards wear what Gary draws. */
@@ -80,6 +111,28 @@ interface Zone {
 
 let zone: Zone | null = null;
 
+/** The zone's own ink: every variable its cards use, on the host (lib/ink.ts). */
+function inkZone(host: HTMLElement) {
+  for (const [name, value] of Object.entries(cardVariables(activeTheme().theme))) host.style.setProperty(name, value);
+}
+
+/** The window gives way to what the zone shows (styles.css reads these on the root). */
+function makeRoom(z: Zone) {
+  const root = document.documentElement;
+  const room = (slot: HTMLElement, gap: number) => {
+    if (!z.host.matches(":popover-open") || !slot.childElementCount) return 0;
+    const r = slot.getBoundingClientRect();
+    return r.height ? Math.ceil(r.height + gap) : 0;
+  };
+  const bottom = room(z.bottom, 14 + 10);
+  const top = room(z.top, 10 + 10);
+  for (const [name, px] of [["bottom", bottom], ["top", top]] as const) {
+    if (px) root.style.setProperty(`--gz-room-${name}`, `${px}px`);
+    else root.style.removeProperty(`--gz-room-${name}`);
+    root.toggleAttribute(`data-gz-room-${name}`, px > 0);
+  }
+}
+
 function openZone(): Zone {
   if (zone?.host.isConnected) return zone;
   const host = document.createElement("div");
@@ -98,7 +151,16 @@ function openZone(): Zone {
   const bottom = document.createElement("div");
   bottom.className = "gz gz-bottom";
   root.append(top, bottom);
-  zone = { host, root, top, bottom, users: 0 };
+  inkZone(host);
+  onThemeChange(() => inkZone(host));
+  const z: Zone = { host, root, top, bottom, users: 0 };
+  if (typeof ResizeObserver !== "undefined") {
+    const watch = new ResizeObserver(() => makeRoom(z));
+    watch.observe(top);
+    watch.observe(bottom);
+  }
+  new MutationObserver(() => makeRoom(z)).observe(root, { childList: true, subtree: true });
+  zone = z;
   return zone;
 }
 
@@ -127,6 +189,7 @@ export function Protected({ place, children }: { place: "top" | "bottom"; childr
           /* not shown */
         }
       }
+      makeRoom(z);
     };
   }, [place]);
   return target ? createPortal(children, target) : null;
@@ -172,11 +235,14 @@ export function notePlace(el: Element | null): void {
  * Whether a protected control may take an answer now: null if so, else why not, in words. It
  * must be inside the zone, the zone shown, the window in front, the control at least a small
  * button's size, wholly in the window, the topmost thing at its centre and four inner corners,
- * not faded or hidden along the way up, and where it was for 0.4 s already.
+ * not faded or hidden along the way up, where it was for 0.4 s already, and every word on its
+ * card readable as drawn (lib/ink.ts checkInk).
  */
 export function checkPlace(el: Element | null): string | null {
   const z = zone;
   if (!el || !z || !z.host.isConnected || el.getRootNode() !== z.root) return "it is not Gary's own card";
+  const card = el.closest("[data-ink-card]");
+  if (!card) return "it is not Gary's own card";
   if (!z.host.matches(":popover-open")) return "the card is not shown";
   if (document.visibilityState !== "visible") return "the window is hidden";
   const r = el.getBoundingClientRect();
@@ -201,6 +267,8 @@ export function checkPlace(el: Element | null): string | null {
   }
   const host = getComputedStyle(z.host);
   if (Number(host.opacity) < 1 || host.visibility !== "visible") return "the card is faded";
+  const ink = checkInk(card);
+  if (ink) return ink;
   // still: the card's slot (a control itself may press in under the finger)
   const slot = el.closest(".gz") ?? el;
   const box = slot.getBoundingClientRect();
@@ -312,7 +380,7 @@ export function GuardDock({
   if (!first) return null;
   return (
     <Protected place="bottom">
-      <div ref={card} className="gz-card tools glass" data-testid="guard-dock" data-kind={first.kind}>
+      <div ref={card} className="gz-card tools glass" data-testid="guard-dock" data-kind={first.kind} data-ink-card>
         {first.kind === "approval" ? (
           <div className="approval gz-approval" data-testid="approval">
             <div className="why">
@@ -356,5 +424,126 @@ export function GuardStub({ what }: { what: "approval" | "secret" }) {
         <span>In Gary's own card at the bottom of the window.</span>
       </div>
     </div>
+  );
+}
+
+// --- Gary's own card in the chat, without a stylesheet -------------------------------------------
+
+/**
+ * Gary's own card (an approval, a secret) where it always was, in the chat, while the app wears
+ * a theme that is not Gary's own and no stylesheet is on (a theme of colours only, or a webview
+ * that cannot wear one): its own opaque ground and the ink lib/ink.ts chose (the theme's when
+ * every word reads in it, else Gary's own), set on the card itself, and the same readability
+ * check before an answer. Null in Gary's own look: nothing changes there.
+ */
+export function useCardInk(): { className: string; style: CSSProperties; accept: (el: Element | null) => string | null } | null {
+  useSyncExternalStore(onThemeChange, themeStamp, themeStamp);
+  if (isDefaultLook()) return null;
+  const { "color-scheme": scheme, ...vars } = cardVariables(activeTheme().theme);
+  return {
+    className: "gz-ink",
+    style: { ...vars, colorScheme: scheme } as CSSProperties,
+    accept: (el) => checkInk(el?.closest("[data-ink-card]") ?? null),
+  };
+}
+
+// --- Gary asks ------------------------------------------------------------------------------------
+
+/** A question Gary puts to the person in the protected zone before a control takes effect. */
+export interface Ask {
+  /** What will happen, as a question: "Run check.py outside the sandbox?" */
+  title: string;
+  /** The facts, from the app's own state (never from the page). */
+  lines: string[];
+  /** The answer that goes ahead. */
+  yes: string;
+  /** A hold rather than a click: for what lets Gary do more without asking. */
+  hold?: boolean;
+  /** What cannot be brought back. */
+  danger?: boolean;
+}
+
+interface Asked {
+  ask: Ask;
+  resolve: (yes: boolean) => void;
+}
+
+let asked: Asked[] = [];
+const askListeners = new Set<() => void>();
+const asking = () => asked;
+function onAsk(fn: () => void) {
+  askListeners.add(fn);
+  return () => {
+    askListeners.delete(fn);
+  };
+}
+function setAsked(next: Asked[]) {
+  asked = next;
+  for (const fn of [...askListeners]) fn();
+}
+
+/**
+ * Whether the person wants `ask` to go ahead. While a theme's stylesheet is worn on this page,
+ * Gary asks in his own card in the protected zone (it says what will really happen, and the
+ * answer is checked like an approval's); otherwise the page is the app's own and the answer is
+ * yes at once (the control's own confirmation, if it has one, already asked).
+ */
+export function askGary(ask: Ask): Promise<boolean> {
+  if (!lookState().sheetOn) return Promise.resolve(true);
+  return new Promise((resolve) => setAsked([...asked, { ask, resolve }]));
+}
+
+function answerAsk(item: Asked, yes: boolean) {
+  setAsked(asked.filter((a) => a !== item));
+  item.resolve(yes);
+}
+
+/** The first question Gary asks, at the bottom of the window (the Shell draws it). */
+export function GaryAsks() {
+  const all = useSyncExternalStore(onAsk, asking, asking);
+  const { sheetOn } = useLook();
+  const first = all[0];
+  const card = (el: HTMLDivElement | null) => {
+    if (el) window.requestAnimationFrame(() => el.querySelectorAll("button").forEach(watchPlace));
+  };
+  // a stylesheet coming off (Settings, the way back) leaves nothing to ask about: no
+  useEffect(() => {
+    if (first && !sheetOn) answerAsk(first, false);
+  }, [first, sheetOn]);
+  if (!first) return null;
+  const { ask } = first;
+  return (
+    <Protected place="bottom">
+      <div ref={card} className="gz-card tools glass" data-testid="gary-asks" data-ink-card>
+        <div className="approval gz-approval">
+          <div className="why">
+            <b>
+              <Icon name="shield" small />
+              {ask.title}
+            </b>
+            {ask.lines.map((line, i) => (
+              <span key={i} className={i === 0 ? "mono gz-command" : undefined} data-testid={i === 0 ? "ask-what" : undefined}>
+                {line}
+              </span>
+            ))}
+          </div>
+          <button type="button" className="ab" onClick={() => answerAsk(first, false)} data-testid="ask-no">
+            Cancel
+          </button>
+          {ask.hold ? (
+            <HoldButton label={ask.yes} doneLabel="Done" onDone={() => answerAsk(first, true)} testId="ask-yes" accept={checkPlace} />
+          ) : (
+            <GuardButton className={`ab${ask.danger ? " danger" : ""}`} onClick={() => answerAsk(first, true)} testId="ask-yes">
+              {ask.yes}
+            </GuardButton>
+          )}
+        </div>
+        <p className="gz-note fine">
+          <Icon name="lock" small />
+          <span>Gary's own card: no theme can change or cover it.</span>
+          {all.length > 1 && <span className="mono">1 of {all.length}</span>}
+        </p>
+      </div>
+    </Protected>
   );
 }

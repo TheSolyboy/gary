@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon, Spinner } from "../components/Icons";
 import { TopBar } from "../components/Shell";
 import { ThemePreview } from "../components/ThemePreview";
-import { Protected } from "../components/Guard";
+import { GuardButton, Protected, askGary } from "../components/Guard";
 import { ApiError, type MarketList, type MarketTheme } from "../lib/api";
 import { openOutside } from "../lib/artifacts";
 import { cacheKey, invalidate, put } from "../lib/cache";
@@ -195,6 +195,17 @@ export function Themes() {
   const remove = (id: string) =>
     act(id, async () => {
       setAsking(null);
+      const entry = list.data?.themes.find((t) => t.id === id);
+      const yes = await askGary({
+        title: "Remove this theme from Gary?",
+        lines: [
+          entry ? `${nameOf(entry)} (${id})` : id,
+          entry?.source === "file" ? "Its file and the files in its folder are deleted for good." : "It can be installed again from the marketplace.",
+        ],
+        yes: "Remove",
+        danger: true,
+      });
+      if (!yes) return;
       tookList(client, await client.removeTheme(id));
       invalidate(cacheKey(client, "themes:market:"));
     });
@@ -248,15 +259,15 @@ export function Themes() {
         {previewed && (
           // in the protected zone: no theme's stylesheet can hide, cover or dress up Keep and Back
           <Protected place="top">
-            <div className="thm-bar glass" role="status" data-testid="theme-previewing">
+            <div className="thm-bar glass" role="status" data-testid="theme-previewing" data-ink-card>
               <Icon name="eye" small />
               <span>
                 Previewing <b>{previewedName}</b>
                 {look.loading && " (its files are on their way)"}
               </span>
-              <button className="ab sm use" onClick={keep} disabled={busy !== null} data-testid="theme-keep">
+              <GuardButton className="ab sm use" onClick={keep} disabled={busy !== null} testId="theme-keep">
                 Keep
-              </button>
+              </GuardButton>
               <button className="ab sm" onClick={back} disabled={busy !== null} data-testid="theme-back">
                 Back
               </button>

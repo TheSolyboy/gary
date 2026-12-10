@@ -9049,5 +9049,47 @@ html[data-shape="square"] :is(.ab, .gen, .tb, .pill, .hold) {
 .gz-stub .why b {
   color: var(--txt-soft);
 }
+/* while the zone shows a card at the bottom (or a bar at the top) the window gives way, so the
+   card covers nothing (components/Guard.tsx sets these on the root) */
+:root[data-gz-room-bottom] .win,
+:root[data-gz-room-top] .win {
+  height: calc(100dvh - var(--kb, 0px) - var(--gz-room-top, 0px) - var(--gz-room-bottom, 0px));
+  margin-top: var(--gz-room-top, 0px);
+}
+/* Gary's own card drawn in a chat while a theme without a stylesheet is worn (lib/ink.ts): its
+   own opaque ground, in the ink set on it */
+.approval.gz-ink,
+.question.gz-ink {
+  background: var(--gz-ground);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--txt);
+}
+.approval.gz-ink .why span.mono {
+  color: var(--txt);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 30vh;
+  overflow: auto;
+}
+.gz-ink .fine {
+  color: var(--mut);
+}
+.question.gz-ink {
+  grid-template-columns: minmax(0, 1fr);
+}
+.gz-ink .qform {
+  flex-wrap: wrap;
+}
+.gz-ink .qform input {
+  flex: 1 1 150px;
+}
+.gz-ink .qform .fine {
+  flex: 1 1 100%;
+}
+.gz-ink .why,
+.gz-ink .qt {
+  overflow-wrap: anywhere;
+}
 }
 /* end of @layer app */

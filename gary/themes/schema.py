@@ -103,6 +103,17 @@ CONTRAST = (
     ("accent", "bg", 2.5),
     ("err", "bg", 3.0),
 )
+# ... and not only on the window's ground: every card and glass panel is `panel` laid over `bg`
+# at some strength, so each of these must read on `bg`, on `panel` and on every mix of the two
+# (checked at every twentieth). A text colour between the two could otherwise vanish on a card.
+CARD_CONTRAST = (
+    ("text", 4.5),
+    ("muted", 3.0),
+    ("accent", 2.5),
+    ("accent2", 3.0),
+    ("err", 3.0),
+)
+CARD_STEPS = 20
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 _NAME = re.compile(r"^[^\W_][\w .,'&+!-]{0,38}[\w.!]$", re.UNICODE)
@@ -333,6 +344,23 @@ def validate(data: Any) -> tuple[dict | None, list[str]]:
             errors.append(
                 f"colors.{front}: too close to colors.{back} to read "
                 f"(contrast {ratio:.1f}, needs {least})"
+            )
+    # the scheme follows the ground; text must go the other way, or the apps' own light and
+    # dark text (worked out from the scheme) would not read on it
+    text_lighter = luminance(full["text"]) > luminance(full["bg"])
+    if text_lighter == light:
+        side, ground = ("darker", "light") if light else ("lighter", "dark")
+        errors.append(f"colors.text: must be {side} than colors.bg on a {ground} ground")
+    for front, least in CARD_CONTRAST:
+        worst = min(
+            (contrast(full[front], mix(full["bg"], full["panel"], step / CARD_STEPS)), step)
+            for step in range(CARD_STEPS + 1)
+        )
+        if worst[0] < least:
+            errors.append(
+                f"colors.{front}: too close to a card's ground (colors.panel at "
+                f"{worst[1] * 100 // CARD_STEPS}% over colors.bg) to read "
+                f"(contrast {worst[0]:.1f}, needs {least})"
             )
     if errors:
         return None, errors

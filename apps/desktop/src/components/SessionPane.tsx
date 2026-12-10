@@ -14,6 +14,7 @@ import { agentOf, useAgents } from "../lib/agents";
 import { useCached } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
 import { INBOX_SHOWN, ago, groupSessions, isJobSession, sessionTitle, splitInbox } from "../lib/strings";
+import { askGary } from "./Guard";
 import { Icon } from "./Icons";
 import { part } from "../lib/parts";
 
@@ -167,6 +168,16 @@ export function SessionPane({
     setWorking(session.id);
     setProblem(null);
     try {
+      const yes = await askGary({
+        title: "Delete this chat for good?",
+        lines: [
+          sessionTitle(session.title, session.id),
+          "Its messages, its subagents' chats and its uploads go, and its background processes are stopped. It cannot be brought back.",
+        ],
+        yes: "Delete",
+        danger: true,
+      });
+      if (!yes) return;
       await client.deleteSession(session.id);
       setGone((g) => new Set(g).add(session.id));
       setAsking(null);
