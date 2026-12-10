@@ -460,8 +460,33 @@ final class AppModel {
         return voiceAsked
     }
 
-    /// Whether this Gary has voice mode (API 25). Below that the composer keeps Send as it was.
+    /// Whether this Gary has voice mode (API 25).
     var canVoice: Bool { hasVoiceMode(health?.api) }
+
+    /// Where the Talk with Gary button stands. The composer's own state (a draft, files, a
+    /// dictation) is not asked: the button is drawn in every chat and on Home whatever they hold.
+    func talk(busy: Bool) -> TalkState {
+        talkState(health: health, settings: voice.settings ?? config?.voice, busy: busy)
+    }
+
+    /// Read Gary's health again (it needs no token): Gary may have been down when the app
+    /// started, or been updated since.
+    func refreshHealth() async {
+        guard let client else { return }
+        if let fresh = try? await client.health() {
+            health = fresh
+            online = true
+            if hasVoiceMode(fresh.api), voice.settings == nil { await voice.refresh(client, api: fresh.api) }
+        }
+    }
+
+    /// The state of Talk at the moment of a tap, after asking Gary again for what may have
+    /// changed since the app last asked (an update, voice switched on from another device).
+    func talkAfterAsking(busy: Bool) async -> TalkState {
+        if health == nil || !canVoice { await refreshHealth() }
+        if canVoice { await voice.refresh(client, api: health?.api) }
+        return talk(busy: busy)
+    }
 
     func agent(_ id: String?) -> Agent {
         Agent.of(agents, id: id)

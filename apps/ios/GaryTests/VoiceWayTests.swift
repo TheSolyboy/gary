@@ -71,8 +71,12 @@ struct TalkWayTests {
         #expect(talkDimmed(.tooOld) && talkDimmed(.off) && talkDimmed(.noKey) && talkDimmed(.busy))
         #expect(talkCaption(.tooOld) == "Needs a newer Gary")
         #expect(talkCaption(.ready) == nil && talkCaption(.off) == nil)
-        #expect(talkNeedsSettings(.off) && talkNeedsSettings(.noKey))
-        #expect(!talkNeedsSettings(.tooOld) && !talkNeedsSettings(.unknown) && !talkNeedsSettings(.busy))
+        // the link to Settings > Voice is on exactly the lines that name it: voice off, no key
+        #expect(voiceLineLeadsToSettings(talkWhy(.off) ?? "") && voiceLineLeadsToSettings(talkWhy(.noKey) ?? ""))
+        for state in [TalkState.unknown, .tooOld, .busy] {
+            #expect(!voiceLineLeadsToSettings(talkWhy(state) ?? ""), "\(state) has a link nothing there can fix")
+        }
+        #expect(voiceLineLeadsToSettings(voiceBlocked(nil, api: 23) ?? "") == false)
     }
 
     @Test func saysWhoTalks() {

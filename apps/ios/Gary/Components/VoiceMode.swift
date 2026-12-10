@@ -452,6 +452,8 @@ final class VoiceModeModel {
     private(set) var bargeIn: Bool
     /// The sound to draw, for the visualizer.
     let tap = VoiceSoundTap()
+    /// The line about a subagent at work, in a screenshot's state (a real one is read from the chat).
+    private(set) var helperDemo: String? = nil
 
     @ObservationIgnored private let engine = VoiceEngine()
     @ObservationIgnored private var driver: VoiceDriver!
@@ -516,7 +518,7 @@ final class VoiceModeModel {
             }
             return
         }
-        if let why = voiceBlocked(app.config?.voice ?? settings, api: app.health?.api) {
+        if let why = voiceBlocked(settings ?? app.config?.voice, api: app.health?.api) {
             chat.voiceBlocked = why
             return
         }
@@ -534,9 +536,10 @@ final class VoiceModeModel {
 
     /// A still voice mode for a screenshot (the simulator has no microphone): `phase` with a
     /// voice that is not there.
-    func showDemo(_ phase: VoicePhase, in chat: ChatModel) {
+    func showDemo(_ phase: VoicePhase, in chat: ChatModel, helper: String? = nil) {
         self.chat = chat
         demo = true
+        helperDemo = helper
         var next = VoiceState.off
         next.phase = phase
         next.turnDone = false
@@ -553,6 +556,7 @@ final class VoiceModeModel {
 
     func close() {
         demo = false
+        helperDemo = nil
         ticking?.cancel()
         ticking = nil
         driver.close()

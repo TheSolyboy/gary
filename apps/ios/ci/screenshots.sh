@@ -157,6 +157,29 @@ shot 94-folio-themes 6 "${GARY[@]}" -garyPage themes
 fake PUT /v1/themes/active '{"id": "gary"}'
 fake DELETE /v1/themes/gary-themes%2Ffolio
 
+# Voice mode, second round (API 28): who talks, a subagent at work, the spoken turn's settings.
+fake POST /v1/_fake '{"voice": "on"}'
+fake PATCH /v1/config '{"voice": {"model": "claude/claude-haiku-5-5", "effort": "low"}}'
+shot 100-talk-ready 6 "${GARY[@]}"
+shot 101-talk-home 6 "${GARY[@]}" -garyPage home
+shot 102-voice-who-talks 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
+shot 103-voice-subagent-works 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-handover
+shot 104-settings-voice-spoken-turns 6 "${GARY[@]}" -garyPage settings-voice
+fake PATCH /v1/config '{"voice": {"model": null, "effort": null, "read_only": false}}'
+shot 105-settings-voice-write-allowed 6 "${GARY[@]}" -garyPage settings-voice
+fake PATCH /v1/config '{"voice": {"read_only": true}}'
+fake POST /v1/_fake '{"voice": "off"}'
+# Talk with Gary on a Gary that is too old (the owner's everyday Gary is API 23): drawn, dimmed,
+# and a tap says why. Settings > Voice says it too; at API 27 it explains the new settings.
+fake POST /v1/_fake '{"api": 23}'
+shot 106-talk-too-old 6 "${GARY[@]}"
+shot 107-talk-too-old-tapped 6 "${GARY[@]}" -garyDemo voice-open
+shot 108-talk-too-old-home 6 "${GARY[@]}" -garyPage home
+shot 109-settings-voice-too-old 6 "${GARY[@]}" -garyPage settings-voice
+fake POST /v1/_fake '{"api": 27}'
+shot 110-settings-voice-api-27 6 "${GARY[@]}" -garyPage settings-voice
+fake POST /v1/_fake '{"api": 28}'
+
 # Dynamic Type at a large accessibility size
 xcrun simctl ui "$UDID" content_size accessibility-extra-large
 shot 17-large-type-new-chat 5 "${GARY[@]}"
@@ -175,6 +198,17 @@ shot 96-large-type-blueprint-themes 7 "${GARY[@]}" -garyPage themes
 shot 99-large-type-blueprint-approval 10 "${GARY[@]}" -garySession s-live
 fake PUT /v1/themes/active '{"id": "gary"}'
 xcrun simctl ui "$UDID" content_size large
+
+# Talk with Gary over a draft in the composer (a draft stays on the phone, so these come last),
+# and at the largest text size
+fake POST /v1/_fake '{"voice": "on"}'
+shot 111-talk-with-a-draft 6 "${GARY[@]}" -garyDemo draft
+shot 112-talk-home-with-a-draft 6 "${GARY[@]}" -garyPage home -garyDemo home-draft
+xcrun simctl ui "$UDID" content_size accessibility-extra-large
+shot 113-large-type-talk-with-a-draft 6 "${GARY[@]}" -garyDemo draft
+shot 114-large-type-talk-home 6 "${GARY[@]}" -garyPage home
+xcrun simctl ui "$UDID" content_size large
+fake POST /v1/_fake '{"voice": "off"}'
 
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
 ls -la "$OUT"

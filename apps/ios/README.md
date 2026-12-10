@@ -67,7 +67,7 @@ A connection given this way is never saved.
 | `-garyPage memory` | open over the chat: `sidebar`, `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `themes`, `settings-<page>` (`settings-features`, `settings-voice`, `settings-appearance`, ...) |
 | `-garySpeech nb-NO` | start with this speech language for voice input |
 | `-garySession s-live` | open this session instead of a new chat |
-| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not) |
+| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not), `voice-handover` (a subagent works for the voice model), `draft` and `home-draft` (a draft typed in the composer, to show Talk over it) |
 | `-gary.voice.visualizer columns` | voice mode's visualizer: `ember`, `columns`, `trace` |
 | `-garyMotion reduced` | full, system, reduced |
 
@@ -161,10 +161,17 @@ Talking with Gary hands free (API 25, as on the desktop: docs/config.md, "Voice"
 keeps the ElevenLabs key; the phone sends a recording and gets text back, sends text and gets
 audio back. Everything said is an ordinary message in the open chat, sent with `voice: true`.
 
-- **The way in:** the waveform where Send is, in an empty composer (Send comes back as soon as
-  something is typed), in a chat and on Home (Home's opens a new chat in voice mode). Below API
-  25 Send stays as it was. With voice off or without a key the waveform says so in one line with
-  the way to Settings > Voice.
+- **The way in:** **Talk with Gary**, an orange button with a waveform and those words, right above
+  the text field, in every chat and on Home (Home's opens a new chat in voice mode). It is always
+  drawn: a draft, files, a dictation, a running turn, a Gary below API 25, a Gary that has not
+  answered yet, none of them hides it (GaryKit `VoiceWay.swift`: `talkState` has no input from the
+  composer). When voice mode cannot start the button is dimmed where that is known, and a tap says
+  why in one line over the composer (voice off or no key: with the way to Settings > Voice; a Gary
+  below API 25: "Voice mode needs a newer Gary" with "Needs a newer Gary" beside the button; a turn
+  running; Gary not answering). A tap asks Gary for its health and voice settings again first, so
+  an updated Gary or voice switched on elsewhere is seen at once; the app also reads health again
+  when it comes to the front. Send is always Send (dimmed when empty). The mic is a different thing
+  and stays a bare glyph: it types what you say into the message.
 - **The loop** is GaryKit's `VoiceDriver`, the desktop's `lib/voice.ts` behind small protocols
   (microphone, speaker, chat), with the desktop's `voiceLoop.ts`, `voiceEnd.ts` and
   `voiceSpeech.ts` ported case for case (`VoiceLoop.swift`, `VoiceEnd.swift`, `VoiceSpeech.swift`
@@ -190,6 +197,12 @@ audio back. Everything said is an ordinary message in the open chat, sent with `
   little credit left) and End. Tap the light to stop Gary; hold it to talk in a noisy room.
   Haptics mark heard, sent, an approval, a failure and his turn again. VoiceOver reads the state
   and both captions; its actions stop Gary, and start and send a recording.
+- **Who talks (API 28):** voice mode has its own model and effort (Settings > Voice > Spoken turns,
+  "Same as the chat" first) and "Voice may only read", on by default: the daemon refuses every
+  call that could change something in a spoken turn, and the voice model hands such jobs to a
+  subagent on the chat's own model (`delegate`; you approve what it needs on screen). The panel
+  says which model is talking ("Haiku 5.5 · low") and, while a `delegate` call runs, that a
+  subagent works and on what. A Gary below API 28 shows one line in place of the settings.
 - **Settings > Voice:** voice mode on or off, the ElevenLabs key, the voice (with Hear, which
   speaks one short line through gary serve), the language, the visualizer (with a live preview),
   interrupt by talking (off by default), and the credits used this period (API 26).

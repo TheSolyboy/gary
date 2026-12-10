@@ -65,9 +65,10 @@ public func talkCaption(_ state: TalkState) -> String? {
     }
 }
 
-/// Whether the line a tap shows leads to Settings > Voice (only a setting there can fix it).
-public func talkNeedsSettings(_ state: TalkState) -> Bool {
-    state == .off || state == .noKey
+/// Whether a line that says why voice mode cannot start points to Settings > Voice (a line that
+/// does not, such as "needs a newer Gary", has no link there).
+public func voiceLineLeadsToSettings(_ line: String) -> Bool {
+    line.contains("Settings > Voice")
 }
 
 /// Which model talks in voice mode: "Haiku 5.5 · low". The voice model and effort when Settings >

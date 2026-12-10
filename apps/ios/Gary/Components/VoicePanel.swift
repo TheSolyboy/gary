@@ -22,6 +22,19 @@ struct VoicePanel: View {
 
     private var voice: VoiceModeModel { app.voice }
 
+    /// Which model talks: the voice model and effort of Settings > Voice, else the chat's own
+    /// (API 28; an older Gary has no voice model, and the line is not there).
+    private var talker: String? {
+        guard hasVoiceModel(app.health?.api), let settings = voice.settings ?? app.config?.voice else { return nil }
+        return voiceTalker(
+            settings, chatModel: chat.currentModel, chatEffort: chat.currentEffort, defaultEffort: chat.defaultEffort)
+    }
+
+    /// A subagent works for the voice model (a `delegate` call that has not finished).
+    private var helper: String? {
+        voice.helperDemo ?? voiceHelperLine(chat.transcript)
+    }
+
     var body: some View {
         let state = voice.state
         let approval = chat.transcript.pendingApprovals.first
@@ -121,6 +134,23 @@ struct VoicePanel: View {
                 .buttonStyle(GaryButtonStyle(kind: .quiet))
                 .accessibilityLabel("End voice mode")
                 .accessibilityIdentifier("voice-end")
+            }
+            if let talker {
+                Text(talker)
+                    .font(Typeface.chip)
+                    .foregroundStyle(Palette.dim)
+                    .accessibilityLabel("Talking on \(talker)")
+                    .accessibilityIdentifier("voice-model")
+            }
+            if let helper {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "person.2").font(.system(size: 11, weight: .semibold))
+                    Text(helper).font(Typeface.small)
+                }
+                .foregroundStyle(Palette.orangeLight)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("voice-helper")
             }
             if let note = noteText(state) {
                 Text(note.text)
@@ -342,23 +372,32 @@ func voicePicture(_ pixels: [UInt8], w: Int, h: Int) -> CGImage? {
         decode: nil, shouldInterpolate: false, intent: .defaultIntent)
 }
 
-/// The way into voice mode: in an empty composer, where Send is (Send comes back as soon as
-/// something is typed). A waveform, not the mic: the mic types what you say into the message.
-struct TalkButton: View {
+/// The way into voice mode: a labelled orange button over the text field, in every chat and on
+/// Home, whatever the composer holds (a draft, files, a dictation, a turn). It is never left out.
+/// When voice mode cannot start it is drawn dimmed, and a tap says why in one line. The words are
+/// there so it cannot be mistaken for the mic, which types what you say into the message.
+struct TalkPill: View {
     var identifier = "talk"
+    let state: TalkState
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "waveform")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(Palette.onButton)
-                .frame(width: 38, height: 38)
-                .background(Circle().fill(Palette.orangeButton))
+        HStack(spacing: 10) {
+            Button(action: action) {
+                Label("Talk with Gary", systemImage: "waveform")
+            }
+            .buttonStyle(SmallButtonStyle(main: !talkDimmed(state)))
+            .accessibilityHint(talkWhy(state) ?? "Voice mode: you talk, and Gary answers out loud")
+            .accessibilityIdentifier(identifier)
+            if let caption = talkCaption(state) {
+                Text(caption)
+                    .font(Typeface.small)
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(2)
+                    .accessibilityIdentifier("talk-caption")
+            }
+            Spacer(minLength: 0)
         }
-        .accessibilityLabel("Talk with Gary")
-        .accessibilityHint("Voice mode: you talk, and Gary answers out loud")
-        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -366,6 +405,8 @@ struct TalkButton: View {
 /// off says so; it does not hide).
 struct VoiceBlockedNote: View {
     let text: String
+    /// The line points to Settings > Voice (a line such as "needs a newer Gary" has no link there).
+    var showsSettings = true
     let settings: () -> Void
     let dismiss: () -> Void
 
@@ -377,10 +418,12 @@ struct VoiceBlockedNote: View {
                 Text(text)
                     .font(Typeface.small)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Settings > Voice", action: settings)
-                    .font(Typeface.sans(13, .semibold, relativeTo: .footnote))
-                    .foregroundStyle(Palette.orange)
-                    .accessibilityIdentifier("voice-blocked-settings")
+                if showsSettings {
+                    Button("Settings > Voice", action: settings)
+                        .font(Typeface.sans(13, .semibold, relativeTo: .footnote))
+                        .foregroundStyle(Palette.orange)
+                        .accessibilityIdentifier("voice-blocked-settings")
+                }
             }
             Spacer(minLength: 0)
             Button(action: dismiss) {

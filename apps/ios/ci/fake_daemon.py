@@ -33,7 +33,9 @@ Voice (API 25, 26, 28): switched off, as a fresh gary serve has it. `POST /v1/_f
 a transcription and a short clip of audio answer in the real daemon's JSON (captured from a gary
 serve with tests/fake_elevenlabs.py behind it), and the refusals are the daemon's words. API 28
 adds the spoken turn's own `model`, `effort` ("" is the chat's) and `read_only` (on) to `voice`;
-PATCH checks them in the daemon's words.
+PATCH checks them in the daemon's words. `POST /v1/_fake {"api": 23}` makes it an older Gary (health
+says 23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only);
+`{"api": 28}` puts it back. The screenshot script uses it for "needs a newer Gary".
 """
 
 from __future__ import annotations
@@ -53,6 +55,9 @@ from urllib.parse import parse_qs, unquote, urlparse
 TOKEN = "ci-fake-token"
 NOW = time.time()
 API = 28
+# What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
+# below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only.
+SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.
 PNG = base64.b64decode(
@@ -269,6 +274,17 @@ VOICE_TYPES = {"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav"
 VOICE_CLIP = base64.b64decode(
     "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"
 )
+
+
+def config_view():
+    """GET /v1/config as the Gary of SHOWN_API answers it (the real shape at API 28)."""
+    level = SHOWN_API["level"]
+    view = dict(CONFIG)
+    if level < 25:
+        view.pop("voice", None)
+    elif level < 28:
+        view["voice"] = {k: v for k, v in CONFIG["voice"].items() if k not in ("model", "effort", "read_only")}
+    return view
 
 
 def voice_ready():
@@ -1171,7 +1187,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path.split("/") if p]
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if parts == ["v1", "health"]:
-            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": API})
+            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": SHOWN_API["level"]})
         if (method == "GET" and len(parts) == 4 and parts[:2] == ["v1", "artifacts"] and parts[3] == "raw"
                 and query.get("sig")):
             # an iframe or a web view can't carry the token: the signed path stands in
@@ -1193,6 +1209,8 @@ class Handler(BaseHTTPRequestHandler):
             ask = json.loads(body or b"{}")
             if "market" in ask:
                 THEME_STATE["market_down"] = ask["market"] == "down"
+            if "api" in ask:
+                SHOWN_API["level"] = int(ask["api"])
             if "voice" in ask:
                 CONFIG["voice"]["enabled"] = ask["voice"] != "off"
                 CONFIG["secrets"]["ELEVENLABS_API_KEY"] = ask["voice"] == "on"
@@ -1415,9 +1433,9 @@ class Handler(BaseHTTPRequestHandler):
             problem = merge(CONFIG, json.loads(body or b"{}"))
             if problem:
                 return self.send_json({"error": problem}, 400)
-            return self.send_json(CONFIG)
+            return self.send_json(config_view())
         if rest == ["config"]:
-            return self.send_json(CONFIG)
+            return self.send_json(config_view())
         if len(rest) == 3 and rest[:2] == ["config", "secrets"]:
             if method == "PUT":
                 if not json.loads(body or b"{}").get("value"):
@@ -1428,7 +1446,7 @@ class Handler(BaseHTTPRequestHandler):
             voice_ready()
             for channel in CONFIG["channels"]:
                 channel["token"] = CONFIG["secrets"].get(f"GARY_{channel['name'].upper()}_TOKEN", False)
-            return self.send_json(CONFIG)
+            return self.send_json(config_view())
         if rest == ["channels"]:
             return self.send_json({"channels": CONFIG["channels"]})
         if len(rest) == 3 and rest[0] == "channels" and rest[2] == "test":

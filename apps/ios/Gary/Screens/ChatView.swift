@@ -271,6 +271,10 @@ struct ChatScreen: View {
             if appeared { chat.resume() }
             appeared = true
             if app.launch.demo == "picker" { choosing = true }
+            // back from Settings > Voice: the line that sent the owner there is out of date
+            chat.voiceBlocked = nil
+            // a screenshot: Talk with Gary over a draft
+            if app.launch.demo == "draft" { chat.text = "Remind me to call the garage tomorrow" }
             // Home's talk button opened this chat for voice mode
             if app.takeVoiceRequest() { app.voice.open(in: chat, app: app) }
             voiceDemo()
@@ -326,6 +330,12 @@ struct ChatScreen: View {
             "voice-listening": .listening, "voice-hearing": .hearing, "voice-thinking": .thinking,
             "voice-speaking": .speaking, "voice-waiting": .waiting, "voice-failed": .failed,
         ]
+        if app.launch.demo == "voice-handover" {
+            // a subagent works for the voice model
+            app.voice.showDemo(
+                .thinking, in: chat, helper: "A subagent is working on it · 1 task: Add milk to the list")
+            return
+        }
         guard let demo = app.launch.demo, let phase = phases[demo] else {
             // the Talk button tapped: voice mode, or the line saying why not
             if app.launch.demo == "voice-open" { app.voice.open(in: chat, app: app) }
@@ -624,7 +634,7 @@ struct NewChatHeader: View {
                 .font(Typeface.sans(32, .regular, relativeTo: .largeTitle))
                 .tracking(-0.8)
                 .accessibilityAddTraits(.isHeader)
-            Text("Type, or tap the mic and talk to \(chat.agent.name).")
+            Text("Type, tap the mic to dictate, or tap Talk with Gary to speak with \(chat.agent.name).")
                 .font(Typeface.callout)
                 .foregroundStyle(Palette.muted)
             VStack(alignment: .leading, spacing: 8) {
@@ -659,14 +669,25 @@ struct Composer: View {
 
     /// Something to say about the connection.
     private var linkNote: Bool { chat.link != .ok || !app.online }
-    /// The composer is empty on a Gary with voice mode: Talk instead of Send.
-    private var talks: Bool {
-        app.canVoice && chat.files.isEmpty && !chat.listening
-            && chat.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    /// Where Talk with Gary stands. The composer's own state (a draft, files, a dictation) is not
+    /// asked: the button is drawn whatever they hold.
+    private var talkNow: TalkState { app.talk(busy: chat.transcript.running) }
     /// Quiff jumped out of here and is still in the air: keep its place so nothing moves under
     /// the jump.
     private var leaving: Bool { chat.flight?.fromComposer == true }
+
+    /// A tap on Talk with Gary: ask Gary again for what may have changed, then open voice mode, or
+    /// say in one line why it cannot open. A draft, files and a dictation stay as they are.
+    private func talk() async {
+        let state = await app.talkAfterAsking(busy: chat.transcript.running)
+        if let why = talkWhy(state) {
+            chat.voiceBlocked = why
+            return
+        }
+        chat.voiceBlocked = nil
+        chat.listening = false
+        app.voice.open(in: chat, app: app)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -717,6 +738,7 @@ struct Composer: View {
             if let why = chat.voiceBlocked {
                 VoiceBlockedNote(
                     text: why,
+                    showsSettings: voiceLineLeadsToSettings(why),
                     settings: {
                         chat.voiceBlocked = nil
                         app.show(.setting(.voice))
@@ -741,6 +763,10 @@ struct Composer: View {
             SlashMenu(
                 text: $chat.text,
                 commands: chat.id == nil ? [] : ChatModel.commands)
+            // the way into voice mode: always here, a draft or a dictation does not hide it
+            TalkPill(state: talkNow) {
+                Task { await talk() }
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: chat)
                 ComposerField(
@@ -767,12 +793,6 @@ struct Composer: View {
                     }
                     .accessibilityLabel("Stop")
                     .accessibilityIdentifier("stop")
-                } else if talks {
-                    // nothing typed: voice mode is where Send will be
-                    TalkButton {
-                        chat.listening = false
-                        app.voice.open(in: chat, app: app)
-                    }
                 } else {
                     Button {
                         let fly = big
