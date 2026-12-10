@@ -607,7 +607,7 @@ kind of loader, traversal in names, and the CSP guard test. Ports 7547 to 7549. 
 - **The engine:** the active theme's stylesheet and pictures are worn at once and at launch
   (kept like the colours are), in the two builds, through the walls above. How pictures reach
   the page in the Tauri build (which talks to the daemon through its HTTP plugin, not from
-  the page) is yours to solve inside the CSP.
+  the page) is for you to work out inside the CSP.
 - **The protected zone**, exactly as decided above, with tests that try to break it from a
   hostile stylesheet: hide, move, cover, shrink, fade, scale, re-layer, outrank with
   `!important` and layers, fake look-alikes, an invisible approval under the pointer, a theme
