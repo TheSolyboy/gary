@@ -337,31 +337,38 @@ export function Themes() {
                     </div>
                     {theme && (
                       <p className="thm-by">
-                        by {themeName(theme.author)} · v{theme.version} · {theme.scheme}
+                        by {entry.id === DEFAULT_ID ? theme.author : themeName(theme.author)} · v{theme.version} · {theme.scheme}
                       </p>
                     )}
                     {theme?.description && <p className="thm-desc">{theme.description}</p>}
                     <p className="thm-meta mono">
-                      {entry.source !== "builtin" && (
-                        <span className="thm-id" data-testid="theme-id">
-                          {entry.id}
-                        </span>
-                      )}
                       {entry.source === "builtin" && "built in"}
-                      {entry.source === "file" && `a file in Gary's themes folder`}
-                      {entry.source === "market" && entry.sha && `commit ${entry.sha.slice(0, 7)}`}
-                      {link && (
-                        <a
-                          href={link}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            void openOutside(link);
-                          }}
-                        >
-                          {entry.repo}
-                          {entry.path ? `/${entry.path}` : ""}
-                        </a>
+                      {entry.source === "file" && (
+                        <>
+                          <span className="thm-id" data-testid="theme-id">
+                            {entry.id}
+                          </span>
+                          {`a file in Gary's themes folder`}
+                        </>
                       )}
+                      {entry.source === "market" && entry.sha && `commit ${entry.sha.slice(0, 7)}`}
+                      {entry.source === "market" &&
+                        (link ? (
+                          <a
+                            href={link}
+                            data-testid="theme-id"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              void openOutside(link);
+                            }}
+                          >
+                            {entry.id}
+                          </a>
+                        ) : (
+                          <span className="thm-id" data-testid="theme-id">
+                            {entry.id}
+                          </span>
+                        ))}
                     </p>
                     {entry.problem && (
                       <p className="thm-problem" role="alert" data-testid="theme-problem">
@@ -576,21 +583,22 @@ function MarketCard({
         </p>
         {t.description && <p className="thm-desc">{t.description}</p>}
         <p className="thm-meta mono">
-          <span className="thm-id" data-testid="theme-id">
-            {t.id}
-          </span>
           {installsText(t.installs)}
-          {link && (
+          {link ? (
             <a
               href={link}
+              data-testid="theme-id"
               onClick={(e) => {
                 e.preventDefault();
                 void openOutside(link);
               }}
             >
-              {t.repo}
-              {t.path ? `/${t.path}` : ""}
+              {t.id}
             </a>
+          ) : (
+            <span className="thm-id" data-testid="theme-id">
+              {t.id}
+            </span>
           )}
         </p>
         <CardProblem problem={problem} />
