@@ -1155,6 +1155,10 @@ class Agent:
             assert tool is not None
             reason = self.policy.check(name, summary)
             refused = voice_rules.refusal(tool, args) if context.state.get("read_only") else None
+            if refused is None and reason and context.state.get("read_only"):
+                # a command that needs an approval cannot be one that only reads: asking the
+                # person to approve what the kernel would then stop helps nobody
+                refused = t("voice.refused", what=t("voice.refused_approval"))
             if refused is not None:
                 # a read-only spoken turn: never run, never asked about (gary/agent/voice.py)
                 result = ToolResult(refused, True)

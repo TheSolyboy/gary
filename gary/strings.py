@@ -746,6 +746,7 @@ EN: dict[str, str] = {
         "handing it over and call delegate with the goal and the context it needs."
     ),
     "voice.refused_tool": "{tool} can change something.",
+    "voice.refused_approval": "This call is one Gary asks the person about first.",
     "voice.refused_unknown": "Gary cannot tell whether {tool} only reads, so it is not run.",
     "voice.refused_mcp": "The MCP server does not mark {tool} as read-only.",
     "voice.refused_computer": "The computer may only look in a spoken turn (screenshot, page, "

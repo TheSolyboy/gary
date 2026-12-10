@@ -164,6 +164,24 @@ def test_a_refused_write_and_the_same_call_typed(api, provider, tmp_path):
     assert READ_ONLY not in texts(provider.requests[2])
 
 
+def test_a_command_that_needs_an_approval_is_refused_before_anyone_is_asked(
+    api, provider, tmp_path
+):
+    """In a read-only spoken turn the person is never asked to approve what could not run."""
+    target = tmp_path / "scratch"
+    target.mkdir()
+    call = ("t1", "terminal", {"command": f"rm -rf {target}"})
+    provider.turns = [tool_turn(call), text_turn("I could not.")]
+    session = new_session(api)
+    spoken = run_turn(api, session, "tøm scratch", voice=True)
+    assert target.exists()
+    assert not [e for e in spoken if e["type"] == "approval_needed"]
+    refused = results(provider.requests[1])[-1]
+    assert refused["is_error"] is True
+    assert refused["content"].startswith("Refused: this is a spoken turn")
+    assert "asks the person about first" in refused["content"] and "delegate" in refused["content"]
+
+
 def test_reading_is_allowed_in_a_spoken_turn(api, provider, tmp_path):
     (tmp_path / "a.txt").write_text("innhold")
     provider.turns = [
