@@ -16,7 +16,7 @@ import { usePref } from "../lib/prefs";
 import { tookList, useThemeList, useThemeSync } from "../lib/themes";
 import { leavePlain, lookClient, lookPage, lookShell, useLook } from "../lib/look";
 import { DEFAULT_ID, usable } from "../lib/theme";
-import { Protected } from "./Guard";
+import { GaryAsks, GuardButton, Protected } from "./Guard";
 import { isJobSession, sessionTitle } from "../lib/strings";
 import { DitherGlow } from "./Dither";
 import { Icon } from "./Icons";
@@ -440,7 +440,7 @@ function WayBackBar() {
   };
   return (
     <Protected place="top">
-      <div className="thm-bar glass" role="status" data-testid="way-back">
+      <div className="thm-bar glass" role="status" data-testid="way-back" data-ink-card>
         <Icon name="shield" small />
         <span>
           {name ? (
@@ -453,13 +453,20 @@ function WayBackBar() {
           {error && <em className="err"> {error}</em>}
         </span>
         {name && (
-          <button {...part("button", "button-primary")} className="ab sm use" onClick={() => void useOwn()} disabled={busy} data-testid="way-back-keep">
+          <button className="ab sm use" onClick={() => void useOwn()} disabled={busy} data-testid="way-back-keep">
             Use Gary's own
           </button>
         )}
-        <button {...part("button")} className="ab sm" onClick={() => leavePlain(list.data)} data-testid="way-back-undo">
-          {name ? `Wear ${name} again` : "Done"}
-        </button>
+        {name ? (
+          // wears the theme (and its stylesheet) again: checked like an approval
+          <GuardButton className="ab sm" onClick={() => leavePlain(list.data)} testId="way-back-undo">
+            Wear {name} again
+          </GuardButton>
+        ) : (
+          <button className="ab sm" onClick={() => leavePlain(list.data)} data-testid="way-back-undo">
+            Done
+          </button>
+        )}
       </div>
     </Protected>
   );
@@ -564,6 +571,7 @@ export function Shell({
       <TabBar route={route} go={go} />
       {palette && <Palette go={go} onClose={close} />}
       <WayBackBar />
+      <GaryAsks />
     </div>
   );
 }

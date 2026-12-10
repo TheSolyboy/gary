@@ -1102,7 +1102,7 @@ export function Chat({
           </div>
           )}
         </section>
-        {sheetOn && !child && <GuardDock waiting={waiting} onAnswer={(a, ok) => void answer(a, ok)} onSecret={(s, v) => void secret(s, v)} />}
+        {sheetOn && <GuardDock waiting={waiting} onAnswer={(a, ok) => void answer(a, ok)} onSecret={(s, v) => void secret(s, v)} />}
         {panel ? (
           <>
             <div

@@ -23,6 +23,7 @@ import { useGary, type Route } from "../lib/context";
 import { useCached } from "../lib/hooks";
 import { ago } from "../lib/strings";
 import type { ArtifactItem } from "../lib/transcript";
+import { askGary, type Ask } from "./Guard";
 import { Icon, Spinner } from "./Icons";
 import { Markdown } from "./Markdown";
 import { part } from "../lib/parts";
@@ -74,6 +75,11 @@ export function ArtifactCard({
       </span>
     </button>
   );
+}
+
+/** What Gary asks before an artifact is deleted, while a theme's stylesheet is worn (Guard.tsx). */
+export function deleteAsk(title: string): Ask {
+  return { title: "Delete this artifact and every version of it?", lines: [title, "It cannot be brought back."], yes: "Delete", danger: true };
 }
 
 /** One html or svg version in its own sandboxed document (the daemon's /raw). */
@@ -283,10 +289,11 @@ function FullBar({
   const [naming, setNaming] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const act = async (work: () => Promise<unknown>, change: "deleted" | "changed") => {
+  const act = async (work: () => Promise<unknown>, change: "deleted" | "changed", ask?: Ask) => {
     setBusy(true);
     onProblem(null);
     try {
+      if (ask && !(await askGary(ask))) return;
       await work();
       onChanged(change);
     } catch (error) {
@@ -354,7 +361,7 @@ function FullBar({
         {asking ? (
           <span className="art-confirm" role="alert" data-testid="artifact-delete-confirm">
             Delete it and every version?
-            <button {...part("button", "button-danger")} className="ab sm danger solid" disabled={busy} onClick={() => void act(() => client.deleteArtifact(detail.id), "deleted")} data-testid="artifact-delete-yes">
+            <button {...part("button", "button-danger")} className="ab sm danger solid" disabled={busy} onClick={() => void act(() => client.deleteArtifact(detail.id), "deleted", deleteAsk(detail.title))} data-testid="artifact-delete-yes">
               Delete
             </button>
             <button {...part("button")} className="ab sm" onClick={() => setAsking(false)}>

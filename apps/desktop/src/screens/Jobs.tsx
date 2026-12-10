@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { askGary, type Ask } from "../components/Guard";
 import { Icon, Spinner } from "../components/Icons";
 import { Markdown } from "../components/Markdown";
 import { ModelPicker } from "../components/Pickers";
@@ -372,10 +373,12 @@ function JobCard({
     setProblem(null);
   }, [job.id]);
 
-  const act = async (name: string, action: () => Promise<unknown>, then: () => void) => {
+  // ask: what Gary asks in his own card first, while a theme's stylesheet is worn (Guard.tsx)
+  const act = async (name: string, action: () => Promise<unknown>, then: () => void, ask?: Ask) => {
     setBusy(name);
     setProblem(null);
     try {
+      if (ask && !(await askGary(ask))) return;
       await action();
       then();
     } catch (caught) {
@@ -386,6 +389,8 @@ function JobCard({
   };
   const running = job.last_run?.status === "running" || Boolean(job.running);
   const kind = job.kind ?? "agent";
+  /** A script that runs outside the sandbox when this job runs. */
+  const unboxed = kind === "script" && job.trusted;
   const push = answer?.push;
   const pushText =
     job.push === false || job.deliver === "silent"
@@ -512,7 +517,14 @@ function JobCard({
               {...part("button", "button-danger")} className="ab danger solid"
               disabled={busy !== null}
               data-testid="job-delete-confirm"
-              onClick={() => void act("delete", () => client.deleteJob(job.id), onDeleted)}
+              onClick={() =>
+                void act("delete", () => client.deleteJob(job.id), onDeleted, {
+                  title: `Delete the job ${job.name}?`,
+                  lines: [kind === "script" ? `script ${job.script ?? ""}` : "an agent job", "The job and its schedule go for good. Its past sessions stay in Chat."],
+                  yes: "Delete",
+                  danger: true,
+                })
+              }
             >
               {busy === "delete" ? <Spinner /> : <Icon name="trash" small />}
               Delete
@@ -528,19 +540,37 @@ function JobCard({
             {...part("button", "button-primary")} className="gen sm"
             disabled={busy !== null || running}
             data-testid="run-now"
-            onClick={() => void act("run", () => client.runJob(job.id), onRan)}
+            onClick={() =>
+              void act(
+                "run",
+                () => client.runJob(job.id),
+                onRan,
+                unboxed
+                  ? { title: `Run ${job.script} now, outside the sandbox?`, lines: [job.script ?? "", `${job.name} is trusted: its script runs with no sandbox.`], yes: "Hold to run", hold: true }
+                  : undefined,
+              )
+            }
           >
             {busy === "run" || running ? <Spinner /> : <Icon name="play" small />}
             {running ? "Running" : "Run now"}
           </button>
           <button
             {...part("button")} className="ab"
+            data-testid="job-resume"
             disabled={busy !== null}
             onClick={() =>
               void act(
                 "pause",
                 () => client.updateJob(job.id, { enabled: !job.enabled }),
                 onChanged,
+                unboxed && !job.enabled
+                  ? {
+                      title: `Resume ${job.name}? Its script runs outside the sandbox.`,
+                      lines: [job.script ?? "", `Trusted: it runs with no sandbox, ${scheduleText(job)}.`],
+                      yes: "Hold to resume",
+                      hold: true,
+                    }
+                  : undefined,
               )
             }
           >
@@ -626,6 +656,25 @@ function JobEditor({
         once_at: once ? fields.once_at : null,
         cwd: fields.cwd.trim(),
       };
+      // a script that will now run outside the sandbox (a new one, or another script): Gary asks
+      // in his own card first while a theme's stylesheet is worn (Guard.tsx)
+      const unboxed = kind === "script" && fields.trusted;
+      const was = job?.kind === "script" && job.trusted ? job.script : null;
+      if (unboxed && was !== body.script) {
+        const yes = await askGary({
+          title: `Run ${body.script} outside the sandbox?`,
+          lines: [
+            body.script ?? "",
+            `${body.name} will be trusted: its script runs with no sandbox, so it can use sudo and Gary's protected files.`,
+          ],
+          yes: "Hold to trust it",
+          hold: true,
+        });
+        if (!yes) {
+          setBusy(false);
+          return;
+        }
+      }
       const saved = job ? await client.updateJob(job.id, body) : await client.createJob(body as JobFields);
       onSaved(saved);
     } catch (caught) {
