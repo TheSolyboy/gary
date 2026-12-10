@@ -53,7 +53,8 @@ import { useCached } from "../lib/hooks";
 import { usePref } from "../lib/prefs";
 import { WEB } from "../lib/target";
 import { useUpdates } from "../lib/updates";
-import { hasThemes, useWorn } from "../lib/themes";
+import { hasThemes, tookList, useWorn } from "../lib/themes";
+import { DEFAULT_ID } from "../lib/theme";
 import { ThemePreview } from "../components/ThemePreview";
 import { agentToolsNote, modelLabel } from "../lib/strings";
 import { transportName } from "../lib/transport";
@@ -61,6 +62,7 @@ import { VISUALIZERS, visualizerId, type VisualizerId } from "../lib/visualizers
 import { voiceKey } from "../lib/voice";
 import { playClip } from "../lib/voiceAudio";
 import { ConnectionForm } from "./ConnectionForm";
+import { part } from "../lib/parts";
 
 // The iPhone app's pairing code (and its QR library) only in the app: the web UI has no token.
 // The mode is compared here, not through WEB, so the web build drops the import entirely.
@@ -82,6 +84,7 @@ const KEYS: [string, string][] = [
   ["New line", "Shift Enter"],
   ["Stop a turn", "Esc"],
   ["Voice mode on or off", "Ctrl Shift Space"],
+  ["Gary's own look in this window (the way back from a theme)", "Ctrl Shift 0"],
   ["In voice mode: stop him, or hold to talk", "Space"],
   ["Search memories", "/"],
   ["Zoom the constellation", "Scroll or pinch, + and −, 0 to fit"],
@@ -276,7 +279,7 @@ export function Settings({
   let body: ReactNode;
   if (page.needsConfig && !config) {
     body = !problem && (
-      <section className="glass">
+      <section {...part("card")} className="glass">
         <Spinner /> Reading the settings…
       </section>
     );
@@ -389,7 +392,7 @@ export function Settings({
               <div className="banner err" data-testid="settings-problem">
                 <Icon name="x" small />
                 <span className="grow">{problem}</span>
-                <button className="ab" onClick={() => setProblem(null)}>
+                <button {...part("button")} className="ab" onClick={() => setProblem(null)}>
                   Dismiss
                 </button>
               </div>
@@ -448,7 +451,7 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="glass" id={`set-${id}`} data-testid={`settings-${id}`}>
+    <section {...part("card")} className="glass" id={`set-${id}`} data-testid={`settings-${id}`}>
       <h2>{title}</h2>
       {intro && (
         <p>
@@ -658,7 +661,7 @@ function TitleSettings({
         />
         {model && (
           <button
-            className="ab sm"
+            {...part("button")} className="ab sm"
             onClick={() => void change({ titles: { model: "" } })}
             data-testid="titles-off"
           >
@@ -919,7 +922,7 @@ function VoicePicker({
             </button>
             {voice && (
               <button
-                className="ab"
+                {...part("button")} className="ab"
                 onClick={() => void play(voice)}
                 disabled={playing !== null}
                 aria-label={`Hear ${voice.name}`}
@@ -1072,13 +1075,13 @@ function SubscriptionRow({
           </p>
           <div className="btns">
             <button
-              className="gen sm"
+              {...part("button", "button-primary")} className="gen sm"
               onClick={() => void set(true).catch(() => setAsking(false))}
               data-testid="subscription-confirm"
             >
               Turn on anyway
             </button>
-            <button className="ab" onClick={() => setAsking(false)}>
+            <button {...part("button")} className="ab" onClick={() => setAsking(false)}>
               Cancel
             </button>
           </div>
@@ -1144,14 +1147,14 @@ export function SecretRow({
             autoFocus
           />
           <button
-            className="gen sm"
+            {...part("button", "button-primary")} className="gen sm"
             disabled={!value.trim() || saving}
             type="submit"
           >
             Save
           </button>
           <button
-            className="ab"
+            {...part("button")} className="ab"
             type="button"
             onClick={() => setEditing(false)}
           >
@@ -1161,7 +1164,7 @@ export function SecretRow({
       ) : (
         <div className="btns">
           <button
-            className="ab"
+            {...part("button")} className="ab"
             onClick={() => setEditing(true)}
             data-testid="secret-edit"
           >
@@ -1170,7 +1173,7 @@ export function SecretRow({
           </button>
           {set && (
             <button
-              className="ab danger"
+              {...part("button", "button-danger")} className="ab danger"
               onClick={() => void save(name, null)}
               data-testid="secret-remove"
             >
@@ -1255,7 +1258,7 @@ function AgentsSection({
           </span>
           <div className="btns">
             <button
-              className="ab"
+              {...part("button")} className="ab"
               onClick={() => setEditing(agent)}
               data-testid="agent-edit"
             >
@@ -1267,7 +1270,7 @@ function AgentsSection({
                 <>
                   <span className="fine">Its sessions stay.</span>
                   <button
-                    className="ab danger solid"
+                    {...part("button", "button-danger")} className="ab danger solid"
                     onClick={() => {
                       setRemoving(null);
                       void change({ agents: { [agent.id]: null } });
@@ -1276,13 +1279,13 @@ function AgentsSection({
                   >
                     Remove {agent.name}
                   </button>
-                  <button className="ab" onClick={() => setRemoving(null)}>
+                  <button {...part("button")} className="ab" onClick={() => setRemoving(null)}>
                     Cancel
                   </button>
                 </>
               ) : (
                 <button
-                  className="ab danger"
+                  {...part("button", "button-danger")} className="ab danger"
                   onClick={() => setRemoving(agent.id)}
                   data-testid="agent-remove"
                 >
@@ -1307,7 +1310,7 @@ function AgentsSection({
       ) : (
         <div className="btns" style={{ marginTop: 12 }}>
           <button
-            className="gen sm"
+            {...part("button", "button-primary")} className="gen sm"
             onClick={() => setEditing("new")}
             data-testid="agent-add"
           >
@@ -1444,7 +1447,7 @@ function AgentForm({
               {model && (
                 <button
                   type="button"
-                  className="ab"
+                  {...part("button")} className="ab"
                   onClick={() => setModel(null)}
                 >
                   Use the default
@@ -1491,14 +1494,14 @@ function AgentForm({
       </div>
       <div className="btns" style={{ marginTop: 10 }}>
         <button
-          className="gen sm"
+          {...part("button", "button-primary")} className="gen sm"
           type="submit"
           disabled={!valid}
           data-testid="agent-save"
         >
           Save
         </button>
-        <button className="ab" type="button" onClick={onCancel}>
+        <button {...part("button")} className="ab" type="button" onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -1663,7 +1666,7 @@ function ChannelCard({
                 aria-label={`${info.title} allowed user ids`}
                 data-testid="channel-allow"
               />
-              <button className="gen sm" type="submit" disabled={!changed}>
+              <button {...part("button", "button-primary")} className="gen sm" type="submit" disabled={!changed}>
                 Save
               </button>
             </form>
@@ -1701,7 +1704,7 @@ function ChannelCard({
               )}
             </span>
             <button
-              className="ab"
+              {...part("button")} className="ab"
               disabled={!channel.token || !channel.allow.length}
               onClick={async () => {
                 setTesting(null);
@@ -1810,7 +1813,7 @@ function MemorySection({
                 data-testid="memory-bank"
               />
               <button
-                className="gen sm"
+                {...part("button", "button-primary")} className="gen sm"
                 disabled={busy || !bank.trim() || bank === memory.bank}
                 type="submit"
               >
@@ -2044,7 +2047,7 @@ export function RecallGateBlock({
               aria-label="Gate timeout in milliseconds"
             />
           </label>
-          <button className="gen sm" type="submit" disabled={!advancedChanged}>
+          <button {...part("button", "button-primary")} className="gen sm" type="submit" disabled={!advancedChanged}>
             Save
           </button>
         </form>
@@ -2064,7 +2067,7 @@ export function RecallGateBlock({
             aria-label="A message to test"
             data-testid="gate-test-input"
           />
-          <button className="gen sm" type="submit" disabled={!message.trim() || testing} data-testid="gate-test">
+          <button {...part("button", "button-primary")} className="gen sm" type="submit" disabled={!message.trim() || testing} data-testid="gate-test">
             {testing ? <Spinner /> : "Test"}
           </button>
         </form>
@@ -2179,7 +2182,7 @@ function SecuritySection({
                 />
                 {trust.model && (
                   <button
-                    className="ab sm"
+                    {...part("button")} className="ab sm"
                     onClick={() => void change({ trust: { model: "" } })}
                     data-testid="trust-model-reset"
                   >
@@ -2206,7 +2209,7 @@ function SecuritySection({
           </span>
         </Row>
         <Row label="Decisions">
-          <a className="ab sm" href="#/settings/trust-log" data-testid="open-trust-log">
+          <a {...part("button")} className="ab sm" href="#/settings/trust-log" data-testid="open-trust-log">
             Open the trust log
           </a>
         </Row>
@@ -2279,7 +2282,7 @@ function ComputerSettings({
           <Row label="Computer">
             <span className="srow-gap">
               <Switch on label="Computer on" onChange={(on) => void change({ computer: { enabled: on } })} testId="computer-enabled" />
-              <a className="ab sm" href="#/computer">
+              <a {...part("button")} className="ab sm" href="#/computer">
                 Open the live view
               </a>
             </span>
@@ -2294,7 +2297,7 @@ function ComputerSettings({
               }}
             >
               <input value={idle} inputMode="numeric" onChange={(e) => setIdle(e.target.value)} aria-label="Idle minutes" />
-              <button className="gen sm" type="submit">
+              <button {...part("button", "button-primary")} className="gen sm" type="submit">
                 Save
               </button>
             </form>
@@ -2364,7 +2367,7 @@ function VaultSettings({
         error ? <p className="fine err">{error}</p> : <Spinner />
       ) : vault.state === "absent" ? (
         <Row label="Status">
-          <a className="ab sm" href="#/vault" data-testid="vault-open">
+          <a {...part("button")} className="ab sm" href="#/vault" data-testid="vault-open">
             Set it up on the Vault screen
           </a>
         </Row>
@@ -2376,11 +2379,11 @@ function VaultSettings({
                 {vault.state}, {vault.items} items
               </span>
               {vault.state === "unlocked" && (
-                <button className="ab sm" onClick={() => void client.vaultPost("lock").then(done, fail)} data-testid="vault-settings-lock">
+                <button {...part("button")} className="ab sm" onClick={() => void client.vaultPost("lock").then(done, fail)} data-testid="vault-settings-lock">
                   Lock now
                 </button>
               )}
-              <a className="ab sm" href="#/vault">
+              <a {...part("button")} className="ab sm" href="#/vault">
                 Open the Vault
               </a>
             </span>
@@ -2398,7 +2401,7 @@ function VaultSettings({
             <span className="srow-gap">
               <span className="chip idle mono">{vault.unlock}</span>
               {(vault.auto_unlock_offered || vault.unlock === "auto") && (
-                <button className="ab sm" onClick={() => setForm("mode")} data-testid="vault-mode">
+                <button {...part("button")} className="ab sm" onClick={() => setForm("mode")} data-testid="vault-mode">
                   {vault.unlock === "auto" ? "Use the passphrase" : "Unlock by itself"}
                 </button>
               )}
@@ -2406,10 +2409,10 @@ function VaultSettings({
           </Row>
           <Row label="Passphrase">
             <span className="srow-gap">
-              <button className="ab sm" onClick={() => setForm("passphrase")} data-testid="vault-change-passphrase">
+              <button {...part("button")} className="ab sm" onClick={() => setForm("passphrase")} data-testid="vault-change-passphrase">
                 Change
               </button>
-              <button className="ab sm" onClick={() => setForm("export")} data-testid="vault-export">
+              <button {...part("button")} className="ab sm" onClick={() => setForm("export")} data-testid="vault-export">
                 Export, encrypted
               </button>
             </span>
@@ -2461,10 +2464,10 @@ function VaultSettings({
                   onChange={(e) => setNext(e.target.value)}
                 />
               )}
-              <button className="gen sm" type="submit" disabled={!old || (form === "passphrase" && next.length < 8)}>
+              <button {...part("button", "button-primary")} className="gen sm" type="submit" disabled={!old || (form === "passphrase" && next.length < 8)}>
                 {form === "export" ? "Export" : "Save"}
               </button>
-              <button className="ab sm" type="button" onClick={() => done()}>
+              <button {...part("button")} className="ab sm" type="button" onClick={() => done()}>
                 Cancel
               </button>
             </form>
@@ -2641,7 +2644,7 @@ function LearningSection({
                     disabled={!learning.dream}
                   />
                   <button
-                    className="gen sm"
+                    {...part("button", "button-primary")} className="gen sm"
                     disabled={busy || !at || at === learning.dream_at}
                     type="submit"
                   >
@@ -2670,7 +2673,7 @@ function LearningSection({
                     data-testid="learning-dream-model"
                   />
                   <button
-                    className="gen sm"
+                    {...part("button", "button-primary")} className="gen sm"
                     disabled={
                       busy ||
                       (model.trim() || null) === (learning.dream_model ?? null)
@@ -2844,7 +2847,7 @@ function ReviewSettings({
               />
               {review.model && (
                 <button
-                  className="ab sm"
+                  {...part("button")} className="ab sm"
                   onClick={() => void change({ review: { model: "" } })}
                   data-testid="review-model-reset"
                 >
@@ -2861,15 +2864,29 @@ function ReviewSettings({
 
 function AppearanceSection() {
   const [toolsOpen, setToolsOpen] = usePref("toolsOpen");
-  const { health } = useGary();
+  const { health, client } = useGary();
   const worn = useWorn();
   const themes = hasThemes(health.api);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  // the way back that no theme can style: Settings wears no theme stylesheet (lib/look.ts)
+  const wearOwn = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      tookList(client, await client.useTheme(DEFAULT_ID));
+    } catch (error) {
+      setProblem((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Section
       id="appearance"
       title="Appearance"
       intro="The theme is Gary's, the same in every app and browser. The rest is kept in this app or browser."
-      info="A theme changes the colours, the fonts and the corners. Pick one on the Themes screen, or make your own."
+      info="A theme changes the colours, the fonts and the corners, and can change the layout too. Pick one on the Themes screen, or make your own. Ctrl Shift 0 wears Gary's own look in this window whatever the theme."
     >
       <div className="set-theme" data-testid="appearance-theme">
         <ThemePreview theme={worn.theme} name={worn.theme.name} small />
@@ -2879,12 +2896,24 @@ function AppearanceSection() {
             by {worn.theme.author} · {worn.theme.scheme}
           </span>
           {themes ? (
-            <a className="ab sm" href="#/themes" data-testid="appearance-themes">
+            <a {...part("button")} className="ab sm" href="#/themes" data-testid="appearance-themes">
               <Icon name="themes" small /> Themes
             </a>
           ) : (
             <span className="fine">This Gary is too old for other themes.</span>
           )}
+          {themes && worn.id !== DEFAULT_ID && !worn.previewing && (
+            <button
+              {...part("button")}
+              className="ab sm"
+              onClick={() => void wearOwn()}
+              disabled={busy}
+              data-testid="appearance-own"
+            >
+              <Icon name="shield" small /> Wear Gary's own look
+            </button>
+          )}
+          {problem && <span className="fine err">{problem}</span>}
         </div>
       </div>
       <MotionChoice />
@@ -2925,7 +2954,7 @@ function ConnectionSections({
   return (
     <div id="set-connection">
       {WEB ? (
-        <section className="glass" data-testid="settings-connection">
+        <section {...part("card")} className="glass" data-testid="settings-connection">
           <h2>Signed in</h2>
           <p>
             This page is served by the Gary it shows.
@@ -2945,7 +2974,7 @@ function ConnectionSections({
           ) : null}
           <div className="btns" style={{ marginTop: 14 }}>
             <button
-              className="ab danger"
+              {...part("button", "button-danger")} className="ab danger"
               onClick={disconnect}
               data-testid="sign-out"
             >
@@ -2955,7 +2984,7 @@ function ConnectionSections({
           </div>
         </section>
       ) : (
-        <section className="glass" data-testid="settings-connection">
+        <section {...part("card")} className="glass" data-testid="settings-connection">
           <h2>Connection</h2>
           <p>
             Which gary serve this app talks to.
@@ -2974,14 +3003,14 @@ function ConnectionSections({
             </Suspense>
           )}
           <div className="btns" style={{ marginTop: 14 }}>
-            <button className="ab danger" onClick={disconnect}>
+            <button {...part("button", "button-danger")} className="ab danger" onClick={disconnect}>
               <Icon name="x" small />
               Forget the token
             </button>
           </div>
         </section>
       )}
-      <section className="glass" data-testid="settings-link">
+      <section {...part("card")} className="glass" data-testid="settings-link">
         <h2>
           {WEB ? "How this page reaches Gary" : "How the app reaches Gary"}
         </h2>
@@ -3038,7 +3067,7 @@ function ConnectionSections({
 function KeysSection() {
   const mac = navigator.platform.toLowerCase().includes("mac");
   return (
-    <section className="glass" id="set-keys" data-testid="settings-keys">
+    <section {...part("card")} className="glass" id="set-keys" data-testid="settings-keys">
       <h2>Keyboard shortcuts</h2>
       {KEYS.map(([what, key]) => (
         <div className="kv" key={what}>
@@ -3057,7 +3086,7 @@ function AboutSection() {
   const updates = useUpdates();
   const api = health.api ?? 1;
   return (
-    <section className="glass" id="set-about" data-testid="settings-about">
+    <section {...part("card")} className="glass" id="set-about" data-testid="settings-about">
       <h2>About</h2>
       <div className="kv">
         <span>App</span>

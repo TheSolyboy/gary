@@ -15,6 +15,7 @@ import { useCached } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
 import { INBOX_SHOWN, ago, groupSessions, isJobSession, sessionTitle, splitInbox } from "../lib/strings";
 import { Icon } from "./Icons";
+import { part } from "../lib/parts";
 
 interface MenuAt {
   id: string;
@@ -200,7 +201,7 @@ export function SessionPane({
           <span className={why ? "bad" : ""}>{why ?? "Delete this chat?"}</span>
           {!why && (
             <button
-              className="ab sm danger solid"
+              {...part("button", "button-danger")} className="ab sm danger solid"
               onClick={() => void remove(session)}
               disabled={working === session.id}
               data-testid="session-delete-confirm"
@@ -210,7 +211,7 @@ export function SessionPane({
             </button>
           )}
           <button
-            className="ab sm"
+            {...part("button")} className="ab sm"
             onClick={() => {
               setAsking(null);
               setProblem(null);
@@ -252,6 +253,7 @@ export function SessionPane({
       <div
         key={session.id}
         className={`srow-w${menu?.id === session.id ? " menu" : ""}`}
+        {...part("session")}
         data-testid="session-row"
         data-pinned={session.pinned ? "true" : undefined}
         data-unread={unread ? "true" : undefined}
@@ -320,9 +322,9 @@ export function SessionPane({
   const target = menu ? sessions.find((s) => s.id === menu.id) : null;
 
   return (
-    <aside className="spane" data-testid="session-pane" aria-label="Sessions">
+    <aside className="spane" data-testid="session-pane" aria-label="Sessions" {...part("sessions")}>
       <div className="spane-h">
-        <button className="newc" onClick={() => open(null)} data-testid="new-chat">
+        <button className="newc" onClick={() => open(null)} data-testid="new-chat" {...part("new-chat", "button", "button-primary")}>
           <Icon name="plus" small />
           <span>New chat</span>
         </button>
@@ -384,6 +386,7 @@ export function SessionPane({
           <div
             ref={menuRef}
             className="pop floating smenu"
+            {...part("menu")}
             role="menu"
             aria-label={sessionTitle(target.title, target.id)}
             style={{ left: menu.x, top: menu.y, width: MENU_W }}

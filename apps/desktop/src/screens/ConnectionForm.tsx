@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Icon, Spinner } from "../components/Icons";
 import { ApiError, GaryClient, type Connection, type Health, type Status } from "../lib/api";
 import { DEFAULT_URL, isTauri, readLocalGary } from "../lib/settings";
+import { part } from "../lib/parts";
 
 type Result =
   | { kind: "idle" }
@@ -115,16 +116,16 @@ export function ConnectionForm({
       </div>
       <div className="btns">
         {isTauri() && (
-          <button type="button" className="ab" onClick={() => void useLocal()}>
+          <button type="button" {...part("button")} className="ab" onClick={() => void useLocal()}>
             <Icon name="key" small />
             Use this machine's Gary
           </button>
         )}
         <span className="grow" />
-        <button type="button" className="ab" onClick={() => void test()} disabled={result.kind === "busy"}>
+        <button type="button" {...part("button")} className="ab" onClick={() => void test()} disabled={result.kind === "busy"}>
           Test
         </button>
-        <button type="submit" className="gen" disabled={result.kind === "busy" || !token.trim()}>
+        <button type="submit" {...part("button", "button-primary")} className="gen" disabled={result.kind === "busy" || !token.trim()}>
           <Icon name="arrow" small />
           {submitLabel}
         </button>

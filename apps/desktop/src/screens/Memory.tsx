@@ -51,6 +51,7 @@ import {
   splitFact,
 } from "../lib/memory";
 import { compactNumber, sessionTitle } from "../lib/strings";
+import { part } from "../lib/parts";
 
 type Kind = "all" | MemoryKind;
 
@@ -350,7 +351,7 @@ export function MemoryScreen({
             </button>
           </div>
 
-          <div className="mstage glass">
+          <div {...part("card")} className="mstage glass">
             {scene && scene.graph.nodes.length > 0 && (
               <MemoryView
                 ref={view}
@@ -532,7 +533,7 @@ function Stats({
   const max = data ? Math.max(1, ...Object.values(data.kinds)) : 1;
   return (
     <>
-      <div className="card glass" data-testid="memory-stats">
+      <div {...part("card")} className="card glass" data-testid="memory-stats">
         <div className="ch">
           <b>Bank</b>
           <em className="mono">{data?.bank ?? "–"}</em>
@@ -577,13 +578,13 @@ function Stats({
           <b className="mono">{graph ? compactNumber(graph.edges.length) : "–"}</b>
         </div>
         <div className="acts">
-          <button className="ab" onClick={onReload}>
+          <button {...part("button")} className="ab" onClick={onReload}>
             <Icon name="refresh" small />
             Reload
           </button>
         </div>
       </div>
-      <div className="card glass">
+      <div {...part("card")} className="card glass">
         <div className="ch">
           <b>Entities</b>
           <em>{entities.data ? `${compactNumber(entities.data.total)} known` : ""}</em>
@@ -601,7 +602,7 @@ function Stats({
           <div className="none">{entities.error ? "Could not read them." : "None yet."}</div>
         )}
       </div>
-      <div className="card glass mtipcard">
+      <div {...part("card")} className="card glass mtipcard">
         <div className="ch">
           <b>Reading the picture</b>
         </div>
@@ -629,7 +630,7 @@ function Matches({
 }) {
   const items = matches.items.filter((item) => !gone.has(item.id));
   return (
-    <div className="card glass mlist" data-testid="memory-matches">
+    <div {...part("card")} className="card glass mlist" data-testid="memory-matches">
       <div className="ch">
         <b>Matches</b>
         <em className="o">
@@ -769,19 +770,19 @@ function Detail({
   };
 
   return (
-    <div className="card glass mdetail" data-testid="memory-detail">
+    <div {...part("card")} className="card glass mdetail" data-testid="memory-detail">
       <div className="ch">
         <span className="mdh">
           <i className={`chip ${memory.fact_type ?? ""}`}>{kindLabel(memory.fact_type)}</i>
           <em>{memoryDate(memory)}</em>
         </span>
         {back !== null ? (
-          <button className="ab back" onClick={onClose} data-testid="back-to-matches">
+          <button {...part("button")} className="ab back" onClick={onClose} data-testid="back-to-matches">
             <Icon name="chevron" small className="flip" />
             Matches <em className="mono">{back}</em>
           </button>
         ) : (
-          <button className="tb sm" aria-label="Close" onClick={onClose}>
+          <button {...part("button", "button-icon")} className="tb sm" aria-label="Close" onClick={onClose}>
             <Icon name="x" small />
           </button>
         )}
@@ -821,7 +822,7 @@ function Detail({
           </p>
           <div className="acts">
             <button
-              className="gen sm"
+              {...part("button", "button-primary")} className="gen sm"
               onClick={() => void save()}
               disabled={busy || !draft.text.trim()}
               data-testid="memory-save"
@@ -829,7 +830,7 @@ function Detail({
               {busy ? <Spinner /> : <Icon name="check" small />}
               Save
             </button>
-            <button className="ab" onClick={() => setMode("view")} disabled={busy}>
+            <button {...part("button")} className="ab" onClick={() => setMode("view")} disabled={busy}>
               Cancel
             </button>
           </div>
@@ -958,7 +959,7 @@ function Detail({
           </span>
           <div className="acts">
             <button
-              className="ab danger solid"
+              {...part("button", "button-danger")} className="ab danger solid"
               onClick={() => void remove()}
               disabled={busy}
               data-testid="memory-delete-confirm"
@@ -966,7 +967,7 @@ function Detail({
               {busy ? <Spinner /> : <Icon name="trash" small />}
               Delete
             </button>
-            <button className="ab" onClick={() => setMode("view")} disabled={busy}>
+            <button {...part("button")} className="ab" onClick={() => setMode("view")} disabled={busy}>
               Keep it
             </button>
           </div>
@@ -978,7 +979,7 @@ function Detail({
           {changeable && canEdit ? (
             <>
               <button
-                className="ab"
+                {...part("button")} className="ab"
                 onClick={startEdit}
                 disabled={reading}
                 data-testid="memory-edit-button"
@@ -987,7 +988,7 @@ function Detail({
                 Edit
               </button>
               <button
-                className="ab danger"
+                {...part("button", "button-danger")} className="ab danger"
                 onClick={() => setMode("delete")}
                 data-testid="memory-delete"
               >

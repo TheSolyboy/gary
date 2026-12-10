@@ -21,6 +21,7 @@ import {
   undoState,
 } from "../lib/learning";
 import { ago } from "../lib/strings";
+import { part } from "../lib/parts";
 
 export function Learning({ go }: { go: (r: Route) => void }) {
   const { client } = useGary();
@@ -89,7 +90,7 @@ export function Learning({ go }: { go: (r: Route) => void }) {
       >
         {data && (
           <button
-            className="ab"
+            {...part("button")} className="ab"
             disabled={data.dreaming || busy === "dream"}
             onClick={() => void act("dream", () => client.dreamNow(data.agent))}
             data-testid="dream-now"
@@ -111,14 +112,14 @@ export function Learning({ go }: { go: (r: Route) => void }) {
               {problem}
             </div>
           )}
-          {loaded.error && !data && <div className="none glass">{loaded.error.message}</div>}
+          {loaded.error && !data && <div {...part("card")} className="none glass">{loaded.error.message}</div>}
           {!data && !loaded.error && (
             <div className="mnote">
               <Spinner /> Reading what Gary learned...
             </div>
           )}
           {data && log.length === 0 && (
-            <div className="none glass lnone">
+            <div {...part("card")} className="none glass lnone">
               <b>Nothing learned yet.</b> When you correct Gary, it saves the rule here, and every
               night dreaming looks over the day's sessions. You can change or undo all of it.
             </div>
@@ -136,7 +137,7 @@ export function Learning({ go }: { go: (r: Route) => void }) {
           </div>
           {data && data.log.length >= 50 && (
             <button
-              className="ab lmore"
+              {...part("button")} className="ab lmore"
               onClick={async () => {
                 const last = log[log.length - 1];
                 const page = await client.learningLog(data.agent, last.id);
@@ -150,7 +151,7 @@ export function Learning({ go }: { go: (r: Route) => void }) {
 
         <section className="rcol">
           {data && (
-            <div className="card glass" data-testid="learning-rules">
+            <div {...part("card")} className="card glass" data-testid="learning-rules">
               <div className="ch">
                 <b>Rules in the prompt</b>
                 <span className="mut mono">{live.filter((l) => l.in_prompt).length}</span>
@@ -175,7 +176,7 @@ export function Learning({ go }: { go: (r: Route) => void }) {
             </div>
           )}
           {data && retired.length > 0 && (
-            <details className="card glass lretired" data-testid="learning-retired">
+            <details {...part("card")} className="card glass lretired" data-testid="learning-retired">
               <summary>
                 <b>Retired</b> <span className="mut mono">{retired.length}</span>
               </summary>
@@ -193,7 +194,7 @@ export function Learning({ go }: { go: (r: Route) => void }) {
             </details>
           )}
           {data && (
-            <div className="card glass" data-testid="learning-dreams">
+            <div {...part("card")} className="card glass" data-testid="learning-dreams">
               <div className="ch">
                 <b>Dreaming</b>
                 <span className="mut mono">
@@ -270,7 +271,7 @@ function EntryRow({
         </span>
         <span className="grow" />
         {undo.can && !sure && (
-          <button className="ab sm" onClick={() => (undo.note ? setSure(true) : onUndo())} disabled={busy}>
+          <button {...part("button")} className="ab sm" onClick={() => (undo.note ? setSure(true) : onUndo())} disabled={busy}>
             {busy ? <Spinner /> : <Icon name="refresh" small />}
             Undo
           </button>
@@ -303,11 +304,11 @@ function EntryRow({
       {sure && (
         <div className="btns lsure">
           <span className="fine">Undo anyway? {undo.note}</span>
-          <button className="ab sm" onClick={() => setSure(false)}>
+          <button {...part("button")} className="ab sm" onClick={() => setSure(false)}>
             Keep
           </button>
           <button
-            className="gen sm"
+            {...part("button", "button-primary")} className="gen sm"
             onClick={() => {
               setSure(false);
               onUndo();
@@ -370,11 +371,11 @@ function LessonRow({
       <div className="lacts">
         {editing ? (
           <>
-            <button className="ab sm" onClick={() => (setEditing(false), setText(lesson.text))}>
+            <button {...part("button")} className="ab sm" onClick={() => (setEditing(false), setText(lesson.text))}>
               Cancel
             </button>
             <button
-              className="gen sm"
+              {...part("button", "button-primary")} className="gen sm"
               disabled={busy || !text.trim() || text.trim() === lesson.text}
               onClick={() => {
                 onSave?.(text.trim());
@@ -387,19 +388,19 @@ function LessonRow({
         ) : (
           <>
             {onSave && (
-              <button className="ab sm" onClick={() => setEditing(true)} disabled={busy}>
+              <button {...part("button")} className="ab sm" onClick={() => setEditing(true)} disabled={busy}>
                 <Icon name="pen" small />
                 Edit
               </button>
             )}
             {onRetire && (
-              <button className="ab sm" onClick={onRetire} disabled={busy}>
+              <button {...part("button")} className="ab sm" onClick={onRetire} disabled={busy}>
                 <Icon name="minus" small />
                 Retire
               </button>
             )}
             {onRestore && (
-              <button className="ab sm" onClick={onRestore} disabled={busy}>
+              <button {...part("button")} className="ab sm" onClick={onRestore} disabled={busy}>
                 <Icon name="refresh" small />
                 Bring back
               </button>

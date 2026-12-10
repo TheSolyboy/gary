@@ -12,6 +12,7 @@ import { GaryProvider } from "../lib/context";
 import { currentSession, pageOrigin, signOut, webFetch, type WebSession } from "../lib/web";
 import { Screens } from "../Screens";
 import { Login } from "./Login";
+import { part } from "../lib/parts";
 
 type State =
   | { phase: "loading" }
@@ -76,11 +77,11 @@ export function WebApp() {
   if (state.phase === "problem") {
     return (
       <div className="connect">
-        <div className="card glass" data-testid="web-problem">
+        <div {...part("card")} className="card glass" data-testid="web-problem">
           <h1>Gary is not answering</h1>
           <div className="banner err">{state.message}</div>
           <div className="btns">
-            <button className="gen" onClick={() => window.location.reload()}>
+            <button {...part("button", "button-primary")} className="gen" onClick={() => window.location.reload()}>
               Try again
             </button>
           </div>

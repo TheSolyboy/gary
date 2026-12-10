@@ -17,6 +17,7 @@ import { describeCron, looksLikeCron } from "../lib/cron";
 import { useCached, useTicker } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
 import { ago, duration, homePath, modelLabel, until } from "../lib/strings";
+import { part } from "../lib/parts";
 
 type Panel = { kind: "view" } | { kind: "new" } | { kind: "edit"; job: Job };
 
@@ -57,7 +58,7 @@ export function Jobs({ go }: { go: (r: Route) => void }) {
   return (
     <>
       <TopBar crumbs={<b>Jobs</b>}>
-        <button className="ab" onClick={() => setPanel({ kind: "new" })} data-testid="new-job">
+        <button {...part("button")} className="ab" onClick={() => setPanel({ kind: "new" })} data-testid="new-job">
           <Icon name="plus" small />
           New job
         </button>
@@ -70,7 +71,7 @@ export function Jobs({ go }: { go: (r: Route) => void }) {
               {list.length ? `${list.length} ${list.length === 1 ? "job" : "jobs"}` : ""}
             </span>
           </div>
-          <div className="tbl glass jtbl" data-testid="jobs-table">
+          <div {...part("card")} className="tbl glass jtbl" data-testid="jobs-table">
             <div className="tr th">
               <span>Job</span>
               <span>Schedule</span>
@@ -135,7 +136,7 @@ export function Jobs({ go }: { go: (r: Route) => void }) {
               </div>
               <div className="runs" data-testid="job-runs">
                 {runs.data && runs.data.runs.length === 0 && (
-                  <div className="none glass rnone">Not run yet. Run now to try it.</div>
+                  <div {...part("card")} className="none glass rnone">Not run yet. Run now to try it.</div>
                 )}
                 {runs.data?.runs.map((run) => (
                   <RunRow
@@ -194,7 +195,7 @@ export function Jobs({ go }: { go: (r: Route) => void }) {
             />
           )}
           {panel.kind === "view" && !selected && jobs.data && (
-            <div className="card glass">
+            <div {...part("card")} className="card glass">
               <div className="ch">
                 <b>Jobs</b>
               </div>
@@ -204,7 +205,7 @@ export function Jobs({ go }: { go: (r: Route) => void }) {
                 you can answer. Jobs run while gary serve runs.
               </p>
               <div className="acts" style={{ marginTop: 12 }}>
-                <button className="gen sm" onClick={() => setPanel({ kind: "new" })}>
+                <button {...part("button", "button-primary")} className="gen sm" onClick={() => setPanel({ kind: "new" })}>
                   <Icon name="plus" small />
                   New job
                 </button>
@@ -331,7 +332,7 @@ function RunRow({
           )}
           {run.session_id && !gone && (
             <div className="acts">
-              <button className="ab" onClick={() => onSession(run.session_id!)} data-testid="run-open-chat">
+              <button {...part("button")} className="ab" onClick={() => onSession(run.session_id!)} data-testid="run-open-chat">
                 <Icon name="chat" small />
                 {run.delivered ? "Open in the Inbox" : "Open the session"}
               </button>
@@ -398,12 +399,12 @@ function JobCard({
             : `on, but ${push.reason}`;
 
   return (
-    <div className="card glass" data-testid="job-card">
+    <div {...part("card")} className="card glass" data-testid="job-card">
       <div className="ch jch">
         <b>{job.name}</b>
         <em className={job.enabled ? "o" : ""}>{job.enabled ? "on" : "paused"}</em>
         <button
-          className="tb sm"
+          {...part("button", "button-icon")} className="tb sm"
           aria-label="Delete job"
           title="Delete job"
           onClick={() => setConfirm(true)}
@@ -490,7 +491,7 @@ function JobCard({
       )}
       {job.last_run?.delivered && job.last_run.session_id && (
         <div className="acts" style={{ marginTop: 8 }}>
-          <button className="ab" onClick={() => onOpenChat(job.last_run!.session_id!)} data-testid="job-open-chat">
+          <button {...part("button")} className="ab" onClick={() => onOpenChat(job.last_run!.session_id!)} data-testid="job-open-chat">
             <Icon name="chat" small />
             Open its chat
           </button>
@@ -508,7 +509,7 @@ function JobCard({
           <span>The job and its schedule go. Its past sessions stay in Chat.</span>
           <div className="acts">
             <button
-              className="ab danger solid"
+              {...part("button", "button-danger")} className="ab danger solid"
               disabled={busy !== null}
               data-testid="job-delete-confirm"
               onClick={() => void act("delete", () => client.deleteJob(job.id), onDeleted)}
@@ -516,7 +517,7 @@ function JobCard({
               {busy === "delete" ? <Spinner /> : <Icon name="trash" small />}
               Delete
             </button>
-            <button className="ab" onClick={() => setConfirm(false)}>
+            <button {...part("button")} className="ab" onClick={() => setConfirm(false)}>
               Keep it
             </button>
           </div>
@@ -524,7 +525,7 @@ function JobCard({
       ) : (
         <div className="acts jacts">
           <button
-            className="gen sm"
+            {...part("button", "button-primary")} className="gen sm"
             disabled={busy !== null || running}
             data-testid="run-now"
             onClick={() => void act("run", () => client.runJob(job.id), onRan)}
@@ -533,7 +534,7 @@ function JobCard({
             {running ? "Running" : "Run now"}
           </button>
           <button
-            className="ab"
+            {...part("button")} className="ab"
             disabled={busy !== null}
             onClick={() =>
               void act(
@@ -546,7 +547,7 @@ function JobCard({
             <Icon name={job.enabled ? "pause" : "play"} small />
             {job.enabled ? "Pause" : "Resume"}
           </button>
-          <button className="ab" onClick={onEdit} data-testid="edit-job">
+          <button {...part("button")} className="ab" onClick={onEdit} data-testid="edit-job">
             <Icon name="pen" small />
             Edit
           </button>
@@ -634,7 +635,7 @@ function JobEditor({
   };
 
   return (
-    <div className="card glass jedit" data-testid="job-editor">
+    <div {...part("card")} className="card glass jedit" data-testid="job-editor">
       <div className="ch">
         <b>{job ? `Edit ${job.name}` : "New job"}</b>
       </div>
@@ -781,7 +782,7 @@ function JobEditor({
             <ModelPicker
               model={fields.model ?? status?.model ?? ""}
               onPick={(model) => setFields({ ...fields, model })}
-              className="ab"
+              {...part("button")} className="ab"
               up
             />
             {fields.model ? (
@@ -844,7 +845,7 @@ function JobEditor({
       )}
       <div className="acts" style={{ marginTop: 10 }}>
         <button
-          className="gen sm"
+          {...part("button", "button-primary")} className="gen sm"
           disabled={!valid || busy}
           onClick={() => void save()}
           data-testid="save-job"
@@ -852,7 +853,7 @@ function JobEditor({
           {busy ? <Spinner /> : <Icon name="check" small />}
           {job ? "Save" : "Add job"}
         </button>
-        <button className="ab" onClick={onCancel} disabled={busy}>
+        <button {...part("button")} className="ab" onClick={onCancel} disabled={busy}>
           Cancel
         </button>
       </div>

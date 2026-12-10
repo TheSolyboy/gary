@@ -73,7 +73,7 @@ describe("checking a theme's shape", () => {
     ["a number as text", { pixels: { glow: "1" } }],
     ["a font not on the list", { fonts: { ...PAPER.fonts, sans: "Comic Sans" } }],
     ["a font that is css", { fonts: { ...PAPER.fonts, mono: "x; background: url(y)" } }],
-    ["another schema", { gary_theme: 2 }],
+    ["another schema", { gary_theme: 3 }],
     ["another scheme", { scheme: "dim" }],
   ])("refuses %s", (_, change) => {
     expect(checkTheme({ ...PAPER, ...change })).toBeNull();

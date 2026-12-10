@@ -41,6 +41,7 @@ import { Constellation } from "./Constellation";
 import { Icon, Spinner } from "./Icons";
 import { BankPicker } from "./Pickers";
 import { useMotion, webglWorks } from "./MemoryView";
+import { part } from "../lib/parts";
 
 const MemoryPreview = lazy(() => import("./memory3d/MemoryPreview"));
 
@@ -102,7 +103,7 @@ export function HomeMemory({
   if (!on || error) {
     return (
       <section className="hmem" data-testid="home-memory" aria-label="Memory">
-        <div className="hm-note glass" data-testid="home-memory-note">
+        <div {...part("card")} className="hm-note glass" data-testid="home-memory-note">
           <div className="qi">
             <Icon name="memory" />
           </div>
@@ -154,7 +155,7 @@ export function HomeMemory({
           />
         )}
         {fresh && (
-          <div className="card glass hm-docs" data-testid="home-memory-docs">
+          <div {...part("card")} className="card glass hm-docs" data-testid="home-memory-docs">
             <div className="ch">
               <b>Recently saved</b>
               <em>{documents.data ? `${compactNumber(documents.data.total)} documents` : ""}</em>
@@ -261,7 +262,7 @@ function CloudCard({
 
   return (
     <button
-      className="card glass hm-cloud"
+      {...part("card")} className="card glass hm-cloud"
       onClick={onOpen}
       aria-label="Open memory"
       data-testid="home-memory-cloud"
@@ -290,7 +291,7 @@ function HoldsCard({ stats }: { stats: MemoryStats | null }) {
   const kinds = parts(stats?.kinds, KIND_ORDER);
   const links = stats?.links_by_type ? parts(stats.links_by_type, LINK_ORDER) : null;
   return (
-    <div className="card glass hm-mix" data-testid="home-memory-mix">
+    <div {...part("card")} className="card glass hm-mix" data-testid="home-memory-mix">
       <CellBar title="Kinds" total={kinds.total} split={kinds.parts} />
       {links && <CellBar title="Links" total={links.total} split={links.parts} />}
     </div>
@@ -364,7 +365,7 @@ function TimeCard({
   const trunc = data?.trunc ?? "day";
   const merged = data && buckets ? buckets.length < data.buckets.length : false;
   return (
-    <div className="card glass hm-time" data-testid="home-memory-time">
+    <div {...part("card")} className="card glass hm-time" data-testid="home-memory-time">
       <div className="ch">
         <b>Saved over time</b>
         <div className="seg sm" role="tablist" aria-label="Range">

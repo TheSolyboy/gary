@@ -83,8 +83,8 @@ CSS cannot run code. The danger is two narrower things.
    protected zone no stylesheet can touch, cover or move (the approval card, a secret being
    asked for, the preview bar and the way back to Gary's own theme), and the pages where a click
    changes what Gary may do or who may reach him (Settings, the Vault, Connect and the web
-   sign-in) wear only a theme's colours, never its stylesheet. That part is the apps' to build
-   (the next phase); until then the apps wear a theme's JSON and do not load its stylesheet.
+   sign-in) wear only a theme's colours, never its stylesheet (and not its background picture,
+   which could show a picture of controls). See "How the app wears a stylesheet" below.
 
 On top of the walls, as a second line only, `check_css` in `schema.py` refuses a stylesheet with
 anything that tries to load from elsewhere. The daemon and the website both run it. It reads the
@@ -101,12 +101,89 @@ CSS as a browser does (comments gone, escapes undone: `u\72l(` is `url(`), and r
 
 It stops after eight problems and says the line of each. The app puts the stylesheet in through
 the browser's own parser, rule by rule, into a cascade layer of its own, so no theme text can
-break out of its place (the next phase).
+break out of its place (below).
 
 What a theme cannot do on the phone: CSS does not exist in the native app, so there a theme gives
 its colours, fonts, corners, its background picture and the structured choices above. And a theme
-written against today's screens can break when the app changes: themes get named parts to hang on
-(a stable list, in the next phase), and class names stay private.
+written against today's screens can break when the app changes: so a stylesheet hangs on the named
+parts below, a stable list, and class names stay private.
+
+## Writing a stylesheet
+
+Select the app by its **named parts**: every region carries a `data-part` attribute with one or
+more names, separated by spaces, so `[data-part~="composer"]` is the composer wherever it is. The
+names in this table are kept from release to release (`lib/parts.ts` in the app; a test fails when
+the table, the list and the app differ); the class names you can see in the browser's inspector
+are not, and can change with any release. Inside a part, select by element (`p`, `pre`, `table`,
+`button`, `textarea`, `h1`), and read or set the app's colour variables (`--bg`, `--o`, `--txt`,
+`--mut`, `--line` ... see [design/STYLE.md](design/STYLE.md#tokens)) on a part.
+
+<!-- parts:start -->
+| part | what it is |
+|---|---|
+| `window` | The whole window: the rail, the screen shown and the bottom bar. |
+| `backdrop` | The ground behind everything: the dithered light and the background picture. |
+| `nav` | The rail of screens on the left (a wide window). |
+| `nav-item` | One screen's button in the rail or in the bottom bar. |
+| `tabbar` | The bar of screens at the bottom (a narrow window or a phone). |
+| `topbar` | The bar at the top of a screen: where you are, the server, search. |
+| `screen` | The screen shown (with one of the screen-* names below). |
+| `screen-home` | Home. |
+| `screen-chat` | A chat. |
+| `screen-jobs` | Jobs. |
+| `screen-skills` | Skills. |
+| `screen-learning` | Learning. |
+| `screen-memory` | Memory. |
+| `screen-artifacts` | Artifacts. |
+| `screen-vault` | The Vault (wears no stylesheet: only the theme's colours). |
+| `screen-computer` | Gary's computer. |
+| `screen-themes` | Themes. |
+| `screen-settings` | Settings (wears no stylesheet: only the theme's colours). |
+| `heading` | Home's big greeting. |
+| `sessions` | The list of chats beside a chat. |
+| `session` | One chat in that list. |
+| `new-chat` | The New chat button. |
+| `transcript` | A chat's messages, scrolling. |
+| `message` | One message, from either side. |
+| `message-user` | Your message. |
+| `message-gary` | Gary's answer (the portrait and the words). |
+| `bubble` | The bubble your words are in. |
+| `avatar` | Gary's portrait beside an answer. |
+| `tool-group` | A run of tool calls, in one panel. |
+| `tool` | One tool call's row. |
+| `code` | A code block. |
+| `composer` | Where you write: the box, the pickers and the buttons (a chat's, and Home's). |
+| `composer-input` | The text box. |
+| `composer-send` | Send. |
+| `composer-stop` | Stop, while Gary works. |
+| `composer-mic` | Talk with Gary (voice mode). |
+| `composer-attach` | Attach a file. |
+| `picker` | The agent, model and effort pickers. |
+| `side-panel` | The column beside a chat: context, the session, processes, tools. |
+| `card` | A panel of glass on a screen. |
+| `palette` | Ctrl K: go to a screen or a session. |
+| `menu` | A menu that pops up (the pickers', a session's). |
+| `button` | Any button of the app's kinds below. |
+| `button-primary` | The main action of a place (New chat, Send, Use, Save). |
+| `button-danger` | An action that removes or stops something. |
+| `button-icon` | A button with only an icon. |
+<!-- parts:end -->
+
+How your rules are read:
+
+- They apply inside the page's body only: `:root`, `html` and `body` match nothing. Put page-wide
+  things (a ground, variables) on `[data-part~="window"]`.
+- They sit in a cascade layer after the app's own rules. A plain rule of yours beats the app's,
+  whatever the selectors; an `!important` of the app's beats yours.
+- `url("bg.webp")` is one of your listed pictures (the app hands it its own copy). `@keyframes`
+  work (the app gives them a name of its own and follows it in your `animation` rules). Left out:
+  `@font-face`, `@import`, `@property`, `@namespace`, `@page`, `@counter-style`, a `@scope` of your
+  own, a picture as the pointer (`cursor: url(...)`), and any declaration with escapes around a
+  `url()`. The rest of the stylesheet still applies.
+- Settings, the Vault, Connect and the sign-in never wear it. The approval and secret cards, the
+  preview bar and the way back are drawn by Gary in a protected zone your rules cannot reach.
+- Try it from a folder in Gary's home (`~/.gary/themes/<name>/`): the Themes screen lists it, and
+  Use starts a preview.
 
 ## Where themes live
 
@@ -158,7 +235,8 @@ read checks the package again.
 
 The **Themes** screen (in the rail, the bottom bar on a phone, and Ctrl K) lists the installed
 themes, Gary's own first, and the marketplace with search and New / Most installed. Every card
-has a live preview drawn from that theme's own values. **Use** applies a theme at once;
+has a live preview drawn from that theme's own values, and a theme with a stylesheet is marked
+"layout". **Use** applies a theme at once (one with a stylesheet as a preview first);
 **Preview** dresses the whole app in it with a bar to **Keep** or go **Back** (leaving the screen or
 reloading goes back too); **Install**, **Update** (when the marketplace has a newer commit) and
 **Remove** (asked in the card). Settings > Appearance shows the theme Gary wears, and
@@ -172,6 +250,46 @@ before the first paint by `public/theme-boot.js`, so the Connect screen and the 
 it too; disconnecting or signing out forgets it. Another window or device choosing a theme shows
 up when the app comes back to the front. See [design/STYLE.md](design/STYLE.md#themes) for what a
 theme can change and what stays fixed.
+
+### How the app wears a stylesheet
+
+`apps/desktop/src/lib/look.ts` and `components/Guard.tsx`:
+
+- **The files.** The app asks Gary for the stylesheet and each listed picture
+  (`GET /v1/themes/asset`, with its token: in the desktop app through its HTTP plugin like every
+  request), checks the type and the picture's first bytes again, and makes each picture a `blob:`
+  url of its own, which the Content-Security-Policy allows. Nothing is loaded from anywhere else
+  while a theme is worn. The files of the theme worn last are kept in IndexedDB under its `rev`
+  and put on before the first render, so a theme that moves the layout does not flash Gary's own.
+- **The rules.** The text is parsed by the browser into a stylesheet that applies to nothing; each
+  rule is rebuilt from its parts (only the kinds listed above, every declaration checked again:
+  every `url()` one of the listed pictures or a small `data:` picture, no other loader) and put
+  with `insertRule` into `@layer theme { @scope (body > *) { ... } }`. The app's own stylesheet is
+  `@layer app`, declared first.
+- **Switched off** on Settings, the Vault, Connect and the web sign-in, before the page is drawn:
+  there the theme gives only its colours (fonts, corners and the button and density choices
+  too, which are the app's own rules), and its background picture is hidden.
+- **The protected zone.** While a stylesheet is worn, what waits for an answer in a chat (an
+  approval, the subagents' too, and a secret) is drawn by Gary at the bottom of the window, not in
+  the transcript (a line says where it went). The preview bar and the way back's bar sit at the
+  top. All of them live in one element outside `body` (so outside every theme rule's reach), in
+  the browser's top layer (above anything the page can stack), inside a shadow root (no page rule
+  reaches in), styled by a copy of the app's own stylesheet, in the variables the app set from
+  the theme's checked JSON. A theme's rules cannot set those variables (they cannot reach the
+  root), so the zone wears the theme's checked colours and nothing else. Before it takes an
+  answer, a protected control checks that it is really there: the zone shown, the window in
+  front, the control wholly in view, the topmost thing at its centre and corners, not faded, and
+  where it was for 0.4 seconds; otherwise it refuses and says why on the button. Hold to approve
+  is a 1.2 second hold on top of that.
+- **Previews.** Use on a theme with a stylesheet starts a preview (the bar: Keep or Back), and so
+  does Install. Preview on a marketplace theme with files installs it first (Gary fetches the
+  files at the pinned commit); Back removes it again.
+- **The way back.** Ctrl Shift 0 (Cmd Shift 0 on a Mac), anywhere, or `?plain` in the web UI's
+  address, makes the window wear Gary's own look whatever Gary says, with a bar to make that
+  Gary's choice ("Use Gary's own") or to wear the theme again. Settings > Appearance has "Wear
+  Gary's own look", on a page no stylesheet can touch.
+- A webview without cascade layers, `@scope`, popovers or constructable stylesheets wears a
+  theme's colours, picture and choices but never its stylesheet (the Themes screen says so).
 
 ## On the iPhone
 

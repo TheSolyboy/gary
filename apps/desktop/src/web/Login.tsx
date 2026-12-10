@@ -8,6 +8,7 @@ import type { QuiffState } from "../lib/quiff";
 const BRAND: QuiffState[] = ["idle"];
 import { Backdrop } from "../components/Shell";
 import { WebAuthError, signIn, type WebSession } from "../lib/web";
+import { part } from "../lib/parts";
 
 export function Login({
   reason,
@@ -53,7 +54,7 @@ export function Login({
     <div className="connect web-login">
       <Backdrop />
       <form
-        className="card glass"
+        {...part("card")} className="card glass"
         data-testid="login"
         onSubmit={(event) => {
           event.preventDefault();
@@ -110,7 +111,7 @@ export function Login({
         )}
         <div className="btns">
           <span className="grow" />
-          <button className="gen" type="submit" disabled={busy || wait > 0 || !token.trim()}>
+          <button {...part("button", "button-primary")} className="gen" type="submit" disabled={busy || wait > 0 || !token.trim()}>
             {busy ? <Spinner /> : <Icon name="arrow" small />}
             {wait > 0 ? `Wait ${wait} s` : "Sign in"}
           </button>

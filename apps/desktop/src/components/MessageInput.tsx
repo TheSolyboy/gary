@@ -25,6 +25,7 @@ import { useGary } from "../lib/context";
 import { linkPieces, linkSpans, slashQuery, slashRows, type SlashRow } from "../lib/compose";
 import { pastedFiles, touchScreen } from "./Attachments";
 import { Icon } from "./Icons";
+import { part } from "../lib/parts";
 
 interface Props {
   value: string;
@@ -216,6 +217,7 @@ function PlainInput({ value, onChange, onKeyDown, onFiles, placeholder, ariaLabe
         </div>
       )}
       <textarea
+        {...part("composer-input")}
         ref={box}
         rows={rows}
         value={value}

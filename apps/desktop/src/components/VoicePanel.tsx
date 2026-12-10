@@ -16,9 +16,12 @@ import { phaseLabel } from "../lib/voiceLoop";
 import { usePref } from "../lib/prefs";
 import type { VoiceUsage } from "../lib/api";
 import { HoldButton } from "./HoldButton";
+import { GuardStub } from "./Guard";
+import { useLook } from "../lib/look";
 import { Icon } from "./Icons";
 import { approvalWhy } from "./Transcript";
 import { VoiceVisualizer } from "./VoiceVisualizer";
+import { part } from "../lib/parts";
 
 /** A press on the visualizer longer than this is push to talk; shorter is a tap. */
 const HOLD_MS = 280;
@@ -111,6 +114,8 @@ export function VoicePanel({
   }, []);
 
   const { phase, failure, note } = state;
+  // while a theme's stylesheet is worn, the protected zone has the approval (components/Guard.tsx)
+  const { sheetOn } = useLook();
   const low = usage && usage.limit > 0 && usage.left / usage.limit < LOW_CREDITS;
   const hint =
     phase === "speaking" || phase === "thinking"
@@ -121,7 +126,8 @@ export function VoicePanel({
 
   return (
     <div className={`voice glass${approval ? " with-approval" : ""}`} data-testid="voice-panel" data-phase={phase}>
-      {approval && (
+      {approval && sheetOn && <GuardStub what="approval" />}
+      {approval && !sheetOn && (
         <div className="approval vappr" data-testid="voice-approval">
           <div className="why">
             <b>
@@ -131,7 +137,7 @@ export function VoicePanel({
             <span className="mono vcmd">{approval.summary}</span>
             <span>{approval.approval ? approvalWhy(approval.approval) : ""}</span>
           </div>
-          <button className="ab danger" onClick={() => onAnswer(approval.id, false)} data-testid="voice-deny">
+          <button {...part("button", "button-danger")} className="ab danger" onClick={() => onAnswer(approval.id, false)} data-testid="voice-deny">
             Deny
           </button>
           <HoldButton onDone={() => onAnswer(approval.id, true)} testId="voice-approve" />
@@ -143,16 +149,16 @@ export function VoicePanel({
           <p>{failure.message}</p>
           <div className="vacts">
             {failure.kind === "voice" && (
-              <button className="ab" onClick={onSettings} data-testid="voice-settings">
+              <button {...part("button")} className="ab" onClick={onSettings} data-testid="voice-settings">
                 Settings &gt; Voice
               </button>
             )}
             {failure.kind !== "insecure" && failure.kind !== "unsupported" && (
-              <button className="ab" onClick={() => voice.retry()} data-testid="voice-retry">
+              <button {...part("button")} className="ab" onClick={() => voice.retry()} data-testid="voice-retry">
                 Try again
               </button>
             )}
-            <button className="ab" onClick={() => voice.close()} data-testid="voice-end">
+            <button {...part("button")} className="ab" onClick={() => voice.close()} data-testid="voice-end">
               End voice
             </button>
           </div>
@@ -195,7 +201,7 @@ export function VoicePanel({
               </span>
             )}
             <span className="vhint">{hint}</span>
-            <button className="ab" onClick={() => voice.close()} data-testid="voice-end" title="End voice mode (Esc)">
+            <button {...part("button")} className="ab" onClick={() => voice.close()} data-testid="voice-end" title="End voice mode (Esc)">
               <Icon name="x" small />
               End
             </button>

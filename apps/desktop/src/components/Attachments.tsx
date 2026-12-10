@@ -7,6 +7,7 @@ import { useGary } from "../lib/context";
 import { WEB } from "../lib/target";
 import { saveFile } from "../lib/saveFile";
 import { Icon, Spinner } from "./Icons";
+import { part } from "../lib/parts";
 
 /** A phone or tablet: no Ctrl+V, no drag and drop, and a share sheet to save pictures with. */
 export function touchScreen(): boolean {
@@ -163,6 +164,7 @@ export function AttachButtons({ onFiles, onPaste }: { onFiles: (files: File[]) =
       <button
         type="button"
         className="cbtn"
+        {...part("composer-attach", "button", "button-icon")}
         title="Attach files or images"
         aria-label="Attach files"
         onClick={() => picker.current?.click()}
@@ -473,7 +475,7 @@ export function Attachments({
         ) : large ? (
           <SentFile key={file.id} file={file} sessionId={sessionId} />
         ) : (
-          <div key={file.id} className="att glass" title={file.name} data-testid="attachment" data-kind={file.kind}>
+          <div key={file.id} {...part("card")} className="att glass" title={file.name} data-testid="attachment" data-kind={file.kind}>
             <Thumb file={file} sessionId={sessionId} />
             <span className="att-n">{file.name}</span>
             <em className="mono">{size(file.size)}</em>

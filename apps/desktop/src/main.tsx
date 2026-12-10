@@ -13,6 +13,7 @@ import { App } from "./App";
 import { onCacheClear } from "./lib/cache";
 import { applyMotion } from "./lib/motion";
 import { resetTheme } from "./lib/theme";
+import { forgetLook, startLook } from "./lib/look";
 import { watchHoverSweeps } from "./lib/sweep";
 import { WEB } from "./lib/target";
 import { WebApp } from "./web/WebApp";
@@ -22,7 +23,10 @@ applyMotion();
 // the main buttons get a pixel sweep under a mouse
 watchHoverSweeps();
 // the theme belongs to the daemon: disconnect, another daemon and sign-out forget it
-onCacheClear(resetTheme);
+onCacheClear(() => {
+  resetTheme();
+  forgetLook();
+});
 
 // One of the two is left out of each build: WEB is known when Vite builds.
 const render = () =>
@@ -32,5 +36,8 @@ const render = () =>
 
 // The demo answers the app's requests itself before the app makes any. The mode is written out
 // here (not DEMO from lib/target) so the other builds leave the demo's chunk out entirely.
-if (import.meta.env.MODE === "demo") void import("./demo/mock").then((demo) => demo.installDemo()).then(render);
-else render();
+// the theme's stylesheet and pictures from last time are put on before the first render (they
+// wait in IndexedDB), and the way back to Gary's own look listens from here on
+const ready = startLook();
+if (import.meta.env.MODE === "demo") void import("./demo/mock").then((demo) => demo.installDemo()).then(() => ready).then(render);
+else void ready.then(render);

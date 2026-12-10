@@ -52,6 +52,7 @@ import { colour, rgba } from "../lib/theme";
 import { Constellation } from "./Constellation";
 import { Icon } from "./Icons";
 import { webglWorks } from "./MemoryView";
+import { part } from "../lib/parts";
 
 // the same lazy chunk as Home's cloud
 const MemoryPreview = lazy(() => import("./memory3d/MemoryPreview"));
@@ -849,7 +850,7 @@ export function MemoryFlowCard({
     picture = <div className="hm-empty">Nothing remembered yet.</div>;
   }
   return (
-    <div className="card glass mflow" data-testid="memory-card" data-phase={phase.kind}>
+    <div {...part("card")} className="card glass mflow" data-testid="memory-card" data-phase={phase.kind}>
       <div className="ch">
         <b>Memory</b>
         <em className={`mono${phaseLive(phase) ? " o" : ""}`} data-testid="memory-flow-state">
@@ -887,7 +888,7 @@ export function MemoryFlowCard({
       </div>
       {onOpen && (
         <div className="acts">
-          <button className="ab" onClick={onOpen} data-testid="open-memory">
+          <button {...part("button")} className="ab" onClick={onOpen} data-testid="open-memory">
             <Icon name="memory" small />
             Show in Memory
           </button>

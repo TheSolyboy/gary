@@ -5,7 +5,7 @@
  * screens: each screen that needs a list (Chat's sessions) has its own.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { THEMES_API, VOICE_API, type SessionSummary } from "../lib/api";
 import { lastChat, parseRoute, useGary, type Route } from "../lib/context";
@@ -13,19 +13,25 @@ import { requestVoice } from "../lib/voice";
 import { useCached } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
 import { usePref } from "../lib/prefs";
-import { useThemeSync } from "../lib/themes";
+import { tookList, useThemeList, useThemeSync } from "../lib/themes";
+import { leavePlain, lookClient, lookPage, lookShell, useLook } from "../lib/look";
+import { DEFAULT_ID, usable } from "../lib/theme";
+import { Protected } from "./Guard";
 import { isJobSession, sessionTitle } from "../lib/strings";
 import { DitherGlow } from "./Dither";
 import { Icon } from "./Icons";
 import { Quiff } from "./Quiff";
 import type { QuiffState } from "../lib/quiff";
+import { part } from "../lib/parts";
 
 const RAIL: QuiffState[] = ["idle"];
 
 export function Backdrop() {
   return (
     <>
-      <div className="bg">
+      <div className="bg" {...part("backdrop")}>
+        {/* a theme's background picture (lib/look.ts), under its veil; nothing without one */}
+        <div className="bgpic" />
         <DitherGlow />
       </div>
       <div className="grain" />
@@ -97,6 +103,7 @@ function RailButton({
   return (
     <button
       className={`rb${current ? " act" : ""}`}
+      {...part("nav-item")}
       aria-label={place.label}
       aria-current={current ? "page" : undefined}
       data-tip={tip}
@@ -144,7 +151,7 @@ function Rail({
     artifacts: status?.artifacts,
   };
   return (
-    <nav className={`rail${open ? " open" : ""}`} aria-label="Screens" data-testid="rail">
+    <nav className={`rail${open ? " open" : ""}`} aria-label="Screens" data-testid="rail" {...part("nav")}>
       <div className="rtop">
         <div className="rlogo">
         <button
@@ -208,11 +215,12 @@ function Rail({
 function TabBar({ route, go }: { route: Route; go: (r: Route) => void }) {
   const { health } = useGary();
   return (
-    <nav className="tabbar glass" aria-label="Screens" data-testid="tabbar">
+    <nav className="tabbar glass" aria-label="Screens" data-testid="tabbar" {...part("tabbar")}>
       {places(health.api).map((place) => (
         <button
           key={place.label}
           className={route.name === place.route.name ? "on" : ""}
+          {...part("nav-item")}
           aria-current={route.name === place.route.name ? "page" : undefined}
           onClick={() => go(place.route)}
         >
@@ -321,6 +329,7 @@ function Palette({
     <div className="palette-wrap" onMouseDown={onClose} data-testid="palette">
       <div
         className="palette glass"
+        {...part("palette")}
         onMouseDown={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="Go to"
@@ -377,7 +386,7 @@ export function TopBar({
   const { connection, online } = useGary();
   const mac = navigator.platform.toLowerCase().includes("mac");
   return (
-    <div className="top">
+    <div className="top" {...part("topbar")}>
       <div className="crumbs">{crumbs}</div>
       <div className="tright">
         {children}
@@ -391,7 +400,7 @@ export function TopBar({
           <i className={online ? "okd" : "errd"} />
         </div>
         <button
-          className="tb"
+          {...part("button", "button-icon")} className="tb"
           aria-label="Go to"
           title={`Go to a screen or a session (${mac ? "⌘K" : "Ctrl K"})`}
           onClick={openPalette}
@@ -400,6 +409,58 @@ export function TopBar({
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * The way back (Ctrl Shift 0, or `?plain` in the address): this window wears Gary's own look.
+ * A bar in the protected zone says so, and makes it Gary's choice or wears the theme again.
+ */
+function WayBackBar() {
+  const { client } = useGary();
+  const { plain } = useLook();
+  const list = useThemeList();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!plain) return null;
+  const active = list.data?.themes.find((t) => t.id === list.data?.active);
+  const name = active && active.id !== DEFAULT_ID ? (usable(active)?.name ?? active.id) : null;
+  const useOwn = async () => {
+    setBusy(true);
+    try {
+      const next = await client.useTheme(DEFAULT_ID);
+      leavePlain(next);
+      tookList(client, next);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Protected place="top">
+      <div className="thm-bar glass" role="status" data-testid="way-back">
+        <Icon name="shield" small />
+        <span>
+          {name ? (
+            <>
+              Gary's own look in this window. <b>{name}</b> is still the theme on Gary.
+            </>
+          ) : (
+            "Gary's own look in this window."
+          )}
+          {error && <em className="err"> {error}</em>}
+        </span>
+        {name && (
+          <button {...part("button", "button-primary")} className="ab sm use" onClick={() => void useOwn()} disabled={busy} data-testid="way-back-keep">
+            Use Gary's own
+          </button>
+        )}
+        <button {...part("button")} className="ab sm" onClick={() => leavePlain(list.data)} data-testid="way-back-undo">
+          {name ? `Wear ${name} again` : "Done"}
+        </button>
+      </div>
+    </Protected>
   );
 }
 
@@ -461,8 +522,20 @@ export function Shell({
   const [palette, setPalette] = useState(false);
   const [railOpen, setRailOpen] = usePref("railOpen");
   const close = useCallback(() => setPalette(false), []);
+  const { client } = useGary();
   useKeyboard();
   useThemeSync();
+  // a theme's stylesheet applies inside the Shell only, and not on Settings and the Vault: set
+  // before the page is painted (lib/look.ts)
+  useLayoutEffect(() => {
+    lookShell(true);
+    return () => lookShell(false);
+  }, []);
+  useLayoutEffect(() => lookPage(route.name), [route.name]);
+  useEffect(() => {
+    lookClient(client);
+    return () => lookClient(null);
+  }, [client]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -481,12 +554,15 @@ export function Shell({
   }, []);
 
   return (
-    <div className={`win${railOpen ? " rail-open" : ""}`}>
+    <div className={`win${railOpen ? " rail-open" : ""}`} {...part("window")}>
       <Backdrop />
       <Rail route={route} go={go} open={railOpen} setOpen={setRailOpen} />
-      <main className="main">{children}</main>
+      <main className="main" data-part={`screen screen-${route.name}`}>
+        {children}
+      </main>
       <TabBar route={route} go={go} />
       {palette && <Palette go={go} onClose={close} />}
+      <WayBackBar />
     </div>
   );
 }

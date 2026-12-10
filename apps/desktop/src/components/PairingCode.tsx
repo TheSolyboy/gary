@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Connection } from "../lib/api";
 import { onlyHere, pairingLink, pairingMatrix } from "../lib/pairing";
 import { Icon } from "./Icons";
+import { part } from "../lib/parts";
 
 /**
  * Settings > Connection in the desktop app: a QR code the iPhone app scans to connect. Hidden
@@ -24,7 +25,7 @@ export function PairingCode({ connection }: { connection: Connection }) {
             The code holds the address and the token. Show it only to your own phone.
           </p>
           <div className="btns">
-            <button className="ab" onClick={() => setShown(true)} data-testid="pairing-show">
+            <button {...part("button")} className="ab" onClick={() => setShown(true)} data-testid="pairing-show">
               <Icon name="key" small />
               Show pairing code
             </button>
@@ -66,7 +67,7 @@ export function PairingCode({ connection }: { connection: Connection }) {
           </svg>
           <p className="fine">In the Gary app on the iPhone, tap Scan code, or point the Camera app at it.</p>
           <div className="btns">
-            <button className="ab" onClick={() => setShown(false)} data-testid="pairing-hide">
+            <button {...part("button")} className="ab" onClick={() => setShown(false)} data-testid="pairing-hide">
               <Icon name="x" small />
               Hide
             </button>

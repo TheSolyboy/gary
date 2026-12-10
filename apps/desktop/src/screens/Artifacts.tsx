@@ -18,6 +18,7 @@ import { useGary, type Route } from "../lib/context";
 import { useCached } from "../lib/hooks";
 import { ago } from "../lib/strings";
 import { OffBar } from "./Settings";
+import { part } from "../lib/parts";
 
 const KINDS = ["", "html", "svg", "markdown", "code"] as const;
 const MENU_W = 168;
@@ -28,7 +29,7 @@ export function Artifacts({ id, go }: { id: string | null; go: (route: Route) =>
     return (
       <>
         <TopBar crumbs={<b>Artifacts</b>} />
-        <section className="glass vpanel">
+        <section {...part("card")} className="glass vpanel">
           <p className="fine">This Gary is too old for artifacts. Update gary serve to use them.</p>
         </section>
       </>
@@ -53,7 +54,7 @@ function ArtifactPage({ id, go }: { id: string; go: (route: Route) => void }) {
           </>
         }
       />
-      <section className="glass art-page" data-testid="artifact-page">
+      <section {...part("card")} className="glass art-page" data-testid="artifact-page">
         <ArtifactViewer
           id={id}
           version={version}
@@ -208,10 +209,10 @@ function ArtifactList({ go }: { go: (route: Route) => void }) {
         {asking === artifact.id && (
           <div className="art-ask" role="alert" data-testid="artifact-tile-confirm">
             <span>Delete it and every version?</span>
-            <button className="ab sm danger solid" onClick={() => void remove(artifact)} data-testid="artifact-tile-delete-yes">
+            <button {...part("button", "button-danger")} className="ab sm danger solid" onClick={() => void remove(artifact)} data-testid="artifact-tile-delete-yes">
               Delete
             </button>
-            <button className="ab sm" onClick={() => setAsking(null)}>
+            <button {...part("button")} className="ab sm" onClick={() => setAsking(null)}>
               Keep
             </button>
           </div>
@@ -283,7 +284,7 @@ function ArtifactList({ go }: { go: (route: Route) => void }) {
         {!list.data && !list.error && <Spinner />}
         {list.error && !list.data && <p className="fine err">{list.error.message}</p>}
         {list.data && items.length === 0 && (
-          <div className="art-none glass" data-testid="artifacts-empty">
+          <div {...part("card")} className="art-none glass" data-testid="artifacts-empty">
             <Icon name="artifact" />
             <p>
               {plain

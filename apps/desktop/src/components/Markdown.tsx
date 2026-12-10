@@ -7,6 +7,7 @@ import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { SWEEP, pixelSweep } from "../lib/sweep";
 import { Icon } from "./Icons";
+import { part } from "../lib/parts";
 
 function text(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -31,7 +32,7 @@ function CodeBlock({ language, children }: { language: string; children: ReactNo
     }
   };
   return (
-    <div className="codeblock">
+    <div className="codeblock" {...part("code")}>
       <header>
         <span>{language || "text"}</span>
         <button onClick={copy} aria-label="Copy code">

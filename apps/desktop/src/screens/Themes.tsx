@@ -10,9 +10,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon, Spinner } from "../components/Icons";
 import { TopBar } from "../components/Shell";
 import { ThemePreview } from "../components/ThemePreview";
+import { Protected } from "../components/Guard";
 import { ApiError, type MarketList, type MarketTheme } from "../lib/api";
 import { openOutside } from "../lib/artifacts";
-import { cacheKey, invalidate } from "../lib/cache";
+import { cacheKey, invalidate, put } from "../lib/cache";
 import { useGary } from "../lib/context";
 import { useCached } from "../lib/hooks";
 import {
@@ -21,11 +22,14 @@ import {
   applyTheme,
   checkTheme,
   endPreview,
+  hasFiles,
   type Theme,
   type ThemeEntry,
   type ThemeList,
 } from "../lib/theme";
 import { hasThemes, themesKey, tookList, useThemeList, useWorn } from "../lib/themes";
+import { useLook } from "../lib/look";
+import { part } from "../lib/parts";
 
 /** The website's guide to making a theme. */
 export const GUIDE = "https://gary-agent.space/themes/#make";
@@ -64,6 +68,15 @@ export function staleList(error: unknown): (MarketList & { error: string }) | nu
   return { themes: body.themes, total: body.total, stale: true, error: error.message };
 }
 
+/** What a theme may and may not touch, in one line (docs/themes.md). */
+export const REACH =
+  "A theme can restyle the whole app, layout too, except the approval and secret cards, the preview bar, Settings, the Vault and the sign-in: they keep Gary's own layout in the theme's colours. Ctrl Shift 0 always brings Gary's own look back.";
+
+/** Whether a theme restyles the layout (it has a stylesheet). */
+export function restyles(theme: Theme | null | undefined): boolean {
+  return Boolean(theme?.css);
+}
+
 /** The validator's list from a failed install (422), if there is one. */
 export function installErrors(error: unknown): string[] {
   const list = error instanceof ApiError ? error.body?.errors : undefined;
@@ -77,6 +90,7 @@ export function Themes() {
   const on = hasThemes(health.api);
   const list = useThemeList();
   const worn = useWorn();
+  const look = useLook();
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<"new" | "top">("new");
@@ -107,12 +121,17 @@ export function Themes() {
   // leaving the screen ends a preview: back to what Gary says
   const latest = useRef<ThemeList | null>(null);
   latest.current = list.data;
-  const before = useRef<{ id: string; theme: Theme } | null>(null);
+  const before = useRef<{ id: string; rev?: string; theme: Theme } | null>(null);
+  // a marketplace theme installed only to be previewed (its files come from Gary): Back removes it
+  const onlyForPreview = useRef<string | null>(null);
   useEffect(
     () => () => {
       if (activeTheme().previewing && before.current) endPreview(latest.current, before.current);
+      const temporary = onlyForPreview.current;
+      onlyForPreview.current = null;
+      if (temporary) void client.removeTheme(temporary).then((next) => tookList(client, next), () => undefined);
     },
-    [],
+    [client],
   );
 
   const fail = (id: string, error: unknown) =>
@@ -136,21 +155,42 @@ export function Themes() {
     [],
   );
 
-  const use = (id: string) =>
+  /** Make a theme Gary's: no preview first. */
+  const useNow = (id: string) =>
     act(id, async () => {
       tookList(client, await client.useTheme(id));
       before.current = null;
+      onlyForPreview.current = null;
     });
-  const install = (id: string, sha?: string, then?: "use") =>
+  /** Use: at once, or as a preview first when the theme has a stylesheet (Keep makes it Gary's). */
+  const use = (entry: ThemeEntry, theme: Theme) => {
+    if (restyles(theme)) preview(entry.id, theme, entry.rev);
+    else void useNow(entry.id);
+  };
+  /**
+   * Install. With a stylesheet or a picture it goes on as a preview (its files are Gary's now):
+   * "preview" keeps it installed whatever Keep or Back, "try" (Preview on a theme not installed)
+   * removes it again on Back.
+   */
+  const install = (id: string, sha?: string, then?: "use" | "preview" | "try") =>
     act(id, async () => {
       const { theme } = await client.installTheme(id, sha);
       invalidate(cacheKey(client, "themes:market:"));
-      if (then === "use") tookList(client, await client.useTheme(theme.id));
-      else {
-        invalidate(themesKey(client));
-        setDone(id);
+      if (then === "use") {
+        tookList(client, await client.useTheme(theme.id));
+        before.current = null;
+        onlyForPreview.current = null;
+        return;
       }
-      before.current = null;
+      const next = await client.themes();
+      put(themesKey(client), next, { persist: true });
+      invalidate(themesKey(client));
+      const entry = next.themes.find((t) => t.id === theme.id);
+      const checked = checkTheme(entry?.theme);
+      if (entry && checked && then) {
+        if (then === "try") onlyForPreview.current = entry.id;
+        preview(entry.id, checked, entry.rev);
+      } else setDone(id);
     });
   const remove = (id: string) =>
     act(id, async () => {
@@ -158,14 +198,18 @@ export function Themes() {
       tookList(client, await client.removeTheme(id));
       invalidate(cacheKey(client, "themes:market:"));
     });
-  const preview = (id: string, theme: unknown) => {
+  const preview = (id: string, theme: unknown, rev?: string) => {
     if (!checkTheme(theme)) return;
-    if (!worn.previewing) before.current = { id: worn.id, theme: worn.theme };
-    applyTheme(id, theme, { preview: true });
+    const now = activeTheme();
+    if (!now.previewing) before.current = { id: now.id, rev: now.rev, theme: now.theme };
+    applyTheme(id, theme, { preview: true, rev });
   };
   const back = () => {
     if (before.current) endPreview(list.data, before.current);
     before.current = null;
+    const temporary = onlyForPreview.current;
+    onlyForPreview.current = null;
+    if (temporary) void act(temporary, async () => tookList(client, await client.removeTheme(temporary)));
   };
 
   const installed = useMemo(() => orderInstalled(list.data?.themes ?? []), [list.data]);
@@ -175,7 +219,7 @@ export function Themes() {
   const previewedName = previewed ? (worn.theme.name ?? previewed) : "";
   const keep = () => {
     if (!previewed) return;
-    if (installedIds.has(previewed)) void use(previewed);
+    if (installedIds.has(previewed)) void useNow(previewed);
     else if (previewedMarket) void install(previewed, previewedMarket.sha, "use");
   };
 
@@ -183,7 +227,7 @@ export function Themes() {
     return (
       <>
         <TopBar crumbs={<b>Themes</b>} />
-        <section className="glass vpanel">
+        <section {...part("card")} className="glass vpanel">
           <p className="fine">This Gary is too old for themes. Update gary serve to use them.</p>
         </section>
       </>
@@ -202,18 +246,37 @@ export function Themes() {
       />
       <div className="thm-page" data-testid="themes">
         {previewed && (
-          <div className="thm-bar glass" role="status" data-testid="theme-previewing">
-            <Icon name="eye" small />
-            <span>
-              Previewing <b>{previewedName}</b>
-            </span>
-            <button className="ab sm use" onClick={keep} disabled={busy !== null} data-testid="theme-keep">
-              Keep
-            </button>
-            <button className="ab sm" onClick={back} data-testid="theme-back">
-              Back
-            </button>
-          </div>
+          // in the protected zone: no theme's stylesheet can hide, cover or dress up Keep and Back
+          <Protected place="top">
+            <div className="thm-bar glass" role="status" data-testid="theme-previewing">
+              <Icon name="eye" small />
+              <span>
+                Previewing <b>{previewedName}</b>
+                {look.loading && " (its files are on their way)"}
+              </span>
+              <button className="ab sm use" onClick={keep} disabled={busy !== null} data-testid="theme-keep">
+                Keep
+              </button>
+              <button className="ab sm" onClick={back} disabled={busy !== null} data-testid="theme-back">
+                Back
+              </button>
+            </div>
+          </Protected>
+        )}
+        <p className="thm-reach fine" data-testid="themes-reach">
+          <Icon name="shield" small />
+          <span>{REACH}</span>
+        </p>
+        {look.error && (
+          <p className="thm-problem" role="alert" data-testid="theme-look-error">
+            The theme's files could not be worn: {look.error}
+          </p>
+        )}
+        {look.unsupported && (
+          <p className="thm-note quiet fine" data-testid="theme-no-css">
+            This window cannot wear a theme's stylesheet safely, so it shows the theme's colours, picture and
+            choices only.
+          </p>
         )}
 
         <section className="thm-group" data-testid="themes-installed">
@@ -243,6 +306,11 @@ export function Themes() {
                       {active && (
                         <i className="chip ok" data-testid="theme-active">
                           active
+                        </i>
+                      )}
+                      {restyles(theme) && (
+                        <i className="chip run" data-testid="theme-restyles" title="It has a stylesheet: it changes the layout too">
+                          layout
                         </i>
                       )}
                     </div>
@@ -278,27 +346,27 @@ export function Themes() {
                     {asking === entry.id ? (
                       <div className="thm-ask" role="alert" data-testid="theme-remove-ask">
                         <span>Remove {nameOf(entry)} from Gary?</span>
-                        <button className="ab sm danger solid" onClick={() => void remove(entry.id)} data-testid="theme-remove-yes">
+                        <button {...part("button", "button-danger")} className="ab sm danger solid" onClick={() => void remove(entry.id)} data-testid="theme-remove-yes">
                           Remove
                         </button>
-                        <button className="ab sm" onClick={() => setAsking(null)}>
+                        <button {...part("button")} className="ab sm" onClick={() => setAsking(null)}>
                           Cancel
                         </button>
                       </div>
                     ) : (
                       <div className="thm-acts">
                         {theme && !active && (
-                          <button className="ab sm use" disabled={busy !== null} onClick={() => void use(entry.id)} data-testid="theme-use">
+                          <button {...part("button", "button-primary")} className="ab sm use" disabled={busy !== null} onClick={() => use(entry, theme)} data-testid="theme-use">
                             {busy === entry.id ? <Spinner /> : null} Use
                           </button>
                         )}
                         {theme && !active && previewed !== entry.id && (
-                          <button className="ab sm" onClick={() => preview(entry.id, theme)} data-testid="theme-preview-button">
+                          <button {...part("button")} className="ab sm" onClick={() => preview(entry.id, theme, entry.rev)} data-testid="theme-preview-button">
                             Preview
                           </button>
                         )}
                         {entry.source !== "builtin" && (
-                          <button className="ab sm danger" disabled={busy !== null} onClick={() => setAsking(entry.id)} data-testid="theme-remove">
+                          <button {...part("button", "button-danger")} className="ab sm danger" disabled={busy !== null} onClick={() => setAsking(entry.id)} data-testid="theme-remove">
                             Remove
                           </button>
                         )}
@@ -345,8 +413,10 @@ export function Themes() {
                   previewed={previewed === t.id}
                   done={done === t.id}
                   problem={problems[t.id]}
-                  onInstall={() => void install(t.id, t.sha)}
-                  onPreview={() => preview(t.id, t.theme)}
+                  onInstall={() => void install(t.id, t.sha, t.has_css || hasFiles(checkTheme(t.theme)) ? "preview" : undefined)}
+                  onPreview={() =>
+                    t.has_css || hasFiles(checkTheme(t.theme)) ? void install(t.id, t.sha, t.installed ? "preview" : "try") : preview(t.id, t.theme)
+                  }
                 />
               ))}
             </div>
@@ -366,8 +436,9 @@ export function Themes() {
             >
               the guide on gary-agent.space
             </a>
-            . A <span className="mono">.json</span> file you put in the <span className="mono">themes</span> folder
-            of Gary's home shows up here as its own entry, to try before you publish it.
+            . A <span className="mono">.json</span> file, or a folder with <span className="mono">gary-theme.json</span>{" "}
+            and its stylesheet and pictures, put in the <span className="mono">themes</span> folder of Gary's home
+            shows up here as its own entry, to try before you publish it.
           </span>
         </p>
       </div>
@@ -468,6 +539,11 @@ function MarketCard({
           <b>{t.name}</b>
           {t.installed && !t.update && <i className="chip idle">installed</i>}
           {t.update && <i className="chip run">update</i>}
+          {t.has_css && (
+            <i className="chip run" data-testid="market-restyles" title="It has a stylesheet: it changes the layout too">
+              layout
+            </i>
+          )}
         </div>
         <p className="thm-by">
           by {t.author} · v{t.version} · {t.theme?.scheme}
@@ -496,17 +572,17 @@ function MarketCard({
         )}
         <div className="thm-acts">
           {!t.installed && (
-            <button className="ab sm use" disabled={busy !== null} onClick={onInstall} data-testid="theme-install">
+            <button {...part("button", "button-primary")} className="ab sm use" disabled={busy !== null} onClick={onInstall} data-testid="theme-install">
               {busy === t.id ? <Spinner /> : null} Install
             </button>
           )}
           {t.update && (
-            <button className="ab sm use" disabled={busy !== null} onClick={onInstall} data-testid="theme-update">
+            <button {...part("button", "button-primary")} className="ab sm use" disabled={busy !== null} onClick={onInstall} data-testid="theme-update">
               {busy === t.id ? <Spinner /> : null} Update
             </button>
           )}
           {!previewed && (
-            <button className="ab sm" onClick={onPreview} data-testid="market-preview">
+            <button {...part("button")} className="ab sm" onClick={onPreview} data-testid="market-preview">
               Preview
             </button>
           )}

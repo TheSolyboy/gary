@@ -29,11 +29,14 @@ import {
 import type { TodoItem } from "../lib/api";
 import { DotMeter } from "./DotChart";
 import { HoldButton } from "./HoldButton";
+import { GuardStub } from "./Guard";
+import { useLook } from "../lib/look";
 import { Icon, Spinner, toolIcon } from "./Icons";
 import { Markdown } from "./Markdown";
 import { Quiff } from "./Quiff";
 import { endState, quiffBox, toolState, toolTally, turnState, type QuiffState } from "../lib/quiff";
 import { getPref } from "../lib/prefs";
+import { part } from "../lib/parts";
 
 export interface Block {
   key: string;
@@ -66,9 +69,13 @@ export function UserBubble({
   sessionId: string | null;
 }) {
   return (
-    <div className="m me" data-testid="user-message">
+    <div className="m me" data-testid="user-message" {...part("message", "message-user")}>
       {block.attachments?.length ? <Attachments files={block.attachments} sessionId={sessionId} /> : null}
-      {block.user ? <div className="bub glass">{block.user}</div> : null}
+      {block.user ? (
+        <div className="bub glass" {...part("bubble")}>
+          {block.user}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -130,8 +137,8 @@ export function GaryBlock({
     onStep,
   };
   return (
-    <div className="m gary">
-      <div className={`gav${live ? " tq-quiet" : ""}`} data-testid="answer-portrait">
+    <div className="m gary" {...part("message", "message-gary")}>
+      <div className={`gav${live ? " tq-quiet" : ""}`} data-testid="answer-portrait" {...part("avatar")}>
         {/* a still portrait: the Quiff that lives sits under the newest answer (LiveQuiff) */}
         <Quiff
           state="idle"
@@ -345,7 +352,7 @@ function renderItem(item: Item, actions: TranscriptActions) {
     case "question":
       return <QuestionCard item={item} onQuestion={actions.onQuestion} />;
     case "secret":
-      return <SecretCard item={item} onSecret={actions.onSecret} />;
+      return <TranscriptSecret item={item} onSecret={actions.onSecret} />;
     case "computer":
       return <ComputerPanel url={item.url} ownerControl={item.ownerControl} />;
     case "artifact":
@@ -398,7 +405,7 @@ function renderItem(item: Item, actions: TranscriptActions) {
       return <Attachments files={item.files} sessionId={actions.sessionId ?? null} big />;
     case "summary":
       return (
-        <details className="summary-card glass">
+        <details {...part("card")} className="summary-card glass">
           <summary>
             <Icon name="compress" small />
             Earlier turns were summarized
@@ -479,7 +486,7 @@ export function ReviewCard({ item }: { item: ReviewItem }) {
   const groups = findingGroups(item.findings);
   const files = item.files.length === 1 ? item.files[0] : `${item.files.length} files`;
   return (
-    <div className="review glass" data-testid="review-card" data-verdict={item.verdict}>
+    <div {...part("card")} className="review glass" data-testid="review-card" data-verdict={item.verdict}>
       <div className="review-h">
         <Icon name="shield" small />
         <b>Review</b>
@@ -529,7 +536,7 @@ export function NextSteps({ steps, onStep }: { steps: NextStep[]; onStep: (step:
       {steps.map((step, index) => (
         <button
           key={index}
-          className="ab"
+          {...part("button")} className="ab"
           onClick={() => onStep(step)}
           title={step.action === "quality_gate" ? "Runs the quality gate: tests, review, build, smoke test" : step.prompt}
           data-testid="next-step"
@@ -547,7 +554,7 @@ export function NextSteps({ steps, onStep }: { steps: NextStep[]; onStep: (step:
 export function TodoList({ items }: { items: TodoItem[] }) {
   const { done, total } = todoProgress(items);
   return (
-    <div className="todo glass" data-testid="todo-list">
+    <div {...part("card")} className="todo glass" data-testid="todo-list">
       <div className="todo-h">
         <b>Tasks</b>
         <em className="mono">
@@ -572,17 +579,39 @@ export function TodoList({ items }: { items: TodoItem[] }) {
   );
 }
 
-/** The secret input card: a value for the server only (a card's security code, the Vault's
- * passphrase). It is never kept in the page after sending, and the transcript only says that it
- * was entered. */
-export function SecretCard({
+/** A secret in the transcript: the card, or a line where it was while the protected zone has it. */
+function TranscriptSecret({
   item,
   onSecret,
 }: {
   item: Extract<Item, { kind: "secret" }>;
   onSecret?: (id: string, value: string | null) => void;
 }) {
+  const { sheetOn } = useLook();
+  if (sheetOn && item.state === "pending" && onSecret) return <GuardStub what="secret" />;
+  return <SecretCard item={item} onSecret={onSecret} />;
+}
+
+/** The secret input card: a value for the server only (a card's security code, the Vault's
+ * passphrase). It is never kept in the page after sending, and the transcript only says that it
+ * was entered. */
+export function SecretCard({
+  item,
+  onSecret,
+  accept,
+}: {
+  item: Extract<Item, { kind: "secret" }>;
+  onSecret?: (id: string, value: string | null) => void;
+  /** In the protected zone: may this control answer now (null), or why not. */
+  accept?: (control: Element | null) => string | null;
+}) {
   const [value, setValue] = useState("");
+  const [refused, setRefused] = useState<string | null>(null);
+  const allowed = (control: Element | null) => {
+    const why = accept?.(control) ?? null;
+    setRefused(why);
+    return !why;
+  };
   const open = item.state === "pending" && onSecret;
   const label =
     item.secret === "cvc" ? "Security code" : item.secret === "passphrase" ? "Vault passphrase" : "Code";
@@ -603,6 +632,7 @@ export function SecretCard({
           onSubmit={(e) => {
             e.preventDefault();
             if (!value) return;
+            if (!allowed(e.currentTarget.querySelector('[data-testid="secret-send"]'))) return;
             const sent = value;
             setValue("");
             onSecret(item.id, sent);
@@ -619,13 +649,22 @@ export function SecretCard({
             aria-label={label}
             data-testid="secret-input"
           />
-          <button className="gen" type="submit" disabled={!value} data-testid="secret-send">
+          <button {...part("button", "button-primary")} className="gen" type="submit" disabled={!value} data-testid="secret-send">
             Send to Gary's server
           </button>
-          <button type="button" className="ab" onClick={() => onSecret(item.id, null)} data-testid="secret-cancel">
+          <button
+            type="button"
+            {...part("button")} className="ab"
+            onClick={(e) => {
+              if (allowed(e.currentTarget)) onSecret(item.id, null);
+            }}
+            data-testid="secret-cancel"
+          >
             Cancel
           </button>
-          <span className="fine">The model never sees it. Used once, never stored.</span>
+          <span className="fine">
+            {refused ? `Not taken: ${refused}.` : "The model never sees it. Used once, never stored."}
+          </span>
         </form>
       ) : item.state === "pending" ? (
         <div className="qa mut">Open Gary on the desktop or the web to continue.</div>
@@ -657,12 +696,12 @@ function ComputerPanel({ url, ownerControl }: { url: string; ownerControl: boole
     return stop;
   }, [client]);
   return (
-    <div className="cpanel glass" data-testid="computer-panel">
+    <div {...part("card")} className="cpanel glass" data-testid="computer-panel">
       <div className="cpanel-h">
         <Icon name="computer" small />
         <span className="mono mut">{url || "Gary's computer"}</span>
         {ownerControl && <span className="chip wait">you have control</span>}
-        <a className="ab sm" href="#/computer">
+        <a {...part("button")} className="ab sm" href="#/computer">
           Open
         </a>
       </div>
@@ -702,7 +741,7 @@ export function QuestionCard({
               {item.choices.map((choice) => (
                 <button
                   key={choice}
-                  className="ab"
+                  {...part("button")} className="ab"
                   onClick={() => onQuestion(item.id, choice)}
                   data-testid="question-choice"
                 >
@@ -725,10 +764,10 @@ export function QuestionCard({
               aria-label="Your answer"
               data-testid="question-input"
             />
-            <button className="gen" type="submit" disabled={!text.trim()} data-testid="question-send">
+            <button {...part("button", "button-primary")} className="gen" type="submit" disabled={!text.trim()} data-testid="question-send">
               Answer
             </button>
-            <button type="button" className="ab" onClick={() => onQuestion(item.id, null)} data-testid="question-skip">
+            <button type="button" {...part("button")} className="ab" onClick={() => onQuestion(item.id, null)} data-testid="question-skip">
               Let Gary decide
             </button>
           </form>
@@ -770,6 +809,8 @@ function Children({
   now: number;
   actions: TranscriptActions;
 }) {
+  // while a theme's stylesheet is worn, the protected zone has the approvals (components/Guard.tsx)
+  const { sheetOn } = useLook();
   return (
     <div className="kids" data-testid="subagents">
       {rows.map((child) => {
@@ -810,7 +851,8 @@ function Children({
                 </div>
               </div>
             )}
-            {child.approval?.state === "pending" && actions.onAnswer && (
+            {child.approval?.state === "pending" && actions.onAnswer && sheetOn && <GuardStub what="approval" />}
+            {child.approval?.state === "pending" && actions.onAnswer && !sheetOn && (
               <div className="approval kid-ap" data-testid="approval">
                 <div className="why">
                   <b>
@@ -820,7 +862,7 @@ function Children({
                   <span className="mono">{child.approval.summary}</span>
                   <span>{child.approval.reason}</span>
                 </div>
-                <button className="ab danger" onClick={() => actions.onAnswer?.(child.approval!.id, false)} data-testid="deny">
+                <button {...part("button", "button-danger")} className="ab danger" onClick={() => actions.onAnswer?.(child.approval!.id, false)} data-testid="deny">
                   Deny
                 </button>
                 <HoldButton onDone={() => actions.onAnswer?.(child.approval!.id, true)} testId="approve" />
@@ -863,6 +905,7 @@ function ToolGroup({
   return (
     <div
       className={`tools glass${grouped ? " grouped" : ""}${open ? " open" : ""}`}
+      {...part("tool-group")}
       data-testid="tools"
       data-count={rows.length}
       data-calls={rows.map((r) => r.id).join(" ")}
@@ -921,6 +964,7 @@ function ToolLine({
   actions: TranscriptActions;
 }) {
   const onAnswer = actions.onAnswer;
+  const { sheetOn } = useLook();
   const active = row.status === "running" || row.status === "waiting";
   const icon =
     row.status === "ok" ? (
@@ -951,7 +995,13 @@ function ToolLine({
         : "";
   return (
     <>
-      <div className={`tl${active ? " now" : ""}`} data-testid="tool-row" data-status={row.status} data-call-id={row.id}>
+      <div
+        className={`tl${active ? " now" : ""}`}
+        data-testid="tool-row"
+        data-status={row.status}
+        data-call-id={row.id}
+        {...part("tool")}
+      >
         {icon}
         <span className="tn">{row.name}</span>
         <span className="ta" title={row.preview || row.summary}>
@@ -978,7 +1028,8 @@ function ToolLine({
           </div>
         </div>
       )}
-      {row.approval?.state === "pending" && onAnswer && (
+      {row.approval?.state === "pending" && onAnswer && sheetOn && <GuardStub what="approval" />}
+      {row.approval?.state === "pending" && onAnswer && !sheetOn && (
         <div className="approval" data-testid="approval">
           <div className="why">
             <b>
@@ -987,7 +1038,7 @@ function ToolLine({
             </b>
             <span data-testid="approval-reason">{approvalWhy(row.approval)}</span>
           </div>
-          <button className="ab danger" onClick={() => onAnswer(row.id, false)} data-testid="deny">
+          <button {...part("button", "button-danger")} className="ab danger" onClick={() => onAnswer(row.id, false)} data-testid="deny">
             Deny
           </button>
           <HoldButton onDone={() => onAnswer(row.id, true)} testId="approve" />
@@ -1008,7 +1059,7 @@ export function SessionCard({
   openSession?: (id: string) => void;
 }) {
   return (
-    <div className="card glass" data-testid="session-card">
+    <div {...part("card")} className="card glass" data-testid="session-card">
       <div className="ch">
         <b>Session</b>
         <em className={running ? "o" : ""}>{running ? "running" : session ? "idle" : "new"}</em>
@@ -1092,7 +1143,7 @@ export function ToolsCard({ t }: { t: Transcript }) {
   const counts = toolCounts(t);
   const total = counts.reduce((sum, [, n]) => sum + n, 0);
   return (
-    <div className="card glass" data-testid="tools-card">
+    <div {...part("card")} className="card glass" data-testid="tools-card">
       <div className="ch">
         <b>Tools used</b>
         <em>{total}</em>
@@ -1131,7 +1182,7 @@ export function ContextCard({
   const percent = share > 0 ? Math.max(1, Math.round(share * 100)) : 0;
   const markAt = session && size ? session.compact_at / size : undefined;
   return (
-    <div className="card glass" data-testid="context-card">
+    <div {...part("card")} className="card glass" data-testid="context-card">
       <div className="ch">
         <b>Context</b>
         <em className="mono">{session ? `${percent}%` : "–"}</em>
@@ -1153,7 +1204,7 @@ export function ContextCard({
       )}
       {onCompact && (
         <div className="acts">
-          <button className="ab" onClick={onCompact} disabled={!session || running || compacting} data-testid="compact">
+          <button {...part("button")} className="ab" onClick={onCompact} disabled={!session || running || compacting} data-testid="compact">
             {compacting ? <Spinner /> : <Icon name="compress" small />}
             {compacting ? "Compacting…" : "Compact now"}
           </button>
@@ -1165,7 +1216,7 @@ export function ContextCard({
 
 export function MemoryCard({ memory, onOpen }: { memory: MemoryState; onOpen?: () => void }) {
   return (
-    <div className="card glass" data-testid="memory-card">
+    <div {...part("card")} className="card glass" data-testid="memory-card">
       <div className="ch">
         <b>Memory</b>
         <em className={(memory.saving ?? 0) > 0 ? "o" : ""}>
@@ -1182,7 +1233,7 @@ export function MemoryCard({ memory, onOpen }: { memory: MemoryState; onOpen?: (
       </div>
       {onOpen && (
         <div className="acts">
-          <button className="ab" onClick={onOpen} data-testid="open-memory">
+          <button {...part("button")} className="ab" onClick={onOpen} data-testid="open-memory">
             <Icon name="memory" small />
             Show in Memory
           </button>
@@ -1245,7 +1296,7 @@ export function ProcessesCard({
     }
   };
   return (
-    <div className="card glass" data-testid="processes-card">
+    <div {...part("card")} className="card glass" data-testid="processes-card">
       <div className="ch">
         <b>Processes</b>
         <em className={running ? "o" : ""}>{running ? `${running} running` : processes.length ? "none running" : "none"}</em>
@@ -1267,7 +1318,7 @@ export function ProcessesCard({
                   : `exit ${p.exit_code}`}
             </em>
             {p.state === "running" && (
-              <button className="ab sm" onClick={() => void stop(p.id)} disabled={busy === p.id} data-testid="stop-process">
+              <button {...part("button")} className="ab sm" onClick={() => void stop(p.id)} disabled={busy === p.id} data-testid="stop-process">
                 {busy === p.id ? <Spinner /> : <Icon name="stop" small />}
                 Stop
               </button>

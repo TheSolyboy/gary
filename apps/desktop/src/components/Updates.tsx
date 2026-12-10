@@ -6,6 +6,7 @@ import { ago, bannerVisible, canSelfUpdate, fraction, megabytes, type UpdateStat
 import { SWEEP, pixelSweep } from "../lib/sweep";
 import { Icon, Spinner } from "./Icons";
 import { Quiff } from "./Quiff";
+import { part } from "../lib/parts";
 
 function ProgressBar({ state }: { state: UpdateState }) {
   const part = fraction(state.progress);
@@ -75,16 +76,16 @@ export function UpdateBanner() {
       {!working && (
         <div className="btns">
           <span className="grow" />
-          <button type="button" className="ab" onClick={later} data-testid="update-later">
+          <button type="button" {...part("button")} className="ab" onClick={later} data-testid="update-later">
             Later
           </button>
           {self ? (
-            <button type="button" className="gen" onClick={install} data-testid="update-now">
+            <button type="button" {...part("button", "button-primary")} className="gen" onClick={install} data-testid="update-now">
               <Icon name="down" small />
               {failed ? "Try again" : "Update now"}
             </button>
           ) : (
-            <button type="button" className="gen" onClick={openDownloadPage} data-testid="update-download">
+            <button type="button" {...part("button", "button-primary")} className="gen" onClick={openDownloadPage} data-testid="update-download">
               <Icon name="globe" small />
               Download page
             </button>
@@ -124,7 +125,7 @@ export function UpdatesSection() {
   if (state.error) result = { cls: "bad", text: state.error };
 
   return (
-    <section className="glass" data-testid="settings-updates">
+    <section {...part("card")} className="glass" data-testid="settings-updates">
       <h2>Updates</h2>
       <p>
         Gary checks for a new version when it starts and every six hours, and asks before it
@@ -162,7 +163,7 @@ export function UpdatesSection() {
       <div className="btns" style={{ marginTop: 14 }}>
         <button
           type="button"
-          className="ab"
+          {...part("button")} className="ab"
           onClick={check}
           disabled={!enabled || state.phase === "checking" || working}
           data-testid="update-check"
@@ -170,13 +171,13 @@ export function UpdatesSection() {
           <Icon name="refresh" small />
           Check for updates
         </button>
-        <button type="button" className="ab" onClick={openDownloadPage} disabled={!enabled}>
+        <button type="button" {...part("button")} className="ab" onClick={openDownloadPage} disabled={!enabled}>
           <Icon name="globe" small />
           Download page
         </button>
         <span className="grow" />
         {self && state.update && (state.phase === "available" || state.failed) && !working && (
-          <button type="button" className="gen" onClick={install} data-testid="settings-update-now">
+          <button type="button" {...part("button", "button-primary")} className="gen" onClick={install} data-testid="settings-update-now">
             <Icon name="down" small />
             Update to {state.update.version}
           </button>

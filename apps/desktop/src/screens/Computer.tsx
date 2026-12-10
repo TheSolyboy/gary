@@ -23,6 +23,7 @@ import { cacheKey, invalidate } from "../lib/cache";
 import { useGary, type Route } from "../lib/context";
 import { useCached } from "../lib/hooks";
 import { ago } from "../lib/strings";
+import { part } from "../lib/parts";
 
 /** Where a click on the shown picture lands on the computer's own screen. */
 export function toScreen(
@@ -357,10 +358,10 @@ export function Computer({ go }: { go: (route: Route) => void }) {
 
   let body;
   if (!state) {
-    body = <section className="glass vpanel">{info.error ? <p className="fine err">{info.error.message}</p> : <Spinner />}</section>;
+    body = <section {...part("card")} className="glass vpanel">{info.error ? <p className="fine err">{info.error.message}</p> : <Spinner />}</section>;
   } else if (!state.enabled) {
     body = (
-      <section className="glass vpanel vsetup" data-testid="computer-off">
+      <section {...part("card")} className="glass vpanel vsetup" data-testid="computer-off">
         <div className="foff">
           <span>
             <b>Gary's computer is off.</b>{" "}
@@ -370,7 +371,7 @@ export function Computer({ go }: { go: (route: Route) => void }) {
           </span>
           {state.docker && (
             <button
-              className="gen sm"
+              {...part("button", "button-primary")} className="gen sm"
               onClick={() => void client.changeConfig({ computer: { enabled: true } }).then(refresh)}
               data-testid="computer-turn-on"
             >
@@ -383,14 +384,14 @@ export function Computer({ go }: { go: (route: Route) => void }) {
   } else {
     body = (
       <div className="cgrid comp">
-        <section className="glass cview" data-testid="computer-view">
+        <section {...part("card")} className="glass cview" data-testid="computer-view">
           {state.owner_control && (
             <div className="cbanner" data-testid="takeover-banner">
               <Icon name="computer" small />
               <span className="grow">
                 <b>You have control.</b> Gary waits and doesn't see what you type.
               </span>
-              <button className="gen sm" onClick={() => void act("return")} disabled={busy} data-testid="return-to-gary">
+              <button {...part("button", "button-primary")} className="gen sm" onClick={() => void act("return")} disabled={busy} data-testid="return-to-gary">
                 Return to Gary
               </button>
             </div>
@@ -400,17 +401,17 @@ export function Computer({ go }: { go: (route: Route) => void }) {
             <span className="grow" />
             <span className="mono mut">{sending > 0 ? <Spinner /> : fps ? `${fps.toFixed(1)} fps` : ""}</span>
             {!state.running && (
-              <button className="ab sm" onClick={() => void act("start")} disabled={busy} data-testid="computer-start">
+              <button {...part("button")} className="ab sm" onClick={() => void act("start")} disabled={busy} data-testid="computer-start">
                 Start
               </button>
             )}
             {state.running && !state.owner_control && (
-              <button className="gen sm" onClick={() => void act("takeover")} disabled={busy} data-testid="take-over">
+              <button {...part("button", "button-primary")} className="gen sm" onClick={() => void act("takeover")} disabled={busy} data-testid="take-over">
                 Take over
               </button>
             )}
             {state.running && (
-              <button className="ab sm" onClick={() => void act("stop")} disabled={busy}>
+              <button {...part("button")} className="ab sm" onClick={() => void act("stop")} disabled={busy}>
                 Stop
               </button>
             )}
@@ -504,7 +505,7 @@ export function Computer({ go }: { go: (route: Route) => void }) {
                   {needTakeover && (
                     <div className="chint" data-testid="takeover-hint">
                       <span>Gary is driving. Take over to click, type and scroll yourself.</span>
-                      <button className="gen sm" onClick={() => void act("takeover")} disabled={busy}>
+                      <button {...part("button", "button-primary")} className="gen sm" onClick={() => void act("takeover")} disabled={busy}>
                         Take over
                       </button>
                     </div>
@@ -531,17 +532,17 @@ export function Computer({ go }: { go: (route: Route) => void }) {
                 <button
                   key={k}
                   type="button"
-                  className="ab sm"
+                  {...part("button")} className="ab sm"
                   onPointerDown={(e) => e.preventDefault()}
                   onClick={() => sendKey(k === "Esc" ? "escape" : "tab")}
                 >
                   {k}
                 </button>
               ))}
-              <button type="button" className="ab sm" aria-label="Scroll up" onClick={() => void input({ kind: "scroll", dy: -500 })}>
+              <button type="button" {...part("button")} className="ab sm" aria-label="Scroll up" onClick={() => void input({ kind: "scroll", dy: -500 })}>
                 ↑
               </button>
-              <button type="button" className="ab sm" aria-label="Scroll down" onClick={() => void input({ kind: "scroll", dy: 500 })}>
+              <button type="button" {...part("button")} className="ab sm" aria-label="Scroll down" onClick={() => void input({ kind: "scroll", dy: 500 })}>
                 ↓
               </button>
             </div>
@@ -552,7 +553,7 @@ export function Computer({ go }: { go: (route: Route) => void }) {
                 Save the login you typed for <span className="mono">{offer.origin}</span> to the Vault?
               </span>
               <button
-                className="gen sm"
+                {...part("button", "button-primary")} className="gen sm"
                 onClick={() =>
                   void client
                     .computerPost("save-login", {})
@@ -562,14 +563,14 @@ export function Computer({ go }: { go: (route: Route) => void }) {
               >
                 Save login to Vault
               </button>
-              <button className="ab sm" onClick={() => setOffer(null)}>
+              <button {...part("button")} className="ab sm" onClick={() => setOffer(null)}>
                 No
               </button>
             </div>
           )}
           {error && <p className="fine err">{error}</p>}
         </section>
-        <aside className="glass clog" data-testid="computer-log">
+        <aside {...part("card")} className="glass clog" data-testid="computer-log">
           <h3>Action log</h3>
           {log.data && log.data.steps.length === 0 && <p className="fine">No steps yet.</p>}
           {log.data?.steps.map((step) => (
@@ -577,16 +578,16 @@ export function Computer({ go }: { go: (route: Route) => void }) {
           ))}
           <div className="clog-foot">
             {!confirmReset ? (
-              <button className="ab sm danger" onClick={() => setConfirmReset(true)} data-testid="computer-reset">
+              <button {...part("button", "button-danger")} className="ab sm danger" onClick={() => setConfirmReset(true)} data-testid="computer-reset">
                 Reset computer
               </button>
             ) : (
               <span className="vconfirm">
                 Wipe its browser profile (sign-ins, cookies)?
-                <button className="ab sm danger" onClick={() => void act("reset").then(() => setConfirmReset(false))}>
+                <button {...part("button", "button-danger")} className="ab sm danger" onClick={() => void act("reset").then(() => setConfirmReset(false))}>
                   Reset
                 </button>
-                <button className="ab sm" onClick={() => setConfirmReset(false)}>
+                <button {...part("button")} className="ab sm" onClick={() => setConfirmReset(false)}>
                   Keep
                 </button>
               </span>

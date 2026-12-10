@@ -24,6 +24,8 @@ import { QuiffFlight, type Flight } from "../components/QuiffFlight";
 import { AttachButtons, PendingFiles, usePendingFiles } from "../components/Attachments";
 import { MessageInput } from "../components/MessageInput";
 import { VoicePanel } from "../components/VoicePanel";
+import { GuardDock, waitingIn } from "../components/Guard";
+import { useLook } from "../lib/look";
 import type { SlashRow } from "../lib/compose";
 import { textFlight } from "../lib/textFlight";
 import { MemoryFlowCard, MemoryFlowLayer, useMemoryFlow } from "../components/MemoryFlow";
@@ -80,6 +82,7 @@ import {
   startTurn,
   type Transcript,
 } from "../lib/transcript";
+import { part } from "../lib/parts";
 
 const SAVED_SECONDS = 6;
 /** Chats on screen (voice mode ends when the last one closes). */
@@ -98,6 +101,8 @@ export function Chat({
   go: (r: Route) => void;
 }) {
   const { client, status, touch, online, health, refreshStatus } = useGary();
+  // a theme's stylesheet is worn: what waits for an answer is drawn in the protected zone
+  const { sheetOn } = useLook();
   const canAttach = (health.api ?? 1) >= ATTACH_API;
   const agents = useAgents(client, health.api ?? 1);
   const [draftAgent, setDraftAgent] = useState(startAgent ?? "gary");
@@ -586,6 +591,7 @@ export function Chat({
 
   const openSession = (sessionId: string) => go({ name: "chat", id: sessionId });
   const child = Boolean(session?.parent_id);
+  const waiting = useMemo(() => (sheetOn ? waitingIn(t) : []), [sheetOn, t]);
 
   // --- voice mode (lib/voice.ts): it takes the composer's place --------------------------------
   const voiceApi = (health.api ?? 1) >= VOICE_API;
@@ -825,7 +831,7 @@ export function Chat({
         <SessionPlan open={id !== null} />
         {/* only on a phone, where the session list is folded away */}
         <button
-          className="tb cnarrow"
+          {...part("button", "button-icon")} className="tb cnarrow"
           aria-label="Sessions"
           aria-expanded={listOpen}
           title="Sessions"
@@ -835,7 +841,7 @@ export function Chat({
           <Icon name={listOpen ? "x" : "chat"} small />
         </button>
         <button
-          className="tb cnarrow"
+          {...part("button", "button-icon")} className="tb cnarrow"
           aria-label="New chat"
           title="New chat"
           onClick={() => go({ name: "chat", id: null })}
@@ -887,6 +893,7 @@ export function Chat({
           )}
           <div
             className="feed"
+            {...part("transcript")}
             ref={feed}
             data-testid="feed"
             data-calm=""
@@ -947,19 +954,19 @@ export function Chat({
                       : problem}
               </span>
               {problem && (
-                <button className="ab" onClick={() => setProblem(null)}>
+                <button {...part("button")} className="ab" onClick={() => setProblem(null)}>
                   Dismiss
                 </button>
               )}
             </div>
           )}
           {child ? (
-            <div className="ro-foot glass" data-testid="subagent-note">
+            <div {...part("card")} className="ro-foot glass" data-testid="subagent-note">
               <span>
                 {t.running ? "A subagent at work. This page follows along." : "A subagent's session. Its report went to"}
               </span>
               {!t.running && session?.parent_id && (
-                <button className="ab" onClick={() => openSession(session.parent_id!)} data-testid="back-to-parent">
+                <button {...part("button")} className="ab" onClick={() => openSession(session.parent_id!)} data-testid="back-to-parent">
                   the parent session
                 </button>
               )}
@@ -972,17 +979,17 @@ export function Chat({
               usage={voiceUsage}
             />
           ) : (
-          <div className="composer glass">
+          <div className="composer glass" {...part("composer")}>
             {voiceWhy && (
               <div className="vwhy" role="status" data-testid="voice-why">
                 <Icon name="mic" small />
                 <span className="grow">{voiceWhy}</span>
                 {window.isSecureContext && (
-                  <button className="ab" onClick={() => openSettings(go, "voice")} data-testid="voice-why-settings">
+                  <button {...part("button")} className="ab" onClick={() => openSettings(go, "voice")} data-testid="voice-why-settings">
                     Settings &gt; Voice
                   </button>
                 )}
-                <button className="tb sm" aria-label="Dismiss" onClick={() => setVoiceWhy(null)}>
+                <button {...part("button", "button-icon")} className="tb sm" aria-label="Dismiss" onClick={() => setVoiceWhy(null)}>
                   <Icon name="x" small />
                 </button>
               </div>
@@ -1052,6 +1059,7 @@ export function Chat({
                 {voiceApi && !t.running && (
                   <button
                     className="pill sm mic"
+                    {...part("composer-mic", "button")}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={openVoice}
                     aria-label="Talk with Gary"
@@ -1067,6 +1075,7 @@ export function Chat({
               {t.running ? (
                 <button
                   className="ab"
+                  {...part("composer-stop", "button", "button-danger")}
                   // the focus stays in the composer, so a phone's keyboard stays up
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => void interrupt()}
@@ -1078,6 +1087,7 @@ export function Chat({
               ) : (
                 <button
                   className="gen"
+                  {...part("composer-send", "button", "button-primary")}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => void send(text)}
                   disabled={(!text.trim() && !ready.length) || uploading}
@@ -1091,6 +1101,7 @@ export function Chat({
           </div>
           )}
         </section>
+        {sheetOn && !child && <GuardDock waiting={waiting} onAnswer={(a, ok) => void answer(a, ok)} onSecret={(s, v) => void secret(s, v)} />}
         {panel ? (
           <>
             <div
@@ -1126,7 +1137,7 @@ export function Chat({
                 saveShare(next);
               }}
             />
-            <section className="art-panel glass" data-testid="artifact-panel">
+            <section {...part("card")} className="art-panel glass" data-testid="artifact-panel">
               <ArtifactViewer
                 id={panel.id}
                 version={panel.version}
@@ -1138,7 +1149,7 @@ export function Chat({
             </section>
           </>
         ) : (
-        <section className="rcol">
+        <section className="rcol" {...part("side-panel")}>
           {memory?.enabled && (
             <MemoryFlowCard
               flow={flow.card}

@@ -7,6 +7,7 @@ import type { QuiffState } from "../lib/quiff";
 const BRAND: QuiffState[] = ["idle"];
 import type { Connection, Health, Status } from "../lib/api";
 import { ConnectionForm } from "./ConnectionForm";
+import { part } from "../lib/parts";
 
 export function Connect({
   initial,
@@ -20,7 +21,7 @@ export function Connect({
   return (
     <div className="connect">
       <Backdrop />
-      <div className="card glass" data-testid="connect">
+      <div {...part("card")} className="card glass" data-testid="connect">
         <div className="brand">
           <div className="wsl quiffy">
             <Quiff state="idle" size="full" scale={2} states={BRAND} title="Gary" />

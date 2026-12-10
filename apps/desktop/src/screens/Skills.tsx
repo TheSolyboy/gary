@@ -8,6 +8,7 @@ import type { SkillInfo } from "../lib/api";
 import { useGary } from "../lib/context";
 import { useLoad } from "../lib/hooks";
 import { homePath } from "../lib/strings";
+import { part } from "../lib/parts";
 
 /** Skills grouped by category, sorted, filtered by a search over name and description. */
 export function groupSkills(skills: SkillInfo[], q: string): [string, SkillInfo[]][] {
@@ -58,7 +59,7 @@ export function Skills() {
         }
       />
       <div className="sgrid">
-        <aside className="slist glass" data-testid="skills-list">
+        <aside {...part("card")} className="slist glass" data-testid="skills-list">
           <label className="srch">
             <Icon name="search" small />
             <input
@@ -97,7 +98,7 @@ export function Skills() {
             ))}
           </div>
         </aside>
-        <section className="sread glass" data-testid="skill-detail">
+        <section {...part("card")} className="sread glass" data-testid="skill-detail">
           {!detail && name && !skill.error && (
             <div className="mnote">
               <Spinner /> Reading {name}…

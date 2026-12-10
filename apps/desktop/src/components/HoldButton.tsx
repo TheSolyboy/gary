@@ -5,6 +5,10 @@
  *
  * A screen reader's activation arrives as a plain click with no press before it; a timed hold
  * cannot be done that way, so that click approves at once.
+ *
+ * In the protected zone (components/Guard.tsx) `accept` is asked when the hold starts and again
+ * when it is full: a reason back (the card covered, faded, just moved) and the hold is refused,
+ * with the reason on the button for a moment.
  */
 
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
@@ -21,12 +25,15 @@ export function HoldButton({
   label = "Hold to approve",
   doneLabel = "Approved",
   testId,
+  accept,
 }: {
   onDone: () => void;
   label?: string;
   doneLabel?: string;
   testId?: string;
+  accept?: (button: HTMLElement | null) => string | null;
 }) {
+  const [refused, setRefused] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [count, setCount] = useState(16);
   const [progress, setProgress] = useState(0);
@@ -34,6 +41,20 @@ export function HoldButton({
   const state = useRef({ p: 0, held: false, frame: 0, prev: 0, done: false, lastKey: 0, timer: 0 });
   const answer = useRef(onDone);
   answer.current = onDone;
+  const check = useRef(accept);
+  check.current = accept;
+  /** The hold may go on: nothing to check, or the check passes (else it says why on the button). */
+  const allowed = () => {
+    const why = check.current?.(button.current) ?? null;
+    if (why) setRefused(why);
+    return !why;
+  };
+
+  useEffect(() => {
+    if (!refused) return;
+    const timer = window.setTimeout(() => setRefused(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [refused]);
 
   useEffect(() => {
     const el = button.current;
@@ -53,6 +74,12 @@ export function HoldButton({
   const finish = () => {
     const s = state.current;
     if (s.done) return;
+    if (!allowed()) {
+      s.held = false;
+      s.p = 0;
+      setProgress(0);
+      return;
+    }
     s.done = true;
     s.held = false;
     s.p = 1;
@@ -86,7 +113,7 @@ export function HoldButton({
   };
   const press = () => {
     const s = state.current;
-    if (s.done) return;
+    if (s.done || !allowed()) return;
     s.held = true;
     run();
   };
@@ -136,6 +163,7 @@ export function HoldButton({
       className={`hold${done ? " done" : ""}${progress > 0 && !done ? " on" : ""}`}
       data-testid={testId}
       data-progress={progress.toFixed(2)}
+      data-refused={refused ?? undefined}
       title="Hold the button, or Space or Enter, to approve"
       onPointerDown={onPointerDown}
       onPointerUp={release}
@@ -154,7 +182,7 @@ export function HoldButton({
       </span>
       <span className="hold-label">
         {done && <Icon name="check" small />}
-        {done ? doneLabel : label}
+        {done ? doneLabel : refused ? `Not taken: ${refused}` : label}
       </span>
     </button>
   );

@@ -32,6 +32,7 @@ import {
 import { AttachButtons, PendingFiles, usePendingFiles } from "../components/Attachments";
 import { MessageInput } from "../components/MessageInput";
 import { loadDraft, saveDraft } from "../lib/drafts";
+import { part } from "../lib/parts";
 
 type Filter = "all" | "chats" | "jobs";
 
@@ -129,12 +130,12 @@ export function Home({ go }: { go: (r: Route) => void }) {
               <i />
               {hello.hello}
             </div>
-            <h1>
+            <h1 {...part("heading")}>
               {hello.headline[0]}
               <br />
               {hello.headline[1]}
             </h1>
-            <div className="prompt glass">
+            <div className="prompt glass" {...part("composer")}>
               <PendingFiles files={pending.files} onRemove={pending.remove} />
               <MessageInput
                 boxRef={box}
@@ -173,7 +174,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                 </div>
                 {voiceApi && (
                   <button
-                    className="ab mic"
+                    {...part("button")} className="ab mic"
                     onClick={() => {
                       // voice mode opens in a new chat, inside this tap (sound needs it)
                       requestVoice(client);
@@ -182,12 +183,14 @@ export function Home({ go }: { go: (r: Route) => void }) {
                     aria-label="Talk with Gary"
                     title="Talk with Gary (Ctrl Shift Space)"
                     data-testid="home-voice"
+                    {...part("composer-mic", "button")}
                   >
                     <Icon name="mic" small />
                   </button>
                 )}
                 <button
                   className="gen"
+                  {...part("composer-send", "button", "button-primary")}
                   ref={sendButton}
                   data-testid="home-send"
                   onClick={() => void send(text)}
@@ -199,7 +202,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
               </div>
             </div>
             <div className="qa">
-              <button className="qc glass" onClick={(e) => void send(CHECK_SERVER, false, e.currentTarget)}>
+              <button {...part("card")} className="qc glass" onClick={(e) => void send(CHECK_SERVER, false, e.currentTarget)}>
                 <div className="qi">
                   <Icon name="server" />
                 </div>
@@ -210,7 +213,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                 <Icon name="arrow" small className="mut" />
               </button>
               <button
-                className="qc glass"
+                {...part("card")} className="qc glass"
                 onClick={() => go({ name: "chat", id: latest?.id ?? null })}
                 disabled={!latest}
               >
@@ -223,7 +226,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                 </div>
                 <Icon name="arrow" small className="mut" />
               </button>
-              <button className="qc glass" onClick={() => go({ name: "jobs" })}>
+              <button {...part("card")} className="qc glass" onClick={() => go({ name: "jobs" })}>
                 <div className="qi">
                   <Icon name="jobs" />
                 </div>
@@ -287,7 +290,7 @@ export function SessionTable({
 }) {
   if (compact) {
     return (
-      <div className="tbl glass compact" data-testid="sessions-table">
+      <div {...part("card")} className="tbl glass compact" data-testid="sessions-table">
         <div className="tr th">
           <span>Session</span>
           <span>Status</span>
@@ -317,7 +320,7 @@ export function SessionTable({
     );
   }
   return (
-    <div className="tbl glass" data-testid="sessions-table">
+    <div {...part("card")} className="tbl glass" data-testid="sessions-table">
       <div className="tr th">
         <span>Session</span>
         <span>Status</span>
@@ -369,7 +372,7 @@ const PLAN_DOTS = 32;
 function PlanCard({ windows }: { windows: PlanWindow[] }) {
   const first = windows[0];
   return (
-    <div className="card glass plan" data-testid="plan-card">
+    <div {...part("card")} className="card glass plan" data-testid="plan-card">
       <div className="ch">
         <b>Claude plan</b>
         <em className={first.percent >= 80 ? "o" : ""}>{Math.round(first.left)} % left now</em>
@@ -418,7 +421,7 @@ function HalfCard({ daily }: { daily: { day: string; total_tokens: number }[] | 
   const words = (cell: YearCell) =>
     `${cellDate(cell)} · ${cell.future ? "to come" : `${compactNumber(cell.tokens)} tokens`}`;
   return (
-    <div className="card glass ycard" data-testid="usage-half">
+    <div {...part("card")} className="card glass ycard" data-testid="usage-half">
       <div className="ch">
         <b>Usage {grid.label}</b>
         <em className="mono">{daily ? `${compactNumber(grid.total)} tokens` : ""}</em>
@@ -525,7 +528,7 @@ function StatusCard({
   const servers = status ? Object.keys(status.mcp.servers).length : 0;
   const errors = status ? Object.keys(status.mcp.errors).length : 0;
   return (
-    <div className="card glass" data-testid="status-card">
+    <div {...part("card")} className="card glass" data-testid="status-card">
       <div className="ch">
         <b>{agents.length > 1 ? "Agents" : "Gary"}</b>
         <em>

@@ -16,6 +16,7 @@ import { useDismiss } from "../lib/hooks";
 import { modelLabel } from "../lib/strings";
 import { Icon } from "./Icons";
 import { Quiff } from "./Quiff";
+import { part } from "../lib/parts";
 
 let cached: Promise<Models> | null = null;
 
@@ -96,6 +97,7 @@ function Popover({
     <div
       ref={panel}
       className="pop floating"
+      {...part("menu")}
       role="menu"
       style={{
         minWidth,
@@ -147,6 +149,7 @@ export function ModelPicker({
     <div className="pop-wrap" ref={ref}>
       <button
         className={className}
+        {...part("picker")}
         onClick={toggle}
         title={model}
         data-testid="model-picker"
@@ -218,6 +221,7 @@ export function EffortPicker({
     <div className="pop-wrap" ref={ref}>
       <button
         className={className}
+        {...part("picker")}
         onClick={toggle}
         data-testid="effort-picker"
         title="Reasoning effort"
@@ -394,6 +398,7 @@ export function AgentPicker({
     <div className="pop-wrap" ref={ref}>
       <button
         className={className}
+        {...part("picker")}
         onClick={() => setOpen(!open)}
         data-testid="agent-picker"
         title="Which agent answers"

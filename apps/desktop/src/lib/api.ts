@@ -35,6 +35,8 @@ export const SENT_FILES_API = 22;
 export const THEMES_API = 24;
 /** Voice: /v1/voice (settings, voices, transcribe, speak) and `voice: true` on a turn. */
 export const VOICE_API = 25;
+/** Themes as packages: a stylesheet and pictures, from /v1/themes/asset. */
+export const THEME_FILES_API = 27;
 /** Voice mode in the apps: /v1/voice/usage, each voice's category and the default voice. */
 export const VOICE_USAGE_API = 26;
 
@@ -499,6 +501,8 @@ export interface MarketTheme {
   /** Installed here, and installed at another commit. */
   installed: boolean;
   update: boolean;
+  /** It carries a stylesheet: it restyles the layout (API 27). */
+  has_css?: boolean;
 }
 
 export interface MarketList {
@@ -1463,6 +1467,15 @@ export class GaryClient {
   /** Download a theme from GitHub (at `sha`, or its head) and keep it; again updates it. */
   installTheme(id: string, sha?: string) {
     return this.request<{ theme: ThemeEntry }>("POST", "/v1/themes/install", sha ? { id, sha } : { id });
+  }
+  /**
+   * A file of an installed theme (API 27): its stylesheet or one of its pictures, by the name its
+   * JSON lists. The app makes the bytes its own data (lib/look.ts); nothing is loaded by url.
+   */
+  async themeFile(id: string, name: string, signal?: AbortSignal): Promise<{ type: string; data: ArrayBuffer }> {
+    const response = await this.send("GET", `/v1/themes/asset?id=${enc(id)}&name=${enc(name)}`, undefined, signal);
+    const type = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    return { type, data: await response.arrayBuffer() };
   }
   removeTheme(id: string) {
     return this.request<ThemeList & { deleted: boolean }>("DELETE", `/v1/themes/${enc(id)}`);

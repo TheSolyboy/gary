@@ -40,8 +40,20 @@ export interface ThemeColors {
   glow: string;
 }
 
-export interface Theme {
-  gary_theme: 1;
+/** What schema 2 adds: a background picture, the structured choices, a stylesheet and pictures. */
+export interface ThemeLook {
+  background: { image: string; fit: "cover" | "contain" | "tile"; dim: number; blur: number };
+  layout: { messages: "plain" | "bubbles"; density: "compact" | "normal" | "roomy" };
+  buttons: { style: "glass" | "solid" | "outline"; shape: "round" | "pill" | "square" };
+  /** The stylesheet's file name, "" for none. */
+  css: string;
+  /** The pictures' file names. */
+  assets: string[];
+}
+
+export interface Theme extends Partial<ThemeLook> {
+  /** 1: the first round (JSON only, none of ThemeLook); 2: a package (ThemeLook filled in). */
+  gary_theme: 1 | 2;
   name: string;
   author: string;
   description: string;
@@ -64,6 +76,8 @@ export interface ThemeEntry {
   sha?: string;
   installed_at?: string;
   problem?: string;
+  /** A theme with files: changes when the JSON or any file does (API 27). */
+  rev?: string;
 }
 
 export interface ThemeList {
@@ -117,6 +131,74 @@ const NUMBERS = {
 } as const;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
+/** Schema 2's choices, each (options, default): the defaults are Gary's own look. */
+export const CHOICES = {
+  background: { fit: [["cover", "contain", "tile"], "cover"] },
+  layout: { messages: [["plain", "bubbles"], "bubbles"], density: [["compact", "normal", "roomy"], "normal"] },
+  buttons: { style: [["glass", "solid", "outline"], "glass"], shape: [["round", "pill", "square"], "round"] },
+} as const;
+const BACKGROUND_NUMBERS = { dim: [0, 0.9], blur: [0, 40] } as const;
+/** A file of a package: lower case, no folders, nothing hidden (schema.py _FILE). */
+export const FILE_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const fileName = (value: unknown): value is string =>
+  typeof value === "string" && FILE_NAME.test(value) && !value.includes("..") && value !== "gary-theme.json";
+export const PICTURE = /\.(png|jpe?g|webp)$/;
+
+/** Gary's own look for everything schema 2 adds. */
+export const DEFAULT_LOOK: ThemeLook = {
+  background: { image: "", fit: "cover", dim: 0, blur: 0 },
+  layout: { messages: "bubbles", density: "normal" },
+  buttons: { style: "glass", shape: "round" },
+  css: "",
+  assets: [],
+};
+
+/** Schema 2's part of a theme, checked; null when anything in it is off. */
+function checkLook(value: Record<string, unknown>): ThemeLook | null {
+  const assets = value.assets ?? [];
+  if (!Array.isArray(assets) || assets.length > 20) return null;
+  if (!assets.every((name) => fileName(name) && PICTURE.test(name))) return null;
+  if (new Set(assets).size !== assets.length) return null;
+  const css = value.css ?? "";
+  if (css !== "" && !(fileName(css) && css.endsWith(".css"))) return null;
+  const out = structuredClone(DEFAULT_LOOK) as unknown as Record<string, Record<string, unknown>>;
+  for (const [group, fields] of Object.entries(CHOICES)) {
+    const given = value[group] ?? {};
+    if (!isObject(given)) return null;
+    for (const [key, choice] of Object.entries(given)) {
+      const options = (fields as Record<string, readonly [readonly string[], string]>)[key]?.[0];
+      if (options) {
+        if (typeof choice !== "string" || !options.includes(choice)) return null;
+        out[group][key] = choice;
+      } else if (group === "background" && key in BACKGROUND_NUMBERS) {
+        const [low, high] = BACKGROUND_NUMBERS[key as keyof typeof BACKGROUND_NUMBERS];
+        if (typeof choice !== "number" || !Number.isFinite(choice) || choice < low || choice > high) return null;
+        out[group][key] = choice;
+      } else if (group === "background" && key === "image") {
+        if (choice !== "" && !(typeof choice === "string" && assets.includes(choice))) return null;
+        out[group][key] = choice;
+      } else return null;
+    }
+  }
+  return { ...(out as unknown as ThemeLook), css, assets: [...assets] as string[] };
+}
+
+/** A theme's schema 2 part, Gary's own for a round-one theme. */
+export function lookOf(theme: Theme): ThemeLook {
+  return {
+    background: theme.background ?? DEFAULT_LOOK.background,
+    layout: theme.layout ?? DEFAULT_LOOK.layout,
+    buttons: theme.buttons ?? DEFAULT_LOOK.buttons,
+    css: theme.css ?? "",
+    assets: theme.assets ?? [],
+  };
+}
+
+/** Whether a theme carries files the app has to fetch (a stylesheet or a background picture). */
+export function hasFiles(theme: Theme | null | undefined): boolean {
+  return Boolean(theme && (theme.css || theme.background?.image));
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown, most: number): string | null =>
@@ -128,7 +210,9 @@ const text = (value: unknown, most: number): string | null =>
  * in it, or null.
  */
 export function checkTheme(value: unknown): Theme | null {
-  if (!isObject(value) || value.gary_theme !== 1) return null;
+  if (!isObject(value) || (value.gary_theme !== 1 && value.gary_theme !== 2)) return null;
+  const look = value.gary_theme === 2 ? checkLook(value) : null;
+  if (value.gary_theme === 2 && !look) return null;
   const name = text(value.name, 40);
   const author = text(value.author, 40);
   const description = text(value.description ?? "", 140);
@@ -162,7 +246,8 @@ export function checkTheme(value: unknown): Theme | null {
     }
   }
   return {
-    gary_theme: 1,
+    gary_theme: value.gary_theme,
+    ...(look ?? {}),
     name,
     author,
     description,
@@ -378,7 +463,8 @@ function sameAsDefault(theme: Theme): boolean {
     theme.glass.blur === d.glass.blur &&
     theme.radius.control === d.radius.control &&
     theme.radius.card === d.radius.card &&
-    theme.pixels.glow === d.pixels.glow
+    theme.pixels.glow === d.pixels.glow &&
+    JSON.stringify(lookOf(theme)) === JSON.stringify(DEFAULT_LOOK)
   );
 }
 
@@ -423,8 +509,39 @@ export function cssVariables(theme: Theme): Record<string, string> {
   vars["--rk-card"] = num(theme.radius.card / d.radius.card);
   // the composer's pickers on a phone: room for a label in a monospace font
   vars["--pill-max"] = theme.fonts.sans === "mono" ? "150px" : "110px";
+  // the veil over a background picture, and its blur (lib/look.ts puts the picture in)
+  const { background } = lookOf(theme);
+  if (background.image) {
+    vars["--bg-dim"] = num(background.dim);
+    vars["--bg-blur"] = `${num(background.blur)}px`;
+  }
   return vars;
 }
+
+/**
+ * The structured choices as attributes of the root element, only where they are not Gary's own
+ * (styles.css draws them; no stylesheet of the theme is needed). The values come from CHOICES.
+ */
+export function rootAttributes(theme: Theme): Record<string, string> {
+  const { layout, buttons, background } = lookOf(theme);
+  const d = DEFAULT_LOOK;
+  const attrs: Record<string, string> = {};
+  if (layout.messages !== d.layout.messages) attrs["data-messages"] = layout.messages;
+  if (layout.density !== d.layout.density) attrs["data-density"] = layout.density;
+  if (buttons.style !== d.buttons.style) attrs["data-buttons"] = buttons.style;
+  if (buttons.shape !== d.buttons.shape) attrs["data-shape"] = buttons.shape;
+  if (background.image && background.fit !== d.background.fit) attrs["data-bgfit"] = background.fit;
+  return attrs;
+}
+
+/** The attributes rootAttributes may set, and their values (public/theme-boot.js checks the same). */
+export const ROOT_ATTRIBUTES: Record<string, readonly string[]> = {
+  "data-messages": ["plain"],
+  "data-density": ["compact", "roomy"],
+  "data-buttons": ["solid", "outline"],
+  "data-shape": ["pill", "square"],
+  "data-bgfit": ["contain", "tile"],
+};
 
 /** What may be stored and applied before the first paint (public/theme-boot.js checks the same). */
 export const VAR_NAME = /^--[a-z][a-z0-9-]{0,40}$/;
@@ -441,6 +558,10 @@ interface Stored {
   scheme: "dark" | "light";
   bg: string;
   vars: Record<string, string>;
+  /** The structured choices (rootAttributes); an older theme-boot.js ignores them. */
+  attrs?: Record<string, string>;
+  /** The theme's rev when it has files (lib/look.ts keeps them under it). */
+  rev?: string;
 }
 
 type KeyValue = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -454,6 +575,7 @@ function storage(): KeyValue | null {
 }
 
 let currentId = DEFAULT_ID;
+let currentRev = "";
 let currentTheme: Theme = DEFAULT_THEME;
 let currentPalette: Record<string, RGB> = palette(DEFAULT_THEME);
 let previewing: string | null = null;
@@ -461,8 +583,8 @@ let stamp = 0;
 const listeners = new Set<() => void>();
 
 /** The theme the canvases draw with now. */
-export function activeTheme(): { id: string; theme: Theme; previewing: string | null } {
-  return { id: currentId, theme: currentTheme, previewing };
+export function activeTheme(): { id: string; rev: string; theme: Theme; previewing: string | null } {
+  return { id: currentId, rev: currentRev, theme: currentTheme, previewing };
 }
 
 /** A colour token as [r, g, b] (`o`, `glow`, `mem-world` ...). */
@@ -505,12 +627,22 @@ export function themeStamp(): number {
 
 function setVariables(theme: Theme, root: HTMLElement): Stored {
   const vars = cssVariables(theme);
+  for (const name of LOOK_VARS) if (!(name in vars)) root.style.removeProperty(name);
   for (const [name, value] of Object.entries(vars)) {
     if (VAR_NAME.test(name) && VAR_VALUE.test(value)) root.style.setProperty(name, value);
   }
   root.style.setProperty("color-scheme", theme.scheme);
-  return { v: 1, id: currentId, theme, scheme: theme.scheme, bg: theme.colors.bg, vars };
+  const attrs = rootAttributes(theme);
+  for (const [name, values] of Object.entries(ROOT_ATTRIBUTES)) {
+    const value = attrs[name];
+    if (value !== undefined && values.includes(value)) root.setAttribute(name, value);
+    else root.removeAttribute(name);
+  }
+  return { v: 1, id: currentId, theme, scheme: theme.scheme, bg: theme.colors.bg, vars, attrs, rev: currentRev };
 }
+
+/** Variables only some themes set: taken off again when the next one does not. */
+const LOOK_VARS = ["--bg-dim", "--bg-blur"];
 
 function setMeta(name: string, content: string) {
   if (typeof document === "undefined") return;
@@ -532,13 +664,19 @@ function changed() {
  * Make `theme` the look of the app: the variables on the root element, `color-scheme`, the
  * theme-color, the canvases. Kept for the next start unless it is a preview.
  */
-export function applyTheme(id: string, value: unknown, options: { preview?: boolean } = {}): boolean {
+export function applyTheme(
+  id: string,
+  value: unknown,
+  options: { preview?: boolean; rev?: string } = {},
+): boolean {
   const theme = checkTheme(value);
   if (!theme) return false;
-  const same = id === currentId && JSON.stringify(theme) === JSON.stringify(currentTheme);
+  const rev = typeof options.rev === "string" && /^[0-9a-f]{1,64}$/.test(options.rev) ? options.rev : "";
+  const same = id === currentId && rev === currentRev && JSON.stringify(theme) === JSON.stringify(currentTheme);
   const wasPreview = previewing;
   previewing = options.preview ? id : null;
   currentId = id;
+  currentRev = rev;
   currentTheme = theme;
   currentPalette = palette(theme);
   if (typeof document !== "undefined") {
@@ -563,13 +701,15 @@ export function resetTheme() {
   previewing = null;
   if (typeof document !== "undefined") {
     const root = document.documentElement;
-    for (const name of Object.keys(cssVariables(DEFAULT_THEME))) root.style.removeProperty(name);
+    for (const name of [...Object.keys(cssVariables(DEFAULT_THEME)), ...LOOK_VARS]) root.style.removeProperty(name);
+    for (const name of Object.keys(ROOT_ATTRIBUTES)) root.removeAttribute(name);
     root.style.removeProperty("color-scheme");
     setMeta("color-scheme", "dark");
     setMeta("theme-color", DEFAULT_THEME.colors.bg);
   }
   const was = currentId !== DEFAULT_ID || currentTheme !== DEFAULT_THEME;
   currentId = DEFAULT_ID;
+  currentRev = "";
   currentTheme = DEFAULT_THEME;
   currentPalette = palette(DEFAULT_THEME);
   if (was) changed();
@@ -584,6 +724,7 @@ export function restoreTheme(): void {
     const theme = checkTheme(stored.theme);
     if (!theme || typeof stored.id !== "string") return;
     currentId = stored.id;
+    currentRev = typeof stored.rev === "string" ? stored.rev : "";
     currentTheme = theme;
     currentPalette = palette(theme);
   } catch {
@@ -600,15 +741,41 @@ restoreTheme();
 export function followList(list: ThemeList | null | undefined, ending = false): void {
   if (ending) previewing = null;
   if (!list || previewing) return;
+  if (plain) {
+    applyTheme(DEFAULT_ID, DEFAULT_THEME);
+    return;
+  }
   const entry = list.themes.find((t) => t.id === list.active);
   const theme = usable(entry);
-  if (theme && entry) applyTheme(entry.id, theme);
+  if (theme && entry) applyTheme(entry.id, theme, { rev: entry.rev });
   else applyTheme(DEFAULT_ID, DEFAULT_THEME);
 }
 
+let plain = false;
+
+/**
+ * The way back (lib/look.ts: a shortcut, the URL flag `?plain`): this window wears Gary's own
+ * theme whatever Gary says, until `wearPlain(false)`. Nothing is changed on Gary.
+ */
+export function wearPlain(on: boolean, list?: ThemeList | null): void {
+  if (plain === on) return;
+  plain = on;
+  previewing = null;
+  if (on) applyTheme(DEFAULT_ID, DEFAULT_THEME);
+  else if (list) followList(list);
+  changed();
+}
+
+export function isPlain(): boolean {
+  return plain;
+}
+
 /** Leave a preview: back to what the list says, or to the theme worn before it. */
-export function endPreview(list: ThemeList | null | undefined, before: { id: string; theme: Theme }): void {
+export function endPreview(
+  list: ThemeList | null | undefined,
+  before: { id: string; rev?: string; theme: Theme },
+): void {
   previewing = null;
   if (list) followList(list);
-  else applyTheme(before.id, before.theme);
+  else applyTheme(before.id, before.theme, { rev: before.rev });
 }

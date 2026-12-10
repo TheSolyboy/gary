@@ -14,6 +14,7 @@ import { cacheKey, invalidate } from "../lib/cache";
 import { useGary, type Route } from "../lib/context";
 import { useCached } from "../lib/hooks";
 import { ago } from "../lib/strings";
+import { part } from "../lib/parts";
 
 type Kind = VaultItem["type"];
 type Mode = { kind: "view" } | { kind: "add"; type: Kind } | { kind: "edit" } | { kind: "import" };
@@ -68,13 +69,13 @@ export function Vault({ go }: { go: (route: Route) => void }) {
   let body;
   if (vault && vault.enabled === false) {
     body = (
-      <section className="glass vpanel vsetup" data-testid="vault-off">
+      <section {...part("card")} className="glass vpanel vsetup" data-testid="vault-off">
         <div className="foff">
           <span>
             <b>The Vault is off.</b> Turn it on to let Gary sign in and use secrets without seeing them.
           </span>
           <button
-            className="gen sm"
+            {...part("button", "button-primary")} className="gen sm"
             onClick={() => void client.changeConfig({ security: { vault: true } }).then(refresh)}
             data-testid="vault-turn-on"
           >
@@ -85,7 +86,7 @@ export function Vault({ go }: { go: (route: Route) => void }) {
     );
   } else if (!vault) {
     body = (
-      <section className="glass vpanel">
+      <section {...part("card")} className="glass vpanel">
         {state.error ? <p className="fine err">{state.error.message}</p> : <Spinner />}
       </section>
     );
@@ -94,7 +95,7 @@ export function Vault({ go }: { go: (route: Route) => void }) {
   } else {
     body = (
       <div className="sgrid">
-        <aside className="slist glass" data-testid="vault-list">
+        <aside {...part("card")} className="slist glass" data-testid="vault-list">
           <label className="srch">
             <Icon name="search" small />
             <input
@@ -106,16 +107,16 @@ export function Vault({ go }: { go: (route: Route) => void }) {
             <kbd className="mono">{items.data?.items.length ?? vault.items}</kbd>
           </label>
           <div className="vadd">
-            <button className="ab sm" onClick={() => setMode({ kind: "add", type: "login" })} data-testid="vault-add-login">
+            <button {...part("button")} className="ab sm" onClick={() => setMode({ kind: "add", type: "login" })} data-testid="vault-add-login">
               <Icon name="plus" small /> Login
             </button>
-            <button className="ab sm" onClick={() => setMode({ kind: "add", type: "card" })} data-testid="vault-add-card">
+            <button {...part("button")} className="ab sm" onClick={() => setMode({ kind: "add", type: "card" })} data-testid="vault-add-card">
               <Icon name="plus" small /> Card
             </button>
-            <button className="ab sm" onClick={() => setMode({ kind: "add", type: "secret" })} data-testid="vault-add-secret">
+            <button {...part("button")} className="ab sm" onClick={() => setMode({ kind: "add", type: "secret" })} data-testid="vault-add-secret">
               <Icon name="plus" small /> Secret
             </button>
-            <button className="ab sm" onClick={() => setMode({ kind: "import" })} data-testid="vault-import">
+            <button {...part("button")} className="ab sm" onClick={() => setMode({ kind: "import" })} data-testid="vault-import">
               <Icon name="upload" small /> Import
             </button>
           </div>
@@ -176,7 +177,7 @@ export function Vault({ go }: { go: (route: Route) => void }) {
             ))}
           </div>
         </aside>
-        <section className="sread glass vpanel" data-testid="vault-detail">
+        <section {...part("card")} className="sread glass vpanel" data-testid="vault-detail">
           <VaultBar vault={vault} done={refresh} />
           {mode.kind === "add" && (
             <ItemForm
@@ -258,7 +259,7 @@ function VaultBar({ vault, done }: { vault: VaultState; done: () => void }) {
           Unlocked{vault.unlock === "auto" ? ", opens by itself after a restart" : ""}. The model only ever sees names.
         </span>
         <button
-          className="ab sm"
+          {...part("button")} className="ab sm"
           onClick={() => void client.vaultPost("lock").then(done)}
           data-testid="vault-lock"
         >
@@ -294,7 +295,7 @@ function VaultBar({ vault, done }: { vault: VaultState; done: () => void }) {
         onChange={(e) => setPhrase(e.target.value)}
         data-testid="vault-passphrase"
       />
-      <button className="gen sm" disabled={busy || !phrase} type="submit" data-testid="vault-unlock">
+      <button {...part("button", "button-primary")} className="gen sm" disabled={busy || !phrase} type="submit" data-testid="vault-unlock">
         Unlock
       </button>
       {error && <span className="fine err">{error}</span>}
@@ -310,7 +311,7 @@ function VaultSetup({ vault, done }: { vault: VaultState; done: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const mismatch = second.length > 0 && first !== second;
   return (
-    <section className="glass vpanel vsetup" data-testid="vault-setup">
+    <section {...part("card")} className="glass vpanel vsetup" data-testid="vault-setup">
       <div className="qi">
         <Icon name="vault" />
       </div>
@@ -351,7 +352,7 @@ function VaultSetup({ vault, done }: { vault: VaultState; done: () => void }) {
         </p>
         {mismatch && <p className="fine err">The two passphrases differ.</p>}
         {error && <p className="fine err">{error}</p>}
-        <button className="gen" type="submit" disabled={first.length < 8 || first !== second} data-testid="vault-create">
+        <button {...part("button", "button-primary")} className="gen" type="submit" disabled={first.length < 8 || first !== second} data-testid="vault-create">
           Create the Vault
         </button>
       </form>
@@ -449,14 +450,14 @@ function ItemView({
       </div>
       <div className="vactions">
         {!shown && !asking && (
-          <button className="ab" onClick={() => setAsking(true)} data-testid="vault-reveal">
+          <button {...part("button")} className="ab" onClick={() => setAsking(true)} data-testid="vault-reveal">
             <Icon name="eye" small /> Show
           </button>
         )}
         {shown && (
           <>
             <button
-              className="ab"
+              {...part("button")} className="ab"
               onClick={() => {
                 const text = item.type === "card" ? shown.number : item.type === "login" ? shown.password : shown.value;
                 if (text) void navigator.clipboard?.writeText(text);
@@ -465,29 +466,29 @@ function ItemView({
             >
               <Icon name="copy" small /> Copy
             </button>
-            <button className="ab" onClick={() => setShown(null)}>
+            <button {...part("button")} className="ab" onClick={() => setShown(null)}>
               Hide
             </button>
           </>
         )}
-        <button className="ab" onClick={edit} data-testid="vault-edit">
+        <button {...part("button")} className="ab" onClick={edit} data-testid="vault-edit">
           <Icon name="pen" small /> Edit
         </button>
         {!confirm ? (
-          <button className="ab danger" onClick={() => setConfirm(true)} data-testid="vault-delete">
+          <button {...part("button", "button-danger")} className="ab danger" onClick={() => setConfirm(true)} data-testid="vault-delete">
             Delete
           </button>
         ) : (
           <span className="vconfirm">
             Delete {item.name} for good?
             <button
-              className="ab danger"
+              {...part("button", "button-danger")} className="ab danger"
               onClick={() => void client.deleteVaultItem(item.id).then(deleted)}
               data-testid="vault-delete-yes"
             >
               Delete
             </button>
-            <button className="ab" onClick={() => setConfirm(false)}>
+            <button {...part("button")} className="ab" onClick={() => setConfirm(false)}>
               Keep
             </button>
           </span>
@@ -519,7 +520,7 @@ function ItemView({
             onChange={(e) => setPhrase(e.target.value)}
             data-testid="vault-reveal-passphrase"
           />
-          <button className="gen sm" type="submit" disabled={!phrase} data-testid="vault-reveal-go">
+          <button {...part("button", "button-primary")} className="gen sm" type="submit" disabled={!phrase} data-testid="vault-reveal-go">
             Show
           </button>
           {error && <span className="fine err">{error}</span>}
@@ -655,10 +656,10 @@ function ItemForm({
       </label>
       {error && <p className="fine err" data-testid="vault-form-error">{error}</p>}
       <div className="vactions">
-        <button className="gen" type="submit" disabled={busy || locked} data-testid="vf-save">
+        <button {...part("button", "button-primary")} className="gen" type="submit" disabled={busy || locked} data-testid="vf-save">
           Save
         </button>
-        <button className="ab" type="button" onClick={() => done()}>
+        <button {...part("button")} className="ab" type="button" onClick={() => done()}>
           Cancel
         </button>
       </div>
@@ -719,7 +720,7 @@ function ImportForm({ locked, done }: { locked: boolean; done: () => void }) {
       )}
       {error && <p className="fine err">{error}</p>}
       <div className="vactions">
-        <button className="ab" onClick={done}>
+        <button {...part("button")} className="ab" onClick={done}>
           {result ? "Done" : "Cancel"}
         </button>
       </div>

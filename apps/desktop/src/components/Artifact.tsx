@@ -25,6 +25,7 @@ import { ago } from "../lib/strings";
 import type { ArtifactItem } from "../lib/transcript";
 import { Icon, Spinner } from "./Icons";
 import { Markdown } from "./Markdown";
+import { part } from "../lib/parts";
 
 /** The artifact tool's call in the transcript: what it made, and a click opens it. */
 export function ArtifactCard({
@@ -134,7 +135,7 @@ export function ArtifactViewer({ id, version, onVersion, go, onClose, full = fal
             <>
               <p className="fine err">{loaded.error.message}</p>
               {onClose && (
-                <button className="ab sm" onClick={onClose}>
+                <button {...part("button")} className="ab sm" onClick={onClose}>
                   Close
                 </button>
               )}
@@ -187,7 +188,7 @@ export function ArtifactViewer({ id, version, onVersion, go, onClose, full = fal
         <div className="art-row">
           <span className="art-versions" data-testid="artifact-versions">
             <button
-              className="ab icon sm"
+              {...part("button", "button-icon")} className="ab icon sm"
               aria-label="Older version"
               title="Older version"
               disabled={step.prev === null}
@@ -200,7 +201,7 @@ export function ArtifactViewer({ id, version, onVersion, go, onClose, full = fal
               v{detail.shown} of {detail.version}
             </span>
             <button
-              className="ab icon sm"
+              {...part("button", "button-icon")} className="ab icon sm"
               aria-label="Newer version"
               title="Newer version"
               disabled={step.next === null}
@@ -260,7 +261,7 @@ export function ArtifactViewer({ id, version, onVersion, go, onClose, full = fal
 
 function ToolButton({ icon, label, onClick, testId }: { icon: string; label: string; onClick: () => void; testId: string }) {
   return (
-    <button className="ab icon sm" aria-label={label} title={label} onClick={onClick} data-testid={testId}>
+    <button {...part("button", "button-icon")} className="ab icon sm" aria-label={label} title={label} onClick={onClick} data-testid={testId}>
       <Icon name={icon} small />
     </button>
   );
@@ -303,7 +304,7 @@ function FullBar({
     <div className="art-bar">
       <span className="mut art-from">
         {detail.session_id && detail.session_title !== null ? (
-          <button className="ab sm" onClick={() => go({ name: "chat", id: detail.session_id })} data-testid="artifact-open-chat">
+          <button {...part("button")} className="ab sm" onClick={() => go({ name: "chat", id: detail.session_id })} data-testid="artifact-open-chat">
             <Icon name="chat" small />
             Open chat
           </button>
@@ -331,18 +332,18 @@ function FullBar({
               }}
               data-testid="artifact-rename-input"
             />
-            <button className="gen sm" onClick={rename} disabled={busy} data-testid="artifact-rename-save">
+            <button {...part("button", "button-primary")} className="gen sm" onClick={rename} disabled={busy} data-testid="artifact-rename-save">
               Save
             </button>
           </span>
         ) : (
-          <button className="ab sm" onClick={() => setNaming(detail.title)} data-testid="artifact-rename">
+          <button {...part("button")} className="ab sm" onClick={() => setNaming(detail.title)} data-testid="artifact-rename">
             <Icon name="pen" small />
             Rename
           </button>
         )}
         <button
-          className="ab sm"
+          {...part("button")} className="ab sm"
           disabled={busy}
           onClick={() => void act(() => client.changeArtifact(detail.id, { pinned: !detail.pinned }), "changed")}
           data-testid="artifact-pin"
@@ -353,15 +354,15 @@ function FullBar({
         {asking ? (
           <span className="art-confirm" role="alert" data-testid="artifact-delete-confirm">
             Delete it and every version?
-            <button className="ab sm danger solid" disabled={busy} onClick={() => void act(() => client.deleteArtifact(detail.id), "deleted")} data-testid="artifact-delete-yes">
+            <button {...part("button", "button-danger")} className="ab sm danger solid" disabled={busy} onClick={() => void act(() => client.deleteArtifact(detail.id), "deleted")} data-testid="artifact-delete-yes">
               Delete
             </button>
-            <button className="ab sm" onClick={() => setAsking(false)}>
+            <button {...part("button")} className="ab sm" onClick={() => setAsking(false)}>
               Keep
             </button>
           </span>
         ) : (
-          <button className="ab sm danger" onClick={() => setAsking(true)} data-testid="artifact-delete">
+          <button {...part("button", "button-danger")} className="ab sm danger" onClick={() => setAsking(true)} data-testid="artifact-delete">
             <Icon name="trash" small />
             Delete
           </button>
