@@ -2713,7 +2713,7 @@ Proof (tool output, this machine, headless Chromium, ports 7617 to 7619 and 1424
   `tests/test_memory_stage.py` passes.
 - **Gary's own theme elsewhere**: `shoot-themes.mjs` + `diff-shots.mjs` of the commit this phase
   started from (built from `git archive`, fresh throwaway home) against this build (fresh home, same
-  seeds). 0 pixels on Artifacts (1100, the demo's chart), Computer, Connect, Jobs, Learning, Memory,
+  seeds). 0 pixels on Artifacts, Computer, Connect, Jobs, Learning, Memory,
   Sign-in, Skills, Settings (General, Features, Agents, Providers, Memory, Learning, Tools,
   Channels, Trust log, Appearance, Keyboard, Connection, Updates, About) and the new chat's
   Sessions and menu; Settings > Voice differs (the new block, as it should). What else differed was
