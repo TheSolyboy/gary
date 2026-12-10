@@ -201,20 +201,58 @@ enum Typeface {
 /// something behind it glass looks flat, so it is always there. The light is drawn as
 /// ordered-dither pixels that drift (DitherGlow). In the chat the pixels are out at the edges
 /// only: they keep out of `calm` (the transcript) and thin out around it, so text is never read
-/// on top of them (the desktop's `data-calm`).
+/// on top of them (the desktop's `data-calm`). A theme's background picture lies between the
+/// ground colour and the light, under its veil (the desktop's Backdrop); never on Settings or
+/// Connect (`guarded`), where a picture could draw controls that are not there.
 struct GaryBackground: View {
     /// A sheet is over this screen: the glow holds its frame.
     var covered = false
     /// What the glow keeps out of, in the screen's (global) coordinates.
     var calm: [CGRect] = []
+    /// A page where a tap changes what Gary may do or who reaches him: no picture.
+    var guarded = false
 
     var body: some View {
         ZStack {
             Palette.ground
+            if !guarded, let picture = Look.shared.picture {
+                ThemePicture(image: picture, look: Look.shared.paint.theme.look)
+            }
             DitherGlow(field: .screen, covered: covered, calm: calm)
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
+    }
+}
+
+/// A theme's background picture as `background` says: covering the screen, fitted inside it, or
+/// tiled at its own size; blurred, under a veil of the ground colour so text stays readable.
+private struct ThemePicture: View {
+    let image: UIImage
+    let look: ThemeLook
+
+    var body: some View {
+        GeometryReader { proxy in
+            let blur = CGFloat(look.blur)
+            Group {
+                switch look.fit {
+                case "contain":
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                case "tile":
+                    Image(uiImage: image).resizable(resizingMode: .tile)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                default:
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                }
+            }
+            // a covering picture's blur reaches past the edges, as the desktop's inset does, so they
+            // stay sharp; a fitted or tiled one keeps its clear parts clear (the ground shows)
+            .blur(radius: blur, opaque: blur > 0 && look.fit == "cover")
+            .overlay(Palette.ground.opacity(look.dim))
+        }
     }
 }
 
@@ -292,11 +330,12 @@ extension View {
     }
 
     /// The screen's ground and Gary's text colour. `covered` while the screen shows a sheet over
-    /// itself, so the glow under it stops drawing.
-    func garyScreen(covered: Bool = false) -> some View {
+    /// itself, so the glow under it stops drawing. `guarded` on Settings and Connect: the theme's
+    /// colours, never its picture.
+    func garyScreen(covered: Bool = false, guarded: Bool = false) -> some View {
         self
             .scrollContentBackground(.hidden)
-            .background(GaryBackground(covered: covered))
+            .background(GaryBackground(covered: covered, guarded: guarded))
             .foregroundStyle(Palette.text)
             .tint(Palette.orange)
     }
@@ -377,22 +416,74 @@ struct GaryButtonStyle: ButtonStyle {
     var kind: Kind = .orange
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Corners.of(10))
+        let part: ButtonPart =
+            switch kind {
+            case .orange: .main
+            case .white: .white
+            case .quiet: .quiet
+            }
         return configuration.label
             .font(Typeface.sans(15, .semibold, relativeTo: .callout))
-            .foregroundStyle(kind == .quiet ? Palette.text : kind == .white ? Palette.onWhite : Palette.onButton)
+            .foregroundStyle(part.foreground)
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
-            .background {
-                switch kind {
-                case .orange: shape.fill(Palette.orangeButton)
-                case .white: shape.fill(Palette.whiteButton)
-                case .quiet:
-                    shape.fill(Palette.hi.opacity(0.06))
-                        .overlay(shape.strokeBorder(Palette.line2, lineWidth: 1))
-                }
-            }
+            .background { ButtonGround(part: part, corner: 10) }
             .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+/// What a button is: the main one (orange), Send (white), a quiet one, a red one.
+enum ButtonPart {
+    case main, white, quiet, danger
+
+    /// The colour of its words in the theme's `buttons.style` (the desktop's .ab, .gen rules).
+    var foreground: Color {
+        let dress = buttonDress(Look.shared.paint.theme)
+        switch self {
+        case .main: return dress == .outline ? Palette.orangeLight : Palette.onButton
+        case .white: return dress == .outline ? Palette.text : Palette.onWhite
+        case .quiet: return Palette.text
+        case .danger: return Palette.error
+        }
+    }
+}
+
+/// A button's ground in the theme: Gary's own (glass: the gradients and the faint fill with an
+/// edge), solid (the panel colour; the main one the flat accent) or outline (an edge only), with
+/// the corners `buttons.shape` asks for (round: the theme's radius, pill, square).
+struct ButtonGround: View {
+    let part: ButtonPart
+    /// The corner in Gary's own theme.
+    var corner: CGFloat = 10
+
+    var body: some View {
+        let theme = Look.shared.paint.theme
+        let shape = RoundedRectangle(cornerRadius: CGFloat(buttonCorner(Double(corner), theme)))
+        switch buttonDress(theme) {
+        case .glass:
+            switch part {
+            case .main: shape.fill(Palette.orangeButton)
+            case .white: shape.fill(Palette.whiteButton)
+            case .quiet:
+                shape.fill(Palette.hi.opacity(0.06))
+                    .overlay(shape.strokeBorder(Palette.line2, lineWidth: 1))
+            case .danger:
+                shape.fill(Palette.error.opacity(0.06))
+                    .overlay(shape.strokeBorder(Palette.error.opacity(0.35), lineWidth: 1))
+            }
+        case .solid:
+            switch part {
+            case .main: shape.fill(Palette.orange)
+            case .white: shape.fill(Palette.hi)
+            case .quiet, .danger: shape.fill(Look.shared.paint.panel)
+            }
+        case .outline:
+            switch part {
+            case .main: shape.strokeBorder(Palette.orange, lineWidth: 1.5)
+            case .white, .quiet: shape.strokeBorder(Palette.text.opacity(0.3), lineWidth: 1)
+            case .danger: shape.strokeBorder(Palette.error.opacity(0.35), lineWidth: 1)
+            }
+        }
     }
 }
 

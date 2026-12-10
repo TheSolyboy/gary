@@ -1,4 +1,5 @@
 import GaryKit
+import ImageIO
 import Observation
 import SwiftUI
 import UIKit
@@ -12,6 +13,10 @@ import UIKit
 /// Gary's own theme gives his exact colours, so the app looks as it always did with no theme
 /// chosen. What stays fixed is what stays fixed on the desktop: Quiff's colours, an agent's
 /// colour, the memory types' hues, and pictures and video on black.
+///
+/// A theme package (schema 2, API 27) also brings a background picture: Gary sends it (the phone
+/// never reaches GitHub), its bytes are checked, it is made small enough for the screen and kept
+/// on the phone next to its key (the theme's id and rev), so it is there at the next launch.
 @Observable
 final class Look: @unchecked Sendable {
     static let shared = Look()
@@ -23,7 +28,22 @@ final class Look: @unchecked Sendable {
     /// Goes up with every change of the paint: a UIKit view or a web view compares it.
     private(set) var stamp = 0
 
+    /// The theme's background picture, ready to draw; nil without one (or while it comes).
+    private(set) var picture: UIImage?
+    /// Why the theme's picture could not be worn (the Themes page says it).
+    private(set) var pictureProblem: String?
+    /// The picture is on its way from Gary.
+    private(set) var pictureLoading = false
+
     @ObservationIgnored private var keep: ThemeKeep?
+    /// The key of the picture in `picture`, and of the one being fetched.
+    @ObservationIgnored private var pictureKey: String?
+    @ObservationIgnored private var wanted: String?
+    /// The bytes of a picture fetched during a preview, kept until Keep (then written for the next
+    /// launch) or until another picture is worn.
+    @ObservationIgnored private var previewBytes: Data?
+    /// Gary, when it can send a theme's files (API 27); nil before connecting and below that.
+    @ObservationIgnored private var source: GaryClient?
 
     init() {
         let group = Bundle.main.object(forInfoDictionaryKey: "GaryKeychainGroup") as? String
@@ -33,6 +53,11 @@ final class Look: @unchecked Sendable {
         start.restore(keep.load())
         wear = start
         paint = Paint(start.theme)
+        // the picture kept with the theme: there in the first frame, no request
+        if let wanted = start.picture, let kept = KeptPicture.decode(Look.readKept()), kept.key == wanted.key {
+            picture = Look.image(kept.data)
+            pictureKey = picture == nil ? nil : wanted.key
+        }
     }
 
     var theme: Theme { wear.theme }
@@ -46,10 +71,11 @@ final class Look: @unchecked Sendable {
         take(next)
     }
 
-    /// Dress the whole app in a theme until Keep or Back.
-    func preview(_ id: String, _ theme: Theme) {
+    /// Dress the whole app in a theme until Keep or Back (`rev`: an installed package's, so its
+    /// picture can be fetched).
+    func preview(_ id: String, _ theme: Theme, rev: String? = nil) {
         var next = wear
-        next.apply(id, theme, preview: true)
+        next.apply(id, theme, rev: rev, preview: true)
         take(next)
     }
 
@@ -65,6 +91,21 @@ final class Look: @unchecked Sendable {
         var next = wear
         next.reset()
         take(next)
+        Look.removeKept()
+    }
+
+    /// Ask Gary again for a picture that could not be had (a refresh, the app back to the front).
+    func retryPicture() {
+        guard pictureProblem != nil, pictureKey == nil, wanted == nil else { return }
+        pictureProblem = nil
+        followPicture()
+    }
+
+    /// Where a theme's picture comes from: this Gary when it sends a theme's files (API 27), or
+    /// nil (not connected, an older Gary: a picture kept on the phone still shows).
+    func pictures(from client: GaryClient?) {
+        source = client
+        if client != nil { followPicture() }
     }
 
     private func take(_ next: ThemeWear) {
@@ -78,6 +119,119 @@ final class Look: @unchecked Sendable {
         }
         let kept = next.keptData
         if kept != keptBefore { keep?.save(kept) }
+        followPicture()
+    }
+
+    // --- the background picture ------------------------------------------------------------------
+
+    /// Wear the picture the theme wants: the one shown already, the one kept on the phone, or ask
+    /// Gary for it. A theme without one takes the picture off.
+    private func followPicture() {
+        guard let wanted = wear.picture else {
+            self.wanted = nil
+            pictureKey = nil
+            if picture != nil { picture = nil }
+            if pictureProblem != nil { pictureProblem = nil }
+            if pictureLoading { pictureLoading = false }
+            previewBytes = nil
+            return
+        }
+        if pictureKey == wanted.key {
+            // a preview kept: its picture is the one to find at the next launch now
+            if wear.previewing == nil, let bytes = previewBytes {
+                Look.writeKept(KeptPicture(key: wanted.key, data: bytes))
+                previewBytes = nil
+            }
+            return
+        }
+        if self.wanted == wanted.key { return }
+        // never another theme's picture while this one's comes
+        picture = nil
+        pictureKey = nil
+        pictureProblem = nil
+        previewBytes = nil
+        if let kept = KeptPicture.decode(Look.readKept()), kept.key == wanted.key, let image = Look.image(kept.data) {
+            picture = image
+            pictureKey = wanted.key
+            return
+        }
+        guard let source else {
+            self.wanted = nil
+            pictureLoading = false
+            return
+        }
+        self.wanted = wanted.key
+        pictureLoading = true
+        Task { @MainActor [weak self] in
+            let result: Result<Data, any Error>
+            do {
+                result = .success(try await source.themePicture(wanted.id, name: wanted.name))
+            } catch {
+                result = .failure(error)
+            }
+            self?.took(result, for: wanted)
+        }
+    }
+
+    /// The answer for a picture: worn when it is still the one wanted.
+    private func took(_ result: Result<Data, any Error>, for wanted: ThemePictureWanted) {
+        guard self.wanted == wanted.key else { return }
+        self.wanted = nil
+        pictureLoading = false
+        switch result {
+        case .success(let data):
+            guard let image = Look.image(data) else {
+                pictureProblem = "\(wanted.name) could not be read as a picture."
+                return
+            }
+            picture = image
+            pictureKey = wanted.key
+            // kept for the next launch; a preview's only once it is kept
+            if wear.previewing == nil {
+                Look.writeKept(KeptPicture(key: wanted.key, data: data))
+            } else {
+                previewBytes = data
+            }
+        case .failure(let error):
+            pictureProblem = ThemeProblem.of(error).message
+        }
+    }
+
+    /// The picture made small enough for any iPhone's screen (it can be up to 8192 px on a side),
+    /// decoded once, here; nil when its bytes are not a picture.
+    static func image(_ data: Data) -> UIImage? {
+        guard themePictureType(data) != nil, let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2400,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
+    }
+
+    /// The picture kept on the phone: one file in Caches (iOS may empty it; Gary sends it again).
+    private static var keptURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("gary-theme-picture.bin")
+    }
+
+    private static func readKept() -> Data? {
+        guard let url = keptURL else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    private static func writeKept(_ kept: KeptPicture) {
+        guard let url = keptURL else { return }
+        try? kept.encoded.write(to: url, options: [.atomic])
+    }
+
+    private static func removeKept() {
+        guard let url = keptURL else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 }
 

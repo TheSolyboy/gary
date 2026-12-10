@@ -130,6 +130,30 @@ shot 77-terminal-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo vo
 fake PUT /v1/themes/active '{"id": "gary"}'
 fake DELETE /v1/themes/gary-themes%2Fterminal
 
+# Theme packages (schema 2, API 27). Blueprint: a background picture (served by the fake's
+# /v1/themes/asset), plain messages, compact, outline square buttons, a stylesheet the phone does
+# not wear. Folio: a stylesheet only, roomy, solid buttons. Settings never shows the picture.
+shot 80-themes-package-preview 8 "${GARY[@]}" -garyPage themes -garyDemo theme-preview-package
+fake PUT /v1/themes/active '{"id": "gary-themes/blueprint"}'
+shot 81-blueprint-new-chat 7 "${GARY[@]}"
+shot 82-blueprint-chat-approval 10 "${GARY[@]}" -garySession s-live
+shot 83-blueprint-tools-open 6 "${GARY[@]}" -garySession s-tools -garyDemo tools-open
+shot 84-blueprint-sidebar 6 "${GARY[@]}" -garyPage sidebar
+shot 85-blueprint-home 6 "${GARY[@]}" -garyPage home
+shot 86-blueprint-settings 5 "${GARY[@]}" -garyPage settings
+shot 87-blueprint-settings-appearance 5 "${GARY[@]}" -garyPage settings-appearance
+shot 88-blueprint-themes 7 "${GARY[@]}" -garyPage themes
+shot 89-blueprint-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
+fake POST /v1/themes/install '{"id": "gary-themes/folio"}'
+fake PUT /v1/themes/active '{"id": "gary-themes/folio"}'
+shot 90-folio-new-chat 6 "${GARY[@]}"
+shot 91-folio-chat-approval 9 "${GARY[@]}" -garySession s-live
+shot 92-folio-tools-open 5 "${GARY[@]}" -garySession s-tools -garyDemo tools-open
+shot 93-folio-sidebar 6 "${GARY[@]}" -garyPage sidebar
+shot 94-folio-themes 6 "${GARY[@]}" -garyPage themes
+fake PUT /v1/themes/active '{"id": "gary"}'
+fake DELETE /v1/themes/gary-themes%2Ffolio
+
 # Dynamic Type at a large accessibility size
 xcrun simctl ui "$UDID" content_size accessibility-extra-large
 shot 17-large-type-new-chat 5 "${GARY[@]}"
@@ -142,6 +166,10 @@ shot 78-large-type-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo 
 fake POST /v1/_fake '{"voice": "on"}'
 shot 79-large-type-settings-voice 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"voice": "off"}'
+fake PUT /v1/themes/active '{"id": "gary-themes/blueprint"}'
+shot 95-large-type-blueprint-chat 6 "${GARY[@]}" -garySession s-tools
+shot 96-large-type-blueprint-themes 7 "${GARY[@]}" -garyPage themes
+fake PUT /v1/themes/active '{"id": "gary"}'
 xcrun simctl ui "$UDID" content_size large
 
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true

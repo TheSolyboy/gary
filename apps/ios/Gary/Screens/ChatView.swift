@@ -76,7 +76,7 @@ struct ChatScreen: View {
         let stepsIn = chat.transcript.running ? nil : blocks.last?.id
         let newest = blocks.last(where: { $0.user != nil })?.id
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
+            LazyVStack(alignment: .leading, spacing: CGFloat(spaced(22, .messages, Look.shared.paint.theme))) {
                 if chat.isNew && chat.transcript.items.isEmpty {
                     NewChatHeader(chat: chat)
                 }
@@ -776,7 +776,7 @@ struct Composer: View {
                 }
             }
         }
-        .padding(12)
+        .padding(CGFloat(spaced(12, .composer, Look.shared.paint.theme)))
         .garyGlass(20)
         .padding(.horizontal, 10)
         .padding(.bottom, 6)

@@ -163,10 +163,10 @@ struct SideBar: View {
                 Text("New chat").font(Typeface.sans(15, .semibold, relativeTo: .body))
                 Spacer()
             }
-            .foregroundStyle(Palette.onButton)
+            .foregroundStyle(ButtonPart.main.foreground)
             .padding(.vertical, 10)
             .padding(.horizontal, 12)
-            .background(RoundedRectangle(cornerRadius: Corners.of(12)).fill(Palette.orangeButton))
+            .background { ButtonGround(part: .main, corner: 12) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -244,7 +244,7 @@ struct SideBar: View {
                     Text(ago(session.updatedAt)).font(Typeface.chip).foregroundStyle(Palette.dim)
                 }
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, CGFloat(spaced(8, .listRow, Look.shared.paint.theme)))
             .padding(.horizontal, 10)
             .background {
                 if current {

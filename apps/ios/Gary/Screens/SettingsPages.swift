@@ -17,7 +17,7 @@ struct SettingsPageView: View {
         }
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
-        .garyScreen()
+        .garyScreen(guarded: true)
         .navigationTitle(page.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -532,7 +532,7 @@ struct AgentForm: View {
                 .listRowBackground(dim)
             }
             .scrollContentBackground(.hidden)
-            .garyScreen()
+            .garyScreen(guarded: true)
             .navigationTitle(edit.agent.map { "Edit \($0.name)" } ?? "A new agent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1074,6 +1074,11 @@ struct AppearancePage: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(theme.name).font(Typeface.headline)
                             Text("by \(theme.author)").font(Typeface.small).foregroundStyle(Palette.muted)
+                            if !choicesLine(theme).isEmpty {
+                                Text(choicesLine(theme)).font(Typeface.chip).foregroundStyle(Palette.dim)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("appearance-choices")
+                            }
                         }
                         Spacer()
                         NavigationLink(value: AppPage.themes) {
@@ -1091,7 +1096,9 @@ struct AppearancePage: View {
         } header: {
             Text("Theme")
         } footer: {
-            Text("The theme comes from your Gary, so the desktop app, the web UI and this iPhone wear the same one.")
+            Text(
+                "The theme comes from your Gary, so the desktop app, the web UI and this iPhone wear the same one. Settings and the sign-in never show its background picture."
+            )
         }
         .listRowBackground(dim)
 

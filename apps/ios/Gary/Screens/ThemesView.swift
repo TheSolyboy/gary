@@ -6,8 +6,10 @@ import SwiftUI
 /// shows a live preview drawn from that theme's own values. Use wears a theme at once; Preview
 /// dresses the whole app in it until Keep or Back (the bar at the bottom, on every page);
 /// Install, Update and Remove change what is installed. The same screen as the desktop's
-/// (apps/desktop/src/screens/Themes.tsx), the logic in GaryKit's Themes.swift. See
-/// docs/themes.md.
+/// (apps/desktop/src/screens/Themes.tsx), the logic in GaryKit's Themes.swift and
+/// ThemePackage.swift. See docs/themes.md. A theme package (API 27) is worn with what the phone can
+/// show: its colours, fonts, corners, background picture and choices; a stylesheet ("layout") is
+/// for the desktop and the web, and the page says so once.
 struct ThemesView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
@@ -34,6 +36,14 @@ struct ThemesView: View {
                         .padding(14)
                         .garyCard(14)
                 } else {
+                    if hasThemeFiles(app.health?.api) {
+                        reach
+                    }
+                    if let problem = Look.shared.pictureProblem {
+                        NoteRow(icon: "photo", text: "The theme's background picture could not be worn: \(problem)", error: true)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("theme-look-error")
+                    }
                     installedSection
                     marketSection
                     makeYourOwn
@@ -58,6 +68,18 @@ struct ThemesView: View {
             await loadMarket()
         }
         .accessibilityIdentifier("themes")
+    }
+
+    /// What a theme can change on this phone, in one line.
+    private var reach: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "iphone").font(.system(size: 12)).foregroundStyle(Palette.dim).padding(.top, 2)
+            Text(phoneThemeReach).font(Typeface.small).foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("themes-reach")
     }
 
     // --- installed ----------------------------------------------------------------------------
@@ -98,6 +120,7 @@ struct ThemesView: View {
                 Text(entry.name).font(Typeface.headline).lineLimit(1)
                 if active { Chip(text: "active", tone: .ok).accessibilityIdentifier("theme-active") }
                 if previewed { Chip(text: "previewing", tone: .running) }
+                if restyles(theme) { layoutChip.accessibilityIdentifier("theme-restyles") }
                 Spacer(minLength: 0)
             }
             if let theme {
@@ -107,6 +130,7 @@ struct ThemesView: View {
                     Text(theme.description).font(Typeface.small).foregroundStyle(Palette.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                choices(theme)
             }
             sourceLine(themeSourceLine(entry), link: link, label: repoLabel(entry.repo, entry.path))
             if let problem = entry.problem {
@@ -124,9 +148,13 @@ struct ThemesView: View {
                     }
                     if let theme, !active, !previewed {
                         Button("Preview") {
-                            // an installed theme: Keep uses it as it is installed
-                            app.previewSha = nil
-                            Look.shared.preview(entry.id, theme)
+                            Task {
+                                // another theme tried from the marketplace goes first
+                                await app.dropTried(except: entry.id)
+                                // an installed theme: Keep uses it as it is installed
+                                app.previewSha = nil
+                                Look.shared.preview(entry.id, theme, rev: entry.rev)
+                            }
                         }
                             .buttonStyle(SmallButtonStyle())
                             .accessibilityIdentifier("theme-preview-button")
@@ -262,6 +290,7 @@ struct ThemesView: View {
                 if t.installed && !t.update { Chip(text: "installed") }
                 if t.update { Chip(text: "update", tone: .running) }
                 if previewed { Chip(text: "previewing", tone: .running) }
+                if t.restylesLayout { layoutChip.accessibilityIdentifier("market-restyles") }
                 Spacer(minLength: 0)
             }
             Text(byLine(t))
@@ -270,6 +299,7 @@ struct ThemesView: View {
                 Text(t.description).font(Typeface.small).foregroundStyle(Palette.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let theme = t.theme { choices(theme) }
             sourceLine(installsText(t.installs), link: t.link, label: repoLabel(t.repo, t.path))
             CardProblem(problem: problems[t.id])
             if installed == t.id {
@@ -283,12 +313,12 @@ struct ThemesView: View {
                 if t.update {
                     actionButton("Update", id: t.id, main: true, identifier: "theme-update") { await install(t.id, sha: t.sha) }
                 }
-                if let theme = t.theme, !previewed {
+                if t.theme != nil, !previewed {
                     Button("Preview") {
-                        app.previewSha = t.sha
-                        Look.shared.preview(t.id, theme)
+                        Task { await preview(t) }
                     }
                         .buttonStyle(SmallButtonStyle())
+                        .disabled(busy != nil)
                         .accessibilityIdentifier("market-preview")
                 }
                 Spacer(minLength: 0)
@@ -301,6 +331,24 @@ struct ThemesView: View {
     }
 
     // --- the parts ------------------------------------------------------------------------------
+
+    /// A theme with a stylesheet: it changes the layout on the desktop and the web (the line at
+    /// the top says the phone does not).
+    private var layoutChip: some View {
+        Chip(text: "layout", tone: .running)
+            .accessibilityLabel("Restyles the layout on the desktop and the web")
+    }
+
+    /// The choices a theme makes that the phone draws ("a background picture · plain messages").
+    @ViewBuilder
+    private func choices(_ theme: Theme) -> some View {
+        let line = choicesLine(theme)
+        if !line.isEmpty {
+            Text(line).font(Typeface.chip).foregroundStyle(Palette.dim)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("theme-choices")
+        }
+    }
 
     /// "by someone · v1.0 · dark" (the scheme when the theme could be read).
     private func byLine(_ t: MarketTheme) -> String {
@@ -340,7 +388,7 @@ struct ThemesView: View {
             Image(systemName: "info.circle").font(.system(size: 13)).foregroundStyle(Palette.dim).padding(.top, 1)
             VStack(alignment: .leading, spacing: 6) {
                 Text(
-                    "A .json file you put in the themes folder of Gary's home shows up here as its own entry, to try before you publish it."
+                    "A .json file, or a folder with gary-theme.json and its stylesheet and pictures, put in the themes folder of Gary's home shows up here as its own entry, to try before you publish it."
                 )
                 .font(Typeface.small).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -368,7 +416,7 @@ struct ThemesView: View {
             Task { await run() }
         } label: {
             HStack(spacing: 6) {
-                if busy == id { ProgressView().controlSize(.mini).tint(main ? Palette.onButton : Palette.orange) }
+                if busy == id { ProgressView().controlSize(.mini).tint(main ? ButtonPart.main.foreground : Palette.orange) }
                 Text(title)
             }
         }
@@ -411,9 +459,43 @@ struct ThemesView: View {
     }
 
     private func use(_ id: String) async {
+        await app.dropTried(except: id)
         await act(id) {
             guard let client = app.client else { return }
             app.tookThemes(try await client.useTheme(id))
+            app.previewTried = nil
+        }
+    }
+
+    /// Preview a marketplace theme. One with a background picture is installed first (Gary fetches
+    /// its files; the phone never reaches GitHub) and, when it was not installed before, Back
+    /// removes it again. GaryKit's marketPreview decides.
+    private func preview(_ t: MarketTheme) async {
+        guard let theme = t.theme else { return }
+        await app.dropTried(except: t.id)
+        switch marketPreview(t) {
+        case .wear:
+            app.previewSha = t.sha
+            app.previewTried = nil
+            Look.shared.preview(t.id, theme)
+        case .wearInstalled:
+            let entry = app.themeList?.themes.first(where: { $0.id == t.id })
+            app.previewSha = nil
+            app.previewTried = nil
+            Look.shared.preview(t.id, entry?.usable ?? theme, rev: entry?.rev)
+        case .install(let temporary):
+            await act(t.id) {
+                guard let client = app.client else { return }
+                let installed = try await client.installTheme(t.id, sha: t.sha)
+                app.forget("/v1/themes")
+                await app.refreshThemes()
+                let entry = app.themeList?.themes.first(where: { $0.id == installed.id }) ?? installed
+                guard let worn = entry.usable else { return }
+                app.previewSha = nil
+                app.previewTried = temporary ? entry.id : nil
+                Look.shared.preview(entry.id, worn, rev: entry.rev)
+            }
+            await loadMarket()
         }
     }
 
@@ -448,6 +530,15 @@ struct ThemesView: View {
                 app.previewSha = t.sha
                 Look.shared.preview(t.id, theme)
             }
+        case "theme-preview-package":
+            // a package with a background picture (Blueprint in the fake): the whole app in it
+            if let entry = installedThemes.first(where: { !($0.usable?.look.image.isEmpty ?? true) }),
+                let theme = entry.usable
+            {
+                app.previewSha = nil
+                app.previewTried = nil
+                Look.shared.preview(entry.id, theme, rev: entry.rev)
+            }
         case "theme-remove":
             asking = installedThemes.first { $0.source != "builtin" }?.id
         case "theme-install":
@@ -480,26 +571,20 @@ private struct CardProblem: View {
     }
 }
 
-/// The small buttons of a card: the main one orange, a quiet one with an edge, a red one.
+/// The small buttons of a card: the main one orange, a quiet one with an edge, a red one. They
+/// follow the theme's `buttons` (ButtonGround).
 struct SmallButtonStyle: ButtonStyle {
     var main = false
     var danger = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Corners.of(9))
+        let part: ButtonPart = main ? .main : danger ? .danger : .quiet
         return configuration.label
             .font(Typeface.sans(14, .semibold, relativeTo: .callout))
-            .foregroundStyle(main ? Palette.onButton : danger ? Palette.error : Palette.text)
+            .foregroundStyle(part.foreground)
             .padding(.horizontal, 13)
             .frame(minHeight: 36)
-            .background {
-                if main {
-                    shape.fill(Palette.orangeButton)
-                } else {
-                    shape.fill((danger ? Palette.error : Palette.hi).opacity(0.06))
-                        .overlay(shape.strokeBorder(danger ? Palette.error.opacity(0.35) : Palette.line2, lineWidth: 1))
-                }
-            }
+            .background { ButtonGround(part: part, corner: 9) }
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
@@ -518,20 +603,27 @@ struct PreviewBar: View {
                 Image(systemName: "eye").font(.system(size: 13)).foregroundStyle(Palette.orange)
                 Text("Previewing \(Text(Look.shared.theme.name).bold())")
                     .font(Typeface.callout).lineLimit(1)
+                if Look.shared.pictureLoading {
+                    ProgressView().controlSize(.mini).tint(Palette.orange)
+                        .accessibilityLabel("Its picture is on its way")
+                }
                 Spacer(minLength: 4)
                 Button {
                     Task { await keep(id) }
                 } label: {
                     HStack(spacing: 6) {
-                        if busy { ProgressView().controlSize(.mini).tint(Palette.onButton) }
+                        if busy { ProgressView().controlSize(.mini).tint(ButtonPart.main.foreground) }
                         Text("Keep")
                     }
                 }
                 .buttonStyle(SmallButtonStyle(main: true))
                 .disabled(busy)
                 .accessibilityIdentifier("theme-keep")
-                Button("Back") { Look.shared.endPreview(app.themeList) }
+                Button("Back") {
+                    Task { await back() }
+                }
                     .buttonStyle(SmallButtonStyle())
+                    .disabled(busy)
                     .accessibilityIdentifier("theme-back")
             }
             if let problem {
@@ -564,8 +656,15 @@ struct PreviewBar: View {
                 await app.refreshThemes()
             }
             app.tookThemes(try await client.useTheme(id))
+            app.previewTried = nil
         } catch {
             problem = ThemeProblem.of(error).message
         }
+    }
+
+    /// Back: what was worn before, and a theme installed only to be previewed is removed again.
+    private func back() async {
+        Look.shared.endPreview(app.themeList)
+        await app.dropTried()
     }
 }

@@ -4,7 +4,9 @@ import SwiftUI
 // The rows of a chat: the user's message, the agent's block (text, tool groups, recall, notices),
 // approvals as buttons. The desktop's Transcript.tsx is the reference for what each row says.
 
-/// What the user sent: the text, and the files with it.
+/// What the user sent: the text, and the files with it. In a glass bubble on the right (Gary's
+/// own), or plain under "You" on the left like Gary's answers when the theme's
+/// `layout.messages` is plain (the desktop's data-messages).
 struct UserBubble: View {
     let text: String
     let attachments: [AttachmentRef]
@@ -15,12 +17,17 @@ struct UserBubble: View {
 
     var body: some View {
         let awaited = landing?.sentFlight?.text == text
-        VStack(alignment: .trailing, spacing: 6) {
+        let plain = plainMessages(Look.shared.paint.theme)
+        VStack(alignment: plain ? .leading : .trailing, spacing: 6) {
+            if plain {
+                Text("You").font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
+                    .accessibilityHidden(true)
+            }
             if !attachments.isEmpty {
                 AttachmentStrip(files: attachments, session: session)
             }
             if !text.isEmpty {
-                Text(text)
+                let words = Text(text)
                     .font(Typeface.body)
                     .opacity(awaited ? 0 : 1)
                     .animation(.easeOut(duration: 0.16), value: awaited)
@@ -28,13 +35,18 @@ struct UserBubble: View {
                         landing?.sentRect = rect
                     }
                     .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .garyGlass(16, strength: 0.16)
+                if plain {
+                    words.frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    words
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .garyGlass(16, strength: 0.16)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 40)
+        .frame(maxWidth: .infinity, alignment: plain ? .leading : .trailing)
+        .padding(.leading, plain ? 0 : 40)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("You: \(text)")
     }
@@ -364,7 +376,7 @@ struct ToolGroupView: View {
                     .rotationEffect(.degrees(isOpen ? 180 : 0))
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, CGFloat(spaced(10, .toolRow, Look.shared.paint.theme)))
             .background(
                 live
                     ? LinearGradient(
@@ -441,7 +453,7 @@ struct ToolLine: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, CGFloat(spaced(8, .toolRow, Look.shared.paint.theme)))
             .background(
                 active
                     ? LinearGradient(colors: [Palette.orange.opacity(0.2), .clear], startPoint: .leading, endPoint: .trailing)

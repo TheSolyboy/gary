@@ -167,6 +167,10 @@ final class AppModel {
         use(client.connection)
         self.health = health
         self.status = status
+        // a theme's background picture comes from this Gary (API 27), through a client that does
+        // not keep its answers in memory the way `client` does
+        let pictures = hasThemeFiles(health.api) ? (try? GaryClient(connection: client.connection)) : nil
+        Look.shared.pictures(from: pictures)
         online = true
         connectProblem = nil
         phase = .ready
@@ -227,6 +231,9 @@ final class AppModel {
         plan = []
         // signed out: back to Gary's own look, and nothing of this Gary's theme is kept
         themeList = nil
+        previewSha = nil
+        previewTried = nil
+        Look.shared.pictures(from: nil)
         Look.shared.reset()
         path = NavigationPath()
         sidebarOpen = false
@@ -293,6 +300,9 @@ final class AppModel {
     var themesProblem: String? = nil
     /// The commit of the marketplace theme being previewed, so Keep installs what was seen.
     var previewSha: String? = nil
+    /// A marketplace theme installed only so it could be previewed (its picture comes from
+    /// Gary): Back removes it again, Keep keeps it.
+    var previewTried: String? = nil
 
     /// Whether this Gary has themes (API 24). Below that the app wears Gary's own look (or the
     /// one it kept) and the Themes page is not offered.
@@ -313,8 +323,23 @@ final class AppModel {
             themeList = list
             themesProblem = nil
             Look.shared.follow(list)
+            Look.shared.retryPicture()
         } catch {
             if themeList == nil { themesProblem = ThemeProblem.of(error).message }
+            noteFailure(error)
+        }
+    }
+
+    /// Remove the theme installed only to be previewed (Back, or another preview or theme chosen
+    /// instead), unless it is `keeping`. Done before the next preview starts, since the list Gary
+    /// answers with ends any preview.
+    func dropTried(except keeping: String? = nil) async {
+        guard let tried = previewTried, tried != keeping else { return }
+        previewTried = nil
+        guard let client else { return }
+        do {
+            tookThemes(try await client.removeTheme(tried))
+        } catch {
             noteFailure(error)
         }
     }

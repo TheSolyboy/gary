@@ -1744,3 +1744,160 @@ No real GitHub, website, model or ElevenLabs. Cost was not measured beyond the e
 Next: phase 8 (the website) can link the demo with `?theme=`; it should copy the part table from
 `docs/themes.md`. Phase 9: the phone ignores `css` and `data-part`, and draws the background,
 `layout` and `buttons` natively.
+
+### Phase 9: the iPhone app (themes, second round)
+
+Done: schema 2 on the phone. The background picture, `layout` and `buttons` are drawn natively in
+every screen. A theme with a stylesheet is installed and worn with what the phone can show, and
+the Themes page says in one line that layout changes are for the desktop and the web. Commits on
+`feat/themes-voice` (pushed): `f9799b7` (9a: GaryKit, its tests, the fake daemon at API 27 and its
+test), and the last one (9b: the app, the screenshot list, the docs, this note). Nothing under
+`apps/desktop` or `gary/web/static` was changed. The memory stage was not touched (phase 7's
+bundle already accepts schema 2).
+
+How it is built:
+- **GaryKit (compiled and tested here).**
+  - `Themes.swift`: `checkTheme` takes schema 1 and 2. `checkLook` is the desktop's check, case
+    for case. A theme now carries `schema` and `look` (`ThemeLook`: background, layout, buttons,
+    css, assets).
+  - A round-one theme goes back out as JSON exactly as before. `looksLikeGary` counts schema 2's
+    part, like the desktop's `sameAsDefault`.
+  - List entries have `rev`, marketplace items have `hasCss` (`has_css`), and `ThemeWear` carries
+    the rev, keeps it for the next launch and says which picture it wants (`picture`).
+  - `ThemePackage.swift`: the picture key (id and rev), `themePictureType` (the desktop's
+    `pictureOf`, by first bytes, 2 MB at most), `KeptPicture`, `spaced` (density, with the
+    desktop's own numbers per space), `buttonCorner`, `buttonDress`, `plainMessages`,
+    `marketPreview` and `phoneThemeReach`.
+  - Client: `themeFile` and `themePicture` (`GET /v1/themes/asset`).
+- **The app (written only).**
+  - **The picture.** `Look` holds the picture: fetched from Gary (API 27 only) through a plain
+    client, because the app's usual client keeps every GET answer in memory. It is checked,
+    decoded with ImageIO at 2400 px at most, and kept in Caches next to its key, so it is there in
+    the first frame.
+  - `GaryBackground` draws it between the ground and the pixel light, with fit, blur and the veil
+    of the ground colour at `dim`. `garyScreen(guarded: true)` (Settings, every Settings page,
+    Connect) never shows it.
+  - **Messages and density.** `UserBubble`: plain means "You" over your words on the left, with no
+    bubble. Density sets the space between messages, the tool rows, the side bar's session rows and
+    the composer.
+  - **Buttons.** `ButtonGround` and `ButtonPart` sit under `GaryButtonStyle` and
+    `SmallButtonStyle` and the side bar's New chat: glass, solid or outline, round, pill or square.
+  - **Themes page.** The reach line (API 27), a "layout" chip on themes with a stylesheet, the
+    choices in words on every card, and the picture's problem when it has one. Settings >
+    Appearance shows the choices.
+- **The fake daemon** reports API 27 and schema 2. `fake_themes.json` was captured again from a
+  real gary serve on 7567, with `tests/fake_themes.py --examples` on 7568 and 7569. Blueprint is
+  installed (with `rev`), Folio and Blueprint are in the marketplace with `has_css`, and
+  `/v1/themes/asset` serves Blueprint's files from `ci/fake_theme_files/` with the real headers and
+  refusals.
+- **The fake's test** asserts equality again: API level, schema, the package entry's keys and
+  `has_css`. It also compares the asset route live against a real daemon wearing the same files as
+  a folder theme: the bytes, four headers, nine refusals word for word, and 401.
+
+Decided, and why:
+- **Use is immediate on the phone, and Install only installs.** The desktop previews a stylesheet
+  theme first because of what CSS can do to its window. The phone wears no CSS, so there is
+  nothing to guard. Keep and Back work as in round one.
+- **A market Preview installs first only when the theme has a background picture.** It is the only
+  file the phone wears, and only Gary may fetch it. When the theme was not installed before, Back
+  (or another preview, or Use of another theme) removes it again.
+  - A theme with only a stylesheet (Folio) is previewed from its JSON, as before.
+  - Installed at the same commit: the installed entry is previewed.
+  - Installed with an update: the desktop's way. The new commit is installed and stays.
+  - Sign-out while such a preview is showing leaves the theme installed on Gary.
+- **The picture is hidden where the desktop switches the stylesheet off** (Settings and its pages,
+  Connect). The button and density choices still apply there, as on the desktop. The approval card
+  needs no protected zone: no theme text reaches native views, and the picture lies under
+  everything.
+- **The content type is not checked, only the bytes.** The `Transport` protocol hands over no
+  headers, and the bytes are what count.
+- **The round Send, Stop and Talk buttons, the voice panel and Home's composer keep their shape.**
+  They are not among the desktop's `.ab`/`.gen`/`.tb`/`.pill`/`.hold`. The approval's hold bar
+  keeps its shape too (I left the approval exactly as it was).
+- **The side bar keeps its own ground**, with no picture behind it.
+- **Share sheet:** it wears the kept theme's colours (now schema 2 too), but not the picture. It
+  cannot read the app's Caches (no App Group).
+- **One decoded picture in memory**, at most about 13 MB at 2400x1350. Back to the kept theme
+  reads the kept file. A preview's bytes stay in memory until Keep writes them.
+
+Compiled and tested here, on Linux (Swift 6.2): GaryKit and the GaryTests files that need only
+GaryKit, in the scratch package (`gary-work/themes-voice/r2/p9/kit.sh`).
+- Result: `✔ Test run with 290 tests in 47 suites passed` (269 before this phase). New:
+  `GaryTests/ThemePackageTests.swift`, which has `look.test.ts`'s schema 2 and picture cases plus
+  the phone's own. `ThemeTests`' "another schema" is now 3, as on the desktop.
+- pytest: `1580 passed, 2 skipped`. `ruff check gary tests` "All checks passed!" and
+  `ruff format --check gary tests` "219 files already formatted".
+- `tests/test_ios_fake_daemon.py` alone: `19 passed`. The memory-stage guard passes (in the full
+  run). Vitest `src/lib/parts.test.ts` still passes with the new table in `docs/themes.md`.
+
+Written only, never compiled: everything under `apps/ios/Gary`. A second reader went through it for
+compile errors and found none certain. Fixed from its read:
+- the picture of a kept preview was never written for the next launch;
+- a temporary install was left behind when another preview or Use followed;
+- "contain" with blur would have drawn black bars (`opaque`);
+- a failed picture never retried. It now retries on every themes refresh, including when the app
+  comes to the front.
+
+**Least sure to compile or to work**, file and line:
+1. `Gary/App/Theme.swift:454-486`: `ButtonGround.body`, nested `switch` statements over shapes
+   with different modifiers in the implicit ViewBuilder. Line 419: a `switch` expression as a
+   `let` initializer.
+2. `Gary/App/Look.swift:165`: `Task { @MainActor [weak self] in ... }` in a non-isolated
+   `@unchecked Sendable` class, calling `GaryClient.themePicture` and then the non-isolated
+   `took`. `:212` ImageIO with `[CFString: Any] as CFDictionary`. `:57` private statics called from
+   `init`.
+3. `Gary/App/Theme.swift:230-256`: `ThemePicture`, with `resizable(resizingMode: .tile)` (tiles at
+   the picture's own pixels as points) and `.blur(radius:opaque:)`.
+4. `Gary/App/AppModel.swift:172`: `cond ? (try? GaryClient(...)) : nil`.
+5. `Gary/Components/TranscriptViews.swift:30`: a `let` view inside a ViewBuilder `if`, used in
+   both branches.
+6. `Gary/Screens/ThemesView.swift:151`: `Task { await app.dropTried(...) ... }` in a Button
+   action. `:486`: `case .install(let temporary)` inside `act`'s closure.
+7. **Performance, not compiling:** the picture is decoded on the main thread (`Look.image`).
+   Measure a theme switch with a large picture on a device. If it hitches, move the decode into
+   the Task.
+
+Paths from launch in a release build (a Gary at API 27):
+- **The reach line, the "layout" chips and the choices:** side bar, Themes.
+- **A package previewed:** Themes, then Preview on a marketplace card with a picture. The preview
+  bar shows a small spinner while the picture comes.
+- **The choices in Settings:** side bar, Settings, Appearance (under "by author").
+- On a Gary below API 27, nothing new shows (no reach line, no picture request). A daemon at 24 to
+  26 never sends schema 2 anyway.
+
+`grep -niE "not available|coming soon|todo|fixme|lorem|tbd|placeholder"` over every iPhone file
+this phase touched finds only the text fields' existing hints and the token name `txt-todo`.
+
+What the new things should look like on the first screenshots (the fake: 80-96 in
+`ci/screenshots.sh`):
+- **Blueprint (81-89):**
+  - the whole app on the cobalt drafting sheet, at a 15 % veil;
+  - monospace words, no pixel glow, square corners everywhere;
+  - outline buttons (a red 1.5 pt edge on the main ones, a pale 1 pt edge on the others);
+  - your messages on the left under "You", with no bubble;
+  - the chat's messages 13 pt apart and the composer tighter.
+- **Blueprint, Settings (86, 87):** the plain cobalt ground with **no picture**. Appearance lists
+  "a background picture · plain messages · compact · outline buttons · square buttons".
+- **Blueprint, Themes (88):**
+  - the reach line under the title, with an iPhone icon;
+  - Blueprint's card with "active" and "layout" chips and its choices line in mono;
+  - Folio and Blueprint in the marketplace marked "layout".
+- **Folio (90-94):**
+  - warm paper (light), the system face, flat white panels (blur 0);
+  - solid buttons (a flat terracotta main one, white quiet ones);
+  - bubbles, roomy: 32 pt between messages and a roomier composer;
+  - no picture.
+- **80:** Blueprint previewed from the Themes page, with the preview bar at the bottom.
+- **Largest text (95, 96):** the choices line wraps under the by-line. The reach line takes about
+  six lines. The "layout" chip may push the name to truncate first.
+
+Not verified:
+- Nothing of the app was compiled or run: no simulator, no screenshots.
+- How a blurred picture looks at its edges.
+- Whether `.tile` tiles at the expected size on a 3x screen.
+- How fast the decode is.
+- Memory with a real 8 MB package.
+- No real GitHub, website, model or ElevenLabs call was made.
+
+Next: the owner's agent builds the branch on Codemagic (the list above first), runs the UI tests
+and `ci/screenshots.sh`, and looks at 80-96.

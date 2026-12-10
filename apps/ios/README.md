@@ -10,7 +10,7 @@ with the serve token, the same routes the desktop app uses.
 | `Gary/` | the app: screens, components, the look (`App/Theme.swift`, `App/Look.swift`), push |
 | `GaryShare/` | the share extension: share a photo, a PDF or text from another app into a new chat |
 | `GaryTests/` | unit tests (Swift Testing), hosted in the app on a simulator |
-| `ci/` | the fake gary serve (with `fake_themes.json`, a real daemon's theme answers) and the screenshot script the iOS workflow runs |
+| `ci/` | the fake gary serve (with `fake_themes.json`, a real daemon's theme answers, and `fake_theme_files/`, Blueprint's stylesheet and picture) and the screenshot script the iOS workflow runs |
 | `scripts/fonts.py` | makes the bundled TTFs from the desktop app's @fontsource packages |
 | `memory-stage/`, `scripts/build-memory-stage.sh` | the Memory picture: the desktop's 3D Stage bundled into `Gary/Resources/memory-stage.html` |
 
@@ -67,7 +67,7 @@ A connection given this way is never saved.
 | `-garyPage memory` | open over the chat: `sidebar`, `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `themes`, `settings-<page>` (`settings-features`, `settings-voice`, `settings-appearance`, ...) |
 | `-garySpeech nb-NO` | start with this speech language for voice input |
 | `-garySession s-live` | open this session instead of a new chat |
-| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not) |
+| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not) |
 | `-gary.voice.visualizer columns` | voice mode's visualizer: `ember`, `columns`, `trace` |
 | `-garyMotion reduced` | full, system, reduced |
 
@@ -96,6 +96,14 @@ read them in `body`, not into a stored constant.
   the bottom of every page. Settings > Appearance shows the theme in use and leads there.
 - Fixed in every theme, as on the desktop: Quiff's colours, an agent's colour, the memory types'
   hues, pictures and video on black, the camera on black.
+- A theme package (schema 2, API 27; GaryKit `ThemePackage.swift`): the background picture
+  (`Look.picture`, fetched from Gary through a client that keeps no answers, checked, made at most
+  2400 px, kept in Caches with the theme's id and rev) is drawn by `GaryBackground` between the
+  ground and the pixel light, and never on a page that passes `garyScreen(guarded: true)`
+  (Settings, Connect). The structured choices: `UserBubble` (plain messages), `spaced(_:_:_:)`
+  for density, and `ButtonGround` / `ButtonPart` behind `GaryButtonStyle` and `SmallButtonStyle`
+  for the buttons' style and shape. A new button should use one of those styles, or
+  `ButtonGround`, so it follows the theme. The stylesheet is not worn on the phone.
 
 ## Fonts
 

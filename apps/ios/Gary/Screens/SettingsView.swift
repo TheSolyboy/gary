@@ -33,7 +33,7 @@ struct SettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .garyScreen()
+        .garyScreen(guarded: true)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .task {
