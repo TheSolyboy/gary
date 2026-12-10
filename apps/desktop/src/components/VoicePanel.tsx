@@ -125,7 +125,12 @@ export function VoicePanel({
         : "";
 
   return (
-    <div className={`voice glass${approval ? " with-approval" : ""}`} data-testid="voice-panel" data-phase={phase}>
+    <div
+      className={`voice glass${approval ? " with-approval" : ""}`}
+      data-testid="voice-panel"
+      data-phase={phase}
+      {...part("voice")}
+    >
       {approval && sheetOn && <GuardStub what="approval" />}
       {approval && !sheetOn && (
         <div className="approval vappr" data-testid="voice-approval">

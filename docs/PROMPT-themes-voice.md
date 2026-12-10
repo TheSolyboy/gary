@@ -1624,3 +1624,123 @@ files are held in memory once, then written); the apps do not use any of this ye
 
 Next: phase 7 (desktop and web). Start from `GET /v1/themes/asset`, `rev`, and the shapes above.
 The website (phase 8) copies `schema.py` and teaches submissions the file checks.
+
+### Phase 7: the desktop app and the web UI (themes, second round)
+
+Done: the engine, the protected zone, the way back, named parts, the structured choices, the
+Themes screen, two example packages, the demo, with tests and pictures. Commits on
+`feat/themes-voice`: `d54f60c` (7a: the engine, the zone, parts, schema 2 in the app), `8291af1`
+(7b: the hostile-stylesheet spec, more parts, the demo wears packages), and the last one (voice
+mode's part, docs, this note). In the gary-site worktree on `feat/themes` (not pushed, nothing
+else touched): `a2c3abe` and `0d7430b`, `examples/folio/` and `examples/blueprint/`.
+
+How it is built (`apps/desktop/src/lib/look.ts`, `components/Guard.tsx`, `lib/parts.ts`):
+- **Layers.** `styles.css` is now wholly `@layer app` (declared with `theme` first). The theme's
+  rules go into `@layer theme { @scope (body > *) { ... } }`: a plain theme rule beats any app
+  rule; an app `!important` beats any theme rule; `html`, `body` and the zone (a child of `html`)
+  are out of reach. Gary's own look is unchanged by the wrap (pixel proof below).
+- **Rules, one by one.** The text is parsed by `new CSSStyleSheet().replaceSync` (applies to
+  nothing, never loads `@import`); every rule is rebuilt from its CSSOM parts from a list of kinds
+  (style rules incl. nesting, `@media`, `@supports`, `@container`, `@layer`, `@starting-style`,
+  `@keyframes` renamed `theme-<name>` with the theme's `animation` references followed); every
+  declaration through `cleanDeclaration` (escapes undone; each `url()` a listed picture, now a
+  blob, or a data: picture under 8 KB; no `image-set`/`src()`/`image()`/`cross-fade`/`element()`/
+  `paint()`/`expression()`/`behavior`/`-moz-binding`/`javascript:`; `attr()` only bare; no
+  `cursor: url()`); then `insertRule` into the scope. Chromium's `insertRule` inside a scope takes
+  `@property`, `@font-face`, a nested `@scope` and `html {}` without complaint, so the list is what
+  stops them; the e2e serves such a stylesheet in the daemon's place and checks.
+- **Files.** `client.themeFile(id, name)` (`GET /v1/themes/asset`, in Tauri through the HTTP plugin
+  like every request); type and first bytes checked again; pictures become `blob:` urls (CSP
+  `img-src blob:`). The worn theme's files are kept in IndexedDB (`gary-theme`, keyed id+rev, one
+  theme); `main.tsx` waits up to 400 ms for them before the first render. `theme-boot.js` also puts
+  the structured choices on the root before the first paint. The background picture is
+  `--bg-picture` on the root (a blob url the app made) and `.bgpic` in the Backdrop.
+- **Off where it must be.** The Shell calls `lookShell`/`lookPage` in layout effects: the sheet is
+  disabled on Settings and the Vault before they paint, and whenever the Shell is not mounted
+  (Connect, the web sign-in). There the background picture is hidden too (a picture can show fake
+  controls); the button and density choices stay (they are the app's own rules).
+- **The zone.** One `div[popover=manual]` appended to `<html>`, shown in the top layer, with an
+  open shadow root (open so Playwright can reach it; a stylesheet cannot reach an open root
+  either) styled by a copy of the app's own rules (`adoptedStyleSheets`, copied from
+  `document.styleSheets` without the theme's). While a stylesheet is worn (`useLook().sheetOn`),
+  Chat draws what waits (approvals, the subagents' too, a secret) in `GuardDock` at the bottom of
+  the window and the transcript and the voice panel show a `GuardStub`; the preview bar and the
+  way-back bar sit at the top. Without a stylesheet nothing changes: Gary's own theme and every
+  JSON-only theme keep the approval in the transcript exactly as before. `checkPlace` (before an
+  answer): the zone shown, the window visible, the control at least 24x16 and wholly in view, the
+  zone the topmost thing at its centre and four inner corners and the control the topmost thing
+  inside it, nothing faded on the way up, and the card's slot still for 0.4 s (followed ten
+  times a second while shown). HoldButton asks it when the hold starts and when it is full;
+  `GuardButton` and the secret card ask it on click.
+- **The way back.** Ctrl/Cmd Shift 0 (by `event.code`, a capture listener added before React),
+  `?plain` in the address (also read by `theme-boot.js`), and "Gary's own look" on Settings >
+  Appearance (shown when another theme is worn). The first two wear Gary's own in this window
+  only (`wearPlain` in `theme.ts`) and show a bar: "Use Gary's own" (sets it on Gary) or "Wear X
+  again". The shortcut is on Settings > Keyboard shortcuts.
+- **Parts.** 57 names (`lib/parts.ts`, `part()`), as `data-part` with several names per element;
+  the table in `docs/themes.md` is written from the list (`lib/parts.test.ts` checks list = docs
+  = what the app writes, the screen-* names from the Route type). Buttons by kind were added to
+  every `.ab`/`.gen`/`.tb` by a script (reviewed). The examples needed more than the first list;
+  added: `chat-columns`, `home-columns`, `greeting`, `home-actions`, `home-memory`,
+  `section-heading`, `table`, `message-head`, `live`, `server`, `voice`.
+- **Themes screen.** Use on a theme with a stylesheet starts a preview (Keep makes it Gary's);
+  Install of a package starts a preview; Preview on a package not installed installs it (Gary
+  fetches the files) and Back removes it again, leaving the screen too. Cards say "layout" for a
+  stylesheet (`has_css` on market cards). One line says what a theme may and may not touch.
+- **Demo.** API 27 in the mock; Folio and Blueprint are packages with their files in
+  `demo/public/themes/` (`src/demo/packages.ts`, written by a script in my scratch dir from the
+  examples and the daemon's checked JSON); the mock answers `/v1/themes/asset`. **For phase 8:**
+  `demo/?theme=folio` (or `blueprint`, or any example id `gary-themes/<name>`) installs it and
+  wears it in that tab: the website's "Try it" can link there. It is worn directly, not as a
+  preview (the demo has no real approvals and the visitor asked for it).
+
+Proof (this machine, headless Chromium 159):
+- Gary's own look: `shoot-themes.mjs` at HEAD before any change (`r2/p7/shots/base`) against the
+  end (`final-gary`), 64 pictures: 0 on every screen except antialiasing (focus 12, menu.phone
+  79 at delta 7, sessions.phone 14, palette.wide 18 on two rail icons, the same 18 in every run),
+  Settings > Keyboard shortcuts (the new row) and Themes (the new line; two more packages listed).
+  Against phase 3's own `final2`: only the server pill (port 7517 there, 7557 here).
+- `e2e/protect.spec.ts` 14 passed: the nine attacks each worn as a real package the daemon
+  accepted, the card in the same place to the pixel, topmost, `opacity 1`, **0 differing pixels
+  inside its corners** (outside them the page behind shows, by design), taking a hold, nothing
+  answered by the attack; a fake card drawn by the theme answers nothing while the real one
+  answers once; a card covered (by a script: no stylesheet can) or faded refuses ("Not taken:
+  something covers the card"); Settings/Vault unstyled; shortcut, `?plain`, Appearance; the
+  refused stylesheet keeps no loader and fires no request. Pictures: `r2/p7/shots/e2e/protect/`.
+- `e2e/themes.spec.ts` 8 passed (a new test for packages from the fake marketplace);
+  `e2e/voice.spec.ts` 9 passed (fake model and ElevenLabs on 7558/7559); Vitest 53 files, 528
+  tests (new: `look.test.ts`, `parts.test.ts`); `check-demo.mjs` "no problems"; `build:web` +
+  `check-web.mjs`; pytest `1579 passed, 2 skipped`; ruff check and format clean. The iPhone's
+  `memory-stage.html` was rebuilt (`theme.ts` and `api.ts` are its sources).
+- Pictures, all looked at: `r2/p7/shots/final-folio`, `final-blueprint` (every screen, both
+  sizes, 68 each, contact sheets in `sheets/`), `voice/` and `voice-phone/` (voice mode in both,
+  Ember and Columns, every state), `demo/` (the demo with `?theme=`). Fixed from looking: the
+  zone took the theme's glass (Blueprint's 55 % with no blur let the composer read through the
+  approval: now opaque), the first hold refused (the button presses in under the finger), Folio's
+  side panel grid on a phone, the Home greeting, the voice panel with no part, Blueprint's
+  see-through palette, the Settings button cut on a phone.
+
+Decided, and why:
+- **The protected zone is used only while a stylesheet is worn.** With none there is no page CSS
+  but the app's, and Gary's own approval stays where it always was (the brief's pixel proof).
+- **The dock is fixed to the window (bottom centre), not to the transcript**: following a
+  theme-placed element would let a stylesheet move it. In Folio it sits a little left of the
+  column.
+- **Settings > Appearance's button and the bars are plain buttons**, only the approval, Deny and
+  the secret's buttons run `checkPlace`.
+- `layout.messages` `bubbles` is Gary's own (phase 6's reading holds); `plain` drops the bubble and
+  writes "You" above your words.
+- Preview of a package from the marketplace installs it (the app may not fetch GitHub), and Back
+  removes it again.
+- A webview without layers, `@scope`, popovers or constructable sheets wears colours, picture and
+  choices but no stylesheet, and the Themes screen says so.
+
+Not verified: WebView2, WKWebView and WebKitGTK were not run (no Tauri build here). WebKitGTK as
+shipped with Ubuntu 22.04 must have `@scope` (WebKit 17.4) and popover (17.0) for stylesheets;
+an older one falls back to no stylesheet, which should be checked on a real machine with
+`useLook().unsupported`. The Tauri HTTP plugin's `arrayBuffer()` of a picture was not exercised.
+No real GitHub, website, model or ElevenLabs. Cost was not measured beyond the e2e runtimes.
+
+Next: phase 8 (the website) can link the demo with `?theme=`; it should copy the part table from
+`docs/themes.md`. Phase 9: the phone ignores `css` and `data-part`, and draws the background,
+`layout` and `buttons` natively.

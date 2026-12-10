@@ -52,6 +52,7 @@ export const PARTS = {
   "composer-stop": "Stop, while Gary works.",
   "composer-mic": "Talk with Gary (voice mode).",
   "composer-attach": "Attach a file.",
+  voice: "Voice mode's panel, in the composer's place: the visualizer, the captions, End.",
   picker: "The agent, model and effort pickers.",
   "side-panel": "The column beside a chat (context, the session, processes, tools) and Home's (usage, agents).",
   card: "A panel of glass on a screen.",

@@ -9,7 +9,7 @@ import type { Listed } from "./themes";
 export const PACKAGES: { folder: string; rev: string; files: Record<string, string>; listed: Listed }[] = [
   {
     "folder": "folio",
-    "rev": "2f85cb01d6e4cf33",
+    "rev": "b6f5b452efca39f4",
     "files": {
       "theme.css": "text/css"
     },
@@ -85,7 +85,7 @@ export const PACKAGES: { folder: string; rev: string; files: Record<string, stri
   },
   {
     "folder": "blueprint",
-    "rev": "113b55807b933cd1",
+    "rev": "32a857f1a0ae8d70",
     "files": {
       "theme.css": "text/css",
       "sheet.webp": "image/webp"

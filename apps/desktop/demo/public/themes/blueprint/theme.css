@@ -29,6 +29,7 @@
 [data-part~="tool-group"],
 [data-part~="code"],
 [data-part~="composer"],
+[data-part~="voice"],
 [data-part~="palette"],
 [data-part~="menu"] {
   background: var(--bp-paper);

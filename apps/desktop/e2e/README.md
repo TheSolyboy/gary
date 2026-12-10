@@ -118,6 +118,20 @@ GARY_E2E_URL=... GARY_E2E_HOME=<throwaway> node e2e/shoot-themes.mjs <outdir> [s
 node e2e/diff-shots.mjs <before> <after> [diffdir]
 ```
 
+`themes.spec.ts` also installs the two example packages (`folio`, `blueprint`): Install starts a
+preview, Keep makes it Gary's and its stylesheet is there after a reload; Preview of one not
+installed installs it, and Back removes it again.
+
+`protect.spec.ts` (a throwaway daemon, no fakes) wears hostile stylesheets as real packages in the
+home's `themes/` on a chat waiting at an approval: hide, move, cover, shrink, fade, scale,
+re-layer, reach into the zone, a look-alike, an invisible approval under the pointer and a theme
+that hides the way back. Gary's card must stay in place, on top, pixel for pixel inside its
+corners, and take a hold; a card covered or faded by a script must refuse it; Settings and the
+Vault must wear no stylesheet; Ctrl Shift 0, `?plain` and Settings > Appearance must bring Gary's
+own look back; a stylesheet the daemon would refuse (sent in its place) must lose every loader.
+Pictures of every attack go to `$GARY_E2E_SHOTS/protect`. `GARY_E2E_APP` serves the app on
+another port than 1420 (add it to `[serve] cors_origins`).
+
 ## Voice mode
 
 `voice.spec.ts` runs against a throwaway daemon whose model is `tests/fake_voice_model.py` and

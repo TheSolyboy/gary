@@ -197,6 +197,15 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+[data-part~="voice"] {
+  background: #fff;
+  border: 1px solid var(--folio-line2);
+  border-radius: 20px;
+  box-shadow: 0 4px 22px rgba(31, 30, 29, 0.05);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-part~="screen-chat"] [data-part~="voice"],
 [data-part~="screen-chat"] [data-part~="composer"] {
   width: min(740px, calc(100% - 40px));
   margin: 0 auto;

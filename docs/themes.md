@@ -166,6 +166,7 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `composer-stop` | Stop, while Gary works. |
 | `composer-mic` | Talk with Gary (voice mode). |
 | `composer-attach` | Attach a file. |
+| `voice` | Voice mode's panel, in the composer's place: the visualizer, the captions, End. |
 | `picker` | The agent, model and effort pickers. |
 | `side-panel` | The column beside a chat (context, the session, processes, tools) and Home's (usage, agents). |
 | `card` | A panel of glass on a screen. |
@@ -181,6 +182,9 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 
 How your rules are read:
 
+- The app has one narrow layout, for a window of 760px or less (a phone): the rail becomes a bar at
+  the bottom and the list of chats slides in over the chat. Keep layout rules for the wide window
+  in `@media (min-width: 761px)`.
 - They apply inside the page's body only: `:root`, `html` and `body` match nothing. Put page-wide
   things (a ground, variables) on `[data-part~="window"]`.
 - They sit in a cascade layer after the app's own rules. A plain rule of yours beats the app's,

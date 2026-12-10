@@ -271,6 +271,11 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await api("PUT", "/v1/themes/active", { id: "gary" });
+  // the seeded chat goes again, so other pictures of the lists stay as they were
+  const db = new DatabaseSync(join(HOME!, "gary.db"));
+  db.prepare("DELETE FROM messages WHERE session_id = ?").run(CHAT);
+  db.prepare("DELETE FROM sessions WHERE id = ?").run(CHAT);
+  db.close();
   for (const [name] of [["benign"], ...ATTACKS]) rmSync(join(HOME!, "themes", `e2e-${name}`), { recursive: true, force: true });
   rmSync(join(HOME!, "themes", "e2e-refused"), { recursive: true, force: true });
 });

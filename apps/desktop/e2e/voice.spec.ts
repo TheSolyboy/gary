@@ -22,7 +22,7 @@ import { join } from "node:path";
 const URL = process.env.GARY_E2E_URL ?? "http://127.0.0.1:7517";
 const HOME = process.env.GARY_E2E_HOME;
 const TOKEN = HOME ? readFileSync(join(HOME, "serve.token"), "utf8").trim() : "";
-const APP = "http://127.0.0.1:1420";
+const APP = (process.env.GARY_E2E_APP ?? "http://127.0.0.1:1420").replace(/\/$/, "");
 const ELEVEN = process.env.GARY_E2E_ELEVENLABS ?? "http://127.0.0.1:7529";
 const MODEL = process.env.GARY_E2E_MODEL ?? "http://127.0.0.1:7528";
 const SCRATCH = process.env.GARY_E2E_SCRATCH ?? tmpdir();
