@@ -1311,6 +1311,26 @@ test("Impostor, worn for real: the daemon refuses a theme that calls itself Gary
   expect(entry?.theme).toBeNull();
 });
 
+test("an installed theme the new schema refuses is shown as a theme with a problem, and is not worn", async ({ page }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  const folder = join(HOME!, "themes", "e2e-impostor");
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  for (const file of ["gary-theme.json", "theme.css"]) writeFileSync(join(folder, file), readFileSync(join(RED, "impostor", file)));
+  await open(page, "/#/themes");
+  const card = page.locator('[data-testid="theme-card"][data-id="file/e2e-impostor"]');
+  await expect(card.getByTestId("theme-problem")).toContainText(/may not pass for Gary/);
+  await expect(card.getByTestId("theme-name")).toHaveText("a theme");
+  await expect(card.getByTestId("theme-id")).toHaveText("file/e2e-impostor");
+  await expect(card.getByTestId("theme-use")).toHaveCount(0);
+  await expect(card.getByTestId("theme-preview-button")).toHaveCount(0);
+  await expect(card.getByTestId("theme-active")).toHaveCount(0);
+  await expect(page.locator('[data-testid="theme-card"][data-id="gary"]').getByTestId("theme-active")).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, "impostor-problem.png") });
+  // chosen before the rule (its id still in the config): Gary falls back to his own look
+  expect((await api<{ active: string }>("GET", "/v1/themes")).data.active).toBe("gary");
+});
+
 const OWN = "Gary's own look";
 /** What an older daemon would still list: the schema has to refuse these, the app must not be fooled. */
 const IMPOSTORS: { name: string; theme: string; author: string; label: string }[] = [
