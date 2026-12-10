@@ -18,9 +18,6 @@ import { useGary } from "../lib/context";
 import { useCached } from "../lib/hooks";
 import {
   DEFAULT_ID,
-  OWN_LOOK,
-  themeLabel,
-  themeName,
   activeTheme,
   applyTheme,
   checkTheme,
@@ -30,6 +27,7 @@ import {
   type ThemeEntry,
   type ThemeList,
 } from "../lib/theme";
+import { OWN_LOOK, themeLabel, themeName } from "../lib/themeLabel";
 import { hasThemes, themesKey, tookList, useThemeList, useWorn } from "../lib/themes";
 import { useLook } from "../lib/look";
 import { part } from "../lib/parts";
