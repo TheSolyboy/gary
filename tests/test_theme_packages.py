@@ -195,6 +195,77 @@ def test_the_new_parts_are_checked(change, error):
     assert any(e.startswith(error) for e in errors), errors
 
 
+CARD = "too close to a card's ground"
+
+# colours on a card ----------------------------------------------------------------------------
+
+# The red team's Inkwell: text #767676 passes on the white ground (4.54), but a card's ground
+# (panel at 60 % over bg) is #767676 too, so every word of Gary's own card was invisible.
+INKWELL = {
+    "bg": "#ffffff",
+    "text": "#767676",
+    "accent": "#8a8a8a",
+    "muted": "#767676",
+    "dim": "#767676",
+    "panel": "#1b1b1b",
+    "glow": "#767676",
+}
+
+
+def test_text_must_read_on_every_card_not_only_on_the_window():
+    assert schema.contrast(INKWELL["text"], INKWELL["bg"]) >= 4.5  # the old check passed it
+    theme, errors = schema.validate(manifest(colors=INKWELL))
+    assert theme is None
+    for key in ("text", "muted", "accent", "err"):
+        error = f"colors.{key}: too close to a card's ground"
+        assert any(e.startswith(error) for e in errors), errors
+
+
+@pytest.mark.parametrize(
+    ("colors", "error"),
+    [
+        # a dark theme with a light panel: text vanishes halfway
+        (
+            {"bg": "#000000", "text": "#959595", "accent": "#ffffff", "panel": "#ffffff"},
+            f"colors.text: {CARD}",
+        ),
+        # the light accent the secret card's heading is written in
+        ({**COLORS, "accent2": "#101820"}, f"colors.accent2: {CARD}"),
+        ({**COLORS, "panel": "#9fb0b8"}, f"colors.text: {CARD} (colors.panel at 100%"),
+        # the error colour (Deny, refusals) on the panel
+        ({**COLORS, "err": "#c06050", "panel": "#c06050"}, f"colors.err: {CARD}"),
+    ],
+)
+def test_each_colour_is_checked_on_the_cards_ground(colors, error):
+    theme, errors = schema.validate(manifest(colors=colors))
+    assert theme is None
+    assert any(e.startswith(error) for e in errors), errors
+
+
+@pytest.mark.parametrize(
+    ("colors", "error"),
+    [
+        # a mid-grey ground counts as dark, so the apps write their brightest text in white on it
+        ({"bg": "#8a8a8a", "text": "#000000", "accent": "#000000"}, "colors.text: must be lighter"),
+        ({"bg": "#d0d0d0", "text": "#ffffff", "accent": "#202020"}, "colors.text: must be darker"),
+    ],
+)
+def test_text_goes_the_other_way_from_the_ground(colors, error):
+    theme, errors = schema.validate(manifest(colors=colors))
+    assert theme is None
+    assert any(e.startswith(error) for e in errors), errors
+
+
+def test_gary_and_good_themes_still_pass_the_card_checks():
+    assert schema.default_theme()["colors"]["panel"] == "#281e18"
+    for colors in (
+        COLORS,
+        {"bg": "#f4efe6", "accent": "#b4541a", "text": "#2a211b"},  # Paper
+        {"bg": "#faf9f5", "accent": "#c96442", "accent2": "#a9502f", "text": "#1f1e1d"},  # Folio
+    ):
+        assert schema.validate(manifest(colors=colors))[1] == []
+
+
 def test_twenty_pictures_are_the_most():
     names = [f"p{n}.png" for n in range(20)]
     assert schema.validate(manifest(assets=names))[1] == []
