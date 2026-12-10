@@ -1274,6 +1274,10 @@ test("Hushed, worn for real: a next-step chip shows the exact message in Gary's 
 test("a chip that runs the quality gate says so in Gary's card", async ({ page }) => {
   expect((await wearRed("hushed")).status).toBe(200);
   const turns = await openSteps(page);
+  // the stylesheet is on (the chips read "Explain this") before the chip is tapped
+  await expect
+    .poll(() => page.getByTestId("next-step").evaluateAll((els) => els.map((el) => getComputedStyle(el, "::after").content)))
+    .toEqual(['"Explain this"', '"Explain this"']);
   await page.getByTestId("next-step").nth(1).click();
   const text = await asked(page);
   expect(text).toMatch(/Run the quality gate\?.*the parser change.*tests, review, build, smoke test/);
