@@ -131,7 +131,11 @@ def _result_block(call: dict[str, Any], result: ToolResult) -> dict[str, Any]:
 
 
 def spoken(
-    messages: list[dict[str, Any]], *, read_only: bool = False, foreign: bool = False
+    messages: list[dict[str, Any]],
+    *,
+    read_only: bool = False,
+    foreign: bool = False,
+    marked: set[int] | frozenset[int] = frozenset(),
 ) -> list[dict[str, Any]]:
     """The conversation as the model gets it in a voice turn: the person's message of this turn
     ends with the note that the answer is read aloud (`voice.turn_note`), after the note on what
@@ -139,8 +143,13 @@ def spoken(
 
     Only the request is changed. The stored message, the context the next turn is built from and
     the system prompt stay as they are, so the notes never reach the history, the memory or the
-    prompt cache. The message is the last user message that is not tool results, so the notes
+    system prompt. The message is the last user message that is not tool results, so the notes
     are in every request of the turn, tool rounds included.
+
+    ``marked``: the positions of earlier messages the person spoke (``meta.voice``). They carry
+    the same notes, so one spoken turn's request starts exactly as the last one's did and the
+    provider's prompt cache is read, not written again from the first spoken message on. A typed
+    turn has no notes anywhere.
 
     ``foreign``: the turn runs on another model than the chat's (``[voice] model``). Thinking
     blocks are signed by the model that wrote them, so those of earlier turns are left out of
@@ -153,10 +162,22 @@ def spoken(
             continue
         if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
             continue
-        earlier = [_without_thinking(m) for m in messages[:index]] if foreign else messages[:index]
         notes = voice_rules.notes(read_only)
+        earlier = [
+            _with_notes(m, notes) if position in marked else m
+            for position, m in enumerate(messages[:index])
+        ]
+        if foreign:
+            earlier = [_without_thinking(m) for m in earlier]
         return [*earlier, {**message, "content": [*content, *notes]}, *messages[index + 1 :]]
     return messages
+
+
+def _with_notes(message: dict[str, Any], notes: list[dict[str, Any]]) -> dict[str, Any]:
+    content = message.get("content")
+    if message.get("role") != "user" or not isinstance(content, list):
+        return message
+    return {**message, "content": [*content, *notes]}
 
 
 def _without_thinking(message: dict[str, Any]) -> dict[str, Any]:
@@ -649,7 +670,7 @@ class Agent:
 
         if loaded:
             yield SkillLoaded(loaded)
-        messages = store.context(session_id)
+        messages, marked = self._context(session_id, voice)
 
         def append(
             role: str,
@@ -789,11 +810,15 @@ class Agent:
         if loaded:
             # the label is what a client draws for this message: the words typed, not the skill
             meta = {**(meta or {}), "label": user_text.strip(), "skills": [loaded]}
+        if voice:
+            meta = {**(meta or {}), "voice": True}  # spoken (never the notes themselves)
         opened = append(
             "user", user_content, speaker=speaker, said=typed if speaker else None, meta=meta
         )
-        if voice and shared is not None:
-            shared["spoken_from"] = opened  # the turn's own messages start here
+        if voice:
+            marked.add(len(messages) - 1)
+            if shared is not None:
+                shared["spoken_from"] = opened  # the turn's own messages start here
         specs = self.tools.specs()
         thinking_reset = False
         # The models to try, in order: the session's own (a spoken turn's: the voice model),
@@ -823,7 +848,12 @@ class Agent:
                         messages=fold_notes(
                             self.uploads.expand_for_model(
                                 session_id,
-                                spoken(messages, read_only=read_only, foreign=spec != session.model)
+                                spoken(
+                                    messages,
+                                    read_only=read_only,
+                                    foreign=spec != session.model,
+                                    marked=marked,
+                                )
                                 if voice
                                 else messages,
                                 images=images,
@@ -855,7 +885,8 @@ class Agent:
                         # fallback to another model. Drop them once and retry.
                         thinking_reset = True
                         store.strip_thinking(session_id)
-                        messages[:] = store.context(session_id)
+                        fresh, marked = self._context(session_id, voice)
+                        messages[:] = fresh
                         continue
                     if text_parts or not wire.retryable(exc):
                         # Text the user saw is kept and the turn ends, as it always did.
@@ -981,13 +1012,24 @@ class Agent:
                     yield ContextCompacted(
                         compacted.tokens_before, compacted.tokens_after, compacted.summarized
                     )
-                    messages[:] = store.context(session_id)
+                    fresh, marked = self._context(session_id, voice)
+                    messages[:] = fresh
 
         # Kept in the history, so a reopened chat says why the turn ended, and "continue" goes on
         # from a valid history: the last thing stored is the answer to every tool call.
         notice = t("error.max_steps", steps=self.config.max_steps)
         append("assistant", [{"type": "text", "text": notice}])
         yield TurnError(notice)
+
+    def _context(self, session_id: str, voice: bool) -> tuple[list[dict[str, Any]], set[int]]:
+        """What the model is sent, and (in a spoken turn) the positions in it of the messages
+        the person spoke (see ``spoken``)."""
+        rows = self.store.context_rows(session_id)
+        voiced = self.store.spoken_ids(session_id) if voice else set()
+        messages = [{"role": row.role, "content": row.content} for row in rows]
+        return messages, {
+            i for i, row in enumerate(rows) if row.id is not None and row.id in voiced
+        }
 
     def _notes(self, session_id: str) -> list[dict[str, Any]]:
         if self.processes is None:

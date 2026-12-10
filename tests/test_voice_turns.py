@@ -207,6 +207,30 @@ def test_read_only_off_gives_a_spoken_turn_the_tools_a_typed_turn_has(api, provi
     assert NOTE in texts(first) and READ_ONLY not in texts(first)
 
 
+def test_one_spoken_turn_starts_where_the_last_one_ended(api, provider, tmp_path):
+    """The prompt cache: each request of a spoken turn begins with the last request of the spoken
+    turn before it, word for word, so the provider reads its cache instead of writing it all
+    again. A typed turn in between has no notes at all."""
+    (tmp_path / "a.txt").write_text("x")
+    set_voice(api, model="fake/voice-1")
+    provider.turns = [
+        tool_turn(("r1", "read_file", {"path": str(tmp_path / "a.txt")})),
+        text_turn("One."),
+        text_turn("Two."),
+        text_turn("Typed."),
+        text_turn("Three."),
+    ]
+    session = new_session(api)
+    run_turn(api, session, "en", voice=True)
+    run_turn(api, session, "to", voice=True)
+    run_turn(api, session, "skrevet")
+    run_turn(api, session, "tre", voice=True)
+    first_end, second, typed, third = provider.requests[1:]
+    assert second["messages"][: len(first_end["messages"])] == first_end["messages"]
+    assert third["messages"][: len(second["messages"])] == second["messages"]
+    assert NOTE not in texts(typed) and READ_ONLY not in texts(typed)
+
+
 # the hand-over ---------------------------------------------------------------------------------
 
 

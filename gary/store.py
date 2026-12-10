@@ -717,6 +717,15 @@ class Store:
             reason,
         )
 
+    def spoken_ids(self, session_id: str) -> set[int]:
+        """The ids of the messages a person spoke (``meta.voice``, set by a spoken turn)."""
+        rows = self.conn.execute(
+            "SELECT id FROM messages WHERE session_id = ? AND meta IS NOT NULL AND"
+            " (CASE WHEN json_valid(meta) THEN json_extract(meta, '$.voice') END) = 1",
+            (session_id,),
+        ).fetchall()
+        return {int(row[0]) for row in rows}
+
     def strip_thinking(self, session_id: str, *, since_id: int = 0) -> int:
         """Remove thinking blocks from what the model is sent. The originals are kept.
 

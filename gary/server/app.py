@@ -424,7 +424,7 @@ USAGE_DAYS_MAX = 366
 #     /v1/voice, /v1/config and PATCH voice. A spoken turn runs on the voice model and effort
 #     (the chat's own when empty); with read_only (on by default) its own tool calls may only
 #     read (the terminal held to reading by the kernel) and a delegate it makes runs on the
-#     chat's model with every tool.
+#     chat's model with every tool. A spoken message is stored with `meta.voice: true`.
 API_LEVEL = 28
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")

@@ -647,10 +647,20 @@ def test_a_spoken_turn_tells_the_model_for_that_turn_only(api, provider, tmp_pat
     assert notes(third) == 0
     assert third["messages"][0]["content"] == [{"type": "text", "text": "hva står i fila"}]
 
-    # a second spoken turn gets it on its own message only
+    # a second spoken turn gets it on its own message, and on the first spoken message as that
+    # turn sent it (so the prompt cache is read from one spoken turn to the next); the stored
+    # message only says it was spoken
     serve.run_turn(api, session_id, "og nå?", voice=True)
     fourth = provider.requests[3]
-    assert notes(fourth) == 1 and fourth["messages"][-1]["content"][-1]["text"] == NOTE
+    assert notes(fourth) == 2 and fourth["messages"][-1]["content"][-1]["text"] == NOTE
+    assert fourth["messages"][0] == first["messages"][0]
+    stored = api.get(f"/v1/sessions/{session_id}", params={"messages": 1}).json()["messages"]
+    assert [m.get("meta", {}).get("voice") for m in stored if m["role"] == "user"] == [
+        True,
+        None,
+        None,
+        True,
+    ]
 
     # the system prompt is the one the session started with, spoken or not
     assert len({r["system"] for r in provider.requests}) == 1

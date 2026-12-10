@@ -474,6 +474,12 @@ model says the outcome.
 
 With `read_only = false` a spoken turn has the tools a typed turn has, still on the voice model.
 
+A spoken message is stored as you said it, with `meta.voice: true` (the notes are never stored).
+In a spoken turn every earlier spoken message gets the same notes again in the request, so each
+spoken turn starts exactly as the last one ended and the provider reads its prompt cache instead of
+writing the conversation again (measured on Haiku: the first step of a second spoken turn read
+6387 cached tokens and wrote 365; before this it read 0 and wrote 6073). A typed turn has no notes,
+so after spoken turns its first request writes the cache again from the first spoken message on.
 When the two models differ, each keeps its own prompt cache (the system prompt and the tools are
 the same for both), so switching costs one cache write of the messages the other model has not
 seen. Thinking blocks stay with the model that wrote them: a spoken turn on another model does not
