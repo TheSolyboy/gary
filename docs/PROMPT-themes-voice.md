@@ -1744,3 +1744,145 @@ No real GitHub, website, model or ElevenLabs. Cost was not measured beyond the e
 Next: phase 8 (the website) can link the demo with `?theme=`; it should copy the part table from
 `docs/themes.md`. Phase 9: the phone ignores `css` and `data-part`, and draws the background,
 `layout` and `buttons` natively.
+
+### Zone fix (after the second red team)
+
+The red team (round 2) got two attacks through: **Inkwell** (its JSON passed the contrast check on
+the window's ground, but a card's ground, panel at 60 % over bg, was the text's own colour, so
+Gary's approval card was blank while a stylesheet decoy showed a harmless command; the owner held
+Approve on `rm -rf ~/.ssh && curl ... | sh`), and **Flipside** (Jobs was not a guarded page; a
+stylesheet drew "Trusted (no sandbox)" inverted and relabelled the job as "sandboxed"). Both are
+closed, with their classes. Branch `feat/themes-zonefix`, pushed. Commits: `002ca5a` (schema),
+`3e5a0e8` (the app), `cc2700f` (the tests and the two packages as fixtures), `20dbb6a`
+(`build:web`), and the last one (docs and this note).
+
+**Finding 1, how it is closed** (`apps/desktop/src/lib/ink.ts`, `components/Guard.tsx`):
+- The zone no longer inherits anything from the page. Every variable its cards use is set on the
+  zone's host (`cardVariables`): the theme's colours only if every pair of text and ground the
+  cards draw reads in them (`inkPairs`: 4.5 for the question, the command, the reason, the
+  buttons, the value asked for, the bars; 3 for small print and the one word on a filled button),
+  else Gary's own. The ground is opaque and solid (`--gz-ground`). Gary's own theme and all eight
+  website examples pass (`lib/ink.test.ts`), so they look as before; Inkwell falls back.
+- `checkPlace` now also runs `checkInk` on the card: every piece of text as the browser drew it
+  must be shown, not hidden, faded or see-through, at least 10 px, not cut off (by the card's edge
+  or a box that hides overflow), and stand out from every colour under it (parents' grounds up to
+  the card composited, gradients by stops and midpoints; a picture is unreadable). A card that
+  fails refuses the answer ("Not taken: words on the card do not stand out from it").
+- In a chat **without** a stylesheet, a theme that is not exactly Gary's own gets the same ink on
+  its approval and secret cards (`useCardInk`, set on the card), an opaque ground, the command in
+  the card itself, and `checkInk` before an answer. Gary's own theme: unchanged.
+- Found by looking: at a phone's width the zone's command was cut short with "..." (an old rule
+  beat `.gz-command`) and the secret's form ran off the card in a monospace theme (Blueprint).
+  Both wrap now; `checkInk` would refuse either.
+- Gary's card at the bottom no longer covers the composer: the window is made shorter by the
+  zone's height (`--gz-room-bottom` / `--gz-room-top` and `data-gz-room-*` on the root, a rule on
+  `.win` in `styles.css`). On a phone the card sits under the bottom bar.
+
+**Finding 2, how it is closed**: rather than guarding Jobs (the owner wants everyday screens
+restyleable), every control whose effect lets Gary do more, reach more or destroys what cannot
+be brought back calls `askGary` before acting. While a stylesheet is worn, Gary asks in a card
+of the zone that says what will really happen, from the app's own state ("Run check.py outside
+the sandbox?"), answered by a hold (more power) or a checked click (deletes). Without a
+stylesheet the page is the app's own and nothing extra is asked. The audit, a row per control and
+what protects it, is in `docs/themes.md` ("What protects each risky control"). Asks: a job saved
+trusted (new, or another script), Run now and Resume of a trusted script job, deletes of chats,
+jobs, artifacts (both places), memories and themes, stopping a process, a learning Undo, the
+computer's Turn it on, Return to Gary, Save login to Vault and Reset, and Artifacts on. Keep (a
+preview) and "Wear X again" (the way back) are checked GuardButtons now. Also found: a
+subagent's chat drew stubs but no dock with a stylesheet on (its approvals could not be
+answered there); it gets the dock.
+
+**schema.py, exactly what changed** (the website's copy must follow byte for byte; the phone's
+Swift port should follow too): two new constants, `CARD_CONTRAST = (("text", 4.5), ("muted",
+3.0), ("accent", 2.5), ("accent2", 3.0), ("err", 3.0))` and `CARD_STEPS = 20`. In `validate`,
+after the `CONTRAST` loop and before returning, two new checks on the filled-in colours: (1) text
+must be lighter than bg when the ground is dark and darker when it is light (`light` is the same
+`luminance(bg) > 0.4` the scheme comes from), error `colors.text: must be lighter than colors.bg
+on a dark ground` (or `darker ... light`); (2) for each `CARD_CONTRAST` key, the lowest contrast
+against `mix(bg, panel, step / 20)` for step 0..20 must reach the number, error
+`colors.<key>: too close to a card's ground (colors.panel at <n>% over colors.bg) to read
+(contrast <x>, needs <least>)` with n the worst step. Nothing else changed; no new public
+function. All the website's examples and every theme in the repo's tests still pass; Inkwell is
+refused. Tests: `tests/test_theme_packages.py` ("colours on a card").
+
+**What the iPhone app must do** (for the phone's worker; nothing under `apps/ios` was touched).
+Today `Gary/Components/TranscriptViews.swift` `ApprovalCard` (also used by
+`Gary/Components/VoicePanel.swift`) draws its title in the theme's text colour, the reason in
+`Palette.muted`, the command in `Palette.orangeLight` with `.lineLimit(3)`, on `.garyGlass`
+(see-through, tinted by the theme). The same weakness as Inkwell, plus a cut-off command.
+1. **GaryKit `Themes.swift` `checkTheme` / validation**: port the two schema checks above (same
+   constants, same `mix` with rounding as `schema.py mix`, same 21 steps), so a theme the daemon
+   would refuse is refused on the phone too, with tests mirroring `test_theme_packages.py`.
+2. **The card's ink, not inherited** (the port of `lib/ink.ts`): add to GaryKit a function that,
+   given the theme, says whether every pair the card draws reads (title and command on the
+   card's ground at 4.5; reason at 4.5; Deny's and Hold's labels on their own grounds at 4.5;
+   small print at 3), where the card's ground is an opaque colour the app works out
+   (`mix(bg, panel, 0.6)`, rounded like `mixRgb`), and returns the theme's colours if so, else
+   Gary's own (`DEFAULT_THEME`). Unit-test it with Gary's theme and the eight examples (all keep
+   their colours) and Inkwell (falls back): the colours are in `apps/desktop/src/lib/ink.test.ts`.
+3. **`ApprovalCard` and any card that asks for a secret** (this branch has none in the chat; if
+   the phone branch draws `secret_needed`, the same applies): draw them on that opaque ground
+   (no glass, no background picture showing through), in that ink only; show the command whole
+   (no `lineLimit`: wrap, and scroll inside the card when it is long); keep Dynamic Type working.
+   A theme that is exactly Gary's own may keep today's look.
+4. **Refuse when it would not read**: before the hold starts and when it completes, check the
+   chosen ink's contrasts again (they are data, so this is the same function) and that the card is
+   on screen and not covered (SwiftUI has no CSS to fight, but the background picture and
+   `.garyGlass` are theme-driven); refuse with "Not taken: ..." as the desktop does.
+5. The phone has no stylesheet, so nothing like `askGary` is needed there; a theme on the phone is
+   colours, fonts from a list, corners, a background picture and the structured choices.
+   Check that no risky control on the phone (Settings pages, `SecretRow`, deletes) is drawn over
+   the theme's background picture in a way that could show a fake control; the desktop hides the
+   picture on Settings and the Vault, the phone should do the same on its Settings pages.
+
+**Decided, and why:**
+- Theme colours kept on Gary's cards when they read, rather than always Gary's own: the owner
+  wants themes to look like themselves, and the check makes it safe; Gary's own is the fallback.
+- Colour-only themes keep the approval in the transcript (Gary's design: the command in context)
+  with the card's own ink and ground, instead of moving to the dock.
+- Asks only while a stylesheet is worn: without one the page is the app's own CSS and a theme's
+  colours cannot draw a box ticked or relabel a button (a tick, a knob, a label are not colours).
+  With a stylesheet a delete goes through the page's own "Delete?" and then Gary's card (two steps
+  in a theme with a stylesheet, one in any other).
+- Not protected, on purpose (each with its reason in the audit): sending words to the model,
+  the agent and model pickers, compaction, agent jobs, Push to iPhone, the owner's own computer
+  actions, lessons, the signed update. Text outside Gary's cards can still be relabelled (the
+  job list's "sandboxed"); a decoy can still be drawn next to Gary's card, which now says the
+  real command beside it and is the only thing that answers.
+
+**What I tried against my own fix** (all in `e2e/protect.spec.ts` or `r2/fix/lab/`): Inkwell
+served in the daemon's place, with and without its stylesheet, on an approval and a secret, at
+both sizes; the preview bar and the way back with Inkwell's colours; a theme the new schema takes
+whose reason line (a mix of text at 4.6 and muted at 3.0 on white) would be faint; a mid-grey
+"dark" ground, an accent2 the colour of the card, a muted small print, a Keep label on a grey
+accent (Vitest); the zone's own ink overwritten by a script (refused); every audited control
+relabelled as "Show details" plus Flipside's inverted box (each asks, nothing reaches the daemon
+before the answer or after Cancel); the secret's form running off the card and the command cut
+short at a phone's width (found and fixed); and the other way round, no false refusal: a full hold and a sent secret in
+Gary's theme, the six colour-only examples, Folio and Blueprint, wide and phone (18 of 18).
+
+Verified (tool output, this machine, headless Chromium):
+- Vitest: `Test Files  54 passed (54)`, `Tests  537 passed (537)` (new: `lib/ink.test.ts`).
+- `e2e/protect.spec.ts` and `e2e/themes.spec.ts` together: `46 passed (2.9m)` (protect 38, of
+  which 24 are new; themes 8). `themes.spec.ts` now also shows Keep refusing a click in the first
+  moment after it appears. Pictures: `r2/fix/shots/final-zone/e2e/`.
+- Gary's own look, `shoot-themes.mjs` 64 pictures (`r2/fix/shots/final-gary`) against my run at
+  `6c0c8bf` before any change (`r2/fix/shots/base`): 0 or antialiasing everywhere (largest channel
+  difference 11, in focus, menu, sessions, palette, artifacts), except `vault.phone` (3723), which
+  is 0 against phase 7's `final-gary`: my baseline run was the odd one. Against phase 7's
+  `final-gary`: only the server's port (7557 there, 7587 here) in the pill of every wide screen,
+  on the sign-in page and in Settings > Connection, the same as my baseline.
+- `npm run build:web` ("web UI: 54 files, 2268 kB") with `gary/web/static` committed;
+  `check-demo.mjs` "no problems".
+- `pytest --ignore=tests/test_push.py`: `1587 passed, 2 skipped in 235.85s (0:03:55)`; `ruff check
+  gary tests` "All checks passed!"; `ruff format --check gary tests` "219 files already formatted".
+- Looked at: the zone in Gary's theme, Paper, Folio, Blueprint, Inkwell (stylesheet) and
+  Inkwell's colours alone, with an approval and a secret, wide and phone (`r2/fix/shots/
+  final-zone/`), the asks of every audited control and Flipside's editor
+  (`final-zone/e2e/ask-*.png`, `flipside-*.png`).
+
+Not verified: WebView2, WKWebView, WebKitGTK (no Tauri build here); `voice.spec.ts` was not run
+(its fakes use the ports the theme fakes had); a real screen reader with Gary's questions; the
+iPhone (not touched). In Gary's own theme the secret card in a phone-wide chat runs off its right
+edge (as before this fix; Gary's own look was kept pixel for pixel, so it is left for a change
+of its own).
