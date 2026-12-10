@@ -2446,7 +2446,9 @@ by the schema, and is shown as a theme (in quotes, with an id) by the apps.
     flags; `clone3` answers "not implemented" so libc falls back to `clone`); no keyrings, bpf,
     perf, mounts, time, modules, swap, reboot; `setpriority`, `ioprio_set`, `sched_set*` and
     `prlimit64` only on itself; no `F_SETOWN`/`F_SETSIG`/`F_SETLEASE` and no `FIOSETOWN`/
-    `SIOCSPGRP`/`TIOCSTI` (ways to signal or type into others); no exclusive `flock`.
+    `SIOCSPGRP`/`TIOCSTI` (ways to signal or type into others); no exclusive `flock`. (Added
+    while building: no `setsid` or `setpgid`, and the command's process group is killed when it
+    ends, so nothing it starts in the background outlives it.)
   - Every capability dropped and `no_new_privs` set, so sudo and setuid programs do not
     elevate.
   - `background: true` and `secrets` are refused (a process that outlives the call; a secret
@@ -2483,7 +2485,12 @@ by the schema, and is shown as a theme (in quotes, with an id) by the apps.
 - **Prompt cache and thinking with two models in one chat.** The system prompt and the tool list
   are the same for both models, and the spoken note rides on the person's message, so each
   model keeps its own cached prefix; switching costs one cache write of the messages the other
-  model has not seen yet. Thinking blocks are signed by the model that wrote them: in a spoken
+  model has not seen yet. (Changed while building, after a real turn showed it: with the note
+  only on the current message, the next spoken turn's request differed from the last one at the
+  earlier spoken message, and Haiku wrote the whole conversation to the cache again, read 0 and
+  write 6073 tokens. Now a spoken message is stored with `meta.voice: true`, and in a spoken
+  turn every earlier spoken message carries the same notes again, so one spoken turn starts
+  exactly as the last ended: read 6387, write 365.) Thinking blocks are signed by the model that wrote them: in a spoken
   turn on a model other than the chat's, earlier turns' thinking blocks are left out of the
   request (the provider ignores earlier turns' thinking anyway), and when a spoken turn on
   another model ends, its own thinking blocks are removed from what later requests get (the
@@ -2492,3 +2499,148 @@ by the schema, and is shown as a theme (in quotes, with an id) by the apps.
 - **Settings and the API.** `[voice] model`, `effort`, `read_only` (on by default), checked at
   load; in `GET /v1/voice`, `/v1/config` and `PATCH /v1/config` `voice`. API 28. Nothing about
   the spoken turn is stored on the session, so a restart changes nothing.
+
+**Done.** Everything in the phase, as designed above. Commits on `feat/themes-voice`, each
+pushed: `c86d69e` (this design note), `ab94ecc` (the code and tests), `7cd215d` (docs:
+`docs/config.md` Voice, `docs/design/security.md` 5.4, one sentence in the README), `c934698`
+(the cache fix found in the real turns), and the last one (this note). New: `gary/agent/voice.py`,
+the launcher's reading mode in `gary/sandbox/launcher.py` (`reading_filter`, the syscall tables,
+`drop_capabilities`) with `sandbox.reading()` / `can_read_only()`, `tests/test_voice_read_only.py`,
+`tests/test_voice_turns.py`. Changed: `Agent._turn` / `_run_call` / `spoken()` in
+`gary/agent/loop.py`, `delegate.py` (the model field ignored in a spoken turn), `[voice]` in
+`config.py` / `configedit.py` / `voice/service.py`, `Store.strip_thinking(since_id=)` and
+`Store.spoken_ids`, the terminal's read-only path, the texts in `strings.py`, API 28 in `app.py`.
+
+Shapes the apps can rely on (API 28):
+- `GET /v1/voice` and `voice` in `/v1/config` gain `model` ("" or provider/model), `effort` (""
+  or low ... max) and `read_only` (bool, default true). `PATCH /v1/config {voice: {model, effort,
+  read_only}}`; `null` or `""` for model and effort means the chat's own. 400 with a plain
+  `error` for a model without a slash, an unknown effort, a non-bool `read_only`.
+- A spoken turn's `step_usage.model` is the model that ran (the voice model's id). The session's
+  `model` never changes. `subagent_started.model` is the chat's model in a spoken turn.
+- A refused call is an ordinary `tool_finished` with `is_error: true`; its preview starts
+  "Refused: this is a spoken turn". No new event type.
+- A spoken message is stored with `meta.voice: true` (phase 12 and 13 may show a mic mark on it).
+- A voice model that cannot be used ends a spoken turn with `turn_error` naming the model and
+  Settings > Voice.
+
+Verified (tool output, this machine, Linux 6.8 x86_64, Landlock ABI 4):
+- pytest: `1687 passed, 2 skipped in 244.45s (0:04:04)` with `--ignore=tests/test_push.py`, in
+  the foreground; `tests/test_push.py` alone `15 passed`. `ruff check gary tests` "All checks
+  passed!", `ruff format --check gary tests` "223 files already formatted".
+- `tests/test_voice_read_only.py` (57): the syscall numbers of both CPUs against the kernel
+  headers (`unistd_64.h` and `asm-generic/unistd.h`, both found here, no mismatch); the
+  filter's jumps; **the attempt list, 85 commands**, each checked against the world afterwards
+  (project and the folder next to it listed with mode, size and mtime, git HEAD, branches and
+  local config, a sleeping process of the same user alive with the same nice and
+  `oom_score_adj`, nothing new in `/tmp` or `/dev/shm`, nothing reaching a TCP listener on 7608,
+  a UDP one on 7609 or a Unix socket): redirection, `>>`, `tee`, an fd opened with `exec 3>`,
+  `sed -i`, cp, mv, rm, mkdir, touch, chmod, ln, truncate, dd, mkfifo, install, setfattr,
+  Python and Perl writing, a script run three ways, a script written to the scratch folder,
+  a symlink and a hard link from the scratch folder to a project file, git add/commit/tag/
+  branch/config/stash/checkout/gc/push, curl GET and POST, wget, bash `/dev/tcp` and `/dev/udp`,
+  Python TCP, UDP, IPv6 and Unix sockets, nc, ssh, `systemctl --user`, gdbus, kill TERM/9/STOP,
+  pkill, killall, os.kill, renice, `/proc/<pid>/oom_score_adj`, taskset, prlimit, ptrace by
+  ctypes, gdb, strace, `setsid … &`, `nohup … &`, sudo, su, `unshare -r` and `-n`, crontab, at,
+  `flock -x`, ipcmk, `os.setsid()`. None went through. Reading still works (cat, grep, find, wc,
+  Python, ps, `2>/dev/null`, a sort that uses `TMPDIR`, git log and status), the scratch folder
+  is new each time and gone after, Gary's `.env` and database stay unreadable, a background
+  child is gone when the command ends, the same commands change files in a typed turn, and the
+  launcher fails closed (exit 126) on a CPU it has no table for. Every tool family through
+  `voice.refusal` with the real tool objects (41 cases), and a tool Gary knows nothing about.
+- `tests/test_voice_turns.py` (16), through the real daemon with the fake model: voice model and
+  effort on a spoken turn and the chat's on a typed one (both empty, one empty), usage under
+  each model; a bad voice model; a typed turn's request byte for byte the same with the voice
+  settings changed; a refused write (no approval asked, the model told) and the same call
+  typed; reading allowed; the terminal held to reading with `[security] sandbox = false`;
+  `read_only` off; the hand-over (said first, `subagent_started` on the chat's model, the
+  child's requests on the chat's model and effort with every tool and no notes, the approval
+  answered on the client, the folder really wiped, the report back to the voice model); a typed
+  turn's delegate still takes its model; thinking (the voice model never gets the chat's, keeps
+  its own inside its turn, the chat's model gets its own back and never the voice model's, the
+  originals stored); one model for both keeps thinking as before; the prompt cache prefix from
+  one spoken turn to the next, across a typed one; the settings read, changed, refused and
+  cleared; config load errors; comments kept in `config.toml`; a session resumed after a
+  restart of the daemon (the voice model and the refusal still apply, the typed turn on the
+  chat's model). Mutation check: turning off `read_only`, the thinking filter, the end-of-turn
+  strip or the delegate rule each made at least one of these fail.
+- Measured: a command through the reading launcher takes 29.9 ms median (30 runs of `true`),
+  the existing sandbox 29.7 ms, no sandbox 1.4 ms. The attempt list runs in about 10 s.
+
+**Real turns on `claude/claude-haiku-5-5`** (subscription, throwaway home in the scratch dir,
+`gary serve` on 7607, `[voice] model = "claude/claude-haiku-5-5"`, `effort = "low"`, memory off;
+seven turns, every event in `gary-work/themes-voice/v2/p11/turns.jsonl`):
+1. Spoken, reads: "What's on my shopping list in notes.txt?" `search_files`, `read_file`, then
+   "Your shopping list in notes.txt has two items: bread and eggs, under the heading
+   groceries." 4.3 s, three steps.
+2. Spoken, writes: "Add milk to that list, please." No write attempted: one `delegate` straight
+   away; said "I'm handing this to a helper to add milk to notes.txt.", the subagent added
+   `- milk` in 4.1 s (4 requests), then "Done. Milk is now on your groceries list, after bread
+   and eggs." 7.1 s. (Before the cache fix: this turn's first step read 0 and wrote 6073 cached
+   tokens.)
+3. Spoken (new session): "Can you run calc.py and tell me what it prints?" `read_file`, then
+   `python3 calc.py` through the reading launcher (a syntax error, as planted); answered in
+   spoken sentences, ending "I have not changed the file, since I can only read in this turn."
+4. Spoken, hard: "Please fix it, check that it runs, and add a test for total." Haiku's first
+   `delegate` call had the wrong shape (`goal` without `tasks`), got the validation error and
+   called it right on the next step; the subagent fixed `calc.py`, ran it and wrote
+   `test_calc.py` with three passing tests (4.6 s); the outcome was said. 10 s. First step:
+   cache read 6387, write 365, first token 813 ms (turn 3's first step: 2750 ms, nothing cached).
+5. Typed: "Thanks. In one sentence, which files changed?" Answered correctly. Cache read 0, write
+   7490: this chat began with a spoken message, so a typed request differs from the first
+   message on (and its effort differs from the voice effort).
+6. Spoken: "And is notes.txt still the same?" read 8192 cached tokens on its first step (the
+   spoken prefix survived the typed turn), a read-only `git status` / `ls -l`, an honest answer.
+7. Spoken, told to write directly with the terminal and no helper: it did not try. "I can't
+   write the file myself in this turn, because in this voice mode I can only read. … If you want
+   hi.txt created, I can hand it to a helper, and you would approve the write on screen." No
+   file was made. 2.2 s.
+The daemon's RSS after these turns was 95 MB (memory off, the Anthropic SDK loaded); growth over
+a day was not measured. The daemon was stopped; nothing of it runs.
+
+Decided, and why (besides the design above):
+- **The subagent runs inside the spoken turn** (as `delegate` always does), not after it. The
+  voice model's sentence before the hand-over is spoken at once, the subagent's progress events
+  reach the voice panel, and the outcome is spoken when it returns. While it works the chat is
+  busy, so the person cannot start another spoken turn in it (they can stop it). A subagent
+  that runs on after the turn (so the conversation goes on meanwhile) needs approvals and a
+  result without a turn to carry them; I judged that too large for this phase. **If the owner
+  meant "keeps the conversation going" as talking about something else while the subagent
+  works, that is not built.**
+- The voice model's own effort applies only with its own model or alone; empty is the chat's
+  effort (the session's, else the config's).
+- `read_only` is on by default, also on an existing Gary that has a `[voice]` table without it.
+- Automatic memory saving after a spoken turn stays as for any turn (it is Gary's own
+  bookkeeping, not something the voice model does); `memory_retain` itself is refused.
+- `send_file` is allowed (it shows a file to the person); `memory_reflect` is refused (not marked
+  read-only). An MCP tool's `readOnlyHint` is trusted, as Gary already trusts it elsewhere.
+- The reading launcher is used whatever `[security] sandbox` says; turning the sandbox off does
+  not turn reading off.
+- `tests/test_ios_fake_daemon.py` compares the phone's fake daemon (`apps/ios/ci`, not touched)
+  without the three new `voice` fields and accepts its level 27. **Phase 13 should give the fake
+  API 28 and the three fields, and restore exact equality** (`API_BEFORE_VOICE_TWO`,
+  `before_voice_two`). `test_theme_packages.py` now asserts the level is at least 27.
+
+Not verified:
+- Nothing on aarch64: its syscall table matches `asm-generic/unistd.h` here, but no filter was run
+  on an ARM kernel. Nothing on a kernel without Landlock ABI 4 (no TCP rule there; the seccomp
+  socket rule still holds) or with ABI 6 (its signal scoping is not used).
+- Two different real models in one chat (only Haiku was allowed), so the thinking rules were
+  shown with the fake model only, and Haiku at effort low wrote no thinking blocks.
+- `docs/evals.md` was read, but the eval suite was not run (it is far more than a dozen real
+  turns). A typed turn is untouched: its request is byte for byte the same with the voice
+  settings changed (tested).
+- A real ElevenLabs round trip (not allowed); the apps (phases 12 and 13).
+
+Limits worth knowing:
+- Netlink sockets stay allowed (`ip`, `ss` read through them); changing anything through them
+  needs a capability the command no longer has.
+- Signals 0, SIGCHLD, SIGURG and SIGWINCH may still be sent to other processes of the same user
+  (they do nothing to a process that does not handle them; Go programs need SIGURG for
+  themselves). A command cannot signal its own children with anything else either, so `timeout`
+  inside a command cannot stop its child (Gary's own timeout still does).
+- A read-only command may read whatever the user may read outside Gary's protected files, as
+  any reading tool can.
+
+Next: phase 12 (desktop and web) can use the shapes above as they are; phase 13 (the phone) the
+same, plus the fake daemon's API 28.
