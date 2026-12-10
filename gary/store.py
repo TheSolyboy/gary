@@ -717,17 +717,19 @@ class Store:
             reason,
         )
 
-    def strip_thinking(self, session_id: str) -> int:
+    def strip_thinking(self, session_id: str, *, since_id: int = 0) -> int:
         """Remove thinking blocks from what the model is sent. The originals are kept.
 
-        Used when the API says the blocks no longer belong to this conversation. Returns the
-        number of messages that changed.
+        Used when the API says the blocks no longer belong to this conversation, and (with
+        ``since_id``, the messages from that id on) after a spoken turn on another model than
+        the chat's. Returns the number of messages that changed.
         """
         changed = 0
         with self.conn:
             self.conn.execute("BEGIN")
             rows = self.conn.execute(
-                "SELECT id, content, context FROM messages WHERE session_id = ?", (session_id,)
+                "SELECT id, content, context FROM messages WHERE session_id = ? AND id >= ?",
+                (session_id, since_id),
             ).fetchall()
             for row in rows:
                 blocks = json.loads(row["context"] or row["content"])

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from gary.agent import project, review, titles
+from gary.agent import voice as voice_rules
 from gary.agent.approval import ALLOW, DENY, ApprovalPolicy, is_payment
 from gary.agent.compression import CompactionResult, Compressor, estimate_tokens
 from gary.agent.events import (
@@ -54,7 +55,7 @@ from gary.memory.gate import previous_answer
 from gary.providers import base as wire
 from gary.providers.registry import ProviderRegistry
 from gary.skills import slash
-from gary.store import Store, title_from_text
+from gary.store import THINKING_BLOCKS, Store, title_from_text
 from gary.strings import t
 from gary.tools.base import ToolContext, ToolRegistry, ToolResult, truncate, validate_input
 from gary.tools.send_file import SEND_FILE_TOOL
@@ -129,14 +130,21 @@ def _result_block(call: dict[str, Any], result: ToolResult) -> dict[str, Any]:
     return block
 
 
-def spoken(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def spoken(
+    messages: list[dict[str, Any]], *, read_only: bool = False, foreign: bool = False
+) -> list[dict[str, Any]]:
     """The conversation as the model gets it in a voice turn: the person's message of this turn
-    has one more text block, the note that the answer is read aloud (`voice.turn_note`).
+    ends with the note that the answer is read aloud (`voice.turn_note`), after the note on what
+    it may do when ``read_only`` (`voice.read_only_note`).
 
     Only the request is changed. The stored message, the context the next turn is built from and
-    the system prompt stay as they are, so the note never reaches the history, the memory or the
-    prompt cache. The message is the last user message that is not tool results, so the note is
-    in every request of the turn, tool rounds included.
+    the system prompt stay as they are, so the notes never reach the history, the memory or the
+    prompt cache. The message is the last user message that is not tool results, so the notes
+    are in every request of the turn, tool rounds included.
+
+    ``foreign``: the turn runs on another model than the chat's (``[voice] model``). Thinking
+    blocks are signed by the model that wrote them, so those of earlier turns are left out of
+    the request; the turn's own (after the person's message) stay, as a tool round needs them.
     """
     for index in range(len(messages) - 1, -1, -1):
         message = messages[index]
@@ -145,9 +153,20 @@ def spoken(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
             continue
-        note = {"type": "text", "text": t("voice.turn_note")}
-        return [*messages[:index], {**message, "content": [*content, note]}, *messages[index + 1 :]]
+        earlier = [_without_thinking(m) for m in messages[:index]] if foreign else messages[:index]
+        notes = voice_rules.notes(read_only)
+        return [*earlier, {**message, "content": [*content, *notes]}, *messages[index + 1 :]]
     return messages
+
+
+def _without_thinking(message: dict[str, Any]) -> dict[str, Any]:
+    content = message.get("content")
+    if message.get("role") != "assistant" or not isinstance(content, list):
+        return message
+    kept = [b for b in content if not (isinstance(b, dict) and b.get("type") in THINKING_BLOCKS)]
+    if len(kept) == len(content):
+        return message
+    return {**message, "content": kept or [{"type": "text", "text": "[reasoning left out]"}]}
 
 
 def fold_notes(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -358,6 +377,10 @@ class Agent:
                 yield event
         finally:
             await turn.aclose()
+            if shared.get("foreign") and shared.get("spoken_from"):
+                # a spoken turn on another model: its signed thinking never reaches the chat's
+                # model (the stored originals stay)
+                self.store.strip_thinking(session_id, since_id=shared["spoken_from"])
             if busy is not None:
                 busy.discard(session_id)
 
@@ -560,12 +583,23 @@ class Agent:
         if session is None:
             yield TurnError(t("error.no_session", id=session_id))
             return
+        # A spoken turn runs on [voice] model and effort; the chat's own when they are empty.
+        # The session's model never changes, so a typed turn runs on the chat's as before.
+        first_spec, effort = (
+            voice_rules.model_and_effort(self.config, session)
+            if voice
+            else (session.model, session.effort or self.config.effort)
+        )
         try:
-            provider, model = self.providers.resolve(session.model)
-            images, pdfs = self.providers.media_support(session.model)
+            provider, model = self.providers.resolve(first_spec)
+            images, pdfs = self.providers.media_support(first_spec)
         except ConfigError as exc:
-            yield TurnError(t("error.config", error=exc))
+            if first_spec != session.model:
+                yield TurnError(t("voice.bad_model", model=first_spec, error=exc))
+            else:
+                yield TurnError(t("error.config", error=exc))
             return
+        read_only = voice and self.config.voice.read_only
         # "/name" from a human: that skill goes before the message. A word that names nothing,
         # alone, is an error for the owner; with words after it ("/tmp is full") it is a message
         # like any other, and so is every such word on a chat platform, which has commands of its
@@ -623,9 +657,11 @@ class Agent:
             speaker: str | None = None,
             said: str | None = None,
             meta: dict[str, Any] | None = None,
-        ) -> None:
-            store.add_message(session_id, role, content, speaker=speaker, said=said, meta=meta)
+        ) -> int:
             messages.append({"role": role, "content": content})
+            return store.add_message(
+                session_id, role, content, speaker=speaker, said=said, meta=meta
+            )
 
         dangling = open_tool_calls(messages)
         if dangling:
@@ -648,6 +684,10 @@ class Agent:
             agent=self,
             state={"tainted": tainted or _has_outside_content(messages, attached)},
         )
+        if voice:
+            context.state["voice"] = True  # delegate: the child runs on the chat's model
+        if read_only:
+            context.state["read_only"] = True  # gary/agent/voice.py, and the terminal
         if shared is not None and shared.get("changes") is not None:
             context.state["changes"] = shared["changes"]
         # The system prompt is written once per session and reused word for word. Changing it
@@ -749,13 +789,18 @@ class Agent:
         if loaded:
             # the label is what a client draws for this message: the words typed, not the skill
             meta = {**(meta or {}), "label": user_text.strip(), "skills": [loaded]}
-        append("user", user_content, speaker=speaker, said=typed if speaker else None, meta=meta)
+        opened = append(
+            "user", user_content, speaker=speaker, said=typed if speaker else None, meta=meta
+        )
+        if voice and shared is not None:
+            shared["spoken_from"] = opened  # the turn's own messages start here
         specs = self.tools.specs()
         thinking_reset = False
-        # The models to try, in order: the session's own, then the agent's fallback list. A
-        # fallback that answered keeps the rest of the turn; the next turn starts over.
-        chain = [session.model] + [
-            m for m in self.config.agent(self.agent_id).fallback if m != session.model
+        # The models to try, in order: the session's own (a spoken turn's: the voice model),
+        # then the agent's fallback list. A fallback that answered keeps the rest of the turn;
+        # the next turn starts over.
+        chain = [first_spec] + [
+            m for m in self.config.agent(self.agent_id).fallback if m != first_spec
         ]
         spec = chain.pop(0)
         # Whether the owner has words from Gary after the last tool that did something: a turn
@@ -778,14 +823,16 @@ class Agent:
                         messages=fold_notes(
                             self.uploads.expand_for_model(
                                 session_id,
-                                spoken(messages) if voice else messages,
+                                spoken(messages, read_only=read_only, foreign=spec != session.model)
+                                if voice
+                                else messages,
                                 images=images,
                                 pdfs=pdfs,
                             )
                         ),
                         tools=specs,
                         max_tokens=self.config.max_tokens,
-                        effort=session.effort or self.config.effort,
+                        effort=effort,
                     ):
                         if isinstance(item, wire.Completed):
                             final = item
@@ -850,6 +897,8 @@ class Agent:
                 yield TurnError(t("error.no_completion"))
                 return
 
+            if voice and spec != session.model and shared is not None:
+                shared["foreign"] = True  # its thinking is taken out when the turn ends
             total_ms = int((time.monotonic() - started) * 1000)
             first_ms = None if first_token is None else int((first_token - started) * 1000)
             if final.content:
@@ -1063,7 +1112,11 @@ class Agent:
         if result is None:
             assert tool is not None
             reason = self.policy.check(name, summary)
-            if reason and self.policy.mode == DENY:
+            refused = voice_rules.refusal(tool, args) if context.state.get("read_only") else None
+            if refused is not None:
+                # a read-only spoken turn: never run, never asked about (gary/agent/voice.py)
+                result = ToolResult(refused, True)
+            elif reason and self.policy.mode == DENY:
                 result = ToolResult(BLOCKED, True)
             elif self.trust.enabled and (
                 is_payment(reason)

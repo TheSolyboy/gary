@@ -12,6 +12,7 @@ import sys
 from typing import Any
 
 from gary import sandbox
+from gary.strings import t
 from gary.tools.base import MAX_OUTPUT_CHARS, Tool, ToolContext, ToolResult
 from gary.vault.use import VaultUseError, vault_env
 
@@ -22,6 +23,18 @@ SANDBOX_HINT = (
     "Gary home (such as / or the home folder); work inside a project folder instead.]"
 )
 MAX_TIMEOUT = 600
+# What a command says when the read-only sandbox refused it (a file, a socket, a signal, a name
+# lookup that needs the network).
+REFUSED_MARKS = (
+    "Permission denied",
+    "not permitted",
+    "Could not resolve",
+    "resolve host",
+    "name resolution",
+    "Couldn't connect",
+    "Failed to connect",
+    "Network is unreachable",
+)
 _HALF = MAX_OUTPUT_CHARS // 2
 
 
@@ -99,6 +112,8 @@ async def _spawn(
 
 
 async def run_terminal(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    if ctx.state.get("read_only"):
+        return await _run_reading(args, ctx)
     command = args["command"]
     try:
         extra = await vault_env(args.get("secrets") or [], ctx)
@@ -107,6 +122,35 @@ async def run_terminal(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     argv, env = sandbox.prepare(command, ctx, extra)
     if args.get("background"):
         return await _run_background(command, bool(args.get("notify")), ctx, argv, env)
+    return await _run(command, args, ctx, argv, env)
+
+
+async def _run_reading(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
+    """A command in a read-only spoken turn: held to reading by the kernel
+    (``sandbox.reading``), never in the background and never with a secret. The agent loop
+    refuses those before the tool runs (gary/agent/voice.py); this refuses them again."""
+    if args.get("background") or args.get("secrets"):
+        return ToolResult(t("voice.refused_terminal_extra"), is_error=True)
+    held = sandbox.reading(args["command"], ctx)
+    if held is None:
+        return ToolResult(t("voice.refused_terminal_machine"), is_error=True)
+    argv, env, scratch = held
+    try:
+        result = await _run(args["command"], args, ctx, argv, env, reading=True)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return result
+
+
+async def _run(
+    command: str,
+    args: dict[str, Any],
+    ctx: ToolContext,
+    argv: list[str] | None,
+    env: dict[str, str],
+    *,
+    reading: bool = False,
+) -> ToolResult:
     timeout = max(1, min(int(args.get("timeout", DEFAULT_TIMEOUT)), MAX_TIMEOUT))
     try:
         proc = await _spawn(command, str(ctx.cwd), argv, env)
@@ -135,11 +179,17 @@ async def run_terminal(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         # Ctrl+C or shutdown: never leave the command running behind us.
         _kill_tree(proc)
         raise
+    if reading:
+        # what it started in the background (it cannot leave the group) ends with it
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
 
     text = output.text().rstrip()
     if proc.returncode:
         hint = ""
-        if argv is not None and ("Permission denied" in text or "not permitted" in text):
+        if reading and any(mark in text for mark in REFUSED_MARKS):
+            hint = f"\n{t('voice.terminal_hint')}"
+        elif argv is not None and ("Permission denied" in text or "not permitted" in text):
             hint = f"\n{SANDBOX_HINT}"
         return ToolResult(f"{text}\n\n[exit code {proc.returncode}]{hint}".strip(), is_error=True)
     return ToolResult(text or "[no output]")

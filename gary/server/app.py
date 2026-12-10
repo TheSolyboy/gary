@@ -24,7 +24,9 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   preface?: [text], voice?: true} -> event
                                                   stream; voice: the text was spoken and the
                                                   answer is read aloud (the model is told, for
-                                                  this turn only); preface
+                                                  this turn only; it runs on [voice] model and
+                                                  effort, and with read_only it may only read);
+                                                  preface
                                                   goes before text (skills a caller loads)
                                                   text that starts with /name loads that
                                                   skill before it (a skill_loaded event, and
@@ -118,7 +120,7 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   ui: {mascot}, artifacts: {enabled},
                                                   appearance: {theme}, themes: {market}, voice:
                                                   {enabled, voice, tts_model, stt_model,
-                                                  language}}; written
+                                                  language, model, effort, read_only}}; written
                                                   to config.toml with
                                                   comments kept
     PUT    /v1/config/secrets/{NAME}              {value}: set a secret in .env (mode 600)
@@ -184,7 +186,10 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   when the website is down (with the last list and
                                                   `stale` when there is one)
     GET  /v1/voice                                {enabled, ready (on and the key is set), provider,
-                                                  voice, tts_model, stt_model, language}
+                                                  voice, tts_model, stt_model, language, model and
+                                                  effort (a spoken turn's own; "" = the chat's),
+                                                  read_only (a spoken turn may only read; harder
+                                                  jobs go to a subagent on the chat's model)}
     GET  /v1/voice/voices                         {voices: [{id, name, labels?, preview_url?,
                                                   category?}], default: the id used when none is
                                                   chosen (the first stock voice)}, kept 10
@@ -415,7 +420,12 @@ USAGE_DAYS_MAX = 366
 #     gary-theme.json, `background`, `layout` and `buttons` in the theme, GET /v1/themes/asset
 #     for an installed theme's files, `rev` on entries that have files, `has_css` in the
 #     marketplace list.
-API_LEVEL = 27
+# 28: voice, second round (docs/config.md, Voice): [voice] model, effort and read_only in GET
+#     /v1/voice, /v1/config and PATCH voice. A spoken turn runs on the voice model and effort
+#     (the chat's own when empty); with read_only (on by default) its own tool calls may only
+#     read (the terminal held to reading by the kernel) and a delegate it makes runs on the
+#     chat's model with every tool.
+API_LEVEL = 28
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024

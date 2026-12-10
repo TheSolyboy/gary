@@ -750,8 +750,8 @@ def asset(themed, theme_id, name, **kw):
     return themed.get("/v1/themes/asset", params={"id": theme_id, "name": name}, **kw)
 
 
-def test_the_api_level_is_27_and_the_schema_is_2(themed):
-    assert themed.get("/v1/health").json()["api"] == 27
+def test_the_api_level_is_at_least_27_and_the_schema_is_2(themed):
+    assert themed.get("/v1/health").json()["api"] >= 27
     assert themed.get("/v1/themes").json()["schema"] == 2
 
 

@@ -39,6 +39,9 @@ def state(config: VoiceConfig) -> dict[str, Any]:
         "tts_model": config.tts_model,
         "stt_model": config.stt_model,
         "language": config.language,
+        "model": config.model,
+        "effort": config.effort,
+        "read_only": config.read_only,
     }
 
 

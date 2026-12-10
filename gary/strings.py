@@ -726,6 +726,44 @@ EN: dict[str, str] = {
         "short spoken sentences, in the language the user spoke. Use no markdown, lists, code "
         "blocks, links or emoji unless the user asks for them.]"
     ),
+    # a read-only spoken turn (gary/agent/voice.py): what the voice model is told, and what a
+    # refused call answers. For the model, so plain English like the tool descriptions.
+    "voice.bad_model": (
+        "The voice model {model} cannot be used: {error}. Change it in Settings > Voice."
+    ),
+    "voice.read_only_note": (
+        "[In this spoken turn you may only read. Tools that would change a file, a process, a "
+        "setting, a memory or anything outside this machine are refused by Gary, and the "
+        "terminal runs read-only with no network. For anything that changes something, or a job "
+        "that needs more than a quick look, call delegate with a clear goal and the context it "
+        "needs: a subagent on the chat's own model does it with every tool, and the person "
+        "approves on screen what needs approval. Before you call it, say in one short sentence "
+        "that you are handing it over. When it is back, say the outcome in a sentence or two.]"
+    ),
+    "voice.refused": (
+        "Refused: this is a spoken turn, and voice may only read. {what} Do not try to reach the "
+        "same result another way. If the person wants it done, say in one sentence that you are "
+        "handing it over and call delegate with the goal and the context it needs."
+    ),
+    "voice.refused_tool": "{tool} can change something.",
+    "voice.refused_unknown": "Gary cannot tell whether {tool} only reads, so it is not run.",
+    "voice.refused_mcp": "The MCP server does not mark {tool} as read-only.",
+    "voice.refused_computer": "The computer may only look in a spoken turn (screenshot, page, "
+    "wait); {action} could change something.",
+    "voice.refused_terminal_extra": (
+        "Refused: this is a spoken turn, and voice may only read. The terminal cannot run in the "
+        "background or with a Vault secret here. Hand the job to a subagent with delegate."
+    ),
+    "voice.refused_terminal_machine": (
+        "Refused: this is a spoken turn, and voice may only read. On this machine Gary cannot "
+        "hold a command to reading, so the terminal is not available here. Use read_file and "
+        "search_files, or hand the job to a subagent with delegate."
+    ),
+    "voice.terminal_hint": (
+        "[In a spoken turn the terminal may only read: writing files, the network, other "
+        "processes and settings are refused by the system. Hand changes to a subagent with "
+        "delegate.]"
+    ),
 }
 
 

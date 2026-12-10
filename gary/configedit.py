@@ -297,14 +297,41 @@ class ConfigEditor:
 
     @staticmethod
     def _voice(doc: Any, value: Any) -> None:
-        """Voice: on or off, the voice and the two models, the language ("" = detect). The
-        config loader checks every value before anything is written; the key is a secret."""
-        allowed = {"enabled", "voice", "tts_model", "stt_model", "language"}
+        """Voice: on or off, the voice and the two models, the language ("" = detect), the
+        spoken turn's own model and effort ("" or null = the chat's) and whether it may only
+        read. The config loader checks every value before anything is written; the key is a
+        secret."""
+        allowed = {
+            "enabled",
+            "voice",
+            "tts_model",
+            "stt_model",
+            "language",
+            "model",
+            "effort",
+            "read_only",
+        }
         if not isinstance(value, dict) or not value or set(value) - allowed:
             raise ChangeError(f"voice takes any of {', '.join(sorted(allowed))}")
         table = _table(doc, "voice")
         if "enabled" in value:
             table["enabled"] = _bool(value["enabled"], "voice enabled")
+        if "read_only" in value:
+            table["read_only"] = _bool(value["read_only"], "voice read_only")
+        for key in ("model", "effort"):
+            if key not in value:
+                continue
+            given = value[key]
+            if given is None or (isinstance(given, str) and not given.strip()):
+                table.pop(key, None)  # the chat's own
+            elif not isinstance(given, str):
+                raise ChangeError(f"voice {key} must be text, or null for the chat's own")
+            elif key == "model" and "/" not in given:
+                raise ChangeError("the voice model must be written provider/model")
+            elif key == "effort" and given.strip() not in EFFORTS:
+                raise ChangeError(f"voice effort must be one of {', '.join(EFFORTS)}, or null")
+            else:
+                table[key] = given.strip()
         for key in ("voice", "tts_model", "stt_model", "language"):
             if key in value:
                 if not isinstance(value[key], str):

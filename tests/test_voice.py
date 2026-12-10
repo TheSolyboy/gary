@@ -170,6 +170,9 @@ def test_voice_is_off_until_it_is_turned_on_and_has_a_key(api, eleven):
         "tts_model": "eleven_flash_v2_5",
         "stt_model": "scribe_v3",
         "language": "",
+        "model": "",
+        "effort": "",
+        "read_only": True,
     }
     config = api.get("/v1/config").json()
     assert config["voice"] == off and config["secrets"]["ELEVENLABS_API_KEY"] is False

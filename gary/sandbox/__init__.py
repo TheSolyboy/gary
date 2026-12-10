@@ -1,5 +1,9 @@
 """The terminal sandbox: commands Gary runs can't read Gary's secrets or rewrite its config.
 
+In a read-only spoken turn the launcher also holds a command to reading (``reading``): write
+access only to a scratch folder, no sockets, no signals to other processes (docs/config.md,
+Voice).
+
 On Linux with Landlock, every ``terminal`` and ``process`` command starts through
 ``launcher.py``, which applies a ruleset and then execs the shell. The ruleset keeps out of reach
 the files that would let a persuaded agent undo the rest of Gary's security: the keys in
@@ -118,10 +122,68 @@ def child_env(
     return env
 
 
-def wrap(shell: list[str], home: Path, protect: tuple[str, ...] = ()) -> list[str]:
-    """``shell`` (the program and its arguments) started through the launcher."""
+def wrap(
+    shell: list[str],
+    home: Path,
+    protect: tuple[str, ...] = (),
+    *,
+    scratch: Path | None = None,
+) -> list[str]:
+    """``shell`` (the program and its arguments) started through the launcher. With
+    ``scratch`` the command may only read, and write only there (see ``reading``)."""
     python = sys.executable or "python3"
-    return [python, "-I", "-S", str(LAUNCHER), json.dumps(spec(home, protect)), *shell]
+    rules: dict[str, Any] = dict(spec(home, protect))
+    if scratch is not None:
+        rules.update(reading=True, scratch=_real(scratch))
+    return [python, "-I", "-S", str(LAUNCHER), json.dumps(rules), *shell]
+
+
+# CPUs the launcher's seccomp table knows (gary/sandbox/launcher.py SYSCALLS)
+READING_MACHINES = ("x86_64", "aarch64")
+
+
+def can_read_only() -> bool:
+    """Whether a command can be held to reading here (Linux, Landlock, a known CPU)."""
+    return available() and sys.platform != "win32" and platform.machine() in READING_MACHINES
+
+
+# Set for a command that may only read: no stray lock or cache files in what it reads.
+READING_ENV = {"GIT_OPTIONAL_LOCKS": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+
+
+def reading(
+    command: str, ctx: Any, extra_env: dict[str, str] | None = None
+) -> tuple[list[str], dict[str, str], Path] | None:
+    """How to start one command that may only read (a read-only spoken turn): (argv, env,
+    scratch). Whatever ``[security] sandbox`` says, it goes through the launcher with Gary's
+    protected files out of reach, no secret from ``.env``, and ``scratch``: a fresh folder,
+    the only place it may write (``TMPDIR``), which the caller removes when the command ends.
+    None where this cannot be held (``can_read_only``)."""
+    import shutil
+    import tempfile
+
+    if not can_read_only():
+        return None
+    agent = getattr(ctx, "agent", None)
+    config = getattr(agent, "config", None)
+    if config is None:
+        from gary.config import gary_home
+
+        home, protect = gary_home(), ()
+    else:
+        security = getattr(config, "security", None)
+        home = Path(config.home)
+        protect = tuple(security.protect) if security is not None else ()
+    scratch = Path(tempfile.mkdtemp(prefix="gary-reading-"))
+    env = child_env(home, sandboxed=True, extra=extra_env)
+    env.update(READING_ENV)
+    for name in ("TMPDIR", "TMP", "TEMP"):
+        env[name] = str(scratch)
+    session_id = getattr(ctx, "session_id", "")
+    if isinstance(session_id, str) and session_id:
+        env[SESSION_MARK] = session_id
+    shell = shutil.which("bash") or "/bin/sh"
+    return wrap([shell, "-c", command], home, protect, scratch=scratch), env, scratch
 
 
 def settings(config: Any) -> tuple[bool, Path, tuple[str, ...]]:

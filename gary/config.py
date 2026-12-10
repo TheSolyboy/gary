@@ -207,6 +207,12 @@ class VoiceConfig:
     tts_model: str = "eleven_flash_v2_5"
     stt_model: str = "scribe_v3"
     language: str = ""  # empty: the provider detects it
+    # A spoken turn's own model (provider/model) and effort; empty: the chat's own.
+    model: str = ""
+    effort: str = ""
+    # "Voice may only read": a spoken turn's own tool calls may not change anything; harder
+    # jobs go to a subagent on the chat's model (gary/agent/voice.py).
+    read_only: bool = True
 
 
 @dataclass(frozen=True)
@@ -778,7 +784,23 @@ def _voice(raw: Any) -> VoiceConfig:
         ):
             raise ConfigError(f"[voice] {key} must be {what}")
         values[key] = value.strip().lower() if key == "language" else value.strip()
-    return VoiceConfig(enabled=enabled, provider=provider, **values)
+    model = raw.get("model", defaults.model)
+    if not isinstance(model, str) or (model.strip() and "/" not in model.strip()):
+        raise ConfigError("[voice] model must be written provider/model, or empty")
+    effort = raw.get("effort", defaults.effort)
+    if not isinstance(effort, str) or (effort.strip() and effort.strip() not in EFFORTS):
+        raise ConfigError(f"[voice] effort must be one of {', '.join(EFFORTS)}, or empty")
+    read_only = raw.get("read_only", defaults.read_only)
+    if not isinstance(read_only, bool):
+        raise ConfigError("[voice] read_only must be true or false")
+    return VoiceConfig(
+        enabled=enabled,
+        provider=provider,
+        model=model.strip(),
+        effort=effort.strip(),
+        read_only=read_only,
+        **values,
+    )
 
 
 def _timezone(value: Any) -> str:

@@ -116,7 +116,10 @@ async def run_delegate(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
     children: list[_Child] = []
     for index, task in enumerate(tasks, start=1):
-        model = str(task.get("model") or parent.model)
+        # A spoken turn hands over to the chat's own model (and, through create_child, its
+        # effort), whatever the voice model asks for: the point is a smarter one.
+        asked = None if ctx.state.get("voice") else task.get("model")
+        model = str(asked or parent.model)
         try:
             parent_agent.providers.resolve(model)
         except ConfigError as exc:

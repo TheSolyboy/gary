@@ -2410,8 +2410,9 @@ by the schema, and is shown as a theme (in quotes, with an id) by the apps.
   when one of these says so.
   1. The tool's own `read_only` flag, fixed or per call (`Tool.reads_only`): `read_file`,
      `search_files`, `web_search`, `web_fetch` (GET only), `vault_list` (names only),
-     `memory_recall`, `memory_reflect`, `skill_view`, `mcp_describe`, `suggest`; `process` and
-     `artifact` for `list` and `read` only.
+     `memory_recall`, `skill_view`, `mcp_describe`, `suggest`; `process` and `artifact` for
+     `list` and `read` only. (Changed while building: `memory_reflect` is not marked read-only,
+     since Hindsight's reflect may keep an opinion it forms, so it is refused.)
   2. MCP: `mcp_call` is allowed only for a tool the server marks `readOnlyHint: true` (the
      flag Gary already trusts for running reads side by side). No hint, or a server that is
      down: refused. The hint is the server author's word; Gary cannot see inside a server.
@@ -2424,7 +2425,8 @@ by the schema, and is shown as a theme (in quotes, with an id) by the apps.
   5. The turn's own tools, which change nothing outside the conversation: `todo`, `clarify`
      (answered by speech, as in round one), `suggest`, `send_file` (shows a file to the person)
      and `delegate` (the hand-over).
-  6. Everything else is refused: `write_file`, `patch_file`, `memory_retain`, `learn`,
+  6. Everything else is refused: `write_file`, `patch_file`, `memory_retain`, `memory_reflect`,
+     `learn`,
      `skill_manage`, MCP tools without the hint, local tools without the flag, any tool added
      later that says nothing.
   The terminal is the one tool held to reading by the system rather than by a flag (below).
