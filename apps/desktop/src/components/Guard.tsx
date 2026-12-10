@@ -33,7 +33,7 @@ import { activeTheme, isDefaultLook, onThemeChange, themeStamp } from "../lib/th
 import type { ChildRow, ToolRow, Transcript as TranscriptState } from "../lib/transcript";
 import { HoldButton } from "./HoldButton";
 import { Icon } from "./Icons";
-import { SecretCard, approvalWhy } from "./Transcript";
+import { QuestionCard, SecretCard, approvalWhy } from "./Transcript";
 
 const ZONE_CSS = `
 /* no page rule reaches the host (it is outside body); these only undo the popover's own look */
@@ -328,9 +328,13 @@ export function GuardButton({
 
 export type Waiting =
   | { kind: "approval"; id: string; tool: string; command: string; why: string; from?: string }
-  | { kind: "secret"; item: Extract<TranscriptState["items"][number], { kind: "secret" }> };
+  | { kind: "secret"; item: Extract<TranscriptState["items"][number], { kind: "secret" }> }
+  | { kind: "question"; item: Extract<TranscriptState["items"][number], { kind: "question" }> };
 
-/** Everything in a chat that waits for the person: approvals (the subagents' too) and secrets. */
+/**
+ * Everything in a chat that waits for the person: approvals (the subagents' too), secrets and
+ * Gary's questions (a button's words in a question can be made to say anything, so it is asked here).
+ */
 export function waitingIn(t: TranscriptState): Waiting[] {
   const out: Waiting[] = [];
   const child = (c: ChildRow) => {
@@ -354,6 +358,7 @@ export function waitingIn(t: TranscriptState): Waiting[] {
   for (const item of t.items) {
     if (item.kind === "tools") item.tools.forEach(row);
     else if (item.kind === "secret" && item.state === "pending") out.push({ kind: "secret", item });
+    else if (item.kind === "question" && item.state === "pending") out.push({ kind: "question", item });
   }
   return out;
 }
@@ -366,10 +371,12 @@ export function GuardDock({
   waiting,
   onAnswer,
   onSecret,
+  onQuestion,
 }: {
   waiting: Waiting[];
   onAnswer: (id: string, approved: boolean) => void;
   onSecret: (id: string, value: string | null) => void;
+  onQuestion: (id: string, answer: string | null) => void;
 }) {
   const first = waiting[0];
   // where its controls are, followed while shown, so an answer can be checked against it
@@ -399,6 +406,8 @@ export function GuardDock({
             </GuardButton>
             <HoldButton onDone={() => onAnswer(first.id, true)} testId="approve" accept={checkPlace} />
           </div>
+        ) : first.kind === "question" ? (
+          <QuestionCard item={first.item} onQuestion={onQuestion} accept={checkPlace} />
         ) : (
           <SecretCard item={first.item} onSecret={onSecret} accept={checkPlace} />
         )}
@@ -412,14 +421,14 @@ export function GuardDock({
   );
 }
 
-/** Where an approval or a secret was in the transcript, while the protected zone has it. */
-export function GuardStub({ what }: { what: "approval" | "secret" }) {
+/** Where an approval, a secret or a question was in the transcript, while the protected zone has it. */
+export function GuardStub({ what }: { what: "approval" | "secret" | "question" }) {
   return (
     <div className="approval gz-stub" data-testid="guard-stub">
       <div className="why">
         <b>
           <Icon name="shield" small />
-          {what === "approval" ? "Waiting for your approval" : "Gary needs a value from you"}
+          {what === "approval" ? "Waiting for your approval" : what === "question" ? "Gary asks you a question" : "Gary needs a value from you"}
         </b>
         <span>In Gary's own card at the bottom of the window.</span>
       </div>

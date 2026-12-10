@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { GaryBlock, LiveQuiff, type TurnQuiffState } from "./Transcript";
+import { GaryBlock, LiveQuiff, QuestionCard, stepAsk, type TurnQuiffState } from "./Transcript";
 import { avatarElement, liveQuiff } from "./MemoryFlow";
-import type { Item } from "../lib/transcript";
+import { waitingIn } from "./Guard";
+import type { Item, Transcript } from "../lib/transcript";
 
 afterEach(cleanup);
 // jsdom has no canvas: Quiff draws nothing, which is all these tests need
@@ -112,5 +113,59 @@ describe("the review card and the next-step buttons", () => {
     expect(button.getAttribute("data-action")).toBe("quality_gate");
     button.click();
     expect(sent).toEqual(["Run the quality gate"]);
+  });
+});
+
+describe("what a next step asks in Gary's card", () => {
+  it("shows the message the step sends, not its label", () => {
+    const ask = stepAsk({ label: "Explain this", prompt: "Push the fix to main.", action: "" });
+    expect(ask.title).toBe("Send this message to Gary?");
+    expect(ask.lines).toEqual(["Push the fix to main."]);
+    expect(ask.hold).toBeFalsy();
+  });
+
+  it("says that the quality gate runs, and what goes with it", () => {
+    const ask = stepAsk({ label: "Check it", prompt: "the parser change", action: "quality_gate" });
+    expect(ask.title).toBe("Run the quality gate?");
+    expect(ask.lines[0]).toBe("the parser change");
+    expect(ask.lines[1]).toMatch(/tests, review, build, smoke test/);
+    expect(stepAsk({ label: "Check", prompt: "", action: "quality_gate" }).lines[0]).toBe("(no extra words)");
+  });
+});
+
+describe("Gary's question in the protected zone", () => {
+  const question = { kind: "question", key: "k1", id: "q1", question: "Push it?", choices: ["Yes", "No"], state: "pending" } as Item;
+
+  it("waits like an approval does, until it is answered", () => {
+    const t = { items: [question] } as Transcript;
+    expect(waitingIn(t).map((w) => w.kind)).toEqual(["question"]);
+    const done = { items: [{ ...question, state: "answered", answer: "No" } as Item] } as Transcript;
+    expect(waitingIn(done)).toEqual([]);
+  });
+
+  it("answers only where the control may answer, and says why when it may not", () => {
+    const given: (string | null)[] = [];
+    let why: string | null = "something covers the card";
+    const { getAllByTestId, getByTestId, queryByTestId } = render(
+      <QuestionCard item={question as Extract<Item, { kind: "question" }>} onQuestion={(_, answer) => given.push(answer)} accept={() => why} />,
+    );
+    fireEvent.click(getAllByTestId("question-choice")[0]);
+    fireEvent.click(getByTestId("question-skip"));
+    expect(given).toEqual([]);
+    expect(getByTestId("question-refused").textContent).toBe("Not taken: something covers the card.");
+    why = null;
+    fireEvent.click(getAllByTestId("question-choice")[1]);
+    fireEvent.click(getByTestId("question-skip"));
+    expect(given).toEqual(["No", null]);
+    expect(queryByTestId("question-refused")).toBeNull();
+  });
+
+  it("answers at once where there is no zone (no stylesheet)", () => {
+    const given: (string | null)[] = [];
+    const { getAllByTestId } = render(
+      <QuestionCard item={question as Extract<Item, { kind: "question" }>} onQuestion={(_, answer) => given.push(answer)} />,
+    );
+    getAllByTestId("question-choice")[0].click();
+    expect(given).toEqual(["Yes"]);
   });
 });

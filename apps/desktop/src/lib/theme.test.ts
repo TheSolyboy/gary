@@ -6,12 +6,15 @@ import {
   DEFAULT_THEME,
   DERIVED,
   KEPT,
+  OWN_LOOK,
   VAR_NAME,
   VAR_VALUE,
   contrast,
   cssVariables,
   palette,
   rgbOf,
+  themeLabel,
+  themeName,
   type Theme,
 } from "./theme";
 
@@ -95,5 +98,30 @@ describe("every colour comes from the theme", () => {
     // light text tones become dark ones on a light ground
     expect(contrast(p["txt-soft"], p.bg)).toBeGreaterThan(4);
     expect(contrast(p["err-text"], p.bg)).toBeGreaterThan(3);
+  });
+});
+
+describe("a theme is always shown as a theme", () => {
+  it("puts the name in quotes and the id beside it; Gary's own look has neither", () => {
+    expect(themeName("Dusk")).toBe("\u201cDusk\u201d");
+    expect(themeLabel("Dusk", "someone/dusk")).toBe("\u201cDusk\u201d (someone/dusk)");
+    expect(OWN_LOOK).toBe("Gary's own look");
+    for (const name of ["Gary's own look", "Gary", "Gary\u2019s own look"]) {
+      expect(themeName(name)).not.toBe(OWN_LOOK);
+      expect(themeName(name).startsWith("\u201c")).toBe(true);
+    }
+  });
+
+  it("takes quotes, brackets and invisible characters out of a name, so it cannot end its own quote", () => {
+    expect(themeName('Dusk" (gary) \u201cown\u201d')).toBe("\u201cDusk' 'gary' 'own'\u201d");
+    expect(themeName("Ga\u200bry")).toBe("\u201cGary\u201d");
+    expect(themeName("a\u202eb\u0007c\ufeffd")).toBe("\u201cabcd\u201d");
+    expect(themeLabel("x", "a/b (c)")).toBe("\u201cx\u201d (a/b 'c')");
+  });
+
+  it("a theme without a name is still a theme", () => {
+    expect(themeName("")).toBe("a theme");
+    expect(themeName(undefined)).toBe("a theme");
+    expect(themeName("\u200b")).toBe("a theme");
   });
 });

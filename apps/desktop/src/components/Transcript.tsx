@@ -29,7 +29,7 @@ import {
 import type { TodoItem } from "../lib/api";
 import { DotMeter } from "./DotChart";
 import { HoldButton } from "./HoldButton";
-import { GuardStub, askGary, useCardInk } from "./Guard";
+import { GuardStub, askGary, useCardInk, type Ask } from "./Guard";
 import { useLook } from "../lib/look";
 import { Icon, Spinner, toolIcon } from "./Icons";
 import { Markdown } from "./Markdown";
@@ -350,7 +350,7 @@ function renderItem(item: Item, actions: TranscriptActions) {
     case "tools":
       return <ToolGroup rows={item.tools} actions={actions} />;
     case "question":
-      return <QuestionCard item={item} onQuestion={actions.onQuestion} />;
+      return <TranscriptQuestion item={item} onQuestion={actions.onQuestion} />;
     case "secret":
       return <TranscriptSecret item={item} onSecret={actions.onSecret} />;
     case "computer":
@@ -529,15 +529,48 @@ export function ReviewCard({ item }: { item: ReviewItem }) {
   );
 }
 
-/** Next steps under the last answer: a tap sends the step, its label as the message. */
+/** What a next step will send, for Gary's own card: the words the model gets, not the button's. */
+export function stepAsk(step: NextStep): Ask {
+  if (step.action === "quality_gate") {
+    return {
+      title: "Run the quality gate?",
+      lines: [
+        step.prompt.trim() || "(no extra words)",
+        "Gary runs the quality gate (tests, review, build, smoke test) and gets the words above with it.",
+      ],
+      yes: "Send",
+    };
+  }
+  return { title: "Send this message to Gary?", lines: [step.prompt], yes: "Send" };
+}
+
+/**
+ * Next steps under the last answer: a tap sends the step, its label as the message in the chat.
+ * While a theme's stylesheet is worn a button's words can be anything, so a tap first shows, in
+ * Gary's own card, the exact message it will send, and sends it only on the answer there.
+ */
 export function NextSteps({ steps, onStep }: { steps: NextStep[]; onStep: (step: NextStep) => void }) {
+  const { sheetOn } = useLook();
+  const asking = useRef(false);
+  const tap = (step: NextStep) => {
+    if (!sheetOn) return onStep(step);
+    if (asking.current) return;
+    asking.current = true;
+    void askGary(stepAsk(step))
+      .then((yes) => {
+        if (yes) onStep(step);
+      })
+      .finally(() => {
+        asking.current = false;
+      });
+  };
   return (
     <div className="next-steps" data-testid="next-steps">
       {steps.map((step, index) => (
         <button
           key={index}
           {...part("button")} className="ab"
-          onClick={() => onStep(step)}
+          onClick={() => tap(step)}
           title={step.action === "quality_gate" ? "Runs the quality gate: tests, review, build, smoke test" : step.prompt}
           data-testid="next-step"
           data-action={step.action || undefined}
@@ -726,16 +759,38 @@ function ComputerPanel({ url, ownerControl }: { url: string; ownerControl: boole
   );
 }
 
-/** A question the model asked (clarify): choices as buttons, or the user's own words. */
-export function QuestionCard({
+/** A question in the transcript: the card, or a line where it was while the protected zone has it. */
+function TranscriptQuestion({
   item,
   onQuestion,
 }: {
   item: Extract<Item, { kind: "question" }>;
   onQuestion?: (id: string, answer: string | null) => void;
 }) {
+  const { sheetOn } = useLook();
+  if (sheetOn && item.state === "pending" && onQuestion) return <GuardStub what="question" />;
+  return <QuestionCard item={item} onQuestion={onQuestion} />;
+}
+
+/** A question the model asked (clarify): choices as buttons, or the user's own words. */
+export function QuestionCard({
+  item,
+  onQuestion,
+  accept,
+}: {
+  item: Extract<Item, { kind: "question" }>;
+  onQuestion?: (id: string, answer: string | null) => void;
+  /** In the protected zone: may this control answer now (null), or why not. */
+  accept?: (control: Element | null) => string | null;
+}) {
   const [text, setText] = useState("");
+  const [refused, setRefused] = useState<string | null>(null);
   const open = item.state === "pending" && onQuestion;
+  const give = (control: Element | null, answer: string | null) => {
+    const why = accept?.(control) ?? null;
+    setRefused(why);
+    if (!why) onQuestion?.(item.id, answer);
+  };
   return (
     <div className={`question glass ${item.state}`} data-testid="question" data-state={item.state}>
       <div className="qh">
@@ -752,7 +807,7 @@ export function QuestionCard({
                 <button
                   key={choice}
                   {...part("button")} className="ab"
-                  onClick={() => onQuestion(item.id, choice)}
+                  onClick={(e) => give(e.currentTarget, choice)}
                   data-testid="question-choice"
                 >
                   {choice}
@@ -764,7 +819,7 @@ export function QuestionCard({
             className="qform"
             onSubmit={(e) => {
               e.preventDefault();
-              if (text.trim()) onQuestion(item.id, text.trim());
+              if (text.trim()) give(e.currentTarget.querySelector('[data-testid="question-send"]'), text.trim());
             }}
           >
             <input
@@ -777,9 +832,14 @@ export function QuestionCard({
             <button {...part("button", "button-primary")} className="gen" type="submit" disabled={!text.trim()} data-testid="question-send">
               Answer
             </button>
-            <button type="button" {...part("button")} className="ab" onClick={() => onQuestion(item.id, null)} data-testid="question-skip">
+            <button type="button" {...part("button")} className="ab" onClick={(e) => give(e.currentTarget, null)} data-testid="question-skip">
               Let Gary decide
             </button>
+            {refused && (
+              <span className="fine" data-testid="question-refused">
+                Not taken: {refused}.
+              </span>
+            )}
           </form>
         </>
       ) : item.state === "pending" ? (

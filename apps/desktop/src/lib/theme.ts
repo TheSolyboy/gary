@@ -88,6 +88,31 @@ export interface ThemeList {
 
 export const DEFAULT_ID = "gary";
 
+/**
+ * What the app calls Gary's own look, in its own words. A theme's name is never printed bare
+ * where this stands: a theme is always shown by `themeLabel` (its name in quotes, with the id it
+ * has on this Gary), so no name a theme can choose reads as this.
+ */
+export const OWN_LOOK = "Gary's own look";
+
+/** A theme's name as it may be printed: no quotes, brackets, control or direction characters. */
+const printable = (text: string) =>
+  text
+    .replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
+    .replace(/["\u201c\u201d()]/g, "'")
+    .trim();
+
+/** A theme's name, in quotes: always a theme's, never Gary's own look. */
+export function themeName(name: string | null | undefined): string {
+  const text = printable(name ?? "");
+  return text ? `\u201c${text}\u201d` : "a theme";
+}
+
+/** A theme as a theme: its name in quotes and the id it has on this Gary (the repo it came from). */
+export function themeLabel(name: string | null | undefined, id: string): string {
+  return `${themeName(name)} (${printable(id)})`;
+}
+
 /** Gary's own theme: gary/themes/schema.py default_theme(), and docs/design/STYLE.md. */
 export const DEFAULT_THEME: Theme = {
   gary_theme: 1,
