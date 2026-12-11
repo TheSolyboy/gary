@@ -12,13 +12,17 @@ Words in the newest user message pick what it does:
 - "tidy <folder>": says it hands the job over, then a `delegate` call with one task, "delete
   <folder>", which the subagent (this same fake, a request that starts with that goal) does with a
   `terminal` call that waits for an approval, then says the helper is done.
+- "hello": one short sentence, the whole answer (the loop must not listen over its speech).
+- "offer cheese": a short answer, then a `suggest` call with one next step; asked again after that,
+  it waits ``STEP_WAIT`` seconds and says nothing more (what a model does after its buttons).
 - anything else: a long answer of several sentences, a code block and a list, streamed a word at
   a time (`--pause` seconds apart), so the app can be seen speaking the start of it while the
   rest is still on its way.
 
 `GET /_fake` answers what it was asked: each request's newest user text, the model the request
 named (`lokal/voice-test` is the chat's, `lokal/voice-fast` a voice model), how many tools it had
-and whether the voice note was on it. A request without tools (a title) gets a short answer.
+and whether the voice note was on it (and the language note's language, `language`). A request
+without tools (a title) gets a short answer.
 """
 
 from __future__ import annotations
@@ -40,6 +44,8 @@ LONG = (
     "I would delete the old build first. Shall I do that?"
 )
 VOICE_NOTE = "[Voice turn:"
+STEP_WAIT = 3.0
+SHORT = "Hi there, I am listening."
 
 
 def last_user(messages: list[dict[str, Any]]) -> str:
@@ -71,6 +77,7 @@ class Model:
             {
                 "text": said.split("\n[")[0][:200],
                 "voice": VOICE_NOTE in said,
+                "language": (re.findall(r"\[The user spoke (\w+)\.", said) or [""])[-1],
                 "model": str(request.get("model", "")),
                 "tools": len(request.get("tools") or []),
                 "at": time.time(),
@@ -81,6 +88,14 @@ class Model:
         low = said.lower()
         done = after_user(messages)
         results = [str(m.get("content")) for m in done if m["role"] == "tool"]
+        if "offer cheese" in low:
+            if not results:
+                steps = {"steps": [{"label": "Add cheese", "prompt": "Add cheese to the list."}]}
+                return "Milk is on the list.", {"name": "suggest", "arguments": steps}, ""
+            time.sleep(STEP_WAIT)
+            return "", None, ""
+        if "hello" in low:
+            return SHORT, None, ""
         if "tidy" in low:
             folder = re.search(r"tidy\s+(\S+)", low)
             path = folder.group(1).strip(".,!?") if folder else "/tmp/gary-voice-nothing"

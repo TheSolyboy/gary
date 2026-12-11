@@ -121,6 +121,7 @@ export function ModelPicker({
   up,
   label,
   unset,
+  choices,
   testId = "model-picker",
 }: {
   model: string;
@@ -132,6 +133,9 @@ export function ModelPicker({
   /** Adds a first choice that means no model of its own ("Same as the chat"); picking it calls
    * `onPick("")`, and an empty `model` shows this text on the button. */
   unset?: string;
+  /** Choices before the models that are not a model ("Automatic", "Same as the chat"): picking
+   * one calls `onPick(value)`; a `model` equal to a value shows its label on the button. */
+  choices?: { value: string; label: string; hint?: string; testId?: string }[];
   testId?: string;
 }) {
   const { client } = useGary();
@@ -161,7 +165,7 @@ export function ModelPicker({
         data-testid={testId}
       >
         <i className="cd o" />
-        {label ?? (model || !unset ? modelLabel(model) : unset)}
+        {label ?? choices?.find((c) => c.value === model)?.label ?? (model || !unset ? modelLabel(model) : unset)}
       </button>
       {open && (
         <Popover anchor={ref} panel={panel} up={up}>
@@ -169,6 +173,24 @@ export function ModelPicker({
             <div className="none">Asking the providers…</div>
           )}
           {error && <div className="none">{error}</div>}
+          {choices?.map((choice) => (
+            <button
+              key={`choice:${choice.value}`}
+              className={`choice${model === choice.value ? " cur" : ""}`}
+              onClick={() => {
+                setOpen(false);
+                if (model !== choice.value) onPick(choice.value);
+              }}
+              data-testid={choice.testId}
+              title={choice.hint}
+            >
+              <span>
+                {choice.label}
+                {choice.hint && <small className="fine"> {choice.hint}</small>}
+              </span>
+              {model === choice.value && <em>current</em>}
+            </button>
+          ))}
           {unset && (
             <button
               className={model === "" ? "cur" : ""}

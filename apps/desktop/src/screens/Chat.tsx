@@ -43,6 +43,7 @@ import {
   type VoiceUsage,
   type WireEvent,
   VOICE_API,
+  VOICE_THREE_API,
   VOICE_USAGE_API,
 } from "../lib/api";
 import { agentOf, useAgents } from "../lib/agents";
@@ -52,7 +53,7 @@ import { handOff, openSettings, rememberChat, takeHandoff, useGary, type Route }
 import { followTurn } from "../lib/follow";
 import { ArtifactViewer } from "../components/Artifact";
 import { ARTIFACTS_KEY, clampShare, shareAt } from "../lib/artifacts";
-import { cacheKey, invalidate } from "../lib/cache";
+import { cacheKey, invalidate, put } from "../lib/cache";
 import { usePref } from "../lib/prefs";
 import { autoGrow, useCached } from "../lib/hooks";
 import {
@@ -298,7 +299,7 @@ export function Chat({
   // "/compress" in the box runs the same compaction as the button (set below, where it is)
   const compactNow = useRef<() => Promise<void>>(async () => {});
   const send = useCallback(
-    async (raw: string, given?: AttachmentRef[], spoken = false): Promise<boolean> => {
+    async (raw: string, given?: AttachmentRef[], spoken = false, language = ""): Promise<boolean> => {
       const prompt = raw.trim();
       const attachments = given ?? ready;
       if (!prompt && !attachments.length) return false;
@@ -322,7 +323,7 @@ export function Chat({
             ...(draftEffort ? { effort: draftEffort } : {}),
             ...(draftAgent !== "gary" ? { agent: draftAgent } : {}),
           });
-          handOff(created.id, { text: prompt, attachments, ...(spoken ? { voice: true } : {}) });
+          handOff(created.id, { text: prompt, attachments, ...(spoken ? { voice: true, language } : {}) });
           newChat.current = created.id;
           if (!spoken) {
             textFlight(typedIn(box.current), prompt);
@@ -349,7 +350,7 @@ export function Chat({
       setT((prev) => startTurn(prev, prompt, attachments));
       touch();
       const ids = attachments.map((a) => a.id);
-      void run(id, (signal) => client.turn(id, prompt, signal, ids, undefined, spoken));
+      void run(id, (signal) => client.turn(id, prompt, signal, ids, undefined, spoken, language));
       // The first message names the session; show the title while the turn runs.
       window.setTimeout(() => void refreshSession(), 800);
       return true;
@@ -452,7 +453,7 @@ export function Chat({
       } else {
         setT(fromMessages(messages, detail.children));
         watchMemory(id, false);
-        if (handed) void send(handed.text, handed.attachments ?? [], handed.voice);
+        if (handed) void send(handed.text, handed.attachments ?? [], handed.voice, handed.language);
       }
     })();
     return () => {
@@ -614,12 +615,12 @@ export function Chat({
       get client() {
         return voiceLive.current.client;
       },
-      send: async (text: string) => {
+      send: async (text: string, language?: string) => {
         // a turn he interrupted may take a moment to end
         for (let i = 0; i < 50 && voiceLive.current.running; i++) {
           await new Promise((resolve) => window.setTimeout(resolve, 100));
         }
-        return voiceLive.current.send(text, [], true);
+        return voiceLive.current.send(text, [], true, language ?? "");
       },
       answer: (questionId: string, text: string) => voiceLive.current.reply(questionId, text),
       interrupt: () => voiceLive.current.interrupt(),
@@ -765,6 +766,16 @@ export function Chat({
   const model = session?.model ?? draftModel ?? (agent.model || status?.model) ?? "";
   // voice mode: who talks, what waits for approval (also a subagent's), who works for it
   const voiceWho = whoTalks(voiceSettings.data, health.api ?? 1, model);
+  /** The voice model or effort changed in the voice panel: kept by the daemon, as Settings does. */
+  const changeVoice = async (change: { model?: string; effort?: string }) => {
+    try {
+      const saved = await client.changeConfig({ voice: change });
+      if (saved.voice) put(voiceKey(client), saved.voice, { persist: true });
+      void voiceSettings.reload();
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  };
   const voiceApproval = useMemo(() => firstApproval(t), [t]);
   const voiceHelpers = useMemo(() => workingChildren(t), [t]);
   const title = session ? sessionTitle(session.title, session.id) : id ? "…" : "New session";
@@ -982,6 +993,11 @@ export function Chat({
               who={voiceWho}
               helpers={voiceHelpers}
               chatModel={model}
+              pick={
+                (health.api ?? 1) >= VOICE_THREE_API && voiceSettings.data && "read_only" in voiceSettings.data
+                  ? { model: voiceSettings.data.model ?? "", effort: voiceSettings.data.effort ?? "", onChange: (change) => void changeVoice(change) }
+                  : undefined
+              }
               onAnswer={(approvalId, approved) => void answer(approvalId, approved)}
               onSettings={() => openSettings(go, "voice")}
               usage={voiceUsage}

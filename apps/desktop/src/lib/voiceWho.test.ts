@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { VoiceSettings, WireEvent } from "./api";
 import { applyEvent, emptyTranscript, startTurn, type Transcript } from "./transcript";
-import { firstApproval, goalLine, whoLine, whoTalks, workingChildren } from "./voiceWho";
+import { firstApproval, goalLine, voiceModelChoices, whoLine, whoTalks, workingChildren } from "./voiceWho";
 
 const base: VoiceSettings = {
   enabled: true,
@@ -14,10 +14,51 @@ const base: VoiceSettings = {
 };
 const CHAT = "claude/claude-opus-5-5";
 
+describe("who talks in voice mode, API 29", () => {
+  const fast = { claude: "claude/claude-haiku-5-5" };
+
+  it("with nothing chosen is the fast model of the chat's provider, at low effort", () => {
+    const who = whoTalks({ ...base, model: "", effort: "", read_only: true, trace: true, fast }, 29, CHAT);
+    expect(who).toEqual({ model: "claude/claude-haiku-5-5", own: true, effort: "low", readOnly: true, known: true, choice: "auto" });
+    expect(whoLine(who)).toBe("Haiku 5.5, low effort");
+    // an effort he set goes with it
+    expect(whoTalks({ ...base, model: "", effort: "high", read_only: true, fast }, 29, CHAT).effort).toBe("high");
+  });
+
+  it("a chat on a provider without a fast model talks on its own", () => {
+    const who = whoTalks({ ...base, model: "", effort: "", read_only: true, fast }, 29, "lokal/big-1");
+    expect(who).toMatchObject({ model: "lokal/big-1", own: false, effort: null, choice: "auto" });
+  });
+
+  it('"chat" is the chat\'s own model and effort; a model picked is that model', () => {
+    expect(whoTalks({ ...base, model: "chat", effort: "", read_only: true, fast }, 29, CHAT)).toMatchObject({
+      model: CHAT,
+      own: false,
+      choice: "chat",
+    });
+    expect(whoTalks({ ...base, model: "claude/claude-sonnet-5-5", effort: "", read_only: true, fast }, 29, CHAT)).toMatchObject({
+      model: "claude/claude-sonnet-5-5",
+      own: true,
+      choice: "set",
+    });
+  });
+
+  it("on API 28 an empty model is still the chat's own", () => {
+    expect(whoTalks({ ...base, model: "", effort: "", read_only: true, fast }, 28, CHAT).model).toBe(CHAT);
+  });
+
+  it("the picker's own choices say what Automatic picks", () => {
+    const [auto, same] = voiceModelChoices("claude/claude-haiku-5-5");
+    expect(auto).toMatchObject({ value: "", label: "Automatic", hint: "a fast model, Haiku 5.5 here" });
+    expect(same).toMatchObject({ value: "chat", label: "Same as the chat" });
+    expect(voiceModelChoices()[0].hint).toBe("a fast model of the chat's provider");
+  });
+});
+
 describe("who talks in voice mode", () => {
   it("is the voice model when one is set, with its effort", () => {
     const who = whoTalks({ ...base, model: "claude/claude-haiku-5-5", effort: "low", read_only: true }, 28, CHAT);
-    expect(who).toEqual({ model: "claude/claude-haiku-5-5", own: true, effort: "low", readOnly: true, known: true });
+    expect(who).toEqual({ model: "claude/claude-haiku-5-5", own: true, effort: "low", readOnly: true, known: true, choice: "set" });
     expect(whoLine(who)).toBe("Haiku 5.5, low effort");
   });
 
@@ -47,7 +88,7 @@ describe("who talks in voice mode", () => {
       [undefined, 28],
     ] as const) {
       const who = whoTalks(settings, api, CHAT);
-      expect(who).toEqual({ model: CHAT, own: false, effort: null, readOnly: false, known: false });
+      expect(who).toEqual({ model: CHAT, own: false, effort: null, readOnly: false, known: false, choice: "chat" });
     }
   });
 });

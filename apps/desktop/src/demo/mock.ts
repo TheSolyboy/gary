@@ -473,6 +473,8 @@ const VOICE_OFF = {
   model: "",
   effort: "",
   read_only: true,
+  trace: true,
+  fast: { claude: "claude/claude-haiku-5-5" },
 };
 
 async function answer(method: string, url: URL, init?: RequestInit): Promise<Response> {
@@ -485,7 +487,7 @@ async function answer(method: string, url: URL, init?: RequestInit): Promise<Res
   if (path === "/v1/web/session") return json({ signed_in: true, csrf: "demo", expires: now() + 86400 });
   // recorded at API 23: the demo has themes too (API 24, packages 27), kept in this tab; voice
   // (25, 26, 28) is off: there is no daemon to listen or speak, so the mic button says so
-  if (path === "/v1/health") return json({ ...(fixture("GET /v1/health") as Json), api: 28 });
+  if (path === "/v1/health") return json({ ...(fixture("GET /v1/health") as Json), api: 29 });
   if (parts[1] === "voice") {
     if (parts.length === 2 && method === "GET") return json(VOICE_OFF);
     return json({ error: "Voice is off in the demo." }, 409);

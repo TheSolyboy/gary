@@ -126,3 +126,32 @@ describe("Settings > Voice > Who answers", () => {
     expect(screen.getByTestId("voice-who-old")).toBeTruthy();
   });
 });
+
+describe("Settings > Voice > Who answers, API 29", () => {
+  const fast = { claude: "claude/claude-haiku-5-5" };
+
+  it("is Automatic by itself, says what it picks for this chat, and keeps Same as the chat a choice", async () => {
+    const { change } = page(voice({ model: "", effort: "", trace: true, fast }), 29);
+    expect(screen.getByTestId("voice-model-picker").textContent).toContain("Automatic");
+    expect(screen.getByTestId("voice-effort-picker").textContent).toContain("Automatic");
+    const hint = screen.getByTestId("voice-model-picker").closest(".seg-row")!.textContent!;
+    expect(hint).toContain("Haiku 5.5 for Opus 5.5, at low effort");
+    fireEvent.click(screen.getByTestId("voice-model-picker"));
+    await screen.findByText("claude-opus-5-5");
+    const items = Array.from(document.querySelectorAll(".pop button")).map((b) => b.textContent ?? "");
+    expect(items[0]).toContain("Automatic");
+    expect(items[0]).toContain("Haiku 5.5 here");
+    expect(items[1]).toContain("Same as the chat");
+    fireEvent.click(screen.getByTestId("voice-model-chat"));
+    await waitFor(() => expect(change).toHaveBeenCalledWith({ voice: { model: "chat" } }));
+  });
+
+  it("Same as the chat shows as such, and Automatic can be picked back", async () => {
+    const { change } = page(voice({ model: "chat", effort: "", trace: true, fast }), 29);
+    expect(screen.getByTestId("voice-model-picker").textContent).toContain("Same as the chat");
+    expect(screen.getByTestId("voice-model-picker").closest(".seg-row")!.textContent).toContain("as a typed message would");
+    fireEvent.click(screen.getByTestId("voice-model-picker"));
+    fireEvent.click(await screen.findByTestId("voice-model-auto"));
+    await waitFor(() => expect(change).toHaveBeenCalledWith({ voice: { model: "" } }));
+  });
+});

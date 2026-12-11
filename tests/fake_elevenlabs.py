@@ -72,6 +72,7 @@ class FakeElevenLabs(Fake):
         self.status: dict[str, tuple[int, Any]] = {}
         self.chunks = [b"ID3" + b"\x00" * 1000, b"a" * 1000, b"b" * 1000]
         self.delay = 0.0  # seconds between chunks
+        self.first_wait = 0.0  # seconds before the first chunk (a provider slow to start)
         self.fail_after: int | None = None  # chunks sent before the stream breaks
         self.sent_at: list[float] = []  # when each chunk was handed to the daemon
         self.uploads: list[dict[str, Any]] = []  # what the speech to text endpoint received
@@ -174,6 +175,8 @@ class FakeElevenLabs(Fake):
                 raise RuntimeError("the fake broke the stream")
             if number and self.delay:
                 await asyncio.sleep(self.delay)
+            if not number and self.first_wait:
+                await asyncio.sleep(self.first_wait)
             self.sent_at.append(time.monotonic())
             yield chunk
 
@@ -232,8 +235,16 @@ class SpeakingFake(FakeElevenLabs):
 
     def _tts(self, request: Request, voice: str) -> Response | ByteStream:
         if "tts" not in self.status and voice != "nobody":
-            text = str(request.json().get("text", ""))
-            self.spoken.append({"text": text, "voice": voice, "at": time.time()})
+            asked = request.json()
+            text = str(asked.get("text", ""))
+            self.spoken.append(
+                {
+                    "text": text,
+                    "voice": voice,
+                    "at": time.time(),
+                    "language": asked.get("language_code", ""),
+                }
+            )
             seconds = min(12.0, max(0.8, len(text) * 0.06))
             clip = cut_at_frame(self.mp3, int(seconds * MP3_BYTES_PER_SECOND))
             self.chunks = [clip[i : i + 4096] for i in range(0, len(clip), 4096)]
@@ -243,6 +254,7 @@ class SpeakingFake(FakeElevenLabs):
         """``GET /_fake``: what was asked (``spoken``, ``uploads``). ``POST /_fake`` with any of
         ``{"transcript": "words" (or "" for nothing understood), "language": "en",
         "fail": {"stt"|"tts"|"voices"|"usage": [status, detail] or null}, "delay": seconds,
+        "first_wait": seconds before a clip's first byte,
         "fail_after": chunks or null, "usage": {...subscription fields}, "reset": true}``."""
         if request.method == "GET":
             return Response(200, {"spoken": self.spoken, "uploads": self.uploads})
@@ -263,6 +275,8 @@ class SpeakingFake(FakeElevenLabs):
                 self.failing(what, int(failure[0]), failure[1])
         if "delay" in body:
             self.delay = float(body["delay"])
+        if "first_wait" in body:
+            self.first_wait = float(body["first_wait"])
         if "fail_after" in body:
             self.fail_after = body["fail_after"]
         if isinstance(body.get("usage"), dict):

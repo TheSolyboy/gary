@@ -14,6 +14,7 @@
 
 import { useSyncExternalStore } from "react";
 import { ApiError, type GaryClient, type VoiceSettings } from "./api";
+import { VoiceTrace, traceOn } from "./voiceTrace";
 import { cacheKey, peek } from "./cache";
 import { EndOfSpeech, ENDING, TalkOver } from "./voiceEnd";
 import { getPref } from "./prefs";
@@ -25,8 +26,9 @@ import { pendingApprovals, type Transcript } from "./transcript";
 /** What the chat lets voice mode do. */
 export interface VoiceHost {
   client: GaryClient;
-  /** Send his words as his message, spoken (`voice: true`). False when it could not be sent. */
-  send: (text: string) => Promise<boolean>;
+  /** Send his words as his message, spoken (`voice: true`), with the language they were heard in
+   * (a short code, or ""). False when it could not be sent. */
+  send: (text: string, language?: string) => Promise<boolean>;
   /** Answer a question (clarify) with his words, as a typed answer would be. */
   answer: (questionId: string, text: string) => Promise<void> | void;
   /** Stop the running turn. */
@@ -74,20 +76,34 @@ export class VoiceMode {
   private asked = new Set<string>();
   private sound: Sound = silence();
   private sending: AbortController | null = null;
+  /** The language his last words were heard in: the answer is spoken in it. */
+  private language = "";
+  /** What the loop does, for its Gary (lib/voiceTrace.ts). */
+  readonly trace = new VoiceTrace();
 
   /** Open voice mode, inside the tap that asked for it (sound and the microphone need it). */
   open(host: VoiceHost): void {
     this.close();
     this.host = host;
+    this.language = "";
+    this.trace.start(host.client, traceOn(peek<VoiceSettings>(voiceKey(host.client))));
+    this.trace.add("open", { secure: window.isSecureContext, barge_in: getPref("bargeIn") });
     this.dispatch({ type: "open" });
     this.speaker = new Speaker({
       onClip: (text) => {
+        this.trace.add("clip", { chars: text.length });
         this.dispatch({ type: "say", text });
         this.feed();
       },
-      onIdle: () => this.idle(),
+      onIdle: () => {
+        this.trace.add("played");
+        this.idle();
+      },
       // the provider failed mid-answer: the text is on screen, nothing more is said
-      onFailed: () => this.dispatch({ type: "speech-failed", message: "" }),
+      onFailed: (message) => {
+        this.trace.add("clip_failed", { error: message });
+        this.dispatch({ type: "speech-failed", message: "" });
+      },
     });
     this.speaker.unlock();
     Mic.open().then(
@@ -103,6 +119,7 @@ export class VoiceMode {
       },
       (error: unknown) => {
         const kind: Failure = error instanceof MicError ? error.kind : "no-mic";
+        this.trace.add("mic_failed", { failure: kind, error: (error as Error)?.name ?? "" });
         this.dispatch({ type: "mic-failed", kind, message: MIC_WORDS[kind] });
       },
     );
@@ -120,7 +137,11 @@ export class VoiceMode {
     this.speaker?.close();
     this.speaker = null;
     this.waiting = [];
-    if (this.state.phase !== "off") this.dispatch({ type: "close" });
+    if (this.state.phase !== "off") {
+      this.dispatch({ type: "close" });
+      this.trace.add("close");
+    }
+    this.trace.stop();
   }
 
   get on(): boolean {
@@ -137,6 +158,7 @@ export class VoiceMode {
     if (!this.on || this.state.phase === "failed") return;
     this.speaker?.hush();
     this.waiting = [];
+    this.trace.add("lost");
     this.dispatch({ type: "lost", message: VOICE_WORDS.lost });
   }
 
@@ -150,6 +172,7 @@ export class VoiceMode {
   interrupt(): void {
     const { phase } = this.state;
     if (phase !== "speaking" && phase !== "thinking") return;
+    this.trace.add("interrupt", { running: this.running });
     this.speaker?.hush();
     this.waiting = [];
     if (this.running) void this.host?.interrupt();
@@ -199,8 +222,10 @@ export class VoiceMode {
     if (this.awaitingTurn) {
       if (!t.running) return;
       this.awaitingTurn = false;
+      this.trace.add("turn_started");
       this.dispatch({ type: "turn-started" });
     } else if (!wasRunning && t.running) {
+      this.trace.add("turn_started");
       this.dispatch({ type: "turn-started" });
     }
     // an approval: say what was said before it, then one line, and wait for it on screen
@@ -233,7 +258,12 @@ export class VoiceMode {
         this.queue([questionLine(question.question, question.choices)], true);
       }
     }
-    if (wasRunning && !t.running) this.dispatch({ type: "turn-ended" });
+    if (wasRunning && !t.running) {
+      // what is still queued or playing is said before he is listened to again
+      const speaking = this.waiting.length > 0 || Boolean(this.speaker?.active);
+      this.trace.add("turn_ended", { speaking, queued: this.waiting.length });
+      this.dispatch({ type: "turn-ended", speaking });
+    }
   }
 
   /**
@@ -261,6 +291,15 @@ export class VoiceMode {
     const after = step(before, event);
     if (after === before) return;
     this.state = after;
+    if (after.phase !== before.phase) {
+      const failed = after.failure && after.failure !== before.failure ? after.failure : null;
+      this.trace.add("phase", {
+        from: before.phase,
+        to: after.phase,
+        reason: event.type,
+        ...(failed ? { failure: failed.kind, error: failed.message } : {}),
+      });
+    }
     if (listens(after.phase) && !listens(before.phase)) this.startListening();
     if (!listens(after.phase) && listens(before.phase)) this.stopListening(after.phase !== "sending");
     if (after.phase === "speaking" && before.phase !== "speaking") this.watchTalkOver();
@@ -300,7 +339,23 @@ export class VoiceMode {
     this.waiting.splice(0, chunk.used);
     this.spokeFirst = true;
     const client = host.client;
-    speaker.say({ text: chunk.text, fetch: (signal) => client.speak(chunk.text, signal) });
+    const language = this.language;
+    const chars = chunk.text.length;
+    this.trace.add("speak_asked", { chars, queued: this.waiting.length });
+    speaker.say({
+      text: chunk.text,
+      fetch: async (signal) => {
+        const began = performance.now();
+        try {
+          const answer = await client.speak(chunk.text, signal, undefined, language);
+          this.trace.add("speak", { ms: performance.now() - began, chars, status: answer.status, language });
+          return answer;
+        } catch (error) {
+          this.trace.add("speak", { ms: performance.now() - began, chars, error: (error as Error).message });
+          throw error;
+        }
+      },
+    });
     return true;
   }
 
@@ -361,6 +416,7 @@ export class VoiceMode {
       return;
     }
     const event = this.ending.feed(db, ms);
+    if (event) this.trace.add(`speech_${event}`, { db, floor: this.ending.floor });
     if (event === "start") this.dispatch({ type: "speech-start" });
     else if (event === "drop") {
       this.dispatch({ type: "speech-dropped" });
@@ -387,13 +443,20 @@ export class VoiceMode {
     const question = this.state.question;
     this.sending = new AbortController();
     let text: string;
+    const began = performance.now();
+    const type = (audio.type || "").split(";")[0];
     try {
-      text = (await host.client.transcribe(audio, this.sending.signal)).text;
+      const heard = await host.client.transcribe(audio, this.sending.signal);
+      text = heard.text;
+      // the answer is spoken in the language he was heard in (one he set in Settings wins there)
+      if (heard.language) this.language = heard.language;
+      this.trace.add("transcribe", { ms: performance.now() - began, bytes: audio.size, type, chars: text.length, language: heard.language });
     } catch (error) {
       if (this.state.phase !== "sending") return;
       const api = error instanceof ApiError ? error : null;
       if (api?.kind === "aborted") return;
       const status = api?.kind === "down" ? null : (api?.status ?? 0);
+      this.trace.add("transcribe", { ms: performance.now() - began, bytes: audio.size, type, status, error: (error as Error).message });
       this.dispatch({ type: "hearing-failed", status, message: (error as Error).message });
       return;
     }
@@ -401,12 +464,16 @@ export class VoiceMode {
     const said = speakable(text) ? text.trim() : "";
     this.dispatch({ type: "heard", text: said });
     if (!said) return;
+    const sent = performance.now();
     if (question) {
       await host.answer(question, said);
-    } else if (!(await host.send(said))) {
+    } else if (!(await host.send(said, this.language))) {
+      this.trace.add("send", { ok: false, ms: performance.now() - sent });
       // it could not be sent (the chat shows why): listen again
       this.awaitingTurn = false;
       this.dispatch({ type: "turn-ended" });
+    } else {
+      this.trace.add("send", { ok: true, ms: performance.now() - sent });
     }
   }
 }

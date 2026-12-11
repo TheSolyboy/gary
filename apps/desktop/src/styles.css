@@ -8648,6 +8648,15 @@ button.ab.use:hover:not(:disabled) {
   font-weight: 600;
   color: var(--txt-soft);
 }
+/* API 29: the voice model and effort, picked right here */
+.vwho.vpick-who {
+  overflow: visible;
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.vpick-who .pill.sm {
+  height: 26px;
+}
 .vwho .ic {
   flex: none;
   color: var(--dim);

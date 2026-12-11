@@ -41,6 +41,9 @@ export const THEME_FILES_API = 27;
 export const VOICE_USAGE_API = 26;
 /** Voice's own model and effort, and "Voice may only read" (`model`, `effort`, `read_only`). */
 export const VOICE_MODEL_API = 28;
+/** Voice, third round: `model` "" is a fast model by itself (`fast`), "chat" the chat's own; the
+ * language heard goes with the turn and each clip; the speech models; the trace (`trace`). */
+export const VOICE_THREE_API = 29;
 
 /** GET /v1/voice and `voice` in /v1/config (API 25). */
 export interface VoiceSettings {
@@ -54,12 +57,35 @@ export interface VoiceSettings {
   stt_model: string;
   /** A short language code; "" means the provider detects it. */
   language: string;
-  /** API 28: the model a spoken turn runs on (provider/model); "" means the chat's own. */
+  /** API 28: the model a spoken turn runs on (provider/model); "" means the chat's own. Since
+   * API 29 "" means a fast model chosen by itself (`fast`) and "chat" the chat's own. */
   model?: string;
-  /** API 28: its effort (low ... max); "" means the chat's own. */
+  /** API 28: its effort (low ... max); "" means the chat's own (API 29: low with the fast model). */
   effort?: string;
   /** API 28: a spoken turn may only read; harder jobs go to a subagent on the chat's model. */
   read_only?: boolean;
+  /** API 29: voice mode sends its trace (no words, no audio) to the daemon. */
+  trace?: boolean;
+  /** API 29: the fast model each provider talks on when `model` is "", as provider/model. */
+  fast?: Record<string, string>;
+}
+
+/** A text-to-speech model of the account (GET /v1/voice/models, API 29). */
+export interface SpeechModelInfo {
+  id: string;
+  name: string;
+  /** Short codes: "no", "en". */
+  languages: string[];
+  description?: string;
+  most_chars?: number;
+}
+
+/** One thing voice mode did, for its trace (POST /v1/voice/trace): never words or audio. */
+export interface TraceEvent {
+  /** Milliseconds since voice mode opened. */
+  t: number;
+  kind: string;
+  [key: string]: string | number | boolean | null;
 }
 
 export interface VoiceInfo {
@@ -69,6 +95,8 @@ export interface VoiceInfo {
   preview_url?: string;
   /** "premade" for a stock voice (API 26). */
   category?: string;
+  /** The languages ElevenLabs has checked it in, short codes (API 29). */
+  languages?: string[];
 }
 
 /** The provider's credits this period (GET /v1/voice/usage, API 26). */
@@ -1393,6 +1421,7 @@ export class GaryClient {
     attachments: string[] = [],
     step?: NextStep,
     voice = false,
+    language = "",
   ): AsyncGenerator<WireEvent> {
     const body = {
       text,
@@ -1400,6 +1429,8 @@ export class GaryClient {
       ...(step ? { label: step.label, ...(step.action ? { action: step.action } : {}) } : {}),
       // spoken (API 25): the answer is read aloud, so the model answers in short sentences
       ...(voice ? { voice: true } : {}),
+      // the language it was heard in (API 29): the model answers in it
+      ...(voice && language ? { language } : {}),
     };
     const response = await this.send(
       "POST",
@@ -1497,8 +1528,17 @@ export class GaryClient {
   voice() {
     return this.get<VoiceSettings>("/v1/voice");
   }
-  voices() {
-    return this.get<{ voices: VoiceInfo[]; default?: string }>("/v1/voice/voices");
+  voices(language = "") {
+    const query = language ? `?language=${enc(language)}` : "";
+    return this.get<{ voices: VoiceInfo[]; default?: string }>(`/v1/voice/voices${query}`);
+  }
+  /** The account's speech models and the one in use (API 29). */
+  voiceModels() {
+    return this.get<{ models: SpeechModelInfo[]; chosen: string }>("/v1/voice/models");
+  }
+  /** Voice mode's trace, a batch at a time (API 29). */
+  voiceTrace(id: string, client: string, events: TraceEvent[]) {
+    return this.request<{ kept: number; dropped: number; off?: boolean }>("POST", "/v1/voice/trace", { id, client, events });
   }
   voiceUsage() {
     return this.get<VoiceUsage>("/v1/voice/usage");
@@ -1512,9 +1552,11 @@ export class GaryClient {
     });
     return (await response.json()) as { text: string; language: string; ms: number };
   }
-  /** Text read aloud: the response streams audio/mpeg as the provider makes it. */
-  speak(text: string, signal?: AbortSignal, voice?: string): Promise<Response> {
-    return this.send("POST", "/v1/voice/speak", voice ? { text, voice } : { text }, signal);
+  /** Text read aloud: the response streams audio/mpeg as the provider makes it. `language`: the
+   * one his words were heard in (API 29), so the voice speaks it. */
+  speak(text: string, signal?: AbortSignal, voice?: string, language?: string): Promise<Response> {
+    const body = { text, ...(voice ? { voice } : {}), ...(language ? { language } : {}) };
+    return this.send("POST", "/v1/voice/speak", body, signal);
   }
   channels() {
     return this.get<{ channels: ChannelState[] }>("/v1/channels");

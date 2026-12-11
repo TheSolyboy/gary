@@ -106,7 +106,7 @@ async function api(method: string, path: string, body?: unknown): Promise<{ stat
   return { status: response.status, data: text ? JSON.parse(text) : null };
 }
 
-async function eleven(ask: Record<string, unknown> = {}): Promise<{ spoken: { text: string; at: number }[]; uploads: unknown[] }> {
+async function eleven(ask: Record<string, unknown> = {}): Promise<{ spoken: { text: string; at: number; language?: string }[]; uploads: unknown[] }> {
   if (Object.keys(ask).length) await fetch(`${ELEVEN}/_fake`, { method: "POST", body: JSON.stringify(ask) });
   return (await fetch(`${ELEVEN}/_fake`)).json();
 }
@@ -158,10 +158,15 @@ async function open(file: string, options: { mic?: boolean; secure?: boolean; wi
   }
   await page.addInitScript(() => {
     const log: string[] = [];
+    const times: [string, number][] = [];
     (window as unknown as { phaseLog: string[] }).phaseLog = log;
+    (window as unknown as { phaseTimes: [string, number][] }).phaseTimes = times;
     new MutationObserver(() => {
       const now = document.querySelector('[data-testid="voice-panel"]')?.getAttribute("data-phase") ?? "";
-      if (now && now !== log[log.length - 1]) log.push(now);
+      if (now && now !== log[log.length - 1]) {
+        log.push(now);
+        times.push([now, Date.now()]);
+      }
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-phase"] });
   });
   await options.before?.(page);
@@ -205,7 +210,7 @@ async function waitPhase(page: Page, want: string, timeout = 20_000): Promise<nu
 test.beforeAll(async () => {
   const fakes = await Promise.all([fetch(`${ELEVEN}/_fake`).catch(() => null), fetch(`${MODEL}/_fake`).catch(() => null)]);
   test.skip(!fakes.every((r) => r?.ok), "the voice fakes are not running (tests/fake_elevenlabs.py --audio, tests/fake_voice_model.py)");
-  expect((await api("GET", "/v1/health")).data.api).toBeGreaterThanOrEqual(28);
+  expect((await api("GET", "/v1/health")).data.api).toBeGreaterThanOrEqual(29);
   await voiceOn();
   await voiceSettings({ model: "", effort: "", read_only: true });
 });
@@ -289,6 +294,46 @@ test("one whole spoken exchange: heard, sent as his message, read aloud while it
   expect(said).not.toContain("du -sh");
   expect(said).not.toMatch(/[`*#|]/);
   expect(said).toContain("Shall I do that?");
+});
+
+/** Every phase the panel went through, with the time (ms) it began. */
+async function phaseTimes(page: Page): Promise<[string, number][]> {
+  return page.evaluate(() => (window as unknown as { phaseTimes?: [string, number][] }).phaseTimes ?? []);
+}
+
+/** The phase the panel was in at `ms`. */
+function phaseAt(times: [string, number][], ms: number): string {
+  let now = "";
+  for (const [name, at] of times) if (at <= ms) now = name;
+  return now;
+}
+
+test("a short answer is said before he is listened to again: the microphone never opens over Gary's words", async () => {
+  // voice, third round, cause 2: the loop went to listening when the turn ended, while the
+  // answer's only clip was still being fetched, and it then played over an open microphone
+  // the clip as the fake streams it (4 KB every 40 ms), all at once, and all at once after 0.7 s
+  // (a real provider sends a short clip in one or two pieces, after a moment)
+  for (const [delay, first_wait] of [[0.04, 0], [0, 0], [0, 0.7]]) {
+    await eleven({ reset: true, transcript: "hello", language: "eng", delay, first_wait });
+    const page = await open(TALK());
+    await page.getByTestId("voice-open").click();
+    await waitPhase(page, "thinking", 10_000);
+    await waitPhase(page, "listening", 30_000);
+    await page.waitForTimeout(600);
+    const times = await phaseTimes(page);
+    const { spoken } = await eleven();
+    const asked = spoken.filter((s) => s.text === "Hi there, I am listening.");
+    expect(asked.length, JSON.stringify(spoken)).toBe(1);
+    const at = asked[0].at * 1000;
+    const thinking = times.find(([name]) => name === "thinking")![1];
+    const after = times.filter(([, when]) => when > thinking);
+    // when the clip was asked for, Gary was speaking, not listening
+    expect(phaseAt(times, at), JSON.stringify(after)).toBe("speaking");
+    // and the next listening came after the clip (about 1.5 s of audio here) had played
+    const again = after.find(([name]) => name === "listening")![1];
+    expect(again - at, JSON.stringify(after)).toBeGreaterThan(1000);
+  }
+  await eleven({ delay: 0.04, first_wait: 0 });
 });
 
 test("interrupt: a tap stops him at once and listens; Esc stops him, Esc again leaves and the chat stays", async () => {
@@ -451,20 +496,14 @@ async function asOldGary(page: Page) {
     const response = await route.fetch();
     const body = await response.json();
     // a bare /v1/voice answer is the settings themselves; keep its other keys
-    delete body.model;
-    delete body.effort;
-    delete body.read_only;
+    for (const key of ["model", "effort", "read_only", "trace", "fast"]) delete body[key];
     await route.fulfill({ response, json: body });
   });
   await page.route("**/v1/config", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     const response = await route.fetch();
     const body = await response.json();
-    if (body.voice) {
-      delete body.voice.model;
-      delete body.voice.effort;
-      delete body.voice.read_only;
-    }
+    if (body.voice) for (const key of ["model", "effort", "read_only", "trace", "fast"]) delete body.voice[key];
     await route.fulfill({ response, json: body });
   });
 }
@@ -476,23 +515,27 @@ test("Settings > Voice: the model, the effort and reading only, set on the page 
   const modelPicker = page.getByTestId("voice-model-picker");
   const effortPicker = page.getByTestId("voice-effort-picker");
   const readOnly = page.getByTestId("voice-read-only");
-  await expect(modelPicker).toContainText("Same as the chat");
-  await expect(effortPicker).toContainText("Same as the chat");
+  // API 29: nothing chosen is Automatic (a fast model of the chat's provider; this fake provider
+  // has none, so the hint says it talks on its own model)
+  await expect(modelPicker).toContainText("Automatic");
+  await expect(effortPicker).toContainText("Automatic");
+  await expect(page.getByText("has no small model Gary knows")).toBeVisible();
   await expect(readOnly).toHaveAttribute("aria-checked", "true");
   // the line under the switch says what it means and where harder jobs go
   await expect(page.getByText("Harder jobs go to a subagent on the chat's model")).toBeVisible();
   await page.screenshot({ path: join(SHOTS, "settings-voice-default.png"), fullPage: true });
 
-  // the model: "Same as the chat" first, then the providers' models
+  // the model: "Automatic" and "Same as the chat" first, then the providers' models
   await modelPicker.click();
   const items = await page.locator(".pop button").allTextContents();
-  expect(items[0]).toMatch(/^Same as the chat/);
+  expect(items[0]).toMatch(/^Automatic/);
+  expect(items[1]).toMatch(/^Same as the chat/);
   await page.locator(".pop button", { hasText: "voice-fast" }).click();
   await expect.poll(async () => (await api("GET", "/v1/voice")).data.model).toBe("lokal/voice-fast");
   await expect(modelPicker).toContainText("voice-fast");
   // the effort
   await effortPicker.click();
-  expect((await page.locator(".pop button").allTextContents())[0]).toMatch(/^Same as the chat/);
+  expect((await page.locator(".pop button").allTextContents())[0]).toMatch(/^Automatic/);
   await page.locator(".pop button", { hasText: /^low$/ }).click();
   await expect.poll(async () => (await api("GET", "/v1/voice")).data.effort).toBe("low");
   await expect(effortPicker).toContainText("low");
@@ -509,14 +552,18 @@ test("Settings > Voice: the model, the effort and reading only, set on the page 
   await page.reload();
   await expect(page.getByTestId("voice-model-picker")).toContainText("voice-fast");
   await expect(page.getByTestId("voice-effort-picker")).toContainText("low");
-  // back to the chat's own
+  // "Same as the chat", then back to Automatic
   await page.getByTestId("voice-model-picker").click();
-  await page.getByTestId("voice-model-picker-unset").click();
+  await page.getByTestId("voice-model-chat").click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data.model).toBe("chat");
+  await expect(page.getByTestId("voice-model-picker")).toContainText("Same as the chat");
+  await page.getByTestId("voice-model-picker").click();
+  await page.getByTestId("voice-model-auto").click();
   await page.getByTestId("voice-effort-picker").click();
   await page.getByTestId("voice-effort-picker-unset").click();
   await expect.poll(async () => (await api("GET", "/v1/voice")).data).toMatchObject({ model: "", effort: "" });
-  await expect(page.getByTestId("voice-model-picker")).toContainText("Same as the chat");
-  await expect(page.getByTestId("voice-effort-picker")).toContainText("Same as the chat");
+  await expect(page.getByTestId("voice-model-picker")).toContainText("Automatic");
+  await expect(page.getByTestId("voice-effort-picker")).toContainText("Automatic");
   // a model the daemon refuses is said on the page, and nothing changes
   const bad = await api("PATCH", "/v1/config", { voice: { model: "nonsense" } });
   expect(bad.status).toBe(400);
@@ -528,8 +575,9 @@ test("a spoken turn runs on the voice model, a typed turn in the same chat on th
   const first = (await model()).asked.length;
   const page = await open(TALK());
   await page.getByTestId("voice-open").click();
-  // the panel says who talks, and that it may only read
-  await expect(page.getByTestId("voice-model")).toHaveText("voice-fast, low effort");
+  // the panel says who talks (and lets it be changed there), and that it may only read
+  await expect(page.getByTestId("voice-panel-model")).toHaveText("voice-fast");
+  await expect(page.getByTestId("voice-panel-effort")).toHaveText("low");
   await expect(page.getByTestId("voice-mode")).toHaveText("Reads only");
   await expect(page.getByTestId("voice-who")).toContainText("is talking");
   await waitPhase(page, "speaking", 30_000);
@@ -564,7 +612,7 @@ test("a spoken turn runs on the voice model, a typed turn in the same chat on th
   await eleven({ reset: true, transcript: "What is in the backup folder?" });
   const again = await open(TALK());
   await again.getByTestId("voice-open").click();
-  await expect(again.getByTestId("voice-model")).toHaveText("voice-test");
+  await expect(again.getByTestId("voice-panel-model")).toHaveText("voice-test");
   await expect(again.getByTestId("voice-who")).toContainText("the chat's own model");
   await waitPhase(again, "speaking", 30_000);
   const own = (await model()).asked.slice(next).filter((a) => a.tools > 0 && a.text.includes("backup folder"));
@@ -681,8 +729,117 @@ test("Settings > Voice and the panel at the phone's width", async () => {
   await waitPhase(page, "listening");
   const box = (await panel(page).boundingBox())!;
   expect(box.x + box.width).toBeLessThanOrEqual(390);
-  await expect(page.getByTestId("voice-model")).toBeVisible();
+  await expect(page.getByTestId("voice-panel-model")).toBeVisible();
   await expect(page.getByTestId("voice-mode")).toBeVisible();
   await page.screenshot({ path: join(SHOTS, "voice-who-phone.png") });
   await voiceSettings({ model: "", effort: "" });
+});
+
+// --- voice, third round (API 29) ----------------------------------------------------------------
+
+test("the moment Gary has said his answer he listens: next steps after it do not keep voice mode waiting", async () => {
+  // cause 1: the model answers, then offers a next step; asked again after it, the fake model
+  // would wait 3 s and say nothing. A spoken turn ends with its answer, so it is never asked.
+  await voiceSettings({ model: "", effort: "", read_only: true });
+  await eleven({ reset: true, transcript: "Please offer cheese" });
+  const first = (await model()).asked.length;
+  const page = await open(TALK());
+  await page.getByTestId("voice-open").click();
+  await waitPhase(page, "thinking", 10_000);
+  await waitPhase(page, "speaking", 20_000);
+  await waitPhase(page, "listening", 20_000);
+  const times = await phaseTimes(page);
+  const { spoken } = await eleven();
+  expect(spoken.map((s) => s.text)).toEqual(["Milk is on the list."]);
+  const asked = spoken[0].at * 1000;
+  const thinking = times.find(([name]) => name === "thinking")![1];
+  const again = times.filter(([name, when]) => name === "listening" && when > thinking)[0][1];
+  // the clip is about 1.2 s; listening follows it, not 3 s more of a turn that was over
+  console.log(`next steps: listening ${Math.round(again - asked)} ms after the clip was asked for; ${JSON.stringify(times.filter(([, when]) => when >= thinking))}`);
+  expect(again - asked, JSON.stringify(times)).toBeLessThan(2800);
+  expect(times.filter(([, when]) => when > thinking).map(([name]) => name)).toEqual(["speaking", "listening"]);
+  const requests = (await model()).asked.slice(first).filter((a) => a.tools > 0);
+  expect(requests).toHaveLength(1);
+  // and no buttons under the spoken answer
+  await expect(page.getByTestId("feed")).toContainText("Milk is on the list.");
+  await expect(page.getByTestId("next-steps")).toHaveCount(0);
+});
+
+test("the language he was heard in reaches the model and the voice", async () => {
+  await voiceSettings({ model: "", effort: "", read_only: true });
+  await eleven({ reset: true, transcript: "hello", language: "nor" });
+  const first = (await model()).asked.length;
+  const page = await open(TALK());
+  await page.getByTestId("voice-open").click();
+  await waitPhase(page, "speaking", 20_000);
+  await waitPhase(page, "listening", 20_000);
+  const told = (await model()).asked.slice(first).filter((a) => a.tools > 0);
+  expect(told[0]).toMatchObject({ voice: true, language: "Norwegian" });
+  const { spoken } = await eleven();
+  expect(spoken.length).toBeGreaterThan(0);
+  expect(spoken.every((s) => s.language === "no"), JSON.stringify(spoken)).toBe(true);
+  // stored with the message, for the next turns
+  const stored = (await api("GET", `/v1/sessions/${chatId(page)}?messages=1`)).data.messages[0];
+  expect(stored.meta).toMatchObject({ voice: true, language: "no" });
+  await eleven({ language: "nor" });
+});
+
+test("the voice model and effort are changed right in the voice panel, and kept by the daemon", async () => {
+  await voiceSettings({ model: "", effort: "", read_only: true });
+  await eleven({ reset: true, transcript: "" });
+  const page = await open(SILENCE());
+  await page.getByTestId("voice-open").click();
+  await expect(page.getByTestId("voice-panel-model")).toHaveText("voice-test");
+  await page.getByTestId("voice-panel-model").click();
+  await page.locator(".pop button", { hasText: "voice-fast" }).click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data.model).toBe("lokal/voice-fast");
+  await expect(page.getByTestId("voice-panel-model")).toHaveText("voice-fast");
+  await page.getByTestId("voice-panel-effort").click();
+  await page.locator(".pop button", { hasText: /^high$/ }).click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data.effort).toBe("high");
+  await expect(page.getByTestId("voice-panel-effort")).toHaveText("high");
+  await panel(page).screenshot({ path: join(SHOTS, "voice-panel-pick.png") });
+  // back to Automatic from the panel
+  await page.getByTestId("voice-panel-model").click();
+  await page.getByTestId("voice-model-auto").click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data.model).toBe("");
+  await voiceSettings({ model: "", effort: "", read_only: true });
+});
+
+test("voice mode keeps its trace on Gary: phases, timings and levels, no words; off keeps nothing", async () => {
+  await voiceSettings({ model: "", effort: "", read_only: true, trace: true });
+  await eleven({ reset: true, transcript: "hello", language: "eng" });
+  const page = await open(TALK());
+  await page.getByTestId("voice-open").click();
+  await waitPhase(page, "speaking", 20_000);
+  await waitPhase(page, "listening", 20_000);
+  await page.getByTestId("voice-end").click();
+  const listed = await expect.poll(async () => (await api("GET", "/v1/voice/traces")).data.traces.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  void listed;
+  const newest = (await api("GET", "/v1/voice/traces")).data.traces[0].id;
+  const lines = readFileSync(join(HOME!, "cache", "voice-traces", `${newest}.jsonl`), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const kinds = new Set(lines.map((l) => l.kind));
+  for (const kind of ["trace", "open", "phase", "speech_start", "speech_end", "transcribe", "send", "speak_asked", "speak", "clip", "played", "turn_ended", "close"]) {
+    expect(kinds.has(kind), `${kind} in ${[...kinds].join(", ")}`).toBe(true);
+  }
+  const phases = lines.filter((l) => l.kind === "phase").map((l) => l.to);
+  expect(phases.slice(0, 6)).toEqual(["opening", "listening", "hearing", "sending", "thinking", "speaking"]);
+  const raw = readFileSync(join(HOME!, "cache", "voice-traces", `${newest}.jsonl`), "utf8");
+  expect(raw).not.toContain("hello");
+  expect(raw).not.toContain("Hi there");
+  // Settings > Voice turns it off, and then nothing is kept
+  await page.goto(`${APP}/#/settings/voice`);
+  await page.getByTestId("voice-trace").click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data.trace).toBe(false);
+  const before = (await api("GET", "/v1/voice/traces")).data.traces.length;
+  const again = await open(TALK());
+  await again.getByTestId("voice-open").click();
+  await waitPhase(again, "listening", 20_000);
+  await again.getByTestId("voice-end").click();
+  await again.waitForTimeout(1000);
+  expect((await api("GET", "/v1/voice/traces")).data.traces.length).toBe(before);
+  await voiceSettings({ trace: true });
 });

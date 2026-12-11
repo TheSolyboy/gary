@@ -31,7 +31,18 @@ import type {
   TrustEntry,
   VaultState,
 } from "../lib/api";
-import { ATTACH_API, MEMORY_EDIT_API, MIN_API, VOICE_MODEL_API, VOICE_USAGE_API, type VoiceInfo, type VoiceSettings, type VoiceUsage } from "../lib/api";
+import {
+  ATTACH_API,
+  MEMORY_EDIT_API,
+  MIN_API,
+  VOICE_MODEL_API,
+  VOICE_THREE_API,
+  VOICE_USAGE_API,
+  type SpeechModelInfo,
+  type VoiceInfo,
+  type VoiceSettings,
+  type VoiceUsage,
+} from "../lib/api";
 import { useGary } from "../lib/context";
 import { cacheKey, invalidate, peek, put } from "../lib/cache";
 import { MOTION_SETTINGS, useBigMotionSetting, useMotion, useMotionSetting } from "../lib/motion";
@@ -61,6 +72,7 @@ import { agentToolsNote, modelLabel } from "../lib/strings";
 import { transportName } from "../lib/transport";
 import { VISUALIZERS, visualizerId, type VisualizerId } from "../lib/visualizers";
 import { voiceKey } from "../lib/voice";
+import { AUTO_EFFORT, SAME_AS_CHAT, voiceModelChoices } from "../lib/voiceWho";
 import { playClip } from "../lib/voiceAudio";
 import { ConnectionForm } from "./ConnectionForm";
 import { part } from "../lib/parts";
@@ -755,9 +767,16 @@ function VoiceSection({
   const keySet = Boolean(config.secrets.ELEVENLABS_API_KEY);
   // voice mode reads these as they were last seen: keep them in step with this page
   useEffect(() => put(voiceKey(client), voice, { persist: true }), [client, voice]);
+  const three = (health.api ?? 1) >= VOICE_THREE_API;
+  // the default voice follows the language he set (API 29: one checked in it)
   const voices = useCached(
-    voice.ready ? cacheKey(client, `voice:voices:${keySet}`) : null,
-    () => client.voices(),
+    voice.ready ? cacheKey(client, `voice:voices:${keySet}:${voice.language}`) : null,
+    () => client.voices(three ? voice.language : ""),
+    [client, voice.ready, voice.language],
+  );
+  const models = useCached(
+    voice.ready && three ? cacheKey(client, `voice:models:${keySet}`) : null,
+    () => client.voiceModels(),
     [client, voice.ready],
   );
   const usage = useCached(
@@ -814,12 +833,29 @@ function VoiceSection({
             fallback={fallback ?? null}
             disabled={busy}
             onPick={(id) => void change({ voice: { voice: id } })}
-            preview={(v) => client.speak(`Hello, I am ${v.name}. This is how I sound.`, undefined, v.id)}
+            preview={(v) => client.speak(`Hello, I am ${v.name}. This is how I sound.`, undefined, v.id, voice.language)}
           />
+          {three && (
+            <SpeechModelRow
+              models={models.data?.models ?? null}
+              error={models.error}
+              chosen={voice.tts_model}
+              language={voice.language}
+              disabled={busy}
+              onPick={(id) => void change({ voice: { tts_model: id } })}
+            />
+          )}
         </>
       )}
       <h3 className="ssub">Listening</h3>
-      <Row label="Language" hint="What you speak. Automatic lets ElevenLabs tell; Gary answers in the language you used.">
+      <Row
+        label="Language"
+        hint={
+          three
+            ? "What you speak. Automatic lets ElevenLabs tell; Gary answers, and his voice speaks, in the language it heard."
+            : "What you speak. Automatic lets ElevenLabs tell; Gary answers in the language you used."
+        }
+      >
         <select
           className="finput"
           value={voice.language}
@@ -839,6 +875,21 @@ function VoiceSection({
         </select>
       </Row>
       <VoiceWho voice={voice} change={change} busy={busy} chatModel={config.model} />
+      {three && "trace" in voice && (
+        <Row
+          label="Keep a trace on Gary"
+          wide
+          hint="Each voice session's steps, timings, microphone levels and errors, kept on Gary under cache/voice-traces (the last 20 sessions), so a problem can be looked into from the server. Never your words or any sound."
+        >
+          <Switch
+            on={voice.trace !== false}
+            disabled={busy}
+            label="Keep a trace on Gary"
+            onChange={(on) => void change({ voice: { trace: on } })}
+            testId="voice-trace"
+          />
+        </Row>
+      )}
       <h3 className="ssub">This app</h3>
       <div className="seg-row" data-testid="voice-visualizer-setting">
         <span>
@@ -896,6 +947,48 @@ export function VoiceWho({
   }
   const model = voice.model ?? "";
   const effort = voice.effort || null;
+  if ((health.api ?? 1) >= VOICE_THREE_API) {
+    const fast = voice.fast?.[chatModel.split("/")[0]];
+    const auto = model === "";
+    const same = model === SAME_AS_CHAT;
+    return (
+      <>
+        <h3 className="ssub">Who answers</h3>
+        <Row
+          label="Model"
+          wide
+          hint={
+            auto
+              ? fast
+                ? `Automatic: a fast model of the chat's own provider answers when you talk, ${modelLabel(fast)} for ${modelLabel(chatModel)}, at ${effort ?? AUTO_EFFORT} effort. A chat on a provider without one talks on its own model.`
+                : `Automatic: a fast model of the chat's own provider answers when you talk (Haiku for Claude). ${chatModel.split("/")[0] || "This provider"} has no small model Gary knows, so a chat on it talks on its own model.`
+              : same
+                ? "The chat's own model and effort answer when you talk, as a typed message would."
+                : "Answers when you talk. A typed message in the same chat uses the chat's own model."
+          }
+        >
+          <ModelPicker
+            model={model}
+            choices={voiceModelChoices(fast)}
+            testId="voice-model-picker"
+            onPick={(picked) => void change({ voice: { model: picked } })}
+          />
+        </Row>
+        <Row
+          label="Effort"
+          hint={effort ? "How hard it thinks before it answers when you talk." : auto && fast ? "Low with the fast model. Lower is faster." : "The chat's own effort. Lower is faster."}
+        >
+          <EffortPicker
+            effort={effort}
+            unset="Automatic"
+            testId="voice-effort-picker"
+            onPick={(picked) => void change({ voice: { effort: picked ?? "" } })}
+          />
+        </Row>
+        <ReadOnlyRow voice={voice} change={change} busy={busy} />
+      </>
+    );
+  }
   return (
     <>
       <h3 className="ssub">Who answers</h3>
@@ -925,20 +1018,85 @@ export function VoiceWho({
           onPick={(picked) => void change({ voice: { effort: picked ?? "" } })}
         />
       </Row>
-      <Row
-        label="Voice may only read"
-        wide
-        hint="While you talk, Gary can look but not change anything: no file, setting or memory. Harder jobs go to a subagent on the chat's model, and you approve what it does on screen."
-      >
-        <Switch
-          on={voice.read_only !== false}
-          disabled={busy}
-          label="Voice may only read"
-          onChange={(on) => void change({ voice: { read_only: on } })}
-          testId="voice-read-only"
-        />
-      </Row>
+      <ReadOnlyRow voice={voice} change={change} busy={busy} />
     </>
+  );
+}
+
+function ReadOnlyRow({
+  voice,
+  change,
+  busy,
+}: {
+  voice: VoiceSettings;
+  change: (changes: Record<string, unknown>) => Promise<void>;
+  busy: boolean;
+}) {
+  return (
+    <Row
+      label="Voice may only read"
+      wide
+      hint="While you talk, Gary can look but not change anything: no file, setting or memory. Harder jobs go to a subagent on the chat's model, and you approve what it does on screen."
+    >
+      <Switch
+        on={voice.read_only !== false}
+        disabled={busy}
+        label="Voice may only read"
+        onChange={(on) => void change({ voice: { read_only: on } })}
+        testId="voice-read-only"
+      />
+    </Row>
+  );
+}
+
+/** Which speech model reads the answers aloud (API 29): the account's own list. */
+function SpeechModelRow({
+  models,
+  error,
+  chosen,
+  language,
+  disabled,
+  onPick,
+}: {
+  models: SpeechModelInfo[] | null;
+  error: Error | null;
+  chosen: string;
+  language: string;
+  disabled: boolean;
+  onPick: (id: string) => void;
+}) {
+  const list = models ?? [];
+  const current = list.find((m) => m.id === chosen);
+  const speaks = (m: SpeechModelInfo) => !language || !m.languages.length || m.languages.includes(language);
+  return (
+    <Row
+      label="Speech model"
+      wide
+      hint={
+        error
+          ? error.message
+          : current && !speaks(current)
+            ? `${current.name} does not list the language you set. Pick one that does, or set the language to Automatic.`
+            : "What makes Gary's voice. Eleven Flash v2.5 is the fastest one ElevenLabs lists for both Norwegian and English; try others with Hear above."
+      }
+    >
+      <select
+        className="finput"
+        value={chosen}
+        disabled={disabled || !models}
+        onChange={(e) => onPick(e.target.value)}
+        aria-label="Speech model"
+        data-testid="voice-speech-model"
+      >
+        {!current && <option value={chosen}>{chosen}</option>}
+        {list.map((m) => (
+          <option key={m.id} value={m.id} title={m.description}>
+            {m.name}
+            {language && m.languages.length && !m.languages.includes(language) ? " (not your language)" : ""}
+          </option>
+        ))}
+      </select>
+    </Row>
   );
 }
 

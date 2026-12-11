@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { GaryProvider } from "../lib/context";
+import type { Models } from "../lib/api";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChildRow } from "../lib/transcript";
 import type { WaitingApproval, Who } from "../lib/voiceWho";
@@ -12,7 +14,7 @@ beforeAll(() => {
 });
 
 const CHAT = "claude/claude-opus-5-5";
-const fast: Who = { model: "claude/claude-haiku-5-5", own: true, effort: "low", readOnly: true, known: true };
+const fast: Who = { model: "claude/claude-haiku-5-5", own: true, effort: "low", readOnly: true, known: true, choice: "set" };
 const kid: ChildRow = {
   id: "kid1",
   name: "tidy",
@@ -49,7 +51,7 @@ describe("the voice panel says who talks", () => {
   });
 
   it("says when the chat's own model talks", () => {
-    panel({ who: { model: CHAT, own: false, effort: null, readOnly: true, known: true } });
+    panel({ who: { model: CHAT, own: false, effort: null, readOnly: true, known: true, choice: "chat" } });
     expect(screen.getByTestId("voice-model").textContent).toBe("Opus 5.5");
     expect(screen.getByTestId("voice-who").textContent).toContain("the chat's own model");
   });
@@ -61,13 +63,13 @@ describe("the voice panel says who talks", () => {
   });
 
   it("on a Gary below API 28 shows the model and claims nothing about reading", () => {
-    panel({ who: { model: CHAT, own: false, effort: null, readOnly: false, known: false } });
+    panel({ who: { model: CHAT, own: false, effort: null, readOnly: false, known: false, choice: "chat" } });
     expect(screen.getByTestId("voice-model").textContent).toBe("Opus 5.5");
     expect(screen.queryByTestId("voice-mode")).toBeNull();
   });
 
   it("shows nothing about a model when none is known", () => {
-    panel({ who: { model: "", own: false, effort: null, readOnly: false, known: false } });
+    panel({ who: { model: "", own: false, effort: null, readOnly: false, known: false, choice: "chat" } });
     expect(screen.queryByTestId("voice-who")).toBeNull();
   });
 });
@@ -118,5 +120,50 @@ describe("an approval in the voice panel", () => {
     expect(screen.getByTestId("voice-approval").textContent).toContain("Approve this command from tidy?");
     fireEvent.click(screen.getByTestId("voice-deny"));
     expect(onAnswer).toHaveBeenCalledWith("ap9", false);
+  });
+});
+
+
+describe("the voice model and effort are picked in the panel (API 29)", () => {
+  const models: Models = {
+    providers: [{ name: "claude", access: "subscription", models: ["claude-haiku-5-5", "claude-opus-5-5"] }],
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+    default_effort: "medium",
+  };
+
+  function picking(who: Who, model: string, effort: string) {
+    const onChange = vi.fn();
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify(models), { status: 200, headers: { "Content-Type": "application/json" } }));
+    render(
+      <GaryProvider
+        connection={{ url: "http://127.0.0.1:1", token: "t" }}
+        health={{ status: "ok", version: "test", api: 29 }}
+        status={null}
+        onDisconnect={() => {}}
+        fetchImpl={fetchImpl as unknown as typeof fetch}
+      >
+        <VoicePanel approval={null} onAnswer={() => {}} onSettings={() => {}} usage={null} who={who} helpers={[]} chatModel={CHAT} pick={{ model, effort, onChange }} />
+      </GaryProvider>,
+    );
+    return onChange;
+  }
+
+  it("shows the model that talks and its effort, picked by itself, and changes them right there", async () => {
+    const onChange = picking({ ...fast, choice: "auto" }, "", "");
+    expect(screen.getByTestId("voice-panel-model").textContent).toContain("Haiku 5.5");
+    expect(screen.getByTestId("voice-panel-effort").textContent).toContain("low, automatic");
+    expect(screen.getByTestId("voice-who").textContent).toContain("is talking, picked for speed");
+    fireEvent.click(screen.getByTestId("voice-panel-model"));
+    fireEvent.click(await screen.findByTestId("voice-model-chat"));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ model: "chat" }));
+    fireEvent.click(screen.getByTestId("voice-panel-effort"));
+    fireEvent.click(await screen.findByText("medium"));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith({ effort: "medium" }));
+  });
+
+  it("the chat's own model says so", () => {
+    picking({ model: CHAT, own: false, effort: null, readOnly: true, known: true, choice: "chat" }, "chat", "");
+    expect(screen.getByTestId("voice-panel-model").textContent).toContain("Opus 5.5");
+    expect(screen.getByTestId("voice-who").textContent).toContain("the chat's own model");
   });
 });

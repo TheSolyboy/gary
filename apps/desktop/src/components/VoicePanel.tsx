@@ -13,7 +13,8 @@ import type { ChildRow } from "../lib/transcript";
 import { visualizerId } from "../lib/visualizers";
 import { LOW_CREDITS, voice, useVoice } from "../lib/voice";
 import { phaseLabel } from "../lib/voiceLoop";
-import { goalLine, whoLine, type WaitingApproval, type Who } from "../lib/voiceWho";
+import { goalLine, voiceModelChoices, whoLine, type WaitingApproval, type Who } from "../lib/voiceWho";
+import { EffortPicker, ModelPicker } from "./Pickers";
 import { modelLabel } from "../lib/strings";
 import { usePref } from "../lib/prefs";
 import type { VoiceUsage } from "../lib/api";
@@ -44,6 +45,7 @@ export function VoicePanel({
   who,
   helpers,
   chatModel,
+  pick,
 }: {
   /** A command waiting for approval in this chat, the voice model's own or a subagent's. */
   approval: WaitingApproval | null;
@@ -58,6 +60,8 @@ export function VoicePanel({
   helpers: ChildRow[];
   /** The chat's own model: what a subagent runs on. */
   chatModel: string;
+  /** The voice model and effort as Settings > Voice has them, changed right here (API 29). */
+  pick?: { model: string; effort: string; onChange: (change: { model?: string; effort?: string }) => void };
 }) {
   const state = useVoice();
   const [kind] = usePref("visualizer");
@@ -152,11 +156,37 @@ export function VoicePanel({
     >
       {who.model && (
         <div className="vtop" data-testid="voice-who">
-          <span className="vwho" title={who.own ? `Voice model ${who.model}; the chat's own is ${modelLabel(chatModel)}` : who.model}>
-            <Icon name="mic" small />
-            <b data-testid="voice-model">{whoLine(who)}</b>
-            <span className="vtalks"> is talking{who.own ? "" : ", the chat's own model"}</span>
-          </span>
+          {pick ? (
+            <span className="vwho vpick-who">
+              <Icon name="mic" small />
+              <ModelPicker
+                model={pick.model}
+                label={modelLabel(who.model)}
+                choices={voiceModelChoices(who.choice === "auto" && who.own ? who.model : undefined)}
+                className="pill sm"
+                up
+                testId="voice-panel-model"
+                onPick={(model) => pick.onChange({ model })}
+              />
+              <EffortPicker
+                effort={pick.effort || null}
+                unset={who.effort ? `${who.effort}, automatic` : "the chat's effort"}
+                className="pill sm"
+                up
+                testId="voice-panel-effort"
+                onPick={(effort) => pick.onChange({ effort: effort ?? "" })}
+              />
+              <span className="vtalks" data-testid="voice-model-why">
+                {who.choice === "auto" && who.own ? "is talking, picked for speed" : who.own ? "is talking" : "is talking, the chat's own model"}
+              </span>
+            </span>
+          ) : (
+            <span className="vwho" title={who.own ? `Voice model ${who.model}; the chat's own is ${modelLabel(chatModel)}` : who.model}>
+              <Icon name="mic" small />
+              <b data-testid="voice-model">{whoLine(who)}</b>
+              <span className="vtalks"> is talking{who.own ? "" : ", the chat's own model"}</span>
+            </span>
+          )}
           {who.known && (
             <span
               className={`chip ${who.readOnly ? "idle" : "run"} vmode`}

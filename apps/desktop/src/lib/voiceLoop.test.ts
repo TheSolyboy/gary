@@ -42,6 +42,25 @@ describe("the voice loop", () => {
     expect(s).toMatchObject({ phase: "listening", saying: "", heard: "Hello Gary" });
   });
 
+  it("a turn that ends while its last words are still on their way says them before it listens", () => {
+    // voice, third round, cause 2: a short answer's only clip was asked for (or still being
+    // fetched) when the turn ended in thinking, and the loop went straight to listening, so the
+    // clip then played over an open microphone
+    let s = run(...ASKED, { type: "turn-ended", speaking: true });
+    expect(s).toMatchObject({ phase: "speaking", turnDone: true });
+    expect(listens(s.phase)).toBe(false);
+    s = step(s, { type: "say", text: "Hi there." });
+    expect(s.phase).toBe("speaking");
+    s = step(s, { type: "said" });
+    expect(s.phase).toBe("listening");
+    // the clip failed instead: listening, with the note
+    const failed = step(run(...ASKED, { type: "turn-ended", speaking: true }), { type: "speech-failed", message: "" });
+    expect(failed.phase).toBe("listening");
+    // muted (he interrupted): nothing more is said, listening at once
+    const muted = run(...ASKED, { type: "interrupt" }, { type: "turn-ended", speaking: true });
+    expect(muted.phase).toBe("listening");
+  });
+
   it("an answer with nothing to say goes straight back to listening when the turn ends", () => {
     const s = run(...ASKED, { type: "turn-ended" });
     expect(s.phase).toBe("listening");

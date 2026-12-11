@@ -65,7 +65,8 @@ export type VoiceEvent =
   | { type: "say"; text: string }
   | { type: "said" }
   | { type: "speech-failed"; message: string }
-  | { type: "turn-ended" }
+  /** `speaking`: words of the answer are still queued or playing (said before listening). */
+  | { type: "turn-ended"; speaking?: boolean }
   | { type: "approval" }
   | { type: "approved" }
   | { type: "question"; id: string }
@@ -174,6 +175,10 @@ export function step(state: VoiceState, event: VoiceEvent): VoiceState {
         phase: state.turnDone ? "listening" : "thinking",
       };
     case "turn-ended":
+      if (phase === "thinking" && event.speaking && !state.muted) {
+        // the last words are still on their way: they are said first, then he is listened to
+        return { ...state, turnDone: true, phase: "speaking" };
+      }
       if (phase === "thinking" || (phase === "waiting" && !state.saying)) {
         return { ...state, turnDone: true, phase: "listening", note: state.note?.kind === "approval" ? null : state.note };
       }

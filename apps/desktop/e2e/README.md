@@ -144,7 +144,12 @@ width. With API 28: Settings > Voice (the model and effort pickers with "Same as
 "Voice may only read"), the model each kind of turn runs on (the fake model answers to
 `voice-test`, the chat's, and `voice-fast`, a voice model, and says which it was asked as), a
 refused write, a hand-over to a subagent with its approval answered in the voice panel, and a Gary
-that answers as API 27. No real model and no real ElevenLabs.
+that answers as API 27. No real model and no real ElevenLabs. With API 29 (it needs a Gary
+at 29 or newer): a short answer is said before the microphone opens (each phase's time against
+when the clip was asked for, with the clip streamed slowly, at once, and at once after 0.7 s), next
+steps after the answer do not keep voice mode waiting ("offer cheese" makes the fake model offer one
+and wait 3 s if asked again), the language heard reaching the model and each clip, the model and
+effort picked in the voice panel, and the trace kept under `cache/voice-traces/` without words.
 
 ```bash
 python -m tests.fake_voice_model --port 7528

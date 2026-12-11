@@ -1,10 +1,11 @@
 /**
  * Who talks in voice mode and what they may do (API 28): the voice model when Settings > Voice
  * has one, else the chat's own, and whether a spoken turn may only read. A Gary below API 28
- * knows neither: a spoken turn is a typed turn on the chat's model.
+ * knows neither: a spoken turn is a typed turn on the chat's model. Since API 29 no model chosen
+ * means a fast one of the chat's provider (`fast`, at low effort), and "chat" the chat's own.
  */
 
-import { VOICE_MODEL_API, type VoiceSettings } from "./api";
+import { VOICE_MODEL_API, VOICE_THREE_API, type VoiceSettings } from "./api";
 import { modelLabel } from "./strings";
 import type { ChildRow, Transcript } from "./transcript";
 
@@ -19,21 +20,52 @@ export interface Who {
   readOnly: boolean;
   /** This Gary has the settings at all (API 28). */
   known: boolean;
+  /** What Settings > Voice says (API 29): a fast model by itself, the chat's own, or one picked. */
+  choice: "auto" | "chat" | "set";
 }
+
+/** The `model` value that means "Same as the chat" (API 29; before it, ""). */
+export const SAME_AS_CHAT = "chat";
+/** The effort a fast model chosen by itself talks at when none is set. */
+export const AUTO_EFFORT = "low";
 
 export function whoTalks(settings: VoiceSettings | null | undefined, api: number, chatModel: string): Who {
   if (api < VOICE_MODEL_API || !settings || !("read_only" in settings)) {
-    return { model: chatModel, own: false, effort: null, readOnly: false, known: false };
+    return { model: chatModel, own: false, effort: null, readOnly: false, known: false, choice: "chat" };
   }
-  const own = settings.model || "";
+  // on unless the setting says it is off
+  const readOnly = settings.read_only !== false;
+  const set = settings.model || "";
+  const chosenEffort = settings.effort || null;
+  if (api >= VOICE_THREE_API && (set === "" || set === SAME_AS_CHAT)) {
+    const fast = set === "" ? settings.fast?.[chatModel.split("/")[0]] : undefined;
+    if (fast) {
+      return { model: fast, own: fast !== chatModel, effort: chosenEffort ?? AUTO_EFFORT, readOnly, known: true, choice: "auto" };
+    }
+    return { model: chatModel, own: false, effort: chosenEffort, readOnly, known: true, choice: set === "" ? "auto" : "chat" };
+  }
   return {
-    model: own || chatModel,
-    own: Boolean(own),
-    effort: settings.effort || null,
-    // on unless the setting says it is off
-    readOnly: settings.read_only !== false,
+    model: set || chatModel,
+    own: Boolean(set),
+    effort: chosenEffort,
+    readOnly,
     known: true,
+    choice: set ? "set" : "chat",
   };
+}
+
+/** The choices before the models in a voice model picker (API 29). `fast`: what Automatic picks
+ * for this chat, when it is known. */
+export function voiceModelChoices(fast?: string): { value: string; label: string; hint?: string; testId: string }[] {
+  return [
+    {
+      value: "",
+      label: "Automatic",
+      hint: fast ? `a fast model, ${modelLabel(fast)} here` : "a fast model of the chat's provider",
+      testId: "voice-model-auto",
+    },
+    { value: SAME_AS_CHAT, label: "Same as the chat", hint: "the chat's model and effort", testId: "voice-model-chat" },
+  ];
 }
 
 /** "Haiku 5.5, low effort", or "Opus 5.5" when the chat's own is used. */
