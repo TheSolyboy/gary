@@ -737,6 +737,136 @@ Gary, instead of nothing. Say in the handoff exactly where he taps. Same rules a
 phone phases (GaryKit and tests on Linux, the fake daemon in the real shapes at API 28, the
 screenshot list, the least-sure-to-compile list); the owner's agent compiles it on Codemagic.
 
+## Voice, third round (phases 14 and 14b): what broke on the owner's own Gary
+
+Everything above is on main and on the owner's everyday Gary (API 28). He tried voice mode on
+his iPhone against it and said (translated), with a screenshot:
+
+> It doesn't quite work. First, it is supposed to switch model in talk mode. It doesn't. And
+> when it has answered it doesn't listen, and the voice doesn't sound very good.
+
+The screenshot: a new chat on Opus 5.5 at medium; he said "Hallo?"; "recalled 27 memories ·
+8369 ms"; the whole answer "Hei! Jeg er her. Hva skal vi gjøre?" is in the transcript; the voice
+panel still says **Thinking**, "Opus 5.5 · medium", "Tap the light to stop him".
+
+His Gary is not the stripped test home the first rounds were tried on: Opus as the default
+model, memory on (a slow engine), the next-step buttons (`suggest`) on, reviews on. What the
+owner's agent found by reading the code (confirm or correct each by reproducing it first):
+
+1. **A spoken turn is not over when the answer is.** After the last word the turn can go on
+   for many seconds (another model step because of `suggest`, the "no answer" nudge, a review,
+   whatever else a turn does at its end), and the loop waits in Thinking for the turn to end
+   before it listens. On the test home (Haiku, no memory, nothing after the answer) this never
+   showed.
+2. **A short answer is "listened" over.** In the loop (`voiceStep`, both `lib/voiceLoop.ts` and
+   GaryKit's `VoiceLoop.swift`), `turnEnded` while Thinking goes straight to Listening, even
+   when the answer's speech is still being fetched and has not started to play. The clip then
+   plays while the state says Listening with the microphone open (the owner's agent's own run
+   on the test home shows it: Listening at 9.2 s, the speech requested at 9.9 s).
+3. **Memory holds a spoken answer back**: the first message of a chat waits for recall up to
+   `first_recall_timeout_ms` (30 s); here 8.4 s of silence before anything.
+4. **No model was chosen for voice**, so it used the chat's (Opus). He expected talk mode to
+   switch by itself. `[voice] model` and `effort` are empty in his config.
+5. **The voice.** With no voice chosen the daemon picks the account's first stock voice (an
+   American English one) on `eleven_flash_v2_5` with no language given, reading Norwegian. And
+   on the phone everything is played through Apple's voice-processing path (`.voiceChat` and
+   `setVoiceProcessingEnabled`), which sounds like a phone call, to cancel an echo that only
+   matters when "interrupt by talking" is on, which is off by default.
+
+What done means:
+
+- **He talks, Gary answers, and the moment Gary has said the last word it listens again**, on
+  his kind of Gary: Opus or any model, memory on, next-step buttons on, reviews on, a short
+  answer, a long one, one with tool calls, one that hands over to a subagent. Nothing a turn
+  does after its answer keeps voice mode from listening, and nothing is "listened" over while
+  Gary still talks. Decide where each part is fixed (the daemon ending a spoken turn promptly
+  and not doing work that is useless in a spoken turn; the loop; both); the next-step buttons
+  have no use in a spoken turn. Typed turns behave exactly as before.
+- **A spoken turn starts answering fast**: memory may help it but never holds it back for more
+  than about a second, the first message included; what comes late is used when it is there.
+- **Talk mode has a model of its own without him setting one up**: with nothing chosen it runs
+  on a fast model where one can be found (decide the rule and say it in Settings; "Same as the
+  chat" stays a choice), and the model and effort can be changed right where he sees them in
+  the voice panel, not only in Settings.
+- **It sounds good in Norwegian and in English.** The language of the answer reaches the voice
+  (the one he set, or the one his words were heard in), the default voice and speech model are
+  chosen for how they sound in the language spoken (the owner is choosing between samples;
+  make the speech model a choice in Settings > Voice next to the voice, from what the account
+  offers), and on the phone Gary's voice comes out in full quality: the call-quality path is
+  used only while "interrupt by talking" is on, and Settings says what that costs.
+- **The next "it does not work on my phone" can be answered from the server.** Voice mode
+  (phone and web) sends its trace to its Gary: every phase change with its reason, what was
+  asked of the daemon and how long it took, the microphone's level when it decided someone
+  spoke or stopped, clip timings, errors; no audio and none of his words. The daemon keeps the
+  last sessions' traces under `cache/` in the Gary home, small and capped, readable by the
+  owner's agent. One switch in Settings > Voice, on by default.
+- Two leftovers from the first rounds on the phone: in voice mode the approval card shows twice
+  (in the transcript and in the panel); and the wave button is faint and grey in the Folio
+  theme.
+
+Proof: every cause above reproduced before it is fixed and shown gone after: in tests (the
+loop's Vitest and Swift tests get the cases; the daemon's get a turn with `suggest`, a nudge, a
+review and slow memory after and before the answer), and **for real**: a throwaway home set up
+like the owner's (default model `claude/claude-opus-5-5` at medium on the subscription
+provider, `[suggestions]` and `[review]` as his are, memory off unless you can run the engine
+against an empty bank) with spoken turns (`voice: true`) on the real model, timing from the
+last text to the end of the turn, before and after. For this round you may make up to 15 short
+real turns on Opus and 15 on Haiku. No real ElevenLabs calls except: up to 10 short
+`/v1/voice/speak` calls through a test daemon to check that the language reaches the voice (the
+owner's agent puts the key in your throwaway home if you ask in your report; without it, test
+against the fake).
+
+**Phase 14** (API 29): the daemon, and the desktop app and web UI, with `build:web` committed.
+**Phase 14b**: the iPhone app: the same loop fix ported with its tests, the sound, the trace,
+the model in the panel, the two leftovers. Rules as in the other phone phases; this time you
+may compile: push the branch and run `gh workflow run ios.yml -R TheSolyboy/gary --ref <branch>`
+(at most three times; it takes about 25 minutes, compiles, runs the unit and UI tests on a
+simulator and makes screenshots: `gh run watch`, `gh run view --log-failed`, `gh run download`),
+and look at the screenshots of what you changed.
+
+## Auto mode (phases 15 and 16)
+
+The owner, in the same message:
+
+> Wouldn't this be smart to add as a mode that is always on? Or dynamic, so it decides itself.
+
+"This" is what voice mode does: a fast model answers, and what is harder goes to a smarter
+subagent. Decided (the owner's agent):
+
+- It becomes a **mode he can pick wherever he picks a model: "Auto"**, for a chat, for an
+  agent, and as the default for new chats (that is his "always on": he sets it as the
+  default). Fixed models stay as they are, and Auto is not the default until he makes it so.
+- In Auto a **fast model** answers and decides, turn by turn, whether the message is one for
+  the **smart model** (that is his "dynamic"). Both are settings (`[auto] fast`, `smart`;
+  empty smart: the default model), with their efforts.
+- Unlike voice, the fast model here is **not held to reading**: Auto is about speed and
+  quota, not safety. It has the tools and the approval rules any turn has. Voice keeps its own
+  switch; a spoken turn in an Auto chat follows voice's rules.
+- When it hands over, the **smart model gets the conversation, not a summary**, works with the
+  full tools, and **its answer is the answer he reads**, word for word, marked with the model
+  that wrote it. The fast model does not retell it (in a spoken turn it may say it shorter).
+- He can **overrule it for one message**, both ways (this one to the smart model; this one
+  stays fast), from the composer and by a slash command, and an answer from the fast model has
+  a way to "ask the smart model instead".
+- He always sees **which model answered** and, over time, what Auto saved: the usage views
+  split fast and smart.
+- The weak point is the fast model not knowing it is out of its depth. So before anyone calls
+  this good: **measure it** with the eval set (`docs/evals.md`, `evals/`), extended with
+  messages that must be handed over and messages that must not: how often it hands over when
+  it should and when it should not, answer quality against always-smart, tokens and time
+  against always-smart and always-fast. The numbers go in the handoff and decide what the
+  Settings text may promise. If the fast model's own judgement is not good enough, say so and
+  say what would be (a rule on top of it, a cheap classifier call, the smart model deciding
+  only on doubt): do not ship a mode that quietly gives worse answers.
+
+**Phase 15** (API 30): the daemon: the mode, the hand-over, the settings, the per-message
+overrule, usage split, the prompt cache with two models in one chat (phase 11 solved this for
+voice: reuse it), the evals and their numbers. Real model calls allowed for the evals: Haiku
+as fast, Sonnet and Opus as smart, at most 150 calls in all; say what it cost.
+**Phase 16**: the desktop app and web UI, then the iPhone app: Auto in every model picker, the
+settings, the overrule, the marks, the usage split; `build:web`; the phone compiled the same
+way as in phase 14b.
+
 ## Handoff notes
 
 (Each phase appends here.)
