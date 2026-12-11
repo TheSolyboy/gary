@@ -301,13 +301,20 @@ struct VoiceWhoPicker: View {
 
     @ViewBuilder
     private func parts(_ who: VoiceWho) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "mic")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Palette.dim)
-                .accessibilityHidden(true)
-            modelMenu(who)
-            effortMenu(who)
+        // the two menus side by side, or under each other when large type has no room for both
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                Image(systemName: "mic")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Palette.dim)
+                    .accessibilityHidden(true)
+                modelMenu(who)
+                effortMenu(who)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                modelMenu(who)
+                effortMenu(who)
+            }
         }
         Text(voiceTalkingWhy(who))
             .font(Typeface.chip)
