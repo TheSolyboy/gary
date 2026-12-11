@@ -1461,7 +1461,7 @@ struct VoiceModeSettings: View {
             }
             .accessibilityIdentifier("voice-read-only")
             SettingToggle(
-                title: "Keep a trace on Gary", hint: voiceTraceHint, on: voice.trace ?? true,
+                title: "Keep a trace on Gary", hint: voiceTraceHint, on: voice.trace == true,
                 disabled: app.savingConfig
             ) { on in
                 Task { await app.changeConfig(["voice": .object(["trace": .bool(on)])]) }
@@ -1516,7 +1516,7 @@ struct VoiceModeSettings: View {
                     get: { voice.ttsModel },
                     set: { id in Task { await app.changeConfig(["voice": .object(["tts_model": .string(id)])]) } })
             ) {
-                if !known { Text(voice.ttsModel).tag(voice.ttsModel) }
+                if !known && !voice.ttsModel.isEmpty { Text(voice.ttsModel).tag(voice.ttsModel) }
                 ForEach(list) { model in
                     Text(model.speaks(voice.language) ? model.name : "\(model.name) (not your language)").tag(model.id)
                 }

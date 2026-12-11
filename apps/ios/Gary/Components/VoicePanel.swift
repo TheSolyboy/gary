@@ -50,6 +50,8 @@ struct VoicePanel: View {
                 ApprovalCard(row: approval, reason: approval.approval?.reason ?? "") { row, approved in
                     Task { await chat.answer(row, approved: approved) }
                 }
+                // a container: without this its identifier replaces Deny's and the hold's own
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("voice-approval")
             }
             if let failure = state.failure {

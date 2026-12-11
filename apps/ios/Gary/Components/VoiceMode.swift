@@ -179,8 +179,12 @@ final class VoiceEngine {
     private var attached = false
     /// The engine has Apple's voice processing on (the call path), nil before it first started.
     private(set) var processing: Bool?
-    /// How far behind the player Gary is heard, in samples of playFormat (the output's latency).
-    private(set) var lag = 0.0
+    /// How far behind the player Gary is heard, in samples of playFormat (the output's latency),
+    /// read each time a clip is given, so a headset that comes or goes counts at once.
+    var lag: Double {
+        let session = AVAudioSession.sharedInstance()
+        return max(0, session.outputLatency + session.ioBufferDuration) * playFormat.sampleRate
+    }
 
     /// Start the session and the engine with the microphone's tap. Answers the microphone's format.
     /// `call`: the call path, for "Interrupt by talking" (echo cancellation, call quality).
@@ -220,7 +224,6 @@ final class VoiceEngine {
         }
         player.play()
         running = true
-        lag = max(0, session.outputLatency + session.ioBufferDuration) * playFormat.sampleRate
         return format
     }
 

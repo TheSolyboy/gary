@@ -17,8 +17,9 @@ final class VoiceThreeTests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 30), "the approval never reached the panel")
         let line = app.descendants(matching: .any).matching(identifier: "approval-in-panel").firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 5), "the transcript does not say where to answer")
-        let denies = app.descendants(matching: .any).matching(identifier: "deny")
-        XCTAssertEqual(denies.count, 1, "the approval card is drawn twice")
+        // one Deny on screen: the panel's (counted by its words, whatever its identifier)
+        let denies = app.buttons.matching(NSPredicate(format: "label == %@", "Deny"))
+        XCTAssertEqual(denies.count, 1, "the approval card is not drawn exactly once")
     }
 
     @MainActor
