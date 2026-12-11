@@ -53,7 +53,7 @@ public func rmsOf(_ samples: [Float]) -> Double {
     return samples.isEmpty ? 0 : (sum / Double(samples.count)).squareRoot()
 }
 
-public enum EndEvent: Sendable, Equatable {
+public enum EndEvent: String, Sendable, Equatable {
     case start, end, drop
 }
 

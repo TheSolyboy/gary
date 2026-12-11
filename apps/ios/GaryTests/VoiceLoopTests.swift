@@ -38,7 +38,7 @@ struct VoiceLoopTests {
         s = voiceStep(s, .said)
         #expect(s.phase == .thinking)
         s = voiceStep(s, .say("More."))
-        s = voiceStep(s, .turnEnded)
+        s = voiceStep(s, .turnEnded(speaking: false))
         #expect(s.phase == .speaking) // still saying the last of it
         s = voiceStep(s, .said)
         #expect(s.phase == .listening)
@@ -46,8 +46,28 @@ struct VoiceLoopTests {
         #expect(s.heard == "Hello Gary")
     }
 
+    @Test func aTurnThatEndsWhileItsLastWordsAreStillOnTheirWaySaysThemBeforeItListens() {
+        // voice, third round, cause 2: a short answer's only clip was asked for (or still being
+        // fetched) when the turn ended in thinking, and the loop went straight to listening, so
+        // the clip then played over an open microphone
+        var s = run(asked + [.turnEnded(speaking: true)])
+        #expect(s.phase == .speaking)
+        #expect(s.turnDone)
+        #expect(!voiceListens(s.phase))
+        s = voiceStep(s, .say("Hi there."))
+        #expect(s.phase == .speaking)
+        s = voiceStep(s, .said)
+        #expect(s.phase == .listening)
+        // the clip failed instead: listening, with the note
+        let failed = voiceStep(run(asked + [.turnEnded(speaking: true)]), .speechFailed(""))
+        #expect(failed.phase == .listening)
+        // muted (he interrupted): nothing more is said, listening at once
+        let muted = run(asked + [.interrupt, .turnEnded(speaking: true)])
+        #expect(muted.phase == .listening)
+    }
+
     @Test func anAnswerWithNothingToSayGoesStraightBackToListeningWhenTheTurnEnds() {
-        let s = run(asked + [.turnEnded])
+        let s = run(asked + [.turnEnded(speaking: false)])
         #expect(s.phase == .listening)
     }
 
@@ -121,9 +141,9 @@ struct VoiceLoopTests {
     }
 
     @Test func anApprovalAnsweredAfterTheTurnAlreadyEndedGoesBackToListening() {
-        let s = run(asked + [.approval, .turnEnded])
+        let s = run(asked + [.approval, .turnEnded(speaking: false)])
         #expect(s.phase == .listening)
-        #expect(run(asked + [.approval, .say("x"), .turnEnded, .approved]).phase == .listening)
+        #expect(run(asked + [.approval, .say("x"), .turnEnded(speaking: false), .approved]).phase == .listening)
     }
 
     @Test func aQuestionIsReadOutAndHisNextWordsAnswerIt() {
@@ -174,10 +194,10 @@ struct VoiceLoopTests {
         #expect(s.muted == true)
         #expect(s.note == VoiceNote(kind: .speechFailed, message: VoiceWords.speechFailed))
         #expect(voiceStep(s, .say("Second.")).phase == .thinking)
-        s = voiceStep(s, .turnEnded)
+        s = voiceStep(s, .turnEnded(speaking: false))
         #expect(s.phase == .listening)
         // after the turn already ended
-        #expect(run(asked + [.say("x"), .turnEnded, .speechFailed("down")]).phase == .listening)
+        #expect(run(asked + [.say("x"), .turnEnded(speaking: false), .speechFailed("down")]).phase == .listening)
     }
 
     @Test func openingAgainAfterAFailureStartsAfreshAndClosingIsOffFromAnywhere() {
@@ -199,6 +219,15 @@ struct VoiceLoopTests {
         }
         #expect(voiceStep(run([.open]), .approval).phase == .opening)
         #expect(voiceStep(run(opened), .micReady).phase == .listening)
+    }
+
+    @Test func everyEventHasTheDesktopsName() {
+        // the trace's `reason` is the event's name as lib/voiceLoop.ts has it
+        #expect(VoiceEvent.turnEnded(speaking: true).name == "turn-ended")
+        #expect(VoiceEvent.speechStart.name == "speech-start")
+        #expect(VoiceEvent.hearingFailed(status: nil, message: "").name == "hearing-failed")
+        #expect(VoiceEvent.micReady.name == "mic-ready")
+        #expect(VoiceEvent.release(enough: true).name == "release")
     }
 
     @Test func hasAShortLabelForEveryPhase() {

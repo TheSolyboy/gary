@@ -452,6 +452,23 @@ public func answerSoFar(_ items: [Item]) -> String {
     return texts.joined(separator: "\n\n")
 }
 
+/// The answer's text so far is complete: after it came something that is not text (a tool call, a
+/// question), so the model has finished what it said before it, whatever its last character is.
+public func textClosed(_ items: [Item]) -> Bool {
+    var after = false
+    for item in items.reversed() {
+        switch item {
+        case .user:
+            return false
+        case .text:
+            return after
+        default:
+            after = true
+        }
+    }
+    return false
+}
+
 /**
  Pieces waiting to be spoken, joined so each request to the provider carries a good amount of
  text: the first alone (so speech starts soon), then whatever has piled up, up to `most`

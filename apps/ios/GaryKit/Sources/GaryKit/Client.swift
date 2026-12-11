@@ -697,13 +697,16 @@ public final class GaryClient: Sendable {
     /// not stop the turn, only interrupt() does. `attachments` are upload ids. `step`: a next-step
     /// button the owner tapped (API 20): `text` is its prompt, its label is what the chat shows,
     /// and its action is expanded by the daemon. `voice`: the text was spoken in voice mode (API
-    /// 25): for this turn only the model is told to answer in short spoken sentences.
+    /// 25): for this turn only the model is told to answer in short spoken sentences. `language`:
+    /// the short code the spoken words were heard in (API 29), so the model answers in it.
     public func turn(
-        _ session: String, text: String, attachments: [String] = [], step: NextStep? = nil, voice: Bool = false
+        _ session: String, text: String, attachments: [String] = [], step: NextStep? = nil, voice: Bool = false,
+        language: String = ""
     ) -> AsyncThrowingStream<WireEvent, any Error> {
         var body: [String: JSONValue] = ["text": .string(text)]
         if !attachments.isEmpty { body["attachments"] = .array(attachments.map(JSONValue.string)) }
         if voice { body["voice"] = .bool(true) }
+        if voice && !language.isEmpty { body["language"] = .string(language) }
         if let step {
             body["label"] = .string(step.label)
             if !step.action.isEmpty { body["action"] = .string(step.action) }

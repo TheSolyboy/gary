@@ -202,6 +202,45 @@ struct VoiceSpeakableTests {
     }
 }
 
+@Suite("The text before a tool call is complete")
+struct VoiceTextClosedTests {
+    let text = Item.text(key: "t", text: "I will hand that to a helper.")
+    let tools = Item.tools(key: "k", rows: [])
+    let user = Item.user(key: "u", text: "x", attachments: [])
+
+    @Test func isClosedWhenAToolCallAQuestionOrTheLikeCameAfterTheText() {
+        #expect(textClosed([user, text, tools]))
+        #expect(textClosed([user, text, .notice(key: "n", tone: .muted, text: "x")]))
+        #expect(textClosed([user, .recall(key: "r", ms: 1, results: 1, outcome: "ok"), text, tools, tools]))
+    }
+
+    @Test func isOpenWhileTheTextIsTheLastThingOrThereIsNone() {
+        #expect(!textClosed([user, text]))
+        #expect(!textClosed([user, text, tools, text]))
+        #expect(!textClosed([user, tools]))
+        #expect(!textClosed([user]))
+        #expect(!textClosed([]))
+    }
+
+    @Test func onlyLooksAtTheNewestMessagesTurn() {
+        #expect(!textClosed([text, tools, user, text]))
+        #expect(!textClosed([text, user, tools]))
+    }
+
+    @Test func letsTheLastSentenceOutPushedWhileOpenItWaitsEndedItIsSaid() {
+        let sentences = Sentences()
+        #expect(sentences.push("I will hand that to a helper.") == [])
+        let ended = Sentences()
+        #expect(ended.end("I will hand that to a helper.") == ["I will hand that to a helper."])
+        // and what follows later (the outcome) is new text, not said twice
+        let again = Sentences()
+        #expect(again.end("I will hand that to a helper.") == ["I will hand that to a helper."])
+        #expect(
+            again.push("I will hand that to a helper.\n\nThe helper is done. The folder is gone.")
+                == ["The helper is done."])
+    }
+}
+
 @Suite("Pieces per request, and a question said aloud")
 struct VoiceChunkTests {
     @Test func sendsTheFirstPieceAloneThenWhatHasPiledUpTogether() {

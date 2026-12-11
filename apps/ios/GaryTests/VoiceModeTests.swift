@@ -86,6 +86,50 @@ struct VoiceRouteTests {
         #expect(body == ["text": "hello", "voice": true])
     }
 
+    @Test func readsAndSendsTheThirdRoundsShapes() async throws {
+        // as a real gary serve answered at API 29 (logs/capture2.txt in the scratch dir)
+        let transport = FakeTransport()
+        transport.answer(
+            "GET /v1/voice/models",
+            json: #"{"models": [{"id": "eleven_flash_v2_5", "name": "Eleven Flash v2.5", "languages": ["en", "no"], "description": "Ultra-fast model optimized for real-time use", "most_chars": 40000}, {"id": "eleven_multilingual_v2", "name": "Eleven Multilingual v2", "languages": ["en"]}], "chosen": "eleven_flash_v2_5"}"#)
+        transport.answer("GET /v1/voice/voices?language=no", json: realVoices)
+        transport.answer("POST /v1/voice/trace", json: #"{"kept": 1, "dropped": 0}"#)
+        transport.answer("POST /v1/voice/transcribe", json: #"{"text": "hei", "language": "no", "ms": 5}"#)
+        transport.answer("POST /v1/voice/speak", json: "ID3")
+        let client = makeClient(transport)
+        let models = try await client.voiceModels()
+        #expect(models.chosen == "eleven_flash_v2_5")
+        #expect(models.models[0] == SpeechModel(id: "eleven_flash_v2_5", name: "Eleven Flash v2.5", languages: ["en", "no"], description: "Ultra-fast model optimized for real-time use", mostChars: 40000))
+        #expect(models.models[1].description == nil && models.models[1].mostChars == nil)
+        #expect(try await client.voices(language: "no").defaultID == "voice00")
+        let answer = try await client.voiceTrace(id: "abc123", client: "ios", events: [["t": 1, "kind": "open"]])
+        #expect(answer.kept == 1 && !answer.off)
+        let sent = try JSONDecoder().decode(JSONValue.self, from: try #require(transport.requests.last?.httpBody))
+        #expect(sent == ["id": "abc123", "client": "ios", "events": [["t": 1, "kind": "open"]]])
+        let off = try JSONDecoder().decode(VoiceTraceAnswer.self, from: Data(#"{"kept": 0, "dropped": 0, "off": true}"#.utf8))
+        #expect(off.off)
+        #expect(try await client.transcribe(VoiceRecording(data: Data([1]), type: "audio/mp4")).language == "no")
+        _ = try await client.speak("Hei der.", language: "no")
+        let spoken = try JSONDecoder().decode(JSONValue.self, from: try #require(transport.requests.last?.httpBody))
+        #expect(spoken == ["text": "Hei der.", "language": "no"])
+        // a voice from a list with languages (API 29)
+        let checked = try JSONDecoder().decode(VoiceInfo.self, from: Data(#"{"id": "v", "name": "V", "languages": ["no", "en"]}"#.utf8))
+        #expect(checked.languages == ["no", "en"])
+    }
+
+    @Test func aSpokenTurnCarriesTheLanguageItWasHeardIn() async throws {
+        let transport = FakeTransport()
+        transport.stream([.head(200), sseBytes("id: 1\nevent: stream_end\ndata: {\"type\": \"stream_end\"}\n\n")])
+        for try await _ in makeClient(transport).turn("s1", text: "Hallo?", voice: true, language: "no") {}
+        let body = try JSONDecoder().decode(JSONValue.self, from: try #require(transport.requests.last?.httpBody))
+        #expect(body == ["text": "Hallo?", "voice": true, "language": "no"])
+        // a typed turn never carries one
+        transport.stream([.head(200), sseBytes("id: 1\nevent: stream_end\ndata: {\"type\": \"stream_end\"}\n\n")])
+        for try await _ in makeClient(transport).turn("s1", text: "Hallo?", language: "no") {}
+        let typed = try JSONDecoder().decode(JSONValue.self, from: try #require(transport.requests.last?.httpBody))
+        #expect(typed == ["text": "Hallo?"])
+    }
+
     @Test func theConfigCarriesVoiceAndTheFeatureRow() throws {
         let config = try JSONDecoder().decode(
             ConfigState.self, from: Data(#"{"model": "x", "voice": \#(realVoice), "secrets": {"ELEVENLABS_API_KEY": true}}"#.utf8))
@@ -155,8 +199,12 @@ final class FakeSpeaker: VoiceSpeaker {
     let events: VoiceSpeakerEvents
     var said: [String] = []
     var queued: [String] = []
+    /// What each clip given would fetch, in order.
+    var fetches: [@Sendable () async throws -> Data] = []
     var hushes = 0
     var level = -100.0
+    /// A clip started playing and has not been played to its end.
+    var playing = false
 
     init(_ events: VoiceSpeakerEvents) {
         self.events = events
@@ -165,13 +213,19 @@ final class FakeSpeaker: VoiceSpeaker {
     func say(_ text: String, fetch: @escaping @Sendable () async throws -> Data) {
         said.append(text)
         queued.append(text)
+        fetches.append(fetch)
     }
     var pending: Int { queued.count }
+    var active: Bool { !queued.isEmpty || playing }
     func hush() {
         hushes += 1
         queued = []
+        playing = false
     }
-    func close() { queued = [] }
+    func close() {
+        queued = []
+        playing = false
+    }
     func sound() -> VoiceSound { VoiceSound(level: 0.5, instant: 0.5) }
     func db() -> Double { level }
     func tick() {}
@@ -179,11 +233,13 @@ final class FakeSpeaker: VoiceSpeaker {
     /// The next clip starts playing.
     func play() {
         guard !queued.isEmpty else { return }
+        playing = true
         events.onClip(queued.removeFirst())
     }
 
     /// Everything given has been played.
     func done() {
+        playing = false
         events.onIdle()
     }
 }
@@ -192,24 +248,57 @@ final class FakeSpeaker: VoiceSpeaker {
 @MainActor
 final class FakeChat: VoiceHost {
     var sent: [String] = []
+    /// The language each message went with.
+    var sentIn: [String] = []
     var answers: [(String, String)] = []
     var interrupts = 0
     var heard = "What is in the backup folder?"
+    /// The language the recording is heard in.
+    var heardIn = ""
     var hearingError: (any Error)? = nil
     var accept = true
+    /// The language each clip was asked in.
+    var spokenIn: [String] = []
+    /// Where the trace goes (nil: this Gary keeps none).
+    var traces: TraceBox? = nil
 
-    func send(_ text: String) async -> Bool {
+    func send(_ text: String, language: String) async -> Bool {
         sent.append(text)
+        sentIn.append(language)
         return accept
     }
     func answer(question: String, text: String) async { answers.append((question, text)) }
     func interruptTurn() async { interrupts += 1 }
-    func transcribe(_ recording: VoiceRecording) async throws -> String {
+    func transcribe(_ recording: VoiceRecording) async throws -> Transcription {
         if let hearingError { throw hearingError }
-        return heard
+        return Transcription(text: heard, language: heardIn, ms: 5)
     }
-    func speech(for text: String) -> @Sendable () async throws -> Data {
-        { Data() }
+    func speech(for text: String, language: String) -> @Sendable () async throws -> Data {
+        spokenIn.append(language)
+        return { Data() }
+    }
+    func traceSender() -> VoiceTraceSend? {
+        guard let traces else { return nil }
+        return { id, events in
+            await traces.add(id, events)
+            return false
+        }
+    }
+}
+
+/// What a trace sent: each batch with its session's id.
+@MainActor
+final class TraceBox {
+    var batches: [(id: String, events: [JSONValue])] = []
+    var events: [JSONValue] { batches.flatMap(\.events) }
+
+    func add(_ id: String, _ events: [JSONValue]) {
+        batches.append((id, events))
+    }
+
+    /// The events of one kind, as objects.
+    func kind(_ kind: String) -> [[String: JSONValue]] {
+        events.compactMap(\.objectValue).filter { $0["kind"] == .string(kind) }
     }
 }
 
@@ -256,7 +345,7 @@ final class SpeakerBox {
 }
 
 @MainActor
-func rig(micError: VoiceMicError? = nil, bargeIn: Bool = false) async -> Rig {
+func rig(micError: VoiceMicError? = nil, bargeIn: Bool = false, traces: TraceBox? = nil) async -> Rig {
     let mic = FakeMic()
     let clock = Clock()
     let box = SpeakerBox()
@@ -273,6 +362,7 @@ func rig(micError: VoiceMicError? = nil, bargeIn: Bool = false) async -> Rig {
         now: { clock.ms })
     driver.bargeIn = { bargeIn }
     let chat = FakeChat()
+    chat.traces = traces
     driver.open(chat)
     await driver.settled()
     return Rig(driver: driver, mic: mic, chat: chat, clock: clock, speakers: box)
@@ -370,6 +460,9 @@ struct VoiceDriverTests {
         r.driver.follow(answer("Deleting it now.", extra: approval))
         #expect(r.driver.state.phase == .waiting)
         #expect(r.driver.state.note?.kind == .approval)
+        // what came before the call is said first (phase 12 on the desktop), then the one line
+        #expect(r.speaker.said == ["Deleting it now."])
+        r.speaker.play()
         #expect(r.speaker.said.last == VoiceWords.approvalLine)
         // he talks: nothing is heard or sent
         r.hear(-20, for: 1500)
@@ -382,6 +475,109 @@ struct VoiceDriverTests {
         answered.answerApproval(id: "t1", approved: true)
         r.driver.follow(answered)
         #expect(r.driver.state.phase == .thinking)
+    }
+
+    @Test func aTurnThatEndsWhileItsLastWordsAreOnTheirWaySaysThemBeforeItListens() async {
+        // voice, third round, cause 2: an approval answered while its one line was still being
+        // fetched, and the turn then ended with nothing more to say. The old loop went from
+        // thinking straight to listening, which hushed the line (or, on a slower speaker, let it
+        // play over an open microphone)
+        let r = await rig()
+        await r.say()
+        r.driver.follow(answer("Deleting it now. "))
+        #expect(r.speaker.said == ["Deleting it now."])
+        r.speaker.play()
+        r.speaker.done()
+        #expect(r.driver.state.phase == .thinking)
+        let approval = [
+            WireEvent("tool_started", seq: 2, ["id": "t1", "name": "terminal", "summary": "rm -rf build-old"]),
+            WireEvent("approval_needed", seq: 3, ["id": "t1", "reason": "deletes files"]),
+        ]
+        r.driver.follow(answer("Deleting it now. ", extra: approval))
+        #expect(r.speaker.said.last == VoiceWords.approvalLine)
+        var answered = answer("Deleting it now. ", extra: approval)
+        answered.answerApproval(id: "t1", approved: true)
+        r.driver.follow(answered)
+        #expect(r.driver.state.phase == .thinking)
+        let hushes = r.speaker.hushes
+        answered.running = false
+        r.driver.follow(answered)
+        #expect(r.driver.state.phase == .speaking)
+        #expect(r.driver.state.turnDone)
+        #expect(r.speaker.hushes == hushes)
+        #expect(r.speaker.said.last == VoiceWords.approvalLine)
+        #expect(!r.mic.recording)
+        r.speaker.play()
+        #expect(r.driver.state.phase == .speaking)
+        r.speaker.done()
+        #expect(r.driver.state.phase == .listening)
+        #expect(r.mic.recording)
+    }
+
+    @Test func whatIsSaidBeforeAHandOverIsSpokenAtOnceAndNotTwice() async {
+        // the desktop's speakSoFar (phase 12): text followed by a tool call is complete, its last
+        // sentence included, and is said while the subagent works, not when the turn is over
+        let r = await rig()
+        await r.say()
+        let handOver = [
+            WireEvent("tool_started", seq: 2, ["id": "d1", "name": "delegate", "summary": "1 task: Tidy the folder"])
+        ]
+        r.driver.follow(answer("I will hand that to a helper.", extra: handOver))
+        #expect(r.speaker.said == ["I will hand that to a helper."])
+        #expect(r.driver.state.phase == .speaking)
+        r.speaker.play()
+        r.speaker.done()
+        #expect(r.driver.state.phase == .thinking)
+        let outcome = handOver + [
+            WireEvent("tool_finished", seq: 3, ["id": "d1", "ok": true, "summary": "done"]),
+            WireEvent("text_delta", seq: 4, ["text": "The helper is done. The folder is gone."]),
+        ]
+        r.driver.follow(answer("I will hand that to a helper.", running: false, extra: outcome))
+        #expect(r.speaker.said == ["I will hand that to a helper.", "The helper is done. The folder is gone."])
+        r.speaker.play()
+        r.speaker.done()
+        #expect(r.driver.state.phase == .listening)
+    }
+
+    @Test func anApprovalLetsWhatWasSaidBeforeItPlayOutThenSaysItsLine() async {
+        // phase 12's change on the desktop: the words before the call are not cut off
+        let r = await rig()
+        await r.say()
+        let approval = [
+            WireEvent("tool_started", seq: 2, ["id": "t1", "name": "terminal", "summary": "rm -rf build-old"]),
+            WireEvent("approval_needed", seq: 3, ["id": "t1", "reason": "deletes files"]),
+        ]
+        r.driver.follow(answer("I will delete the old builds.", extra: approval))
+        #expect(r.driver.state.phase == .waiting)
+        #expect(r.speaker.said == ["I will delete the old builds."])
+        r.speaker.play()
+        r.speaker.done()
+        #expect(r.speaker.said == ["I will delete the old builds.", VoiceWords.approvalLine])
+        #expect(!r.mic.recording)
+    }
+
+    @Test func aShortAnswerIsNeverListenedOverHoweverItsClipComes() async {
+        // the desktop's e2e "a short answer": the clip asked for while the answer streams, all at
+        // once with the end, or after the end; never listening before the last word is played
+        for way in ["streamed", "all at once", "late"] {
+            let r = await rig()
+            await r.say()
+            if way == "streamed" {
+                r.driver.follow(answer("Hi there."))
+                r.driver.follow(answer("Hi there.", running: false))
+            } else {
+                r.driver.follow(answer(""))
+                r.driver.follow(answer("Hi there.", running: false))
+            }
+            #expect(r.speaker.said == ["Hi there."], "\(way)")
+            #expect(r.driver.state.phase == .speaking, "\(way)")
+            #expect(!r.mic.recording, "\(way)")
+            if way == "late" { r.hear(-70, for: 700) }
+            r.speaker.play()
+            #expect(r.driver.state.phase == .speaking, "\(way)")
+            r.speaker.done()
+            #expect(r.driver.state.phase == .listening, "\(way)")
+        }
     }
 
     @Test func aQuestionIsReadOutAndAnsweredByVoice() async {
@@ -742,5 +938,18 @@ struct VoiceSoundTests {
         #expect(line.add(text: "Three.", samples: [0.1], now: 500) == 500)
         line.clear()
         #expect(!line.sounding(now: 0))
+    }
+
+    @Test func aClipIsHeardAsLateAsTheOutputLags() {
+        // Bluetooth plays a fifth of a second behind the player: the caption, the sound drawn and
+        // the end come when it is heard, so listening never starts over its last word
+        var line = ClipTimeline(rate: 100)
+        line.lag = 20
+        line.add(text: "One.", samples: [Float](repeating: 0.5, count: 100), now: 0)
+        #expect(line.begun(now: 10).isEmpty)
+        #expect(line.begun(now: 16) == ["One."])
+        #expect(line.sounding(now: 110))
+        #expect(!line.sounding(now: 120))
+        #expect(line.window(now: 22, count: 4) == [0, 0, 0.5, 0.5])
     }
 }

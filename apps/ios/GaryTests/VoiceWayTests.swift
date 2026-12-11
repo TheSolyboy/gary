@@ -122,3 +122,147 @@ struct TalkWayTests {
         #expect(voiceHelperLine(transcript) == nil)
     }
 }
+
+// --- voice, third round (API 29) ----------------------------------------------------------------
+
+/// GET /v1/voice from a real gary serve at API 29 (voice off, the defaults), as it came.
+let realVoice29 = #"{"enabled": false, "ready": false, "provider": "elevenlabs", "voice": "", "tts_model": "eleven_flash_v2_5", "stt_model": "scribe_v3", "language": "", "model": "", "effort": "", "read_only": true, "trace": true, "fast": {"claude": "claude/claude-haiku-5-5"}}"#
+
+private let chatModel = "claude/claude-opus-5-5"
+
+@Suite("Who talks in voice mode, API 29")
+struct VoiceWhoTests {
+    let base = VoiceSettings(enabled: true, ready: true, readOnly: true, trace: true, fast: ["claude": "claude/claude-haiku-5-5"])
+
+    @Test func readsTheRealSettings() throws {
+        let real = try JSONDecoder().decode(VoiceSettings.self, from: Data(realVoice29.utf8))
+        #expect(real.trace == true)
+        #expect(real.fast == ["claude": "claude/claude-haiku-5-5"])
+        #expect(real.model == "")
+        #expect(hasVoiceThree(29) && !hasVoiceThree(28) && !hasVoiceThree(nil))
+    }
+
+    @Test func withNothingChosenIsTheFastModelOfTheChatsProviderAtLowEffort() {
+        let who = voiceWho(base, api: 29, chatModel: chatModel)
+        #expect(who == VoiceWho(model: "claude/claude-haiku-5-5", own: true, effort: "low", readOnly: true, known: true, choice: .auto))
+        #expect(voiceTalker(base, chatModel: chatModel, chatEffort: "medium", defaultEffort: nil, api: 29) == "Haiku 5.5 · low")
+        #expect(voiceTalkingWhy(who) == "is talking, picked for speed")
+        // an effort he set goes with it
+        var high = base
+        high.effort = "high"
+        #expect(voiceWho(high, api: 29, chatModel: chatModel).effort == "high")
+    }
+
+    @Test func aChatOnAProviderWithoutAFastModelTalksOnItsOwn() {
+        let who = voiceWho(base, api: 29, chatModel: "lokal/big-1")
+        #expect(who.model == "lokal/big-1")
+        #expect(!who.own)
+        #expect(who.effort == nil)
+        #expect(who.choice == .auto)
+        #expect(voiceTalkingWhy(who) == "is talking, the chat's own model")
+    }
+
+    @Test func chatIsTheChatsOwnAndAModelPickedIsThatModel() {
+        var same = base
+        same.model = "chat"
+        #expect(voiceWho(same, api: 29, chatModel: chatModel).model == chatModel)
+        #expect(!voiceWho(same, api: 29, chatModel: chatModel).own)
+        #expect(voiceWho(same, api: 29, chatModel: chatModel).choice == .chat)
+        #expect(voiceTalker(same, chatModel: chatModel, chatEffort: "high", defaultEffort: nil, api: 29) == "Opus 5.5 · high")
+        var picked = base
+        picked.model = "claude/claude-sonnet-5-5"
+        let who = voiceWho(picked, api: 29, chatModel: chatModel)
+        #expect(who.model == "claude/claude-sonnet-5-5")
+        #expect(who.own)
+        #expect(who.choice == .set)
+        #expect(voiceTalkingWhy(who) == "is talking")
+    }
+
+    @Test func onAPI28AnEmptyModelIsStillTheChatsOwn() {
+        #expect(voiceWho(base, api: 28, chatModel: chatModel).model == chatModel)
+        #expect(voiceTalker(base, chatModel: chatModel, chatEffort: "high", defaultEffort: nil, api: 28) == "Opus 5.5 · high")
+        // below API 28 nothing is known
+        #expect(voiceWho(base, api: 27, chatModel: chatModel) == VoiceWho(model: chatModel, own: false, effort: nil, readOnly: false, known: false, choice: .chat))
+    }
+
+    @Test func thePickersOwnChoicesSayWhatAutomaticPicks() {
+        let choices = voiceModelChoices(fast: "claude/claude-haiku-5-5")
+        #expect(choices[0].value == "" && choices[0].label == "Automatic" && choices[0].hint == "a fast model, Haiku 5.5 here")
+        #expect(choices[1].value == "chat" && choices[1].label == "Same as the chat")
+        #expect(voiceModelChoices()[0].hint == "a fast model of the chat's provider")
+        #expect(voiceModelWords("", api: 29) == "Automatic")
+        #expect(voiceModelWords("chat", api: 29) == "Same as the chat")
+        #expect(voiceModelWords("", api: 28) == "Same as the chat")
+        #expect(voiceEffortUnset(voiceWho(base, api: 29, chatModel: chatModel)) == "low, automatic")
+        var same = base
+        same.model = "chat"
+        #expect(voiceEffortUnset(voiceWho(same, api: 29, chatModel: chatModel)) == "the chat's effort")
+    }
+
+    @Test func settingsSaysWhatEachChoiceDoes() {
+        #expect(
+            voiceModelHint(base, chatModel: chatModel)
+                == "Automatic: a fast model of the chat's own provider answers when you talk, Haiku 5.5 for Opus 5.5, at low effort. A chat on a provider without one talks on its own model.")
+        #expect(voiceModelHint(base, chatModel: "lokal/big-1").contains("lokal has no small model Gary knows"))
+        var same = base
+        same.model = "chat"
+        #expect(voiceModelHint(same, chatModel: chatModel).hasPrefix("The chat's own model and effort"))
+        #expect(voiceEffortHint(base, chatModel: chatModel) == "Low with the fast model. Lower is faster.")
+        #expect(voiceEffortHint(same, chatModel: chatModel) == "The chat's own effort. Lower is faster.")
+        let list = SpeechModelList(
+            models: [
+                SpeechModel(id: "eleven_flash_v2_5", name: "Eleven Flash v2.5", languages: ["en", "no"]),
+                SpeechModel(id: "eleven_english", name: "Eleven English", languages: ["en"]),
+            ], chosen: "eleven_english")
+        #expect(speechModelHint(list, chosen: "eleven_english", language: "no").hasPrefix("Eleven English does not list"))
+        #expect(speechModelHint(list, chosen: "eleven_flash_v2_5", language: "no").hasPrefix("What makes Gary's voice"))
+        #expect(list.models[1].speaks("") && !list.models[1].speaks("no"))
+    }
+}
+
+@Suite("The Talk button reads in every theme")
+struct TalkInkTests {
+    func folio() -> Theme {
+        var out = Theme.gary
+        out.schema = 2
+        out.name = "Folio"
+        out.scheme = "light"
+        out.colors = Theme.Colors(
+            bg: "#faf9f5", accent: "#c96442", accent2: "#a9502f", text: "#1f1e1d", muted: "#6f6d66", dim: "#9a978e",
+            ok: "#3d7a4f", wait: "#6b5cc4", err: "#b8432f", link: "#2f62c4", panel: "#ffffff", glow: "#e7c3ae")
+        return out
+    }
+
+    @Test func garysOwnLooksAsItAlwaysDid() {
+        let rgb = palette(.gary)
+        let ground = rgb["bg"]!
+        let ready = talkInk(rgb, dimmed: false)
+        #expect(ready.glyph == rgb["o2"])
+        #expect(ready.ring == ground.mixed(with: rgb["o"]!, 0.55))
+        #expect(ready.fill == rgb["o"] && ready.fillAlpha == 0.16)
+        // dimmed, the grey was a little under 3:1 here too (2.9): it is darkened by one step
+        let dimmed = talkInk(rgb, dimmed: true)
+        let before = ground.mixed(with: rgb["mut"]!, 0.6)
+        #expect(before.contrast(ground) < 3 && before.contrast(ground) > 2.8)
+        #expect(dimmed.glyph == readable(before, on: ground, least: 3))
+        #expect(dimmed.glyph.contrast(ground) >= 3)
+    }
+
+    @Test func inFolioTheDimmedWaveIsNoLongerFaintAndGrey() {
+        // the leftover from the first rounds: at 60% opacity on paper the grey wave and its edge
+        // all but vanished
+        let rgb = palette(folio())
+        let ground = rgb["bg"]!
+        let before = ground.mixed(with: rgb["mut"]!, 0.6)
+        let edgeBefore = ground.mixed(with: rgb["tint"]!, 0.13 * 0.6)
+        let dimmed = talkInk(rgb, dimmed: true)
+        print("Folio dimmed glyph \(before.contrast(ground)) -> \(dimmed.glyph.contrast(ground)), edge \(edgeBefore.contrast(ground)) -> \(dimmed.ring.contrast(ground))")
+        #expect(before.contrast(ground) < 3)
+        #expect(dimmed.glyph.contrast(ground) >= 3)
+        #expect(dimmed.ring.contrast(ground) >= 1.6)
+        let ready = talkInk(rgb, dimmed: false)
+        print("Folio ready glyph \(ready.glyph.contrast(ground)), ring \(ground.mixed(with: rgb["o"]!, 0.55).contrast(ground)) -> \(ready.ring.contrast(ground))")
+        #expect(ready.glyph.contrast(ground) >= 3)
+        #expect(ready.ring.contrast(ground) >= 1.6)
+    }
+}

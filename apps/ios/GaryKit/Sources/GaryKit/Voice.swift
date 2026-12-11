@@ -11,6 +11,9 @@ public let voiceUsageAPI = 26
 /// A spoken turn's own model and effort, and "Voice may only read" (`model`, `effort`,
 /// `read_only` in /v1/voice and /v1/config).
 public let voiceModelAPI = 28
+/// Voice, third round: `model` "" is a fast model chosen by itself (`fast`) and "chat" the chat's
+/// own; the language heard goes with the turn and each clip; the speech models; the trace.
+public let voiceThreeAPI = 29
 
 /// Whether this Gary has voice mode (API 25). Below that the composer has no voice mode button
 /// and Settings > Voice says why.
@@ -23,7 +26,13 @@ public func hasVoiceModel(_ api: Int?) -> Bool {
     (api ?? 1) >= voiceModelAPI
 }
 
-/// GET /v1/voice and `voice` in /v1/config (API 25; the last three fields from API 28).
+/// Whether this Gary has voice's third round (API 29).
+public func hasVoiceThree(_ api: Int?) -> Bool {
+    (api ?? 1) >= voiceThreeAPI
+}
+
+/// GET /v1/voice and `voice` in /v1/config (API 25; model, effort and read_only from API 28,
+/// trace and fast from API 29).
 public struct VoiceSettings: Codable, Sendable, Equatable {
     public var enabled: Bool
     /// On, and the provider's key is set.
@@ -35,15 +44,22 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
     public var sttModel: String
     /// A short language code; "" means the provider detects it.
     public var language: String
-    /// The model a spoken turn runs on, "provider/model"; "" means the chat's own (API 28).
+    /// The model a spoken turn runs on, "provider/model"; "" means the chat's own (API 28). Since
+    /// API 29 "" means a fast model chosen by itself (`fast`) and "chat" the chat's own.
     public var model: String
-    /// The effort a spoken turn runs on; "" means the chat's own (API 28).
+    /// The effort a spoken turn runs on; "" means the chat's own (API 28; API 29: low with the
+    /// fast model).
     public var effort: String
     /// A spoken turn may only read; anything else goes to a subagent (API 28, on by default).
     public var readOnly: Bool
+    /// Voice mode sends its trace (no words, no audio) to the daemon (API 29; nil before it).
+    public var trace: Bool?
+    /// The fast model each provider talks on when `model` is "", "provider/model" by provider
+    /// (API 29; empty when none).
+    public var fast: [String: String]
 
     enum CodingKeys: String, CodingKey {
-        case enabled, ready, provider, voice, language, model, effort
+        case enabled, ready, provider, voice, language, model, effort, trace, fast
         case ttsModel = "tts_model"
         case sttModel = "stt_model"
         case readOnly = "read_only"
@@ -52,7 +68,8 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
     public init(
         enabled: Bool, ready: Bool, provider: String = "elevenlabs", voice: String = "",
         ttsModel: String = "", sttModel: String = "", language: String = "",
-        model: String = "", effort: String = "", readOnly: Bool = true
+        model: String = "", effort: String = "", readOnly: Bool = true, trace: Bool? = nil,
+        fast: [String: String] = [:]
     ) {
         self.enabled = enabled
         self.ready = ready
@@ -64,6 +81,8 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
         self.model = model
         self.effort = effort
         self.readOnly = readOnly
+        self.trace = trace
+        self.fast = fast
     }
 
     public init(from decoder: any Decoder) throws {
@@ -78,6 +97,8 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
         effort = try c.decodeIfPresent(String.self, forKey: .effort) ?? ""
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? true
+        trace = try c.decodeIfPresent(Bool.self, forKey: .trace)
+        fast = (try? c.decodeIfPresent([String: String].self, forKey: .fast)) ?? [:]
     }
 }
 
@@ -89,17 +110,22 @@ public struct VoiceInfo: Codable, Sendable, Equatable, Identifiable {
     public var previewURL: String?
     /// "premade" for a stock voice (API 26).
     public var category: String?
+    /// The languages ElevenLabs has checked it in, short codes (API 29).
+    public var languages: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, labels, category
+        case id, name, labels, category, languages
         case previewURL = "preview_url"
     }
 
-    public init(id: String, name: String, labels: [String: String]? = nil, category: String? = nil) {
+    public init(
+        id: String, name: String, labels: [String: String]? = nil, category: String? = nil, languages: [String]? = nil
+    ) {
         self.id = id
         self.name = name
         self.labels = labels
         self.category = category
+        self.languages = languages
     }
 
     public init(from decoder: any Decoder) throws {
@@ -109,6 +135,7 @@ public struct VoiceInfo: Codable, Sendable, Equatable, Identifiable {
         labels = try? c.decodeIfPresent([String: String].self, forKey: .labels)
         previewURL = try c.decodeIfPresent(String.self, forKey: .previewURL)
         category = try c.decodeIfPresent(String.self, forKey: .category)
+        languages = try? c.decodeIfPresent([String].self, forKey: .languages)
     }
 
     /// The line under its name in the picker: "stock · female, calm".
@@ -214,11 +241,100 @@ public func groupedNumber(_ value: Int) -> String {
     return value < 0 ? "-" + out : out
 }
 
+/// A text-to-speech model of the account (GET /v1/voice/models, API 29).
+public struct SpeechModel: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    /// Short codes: "no", "en".
+    public var languages: [String]
+    public var description: String?
+    /// The longest text it takes in one request, when the provider says.
+    public var mostChars: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, languages, description
+        case mostChars = "most_chars"
+    }
+
+    public init(id: String, name: String, languages: [String] = [], description: String? = nil, mostChars: Int? = nil) {
+        self.id = id
+        self.name = name
+        self.languages = languages
+        self.description = description
+        self.mostChars = mostChars
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? id
+        languages = (try? c.decodeIfPresent([String].self, forKey: .languages)) ?? []
+        description = try? c.decodeIfPresent(String.self, forKey: .description)
+        mostChars = (try? c.decodeIfPresent(Double.self, forKey: .mostChars)).map { Int($0) }
+    }
+
+    /// It reads `language` (a short code; "" is any; a model that lists none is taken to read all).
+    public func speaks(_ language: String) -> Bool {
+        language.isEmpty || languages.isEmpty || languages.contains(language)
+    }
+}
+
+/// GET /v1/voice/models: the account's speech models and the one in use (API 29).
+public struct SpeechModelList: Codable, Sendable, Equatable {
+    public var models: [SpeechModel]
+    public var chosen: String
+
+    public init(models: [SpeechModel], chosen: String) {
+        self.models = models
+        self.chosen = chosen
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        models = (try? c.decodeIfPresent([SpeechModel].self, forKey: .models)) ?? []
+        chosen = try c.decodeIfPresent(String.self, forKey: .chosen) ?? ""
+    }
+
+    enum CodingKeys: String, CodingKey { case models, chosen }
+}
+
+/// The line under Settings > Voice's speech model: what it is, or why the one chosen may not
+/// suit the language set (the desktop's SpeechModelRow).
+public func speechModelHint(_ list: SpeechModelList?, chosen: String, language: String) -> String {
+    if let current = list?.models.first(where: { $0.id == chosen }), !current.speaks(language) {
+        return "\(current.name) does not list the language you set. Pick one that does, or set the language to Automatic."
+    }
+    return "What makes Gary's voice. Eleven Flash v2.5 is the fastest one ElevenLabs lists for both Norwegian and English; try others with Hear above."
+}
+
+/// POST /v1/voice/trace's answer: how many events were kept, or that the daemon keeps no traces.
+public struct VoiceTraceAnswer: Codable, Sendable, Equatable {
+    public var kept: Int
+    public var dropped: Int
+    public var off: Bool
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kept = Int(try c.decodeIfPresent(Double.self, forKey: .kept) ?? 0)
+        dropped = Int(try c.decodeIfPresent(Double.self, forKey: .dropped) ?? 0)
+        off = try c.decodeIfPresent(Bool.self, forKey: .off) ?? false
+    }
+
+    enum CodingKeys: String, CodingKey { case kept, dropped, off }
+}
+
 /// POST /v1/voice/transcribe's answer.
 public struct Transcription: Codable, Sendable, Equatable {
     public var text: String
+    /// The short code it was heard in ("no"; API 29), or what the provider said before it.
     public var language: String
     public var ms: Int
+
+    public init(text: String, language: String = "", ms: Int = 0) {
+        self.text = text
+        self.language = language
+        self.ms = ms
+    }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -264,8 +380,20 @@ extension GaryClient {
     /// The voice settings, and whether voice can be used now (API 25).
     public func voice() async throws -> VoiceSettings { try await get("/v1/voice") }
 
-    /// The account's voices (API 25; `default` and `category` from API 26).
-    public func voices() async throws -> VoiceList { try await get("/v1/voice/voices") }
+    /// The account's voices (API 25; `default` and `category` from API 26). `language` (API 29):
+    /// the default is a voice checked in it.
+    public func voices(language: String = "") async throws -> VoiceList {
+        try await get("/v1/voice/voices" + (language.isEmpty ? "" : "?language=" + percentEncode(language)))
+    }
+
+    /// The account's speech models and the one in use (API 29).
+    public func voiceModels() async throws -> SpeechModelList { try await get("/v1/voice/models") }
+
+    /// Voice mode's trace, a batch at a time (API 29). `client` is "ios".
+    public func voiceTrace(id: String, client: String, events: [JSONValue]) async throws -> VoiceTraceAnswer {
+        try await call(
+            "POST", "/v1/voice/trace", ["id": .string(id), "client": .string(client), "events": .array(events)])
+    }
 
     /// The provider's credits this period (API 26).
     public func voiceUsage() async throws -> VoiceUsage { try await get("/v1/voice/usage") }
@@ -279,10 +407,12 @@ extension GaryClient {
     }
 
     /// Text read aloud: the whole clip of audio/mpeg (the provider's error comes as an ApiError
-    /// with its words). `voice`: another voice than the setting's (a preview).
-    public func speak(_ text: String, voice: String? = nil) async throws -> Data {
+    /// with its words). `voice`: another voice than the setting's (a preview). `language`: the one
+    /// his words were heard in (API 29), so the voice speaks it.
+    public func speak(_ text: String, voice: String? = nil, language: String = "") async throws -> Data {
         var body: [String: JSONValue] = ["text": .string(text)]
         if let voice, !voice.isEmpty { body["voice"] = .string(voice) }
+        if !language.isEmpty { body["language"] = .string(language) }
         let payload = try JSONEncoder().encode(JSONValue.object(body))
         return try await send("POST", "/v1/voice/speak", body: payload, contentType: "application/json")
     }

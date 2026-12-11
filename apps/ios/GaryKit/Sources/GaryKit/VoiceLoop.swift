@@ -118,7 +118,8 @@ public enum VoiceEvent: Sendable, Equatable {
     case say(String)
     case said
     case speechFailed(String)
-    case turnEnded
+    /// `speaking`: words of the answer are still queued or playing (said before listening).
+    case turnEnded(speaking: Bool)
     case approval
     case approved
     /// A question's id.
@@ -127,6 +128,36 @@ public enum VoiceEvent: Sendable, Equatable {
     case lost(String)
     case note(VoiceNoteKind, String)
     case close
+}
+
+extension VoiceEvent {
+    /// The event's name as the desktop's loop has it ("turn-ended"), for the trace.
+    public var name: String {
+        switch self {
+        case .open: "open"
+        case .micReady: "mic-ready"
+        case .micFailed: "mic-failed"
+        case .speechStart: "speech-start"
+        case .speechDropped: "speech-dropped"
+        case .speechEnd: "speech-end"
+        case .hold: "hold"
+        case .release: "release"
+        case .heard: "heard"
+        case .hearingFailed: "hearing-failed"
+        case .turnStarted: "turn-started"
+        case .say: "say"
+        case .said: "said"
+        case .speechFailed: "speech-failed"
+        case .turnEnded: "turn-ended"
+        case .approval: "approval"
+        case .approved: "approved"
+        case .question: "question"
+        case .interrupt: "interrupt"
+        case .lost: "lost"
+        case .note: "note"
+        case .close: "close"
+        }
+    }
 }
 
 /// Plain words for the notes voice mode makes itself (the daemon's errors come with their own).
@@ -272,8 +303,13 @@ public func voiceStep(_ state: VoiceState, _ event: VoiceEvent) -> VoiceState {
         next.note = VoiceNote(kind: .speechFailed, message: message.isEmpty ? VoiceWords.speechFailed : message)
         next.phase = state.turnDone ? .listening : .thinking
         return next
-    case .turnEnded:
+    case let .turnEnded(speaking):
         next.turnDone = true
+        if phase == .thinking && speaking && !state.muted {
+            // the last words are still on their way: they are said first, then he is listened to
+            next.phase = .speaking
+            return next
+        }
         if phase == .thinking || (phase == .waiting && state.saying.isEmpty) {
             next.phase = .listening
             if state.note?.kind == .approval { next.note = nil }

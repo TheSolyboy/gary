@@ -79,6 +79,8 @@ public protocol VoiceSpeaker: AnyObject {
     func say(_ text: String, fetch: @escaping @Sendable () async throws -> Data)
     /// Clips given that have not started playing yet.
     var pending: Int { get }
+    /// Something given has not finished playing (being fetched, waiting or playing).
+    var active: Bool { get }
     /// Stop at once: what plays and what is queued.
     func hush()
     func close()
@@ -93,16 +95,20 @@ public protocol VoiceSpeaker: AnyObject {
 /// What the chat lets voice mode do.
 @MainActor
 public protocol VoiceHost: AnyObject {
-    /// Send his words as his message, spoken (`voice: true`). False when it could not be sent.
-    func send(_ text: String) async -> Bool
+    /// Send his words as his message, spoken (`voice: true`), with the language they were heard in
+    /// (a short code, or ""). False when it could not be sent.
+    func send(_ text: String, language: String) async -> Bool
     /// Answer a question (clarify) with his words, as a typed answer would be.
     func answer(question: String, text: String) async
     /// Stop the running turn.
     func interruptTurn() async
-    /// The recording as text (POST /v1/voice/transcribe).
-    func transcribe(_ recording: VoiceRecording) async throws -> String
-    /// How to get the audio of `text` (POST /v1/voice/speak), to run off the main actor.
-    func speech(for text: String) -> @Sendable () async throws -> Data
+    /// The recording as text, and the language it was heard in (POST /v1/voice/transcribe).
+    func transcribe(_ recording: VoiceRecording) async throws -> Transcription
+    /// How to get the audio of `text` (POST /v1/voice/speak), spoken in `language` (a short code,
+    /// or "" for the setting's), to run off the main actor.
+    func speech(for text: String, language: String) -> @Sendable () async throws -> Data
+    /// Where voice mode's trace goes, or nil when this Gary keeps none (API 29, Settings > Voice).
+    func traceSender() -> VoiceTraceSend?
 }
 
 /// Below this share of the period's characters left, voice mode says so quietly.
@@ -139,6 +145,8 @@ public final class VoiceDriver {
     public var onChange: (() -> Void)?
     /// Settings > Voice > Interrupt by talking.
     public var bargeIn: () -> Bool = { false }
+    /// What the loop does, for its Gary (VoiceTrace.swift).
+    public let trace: VoiceTrace
 
     private let openMic: @MainActor () async throws -> any VoiceMicrophone
     private let makeSpeaker: @MainActor (VoiceSpeakerEvents) -> any VoiceSpeaker
@@ -167,6 +175,8 @@ public final class VoiceDriver {
     private var awaitingTurn = false
     private var approvalSaid = false
     private var asked: Set<String> = []
+    /// The language his last words were heard in: the answer is spoken in it.
+    private var language = ""
     private var sound = VoiceSound()
     /// Goes up when voice mode is opened or closed: an answer from before is dropped.
     private var generation = 0
@@ -182,6 +192,7 @@ public final class VoiceDriver {
         self.makeSpeaker = makeSpeaker
         self.now = now
         talkOver = TalkOver(floor: ending)
+        trace = VoiceTrace(now: now)
     }
 
     public var on: Bool { state.phase != .off }
@@ -190,16 +201,26 @@ public final class VoiceDriver {
     public func open(_ host: any VoiceHost) {
         close()
         self.host = host
+        language = ""
+        trace.start(host.traceSender())
+        trace.add("open", ["barge_in": .bool(bargeIn())])
         dispatch(.open)
         speaker = makeSpeaker(
             VoiceSpeakerEvents(
                 onClip: { [weak self] text in
+                    self?.trace.add("clip", ["chars": .number(Double(text.count))])
                     self?.dispatch(.say(text))
                     _ = self?.feed()
                 },
-                onIdle: { [weak self] in self?.idle() },
+                onIdle: { [weak self] in
+                    self?.trace.add("played")
+                    self?.idle()
+                },
                 // the provider failed mid-answer: the text is on screen, nothing more is said
-                onFailed: { [weak self] _ in self?.dispatch(.speechFailed("")) }))
+                onFailed: { [weak self] message in
+                    self?.trace.add("clip_failed", ["error": .string(message)])
+                    self?.dispatch(.speechFailed(""))
+                }))
         let mine = generation
         opening = Task { [weak self] in
             guard let self else { return }
@@ -216,6 +237,8 @@ public final class VoiceDriver {
             } catch {
                 guard mine == self.generation else { return }
                 let kind = (error as? VoiceMicError)?.kind ?? .noMic
+                self.trace.add(
+                    "mic_failed", ["failure": .string(kind.rawValue), "error": .string(String(describing: error))])
                 self.dispatch(.micFailed(kind, voiceMicWords(kind)))
             }
         }
@@ -233,7 +256,11 @@ public final class VoiceDriver {
         speaker?.close()
         speaker = nil
         waiting = []
-        if state.phase != .off { dispatch(.close) }
+        if state.phase != .off {
+            dispatch(.close)
+            trace.add("close")
+        }
+        trace.stop()
     }
 
     /// The chat on screen now (a new chat gets its session, another chat opens).
@@ -246,6 +273,7 @@ public final class VoiceDriver {
         guard on, state.phase != .failed else { return }
         speaker?.hush()
         waiting = []
+        trace.add("lost")
         dispatch(.lost(VoiceWords.lost))
     }
 
@@ -273,6 +301,7 @@ public final class VoiceDriver {
     public func interrupt() {
         let phase = state.phase
         guard phase == .speaking || phase == .thinking else { return }
+        trace.add("interrupt", ["running": .bool(running)])
         speaker?.hush()
         waiting = []
         if running, let host {
@@ -331,15 +360,19 @@ public final class VoiceDriver {
         if awaitingTurn {
             if !t.running { return }
             awaitingTurn = false
+            trace.add("turn_started")
             dispatch(.turnStarted)
         } else if !wasRunning && t.running {
+            trace.add("turn_started")
             dispatch(.turnStarted)
         }
-        // an approval: stop, say one line, and wait for it on screen
+        // an approval: say what was said before it, then one line, and wait for it on screen
         if t.running && !t.pendingApprovals.isEmpty {
             if state.phase != .waiting {
-                speaker?.hush()
-                waiting = []
+                // what the model said before the call ("I will hand that to a helper.") plays out
+                // and is not cut off; what is yet to be said is not dropped either, the approval
+                // line follows it
+                if phase == .thinking || phase == .speaking { speakSoFar(t) }
                 stopListening()
                 dispatch(.approval)
             }
@@ -355,9 +388,7 @@ public final class VoiceDriver {
         }
         let now = state.phase
         if now == .thinking || now == .speaking {
-            // what is new of the answer
-            let text = answerSoFar(t.items)
-            if !state.muted { queue(t.running ? sentences.push(text) : sentences.end(text)) }
+            speakSoFar(t)
             // a question, with or without choices: read it out, his next words answer it
             if let question = openQuestion(t), !asked.contains(question.id) {
                 asked.insert(question.id)
@@ -365,7 +396,22 @@ public final class VoiceDriver {
                 queue([questionLine(question.text, choices: question.choices)], always: true)
             }
         }
-        if wasRunning && !t.running { dispatch(.turnEnded) }
+        if wasRunning && !t.running {
+            // what is still queued or playing is said before he is listened to again
+            let speaking = !waiting.isEmpty || (speaker?.active ?? false)
+            trace.add("turn_ended", ["speaking": .bool(speaking), "queued": .number(Double(waiting.count))])
+            dispatch(.turnEnded(speaking: speaking))
+        }
+    }
+
+    /// What is new of the answer, said. While the model still writes, a sentence waits for its
+    /// end; when a tool call came after the text (a hand-over to a subagent, say) the text is
+    /// complete, a last piece without a full stop included, and is said at once, not when the call
+    /// is over.
+    private func speakSoFar(_ t: Transcript) {
+        if state.muted { return }
+        let text = answerSoFar(t.items)
+        queue(t.running && !textClosed(t.items) ? sentences.push(text) : sentences.end(text))
     }
 
     /// Wait for what voice mode started in the background (opening the microphone, a recording
@@ -382,6 +428,17 @@ public final class VoiceDriver {
         let after = voiceStep(before, event)
         if after == before { return }
         state = after
+        if after.phase != before.phase {
+            var fields: [String: JSONValue] = [
+                "from": .string(before.phase.rawValue), "to": .string(after.phase.rawValue),
+                "reason": .string(event.name),
+            ]
+            if let failed = after.failure, failed != before.failure {
+                fields["failure"] = .string(failed.kind.rawValue)
+                fields["error"] = .string(failed.message)
+            }
+            trace.add("phase", fields)
+        }
         if voiceListens(after.phase) && !voiceListens(before.phase) { startListening() }
         if !voiceListens(after.phase) && voiceListens(before.phase) {
             stopListening(drop: after.phase != .sending)
@@ -416,7 +473,29 @@ public final class VoiceDriver {
         guard let chunk = nextChunk(waiting, first: !spokeFirst) else { return false }
         waiting.removeFirst(chunk.used)
         spokeFirst = true
-        speaker.say(chunk.text, fetch: host.speech(for: chunk.text))
+        let language = self.language
+        let chars = Double(chunk.text.count)
+        trace.add("speak_asked", ["chars": .number(chars), "queued": .number(Double(waiting.count))])
+        let fetch = host.speech(for: chunk.text, language: language)
+        let trace = self.trace
+        speaker.say(chunk.text) {
+            let clock = ContinuousClock()
+            let began = clock.now
+            do {
+                let audio = try await fetch()
+                let ms = voiceMillis(clock.now - began)
+                await trace.add(
+                    "speak",
+                    ["ms": .number(ms), "chars": .number(chars), "status": .number(200), "language": .string(language)])
+                return audio
+            } catch {
+                let ms = voiceMillis(clock.now - began)
+                await trace.add(
+                    "speak",
+                    ["ms": .number(ms), "chars": .number(chars), "error": .string(ApiError.wrap(error).message)])
+                throw error
+            }
+        }
         return true
     }
 
@@ -474,7 +553,11 @@ public final class VoiceDriver {
             if db > tune.quietestDb && db > ending.floor + tune.overFloorDb - tune.holdDb { heldVoicedMs += ms }
             return
         }
-        switch ending.feed(db, ms) {
+        let heard = ending.feed(db, ms)
+        if let heard {
+            trace.add("speech_\(heard.rawValue)", ["db": .number(db), "floor": .number(ending.floor)])
+        }
+        switch heard {
         case .start?:
             dispatch(.speechStart)
         case .drop?:
@@ -501,13 +584,32 @@ public final class VoiceDriver {
             }
             let question = self.state.question
             let text: String
+            let began = self.now()
+            let bytes = JSONValue.number(Double(audio.data.count))
+            let type = JSONValue.string(audio.type.split(separator: ";").first.map(String.init) ?? "")
             do {
-                text = try await host.transcribe(audio)
+                let heard = try await host.transcribe(audio)
+                text = heard.text
+                // the answer is spoken in the language he was heard in (one set in Settings wins
+                // on the daemon)
+                if !heard.language.isEmpty { self.language = heard.language }
+                self.trace.add(
+                    "transcribe",
+                    [
+                        "ms": .number(self.now() - began), "bytes": bytes, "type": type,
+                        "chars": .number(Double(text.count)), "language": .string(heard.language),
+                    ])
             } catch {
                 guard mine == self.generation, self.state.phase == .sending else { return }
                 let api = ApiError.wrap(error)
                 if api.kind == .aborted { return }
                 let status: Int? = api.kind == .down ? nil : (api.status ?? 0)
+                self.trace.add(
+                    "transcribe",
+                    [
+                        "ms": .number(self.now() - began), "bytes": bytes, "type": type,
+                        "status": status.map { .number(Double($0)) } ?? .null, "error": .string(api.message),
+                    ])
                 self.dispatch(.hearingFailed(status: status, message: api.message))
                 return
             }
@@ -515,15 +617,25 @@ public final class VoiceDriver {
             let said = speakable(text).isEmpty ? "" : text.trimmingCharacters(in: .whitespacesAndNewlines)
             self.dispatch(.heard(said))
             if said.isEmpty { return }
+            let sent = self.now()
             if let question {
                 await host.answer(question: question, text: said)
-            } else if !(await host.send(said)) {
+            } else if !(await host.send(said, language: self.language)) {
+                self.trace.add("send", ["ok": .bool(false), "ms": .number(self.now() - sent)])
                 // it could not be sent (the chat shows why): listen again
                 self.awaitingTurn = false
-                self.dispatch(.turnEnded)
+                self.dispatch(.turnEnded(speaking: false))
+            } else {
+                self.trace.add("send", ["ok": .bool(true), "ms": .number(self.now() - sent)])
             }
         }
     }
+}
+
+/// A duration in milliseconds.
+func voiceMillis(_ duration: Duration) -> Double {
+    let parts = duration.components
+    return Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
 }
 
 /// The question (clarify) waiting for his answer in the newest turn, if there is one.

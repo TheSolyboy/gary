@@ -266,6 +266,11 @@ public struct ClipTimeline: Sendable {
     public private(set) var started = 0
     /// When the last clip ends, on the player's clock, in samples.
     public private(set) var until = 0.0
+    /// How far behind the player's clock the sound is heard, in samples (the output's latency: a
+    /// few ms on the loudspeaker, a fifth of a second or more on Bluetooth). A clip begins, sounds
+    /// and ends when it is heard, so nobody is listened to while its last word is still coming
+    /// out of the headphones.
+    public var lag = 0.0
 
     public init(rate: Double) {
         self.rate = rate
@@ -284,13 +289,14 @@ public struct ClipTimeline: Sendable {
     /// The texts of the clips that have begun since the last call (at `now`).
     public mutating func begun(now: Double) -> [String] {
         var out: [String] = []
+        let heard = now - lag
         // a clip has started when the playing reaches its start (with 50 ms to spare)
-        while started < clips.count, clips[started].start <= now + 0.05 * rate {
+        while started < clips.count, clips[started].start <= heard + 0.05 * rate {
             out.append(clips[started].text)
             started += 1
         }
         // clips long over are let go (the last one stays for its samples)
-        while clips.count > 1, started > 0, clips[0].end < now {
+        while clips.count > 1, started > 0, clips[0].end < heard {
             clips.removeFirst()
             started -= 1
         }
@@ -299,14 +305,15 @@ public struct ClipTimeline: Sendable {
 
     /// Whether something plays at `now`.
     public func sounding(now: Double) -> Bool {
-        now < until
+        now - lag < until
     }
 
     /// The `count` samples just before `now` (silence where nothing played).
     public func window(now: Double, count: Int) -> [Float] {
         var out = [Float](repeating: 0, count: count)
-        let from = now - Double(count)
-        for clip in clips where clip.end > from && clip.start < now {
+        let heard = now - lag
+        let from = heard - Double(count)
+        for clip in clips where clip.end > from && clip.start < heard {
             for i in 0..<count {
                 let at = Int((from + Double(i) - clip.start).rounded(.down))
                 if at >= 0 && at < clip.samples.count { out[i] = clip.samples[at] }
