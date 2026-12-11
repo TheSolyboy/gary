@@ -3091,3 +3091,160 @@ Not verified:
 Next: the owner's agent builds the branch on Codemagic (the list above first), runs the UI tests
 (`TalkTests` are new) and `ci/screenshots.sh` (100-114 are new; 111-114 type a draft, so they come
 last), then tries Talk with Gary on a draft, on Home and on the API 23 Gary.
+
+### Phase 14: the daemon, and the desktop app and web UI (voice, third round, API 29)
+
+Done: the daemon part and the desktop/web part of "What done means", except what is the phone's
+(the sound path, the two leftovers). Commits on `feat/voice-fixes`, each pushed: `5583c33` (the
+daemon, API 29, its tests and `docs/config.md`), `a20f0ac` (a name out of a test string, see
+below), `932e5f7` (the app, Vitest, the e2e spec and the two fakes), `232650b` (`build:web`, and the
+iPhone's `memory-stage.html` stamp), and the last one (this note). Scratch:
+`gary-work/themes-voice/v3/p14/` (`bin/` has the scripts: `serve-real.sh` the real-model daemon on
+7637, `turns.py` timed spoken turns, `repro_daemon.py` causes 1 and 3 against any Gary, `fakes.sh`,
+`serve.sh`, `serve-base.sh` the code this phase started from, `preview.sh`, `e2e.sh`, `demo.sh`;
+`logs/turns.jsonl` every real turn's events).
+
+**Each cause, reproduced, then gone:**
+
+1. **The turn after the answer: confirmed, and narrower than read.** On the real Opus home (Opus
+   5.5 medium on the subscription, `[suggestions]` and `[review]` on, memory off) a greeting, a file
+   read and a plain hand-over all ended at their last word (0.0 s): Opus never called `suggest`
+   there ("never on small talk"). What did run long was a spoken turn in which the voice model ran
+   `git status` itself (so the review's tracker held the repo) and then handed a commit to a
+   subagent: two reviews, a fix turn (in which Opus wrote a lesson with `learn` and offered two
+   steps with `suggest`) and one more model step for the steps. The answer was complete at 11.6 s,
+   the turn ended at 41.9 s: **30.2 s in Thinking**. Fixed in the daemon: a spoken turn is not
+   reviewed; the voice model is told not to offer next steps; a step that answers and then only
+   offers steps ends the turn (the steps are left out of the stored answer; no `suggestions` in a
+   spoken turn at all). After, the same request: **0.0 s** on Opus (voice model set to "chat") and
+   on Haiku. With the fake model (`repro_daemon.py`, old code vs new): next steps after the answer
+   2 requests -> 1; a spoken code turn 2 reviews and 5 requests -> 0 and 2. In the browser (e2e,
+   "offer cheese": the fake offers a step and, asked again, waits 3 s): old daemon, listening came
+   2964 ms after the clip was asked for, with Thinking between speaking and listening for 1.75 s
+   (the owner's screenshot); new daemon 1190 ms, speaking straight to listening. The "no answer"
+   nudge was left as it is: it only comes when nothing has been said yet (test: the nudged answer's
+   own step is the last).
+2. **"Listened over": not reproduced on the desktop.** A new e2e asks for a one-sentence answer
+   three ways (the clip streamed slowly, all at once, all at once after 0.7 s) and checks the
+   phase at the moment the clip was asked for and when listening came: the old client passed 3 of 3.
+   The gap the brief names is real in the reducer, though: `turn-ended` while thinking went to
+   listening whatever was still queued (a Vitest case fails on the old `voiceLoop.ts`, `listening`
+   instead of `speaking`). Fixed defensively: `turn-ended` carries `speaking` (words queued or the
+   speaker busy) and then goes to speaking, and listening follows `said`. The phone's
+   `VoiceLoop.swift` is a straight port of the old reducer; **phase 14b should port this case and
+   look at the phone's Speaker as well**, since on the desktop the speaker never let the phase sit
+   in thinking with a clip pending.
+3. **Memory: confirmed** (read, and with a fake memory taking 2.5 s on a chat's first message:
+   the first request went out at 2.50 s; now 1.00 s). A spoken turn waits `VOICE_RECALL_SECONDS` =
+   1.0 for recall, the first message included. What comes later goes into the turn's next request
+   (with a tool round's results, so nothing already sent changes) or, when the turn has ended, into
+   the session's next turn; a search still running at the end is stopped for the turn and goes on
+   in the memory manager, whose next recall takes it when its own is late. A typed turn waits as
+   before. Not run against the real engine (memory off here, no empty bank).
+4. **The model: confirmed** (every old spoken step said `claude-opus-5-5`). `[voice] model` empty
+   is now Automatic: the chat provider's first model whose name has `haiku`, then `flash`, `mini`,
+   `nano`, `lite`, `small` (whole words, so not "gemini"; embeddings and speech models left out),
+   at `[voice] effort` or else low; a provider without one keeps the chat's model and effort.
+   `"chat"` is "Same as the chat". Real Haiku turns chosen this way: first token 0.53 to 0.87 s
+   (Opus in the same kind of steps: 0.68 to 4.8 s), the hand-over's subagent on the chat's Opus.
+5. **The language: confirmed for the model** ("Hallo?" on the old code: "Hallo! Ich bin da. Was
+   kann ich für dich tun?"; with the heard language: "Hei! Jeg er her. Hva kan jeg hjelpe deg
+   med?"). The app sends transcribe's language with the turn (`language`, kept as `meta.language`,
+   a note to the model per spoken message so the prompt cache stays) and with each clip;
+   `[voice] language` wins. ElevenLabs gets `language_code` (not for `eleven_multilingual_v2` and
+   the English-only models, which do not take it). Only against the fake ElevenLabs: no key here.
+
+API 29, for phase 14b and the fake daemon (`tests/test_ios_fake_daemon.py` compares without
+`trace` and `fast` and accepts level 28 and the old words: `API_BEFORE_VOICE_THREE`,
+`before_voice_three`; **14b should give the fake API 29 and restore exact equality**):
+- `GET /v1/voice` (and `voice` in `/v1/config`): `model` "" = Automatic, "chat" = the chat's own,
+  else provider/model; `effort` "" = low with an automatic fast model, else the chat's; new
+  `trace` (bool, default true) and `fast` (`{provider: "provider/model"}`, what Automatic picks per
+  provider; `{}` when none). PATCH `voice`: `model: "chat"`; null or "" clears to Automatic;
+  `trace: bool`. Changed words: `the voice model must be written provider/model, or "chat"`,
+  `voice model must be text, or null for automatic`, and `trace` in the list of keys.
+- `POST /v1/sessions/{id}/turns`: `language` (a short code; "nor" and "nb" become "no"; 400 for
+  anything else) with `voice: true`.
+- `POST /v1/voice/transcribe`: `language` is now the short code (`no`, not ElevenLabs' `nor`).
+- `POST /v1/voice/speak`: `language`. `GET /v1/voice/voices?language=xx`: `default` is a voice
+  checked in that language; voices carry `languages`. `GET /v1/voice/models`: `{models: [{id,
+  name, languages, description?, most_chars?}], chosen}` (10 minutes).
+- `POST /v1/voice/trace` `{id (6-64 of A-Z a-z 0-9 - _), client ("web", "desktop", "ios"), events:
+  [{t (ms), kind ([a-z][a-z0-9_]*), ...flat short values}]}` (at most 200 events, 16 keys each,
+  strings cut at 200) -> `{kept, dropped}`, or `{kept: 0, dropped: 0, off: true}`; 400 for a bad
+  body, 403 for Gary's own tools. Keys such as `text`, `heard`, `saying` are dropped. Files:
+  `cache/voice-traces/<id>.jsonl` (a header line, then events), at most 256 KB, the newest 20.
+  `GET /v1/voice/traces` lists them. What the desktop sends (`lib/voiceTrace.ts`): `open`,
+  `phase` {from, to, reason, failure?, error?}, `speech_start|end|drop` {db, floor}, `transcribe`
+  {ms, bytes, type, chars, language | status, error}, `send` {ok, ms}, `speak_asked` {chars,
+  queued}, `speak` {ms, chars, status, language | error}, `clip` {chars}, `played`, `clip_failed`,
+  `turn_started`, `turn_ended` {speaking, queued}, `interrupt`, `lost`, `mic_failed`, `close`.
+- A spoken turn: no `suggestions` event, never `review_*`, and its stored answer has no `suggest`
+  call.
+
+The app (API 29; a Gary at 28 gets the round-two UI unchanged): Settings > Voice > Who answers has
+"Automatic" first in the model picker (its line names what it picks for the chat, e.g. "Haiku 5.5
+for Opus 5.5, at low effort", or that the provider has no small model), "Same as the chat" second,
+then the models; the effort picker starts with "Automatic". "Speech model" sits under the voices,
+from the account's list, marking models that do not list the language set. "Keep a trace on Gary"
+is a switch under Who answers. The voice panel's top line is the voice model and effort as two
+small pickers ("Haiku 5.5" "low, automatic" "is talking, picked for speed"); a change is saved on
+the daemon as Settings does. The demo answers API 29.
+
+Proof (tool output, this machine):
+- pytest `1710 passed, 2 skipped in 252.59s` (`--ignore=tests/test_push.py`, foreground);
+  `tests/test_push.py` `15 passed`; `ruff check gary tests` "All checks passed!"; `ruff format
+  --check gary tests` "225 files already formatted". New: `tests/test_voice_three.py` (17: next
+  steps typed vs spoken, steps before any words, review typed vs spoken, the nudge, slow memory
+  typed vs spoken, late memory into the next request and into the next turn, the fast-model rule,
+  "chat", languages, the language note per message and `[voice] language` winning, the default
+  voice by language, the trace's keys and caps), five in `tests/test_voice.py` (the language to
+  ElevenLabs, voices by language, the speech models, the trace route on and off, a turn's
+  language).
+- Vitest `Test Files 60 passed (60)`, `Tests 594 passed (594)`; `tsc --noEmit` clean.
+- `e2e/voice.spec.ts` `20 passed (4.8m)` (the 15 of round two, three of them updated for Automatic
+  and the panel's pickers, and five new: the short answer, next steps, the language, the panel's
+  pickers, the trace). `check-demo.mjs` "no problems". `npm run build:web` "web UI: 54 files,
+  2284 kB, with chat, no updater", committed.
+- Real turns (throwaway home, subscription): Opus 6 of 15 (4 before, 2 after), Haiku 4 of 15 (the
+  subagents of two hand-overs ran on Opus inside those turns). No real ElevenLabs call.
+- Idle RSS of the new daemon after a few voice and trace requests: 38.0 MB.
+
+Decided, and why:
+- **A spoken turn is never reviewed**; ask for a review in a typed message. A review with fix turns
+  is tens of seconds after the answer, and the fix turn (not a spoken turn) ran with every tool:
+  in the run above it wrote a lesson. Said in `docs/config.md` (Review after build).
+- **No next-step buttons in a spoken turn**, and an answer followed only by steps ends the turn.
+  The tool list stays the same, so the prompt cache is untouched.
+- **Memory waits 1.0 s** in a spoken turn (a constant, not a setting).
+- **Automatic is a name rule, not a list of models**, so it works for any provider; low effort.
+- **`tts_model` stays `eleven_flash_v2_5` by default**: the only low-latency model ElevenLabs lists
+  (read 2026-12-11) for both Norwegian and English. `eleven_v4_turbo` is their low-latency
+  recommendation, but the page does not say it works on the streaming text-to-speech route; it
+  can be picked in Settings once tried. `apply_text_normalization` is left at the provider's
+  default (the two pages disagree about Flash v2.5's default).
+- **The default voice** is one ElevenLabs has checked in the language spoken (with the speech
+  model in use first), then one labelled with it, then the first stock voice; a cloned voice never
+  by itself.
+- **`apps/ios/Gary/Resources/memory-stage.html` was rebuilt** (one line, its stamp) although this
+  phase was not to touch `apps/ios`: `api.ts` is one of its sources, and `tests/test_memory_stage.py`
+  fails otherwise. Phase 12 did the same.
+- **A name in history.** `5583c33` had the owner's first name in a test string (a fake memory
+  text). The private-words guard caught it before the next commit; `a20f0ac` replaces it. It stays
+  in the pushed history (no force push).
+
+Not verified, or open:
+- **ElevenLabs for real**: whether `language_code` changes how Flash v2.5 reads Norwegian, the
+  voice picked by `verified_languages`, `GET /v1/models`'s real `language_id` format (the docs show
+  only "string"; `nb` and `nor` are mapped to `no` either way). **Asked of the owner's agent: put
+  `ELEVENLABS_API_KEY` in `v3/p14/real-home/.env`** and run up to 10 short `/v1/voice/speak`
+  calls through `bin/serve-real.sh` (Norwegian and English, Flash v2.5 and one other model).
+- The real memory engine; the phone (14b); the Tauri shells (only the web build in Chromium); a
+  theme screenshot diff was not rerun (the only CSS added is for the panel's pickers).
+- Haiku's first `delegate` call in the hand-over had the wrong shape again (`goal` without `tasks`,
+  as in phase 11) and cost one more step (about 1.3 s); the tool's description might say it
+  plainer.
+
+Next: phase 14b (the phone): port the reducer's `turn-ended {speaking}` with its test, the sound
+path, the trace (`client: "ios"`), the model in the panel (Automatic and "chat"), the language
+with the turn and each clip, the two leftovers, and the fake daemon at API 29.
