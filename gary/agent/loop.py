@@ -94,6 +94,11 @@ CUT_OFF = (
 NOT_RUN = "Not run."
 
 PREVIEW_CHARS = 200
+# How long a spoken turn waits for memory before its first request, the first message included
+# (a typed one waits up to [memory] recall_timeout_ms or first_recall_timeout_ms).
+VOICE_RECALL_SECONDS = 1.0
+# Sessions whose late memories wait for their next turn (a dict on the agent, kept small).
+LATE_KEPT = 50
 
 # Trying a failed request again: at most this many more times, after these waits (or what the
 # server's retry-after asks for). A server that asks for longer than MAX_WAIT is not waited for;
@@ -135,7 +140,7 @@ def spoken(
     *,
     read_only: bool = False,
     foreign: bool = False,
-    marked: set[int] | frozenset[int] = frozenset(),
+    marked: set[int] | frozenset[int] | dict[int, str] = frozenset(),
 ) -> list[dict[str, Any]]:
     """The conversation as the model gets it in a voice turn: the person's message of this turn
     ends with the note that the answer is read aloud (`voice.turn_note`), after the note on what
@@ -146,10 +151,11 @@ def spoken(
     system prompt. The message is the last user message that is not tool results, so the notes
     are in every request of the turn, tool rounds included.
 
-    ``marked``: the positions of earlier messages the person spoke (``meta.voice``). They carry
-    the same notes, so one spoken turn's request starts exactly as the last one's did and the
-    provider's prompt cache is read, not written again from the first spoken message on. A typed
-    turn has no notes anywhere.
+    ``marked``: the positions of the messages the person spoke (``meta.voice``), with the
+    language each was heard in (``meta.language``) when it is a dict. Earlier ones carry the same
+    notes they had in their own turn, so one spoken turn's request starts exactly as the last
+    one's did and the provider's prompt cache is read, not written again from the first spoken
+    message on. A typed turn has no notes anywhere.
 
     ``foreign``: the turn runs on another model than the chat's (``[voice] model``). Thinking
     blocks are signed by the model that wrote them, so those of earlier turns are left out of
@@ -162,15 +168,21 @@ def spoken(
             continue
         if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
             continue
-        notes = voice_rules.notes(read_only)
+        notes = voice_rules.notes(read_only, _heard_in(marked, index))
         earlier = [
-            _with_notes(m, notes) if position in marked else m
+            _with_notes(m, voice_rules.notes(read_only, _heard_in(marked, position)))
+            if position in marked
+            else m
             for position, m in enumerate(messages[:index])
         ]
         if foreign:
             earlier = [_without_thinking(m) for m in earlier]
         return [*earlier, {**message, "content": [*content, *notes]}, *messages[index + 1 :]]
     return messages
+
+
+def _heard_in(marked: Any, position: int) -> str:
+    return marked.get(position, "") if isinstance(marked, dict) else ""
 
 
 def _with_notes(message: dict[str, Any], notes: list[dict[str, Any]]) -> dict[str, Any]:
@@ -230,6 +242,30 @@ def fold_notes(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         result["content"] = [*inner, *({"type": "text", "text": b["text"]} for b in texts)]
         out.append({**message, "content": [*content[:last], result]})
     return out
+
+
+def _answer_then_steps(final: wire.Completed) -> bool:
+    """The step wrote words and then only offered next steps (``suggest``): in a spoken turn
+    that is the answer, and the turn ends with it."""
+    calls = [b for b in final.content if b.get("type") == "tool_use"]
+    return (
+        final.stop_reason == wire.TOOL_USE
+        and bool(calls)
+        and all(c.get("name") == SUGGEST_TOOL for c in calls)
+        and bool(_text_of(final.content).strip())
+    )
+
+
+def _without_steps(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The answer as stored when a spoken turn ends with it: the next steps it offered are left
+    out, so the history has no call without a result and the next message follows the answer."""
+    return [
+        b for b in content if not (b.get("type") == "tool_use" and b.get("name") == SUGGEST_TOOL)
+    ]
+
+
+def _text_of(content: list[dict[str, Any]]) -> str:
+    return "\n".join(b.get("text", "") for b in content if b.get("type") == "text")
 
 
 def _preview(text: str) -> str:
@@ -323,6 +359,9 @@ class Agent:
         self.dream_id: int | None = None
         # [agents.<id>] auto_memory: False turns off recall before and saving after every turn
         self.auto_memory = True
+        # Memories a spoken turn's recall found after the turn had ended, by session: the
+        # session's next turn gets them (block, the memory_recalled event to show).
+        self._late_memory: dict[str, tuple[str, MemoryRecalled]] = {}
 
     async def compact(self, session_id: str) -> CompactionResult | None:
         """Compact a session now, whatever its size. This is ``/komprimer``."""
@@ -344,6 +383,7 @@ class Agent:
         auto_memory: bool = True,
         label: str | None = None,
         voice: bool = False,
+        language: str = "",
     ) -> AsyncIterator[Event]:
         """One turn. ``attachments`` are reference blocks of files already in this session's
         uploads folder (see ``gary.attachments``); they are stored with the message and turned
@@ -367,6 +407,8 @@ class Agent:
 
         ``voice``: the person spoke the message and the answer is read aloud. The model gets one
         short extra instruction for this turn's requests (see ``spoken``); it is not stored.
+        ``language``: the short code the spoken message was heard in (``[voice] language`` wins
+        when it is set); the model is told to answer in it, and it is kept on the message.
 
         With ``[review] enabled`` a top-level turn that changed code is reviewed, and fixed in
         automatic turns, before it ends (gary/agent/review.py). The turn's ``turn_done`` comes
@@ -376,7 +418,9 @@ class Agent:
         if busy is not None:
             busy.add(session_id)  # a note about a background process waits for this turn
         shared: dict[str, Any] = {}
-        reviewing = self._reviews(session_id, speaker)
+        # A spoken turn is not reviewed: voice mode listens again when the turn ends, and a
+        # review with its fix turns takes many seconds after the answer has been said.
+        reviewing = not voice and self._reviews(session_id, speaker)
         if reviewing:
             shared["changes"] = review.ChangeTracker()
         turn = self._whole_turn(
@@ -392,6 +436,7 @@ class Agent:
             auto_memory=auto_memory,
             label=label,
             voice=voice,
+            language=(self.config.voice.language or language) if voice else "",
         )
         try:
             async for event in turn:
@@ -443,7 +488,7 @@ class Agent:
             if shared.get("failed"):
                 return
         steps = shared.get(SUGGESTED)
-        if steps:
+        if steps and not turn.get("voice"):  # nobody taps buttons while talking
             self.store.annotate(session_id, "suggestions", steps)
             yield Suggestions(steps)
         yield done
@@ -593,6 +638,7 @@ class Agent:
         auto_memory: bool = True,
         label: str | None = None,
         voice: bool = False,
+        language: str = "",
         shared: dict[str, Any] | None = None,
         meta: dict[str, Any] | None = None,
     ) -> AsyncIterator[Event]:
@@ -649,6 +695,7 @@ class Agent:
         # Memory recall starts now and runs beside everything below. It has its own deadline,
         # so it can never hold the answer back for longer than that.
         recall: asyncio.Task[Any] | None = None
+        recall_started = time.monotonic()
         if auto_memory and self.memory is not None and self.memory.settings.recall_timeout_ms > 0:
             earlier = store.context(session_id)
             first = not earlier
@@ -760,46 +807,30 @@ class Agent:
             )
             if found:
                 yield ProjectContext([project.shown(f.path) for f in found], "message")
+        # memories a spoken turn of this session found too late for itself come first (below)
+        kept = self._late_memory.pop(session_id, None) if auto_memory else None
+        if kept is not None:
+            user_content.append({"type": "text", "text": kept[0]})
+            yield kept[1]
+        late: asyncio.Task[Any] | None = None  # a spoken turn's recall, still running
+        if recall is not None and voice:
+            # A spoken turn waits about a second for memory, the first message included: what
+            # comes later goes into the turn's next request, or into the next turn.
+            waited = time.monotonic() - recall_started
+            await asyncio.wait({recall}, timeout=max(0.0, VOICE_RECALL_SECONDS - waited))
+            if not recall.done():
+                late, recall = recall, None
         if recall is not None:
             try:
                 recalled = await recall
             except BaseException:
                 recall.cancel()
                 raise
-            block = recalled.block
-            tokens = estimate_tokens([[{"type": "text", "text": block}]]) if block else 0
-            store.record_recall(
-                session_id=session_id,
-                ms=recalled.ms,
-                results=len(recalled.memories),
-                outcome=recalled.outcome,
-                tokens=tokens,
-            )
-            gate = recalled.gate
-            if gate is not None:
-                store.record_gate(
-                    session_id=session_id,
-                    excerpt=said,
-                    decision=gate.decision,
-                    score=gate.score,
-                    ms=gate.ms,
-                    provider=gate.provider,
-                    error=gate.error,
-                )
+            block, event = self._recalled(session_id, said, recalled)
             if block:
                 # Added to the new message, so nothing already sent to the model changes.
                 user_content.append({"type": "text", "text": block})
-            yield MemoryRecalled(
-                recalled.ms,
-                len(recalled.memories),
-                recalled.outcome,
-                bank=self.memory.settings.bank,
-                ids=[m.id for m in recalled.memories if m.id],
-                memories=[m.wire() for m in recalled.memories],
-                tokens=tokens,
-                skipped=gate is not None and gate.skip,
-                score=gate.score if gate is not None else None,
-            )
+            yield event
         # Background processes that ended since the last turn, and that nobody told the model
         # about yet, come first.
         user_content[:0] = self._notes(session_id)
@@ -811,12 +842,13 @@ class Agent:
             # the label is what a client draws for this message: the words typed, not the skill
             meta = {**(meta or {}), "label": user_text.strip(), "skills": [loaded]}
         if voice:
-            meta = {**(meta or {}), "voice": True}  # spoken (never the notes themselves)
+            # spoken (never the notes themselves), with the language it was heard in
+            meta = {**(meta or {}), "voice": True, **({"language": language} if language else {})}
         opened = append(
             "user", user_content, speaker=speaker, said=typed if speaker else None, meta=meta
         )
         if voice:
-            marked.add(len(messages) - 1)
+            marked[len(messages) - 1] = language
             if shared is not None:
                 shared["spoken_from"] = opened  # the turn's own messages start here
         specs = self.tools.specs()
@@ -834,201 +866,293 @@ class Agent:
         answered = False
         nudged = False
 
-        for _ in range(self.config.max_steps):
-            attempt = 0
-            while True:
-                started = time.monotonic()
-                first_token: float | None = None
-                text_parts: list[str] = []
-                final: wire.Completed | None = None
-                try:
-                    async for item in provider.stream(
-                        model=model,
-                        system=system,
-                        messages=fold_notes(
-                            self.uploads.expand_for_model(
-                                session_id,
-                                spoken(
-                                    messages,
-                                    read_only=read_only,
-                                    foreign=spec != session.model,
-                                    marked=marked,
+        try:
+            for _ in range(self.config.max_steps):
+                attempt = 0
+                while True:
+                    started = time.monotonic()
+                    first_token: float | None = None
+                    text_parts: list[str] = []
+                    final: wire.Completed | None = None
+                    try:
+                        async for item in provider.stream(
+                            model=model,
+                            system=system,
+                            messages=fold_notes(
+                                self.uploads.expand_for_model(
+                                    session_id,
+                                    spoken(
+                                        messages,
+                                        read_only=read_only,
+                                        foreign=spec != session.model,
+                                        marked=marked,
+                                    )
+                                    if voice
+                                    else messages,
+                                    images=images,
+                                    pdfs=pdfs,
                                 )
-                                if voice
-                                else messages,
-                                images=images,
-                                pdfs=pdfs,
-                            )
-                        ),
-                        tools=specs,
-                        max_tokens=self.config.max_tokens,
-                        effort=effort,
-                    ):
-                        if isinstance(item, wire.Completed):
-                            final = item
+                            ),
+                            tools=specs,
+                            max_tokens=self.config.max_tokens,
+                            effort=effort,
+                        ):
+                            if isinstance(item, wire.Completed):
+                                final = item
+                                continue
+                            if first_token is None:
+                                first_token = time.monotonic()
+                            if isinstance(item, wire.TextDelta):
+                                text_parts.append(item.text)
+                                yield TextDelta(item.text)
+                            elif isinstance(item, wire.ToolUseStarted) and item.name in EARLY_TOOLS:
+                                yield ToolWriting(item.id, item.name)
+                    except wire.ProviderError as exc:
+                        if (
+                            isinstance(exc, wire.ThinkingRejected)
+                            and not thinking_reset
+                            and not text_parts
+                        ):
+                            # The history no longer matches what the thinking blocks were made in,
+                            # for example after an upgrade changed the tool list, or after a
+                            # fallback to another model. Drop them once and retry.
+                            thinking_reset = True
+                            store.strip_thinking(session_id)
+                            fresh, marked = self._context(session_id, voice)
+                            messages[:] = fresh
                             continue
-                        if first_token is None:
-                            first_token = time.monotonic()
-                        if isinstance(item, wire.TextDelta):
-                            text_parts.append(item.text)
-                            yield TextDelta(item.text)
-                        elif isinstance(item, wire.ToolUseStarted) and item.name in EARLY_TOOLS:
-                            yield ToolWriting(item.id, item.name)
-                except wire.ProviderError as exc:
-                    if (
-                        isinstance(exc, wire.ThinkingRejected)
-                        and not thinking_reset
-                        and not text_parts
+                        if text_parts or not wire.retryable(exc):
+                            # Text the user saw is kept and the turn ends, as it always did.
+                            self._keep_partial(append, text_parts)
+                            yield TurnError(str(exc))
+                            return
+                        wait = self._retry_wait(exc, attempt)
+                        if wait is not None:
+                            attempt += 1
+                            yield Retrying(wait, attempt, RETRIES, spec, str(exc))
+                            await _wait(wait)
+                            continue
+                        switched = None
+                        while chain and switched is None:
+                            candidate = chain.pop(0)
+                            try:
+                                switched = (
+                                    candidate,
+                                    *self.providers.resolve(candidate),
+                                    *self.providers.media_support(candidate),
+                                )
+                            except ConfigError:
+                                continue  # a fallback that is not set up is skipped
+                        if switched is None:
+                            yield TurnError(str(exc))
+                            return
+                        yield ModelFallback(spec, switched[0], str(exc))
+                        spec, provider, model, images, pdfs = switched
+                        attempt = 0
+                        continue
+                    except BaseException:
+                        # Ctrl+C, or the frontend stopped listening: keep what the user already saw.
+                        self._keep_partial(append, text_parts)
+                        raise
+                    break
+
+                if final is None:
+                    self._keep_partial(append, text_parts)
+                    yield TurnError(t("error.no_completion"))
+                    return
+
+                if voice and spec != session.model and shared is not None:
+                    shared["foreign"] = True  # its thinking is taken out when the turn ends
+                total_ms = int((time.monotonic() - started) * 1000)
+                first_ms = None if first_token is None else int((first_token - started) * 1000)
+                # A spoken turn ends with its answer: next steps after it are buttons nobody taps
+                # while talking, and the model would be asked again only for them.
+                ends_spoken = voice and _answer_then_steps(final)
+                if final.content:
+                    append(
+                        "assistant", _without_steps(final.content) if ends_spoken else final.content
+                    )
+                store.record_usage(
+                    session_id=session_id,
+                    model=spec,
+                    input_tokens=final.usage.input_tokens,
+                    output_tokens=final.usage.output_tokens,
+                    cache_read_tokens=final.usage.cache_read_tokens,
+                    cache_write_tokens=final.usage.cache_write_tokens,
+                    first_token_ms=first_ms,
+                    total_ms=total_ms,
+                )
+                yield StepUsage(final.usage, final.model, first_ms, total_ms)
+
+                if final.stop_reason == wire.PAUSE_TURN:
+                    continue
+
+                if ends_spoken:
+                    answer = _text_of(final.content)
+                    if auto_memory and self.memory is not None:
+                        self.memory.retain_turn(session_id, said, answer)  # in the background
+                    if shared is not None:
+                        shared["answer"] = answer
+                    yield TurnDone(wire.END_TURN, final.detail)
+                    return
+
+                calls = [b for b in final.content if b.get("type") == "tool_use"]
+                has_text = any(
+                    b.get("type") == "text" and str(b.get("text") or "").strip()
+                    for b in final.content
+                )
+                if any(c.get("name") not in QUIET_TOOLS for c in calls):
+                    answered = False  # words before real tool calls are narration, not the answer
+                elif has_text:
+                    answered = True
+                if not calls and not answered and final.stop_reason == wire.END_TURN:
+                    # An empty reply is asked too: after a tool result a model sometimes ends with
+                    # nothing at all, even though it has more to say.
+                    if nudged:
+                        # still nothing to say: the chat says so, it does not just stop
+                        notice = t("error.no_completion")
+                        append("assistant", [{"type": "text", "text": notice}])
+                        yield TurnError(notice)
+                        return
+                    nudged = True
+                    append(
+                        "user",
+                        [{"type": "text", "text": t("nudge.no_answer")}],
+                        meta={"auto": NO_ANSWER},
+                    )
+                    continue
+                if final.stop_reason == wire.REFUSAL or not calls:
+                    if calls:  # a refusal can cut a tool call off; it must still get an answer
+                        append("user", [_result_block(c, ToolResult(NOT_RUN, True)) for c in calls])
+                    elif (
+                        auto_memory
+                        and self.memory is not None
+                        and final.stop_reason != wire.REFUSAL
                     ):
-                        # The history no longer matches what the thinking blocks were made in,
-                        # for example after an upgrade changed the tool list, or after a
-                        # fallback to another model. Drop them once and retry.
-                        thinking_reset = True
-                        store.strip_thinking(session_id)
+                        answer = "\n".join(
+                            b.get("text", "") for b in final.content if b.get("type") == "text"
+                        )
+                        self.memory.retain_turn(session_id, said, answer)  # in the background
+                    if shared is not None:
+                        shared["answer"] = "\n".join(
+                            b.get("text", "") for b in final.content if b.get("type") == "text"
+                        )
+                        if SUGGESTED in context.state:
+                            shared[SUGGESTED] = context.state[SUGGESTED]
+                    yield TurnDone(final.stop_reason, final.detail)
+                    return
+
+                cut_off = final.stop_reason == wire.MAX_TOKENS
+                results: dict[str, dict[str, Any]] = {}
+                try:
+                    for batch in self._batches(calls, cut_off):
+                        if len(batch) == 1:
+                            async for event in self._run_call(batch[0], context, results, cut_off):
+                                yield event
+                        else:
+                            async for event in self._run_together(batch, context, results):
+                                yield event
+                except BaseException:
+                    append("user", self._in_order(calls, results))
+                    raise
+                # A background process that ended meanwhile is told about with the results, and
+                # memories a spoken turn's recall found after its first request.
+                extra = self._notes(session_id)
+                if late is not None and late.done():
+                    block, event = self._late_recall(session_id, said, late)
+                    late = None
+                    if event is not None:
+                        yield event
+                    if block:
+                        extra.append({"type": "text", "text": block})
+                append("user", self._in_order(calls, results) + extra)
+
+                if self.compressor.should_compact(session):
+                    compacted = await self.compressor.compact(session)
+                    if compacted:
+                        yield ContextCompacted(
+                            compacted.tokens_before, compacted.tokens_after, compacted.summarized
+                        )
                         fresh, marked = self._context(session_id, voice)
                         messages[:] = fresh
-                        continue
-                    if text_parts or not wire.retryable(exc):
-                        # Text the user saw is kept and the turn ends, as it always did.
-                        self._keep_partial(append, text_parts)
-                        yield TurnError(str(exc))
-                        return
-                    wait = self._retry_wait(exc, attempt)
-                    if wait is not None:
-                        attempt += 1
-                        yield Retrying(wait, attempt, RETRIES, spec, str(exc))
-                        await _wait(wait)
-                        continue
-                    switched = None
-                    while chain and switched is None:
-                        candidate = chain.pop(0)
-                        try:
-                            switched = (
-                                candidate,
-                                *self.providers.resolve(candidate),
-                                *self.providers.media_support(candidate),
-                            )
-                        except ConfigError:
-                            continue  # a fallback that is not set up is skipped
-                    if switched is None:
-                        yield TurnError(str(exc))
-                        return
-                    yield ModelFallback(spec, switched[0], str(exc))
-                    spec, provider, model, images, pdfs = switched
-                    attempt = 0
-                    continue
-                except BaseException:
-                    # Ctrl+C, or the frontend stopped listening: keep what the user already saw.
-                    self._keep_partial(append, text_parts)
-                    raise
-                break
 
-            if final is None:
-                self._keep_partial(append, text_parts)
-                yield TurnError(t("error.no_completion"))
-                return
+            # Kept in the history, so a reopened chat says why the turn ended, and "continue" goes
+            # on from a valid history: the last thing stored is the answer to every tool call.
+            notice = t("error.max_steps", steps=self.config.max_steps)
+            append("assistant", [{"type": "text", "text": notice}])
+            yield TurnError(notice)
+        finally:
+            if late is not None:
+                self._keep_late(session_id, said, late)
 
-            if voice and spec != session.model and shared is not None:
-                shared["foreign"] = True  # its thinking is taken out when the turn ends
-            total_ms = int((time.monotonic() - started) * 1000)
-            first_ms = None if first_token is None else int((first_token - started) * 1000)
-            if final.content:
-                append("assistant", final.content)
-            store.record_usage(
+    def _recalled(self, session_id: str, said: str, recalled: Any) -> tuple[str | None, Event]:
+        """A finished recall, noted in the store: the block for the message, and its event."""
+        store = self.store
+        block = recalled.block
+        tokens = estimate_tokens([[{"type": "text", "text": block}]]) if block else 0
+        store.record_recall(
+            session_id=session_id,
+            ms=recalled.ms,
+            results=len(recalled.memories),
+            outcome=recalled.outcome,
+            tokens=tokens,
+        )
+        gate = recalled.gate
+        if gate is not None:
+            store.record_gate(
                 session_id=session_id,
-                model=spec,
-                input_tokens=final.usage.input_tokens,
-                output_tokens=final.usage.output_tokens,
-                cache_read_tokens=final.usage.cache_read_tokens,
-                cache_write_tokens=final.usage.cache_write_tokens,
-                first_token_ms=first_ms,
-                total_ms=total_ms,
+                excerpt=said,
+                decision=gate.decision,
+                score=gate.score,
+                ms=gate.ms,
+                provider=gate.provider,
+                error=gate.error,
             )
-            yield StepUsage(final.usage, final.model, first_ms, total_ms)
+        event = MemoryRecalled(
+            recalled.ms,
+            len(recalled.memories),
+            recalled.outcome,
+            bank=self.memory.settings.bank,
+            ids=[m.id for m in recalled.memories if m.id],
+            memories=[m.wire() for m in recalled.memories],
+            tokens=tokens,
+            skipped=gate is not None and gate.skip,
+            score=gate.score if gate is not None else None,
+        )
+        return block, event
 
-            if final.stop_reason == wire.PAUSE_TURN:
-                continue
+    def _late_recall(
+        self, session_id: str, said: str, late: asyncio.Task[Any]
+    ) -> tuple[str | None, Event | None]:
+        """A spoken turn's recall that finished after its first request."""
+        if late.cancelled() or late.exception() is not None:
+            return None, None
+        return self._recalled(session_id, said, late.result())
 
-            calls = [b for b in final.content if b.get("type") == "tool_use"]
-            has_text = any(
-                b.get("type") == "text" and str(b.get("text") or "").strip() for b in final.content
-            )
-            if any(c.get("name") not in QUIET_TOOLS for c in calls):
-                answered = False  # words before real tool calls are narration, not the answer
-            elif has_text:
-                answered = True
-            if not calls and not answered and final.stop_reason == wire.END_TURN:
-                # An empty reply is asked too: after a tool result a model sometimes ends with
-                # nothing at all, even though it has more to say.
-                if nudged:
-                    # still nothing to say: the chat says so, it does not just stop
-                    notice = t("error.no_completion")
-                    append("assistant", [{"type": "text", "text": notice}])
-                    yield TurnError(notice)
-                    return
-                nudged = True
-                append(
-                    "user",
-                    [{"type": "text", "text": t("nudge.no_answer")}],
-                    meta={"auto": NO_ANSWER},
-                )
-                continue
-            if final.stop_reason == wire.REFUSAL or not calls:
-                if calls:  # a refusal can cut a tool call off; it must still get an answer
-                    append("user", [_result_block(c, ToolResult(NOT_RUN, True)) for c in calls])
-                elif auto_memory and self.memory is not None and final.stop_reason != wire.REFUSAL:
-                    answer = "\n".join(
-                        b.get("text", "") for b in final.content if b.get("type") == "text"
-                    )
-                    self.memory.retain_turn(session_id, said, answer)  # in the background
-                if shared is not None:
-                    shared["answer"] = "\n".join(
-                        b.get("text", "") for b in final.content if b.get("type") == "text"
-                    )
-                    if SUGGESTED in context.state:
-                        shared[SUGGESTED] = context.state[SUGGESTED]
-                yield TurnDone(final.stop_reason, final.detail)
-                return
+    def _keep_late(self, session_id: str, said: str, late: asyncio.Task[Any]) -> None:
+        """The spoken turn is over and its recall was not used. Finished: what it found waits
+        for the session's next turn. Still searching: it is stopped here; the search itself goes
+        on in the memory manager, whose next recall for this session takes it when its own is
+        late."""
+        if not late.done():
+            late.cancel()
+            return
+        block, event = self._late_recall(session_id, said, late)
+        if block and event is not None:
+            self._late_memory[session_id] = (block, event)
+            while len(self._late_memory) > LATE_KEPT:
+                self._late_memory.pop(next(iter(self._late_memory)))
 
-            cut_off = final.stop_reason == wire.MAX_TOKENS
-            results: dict[str, dict[str, Any]] = {}
-            try:
-                for batch in self._batches(calls, cut_off):
-                    if len(batch) == 1:
-                        async for event in self._run_call(batch[0], context, results, cut_off):
-                            yield event
-                    else:
-                        async for event in self._run_together(batch, context, results):
-                            yield event
-            except BaseException:
-                append("user", self._in_order(calls, results))
-                raise
-            # A background process that ended meanwhile is told about with the results.
-            append("user", self._in_order(calls, results) + self._notes(session_id))
-
-            if self.compressor.should_compact(session):
-                compacted = await self.compressor.compact(session)
-                if compacted:
-                    yield ContextCompacted(
-                        compacted.tokens_before, compacted.tokens_after, compacted.summarized
-                    )
-                    fresh, marked = self._context(session_id, voice)
-                    messages[:] = fresh
-
-        # Kept in the history, so a reopened chat says why the turn ended, and "continue" goes on
-        # from a valid history: the last thing stored is the answer to every tool call.
-        notice = t("error.max_steps", steps=self.config.max_steps)
-        append("assistant", [{"type": "text", "text": notice}])
-        yield TurnError(notice)
-
-    def _context(self, session_id: str, voice: bool) -> tuple[list[dict[str, Any]], set[int]]:
+    def _context(self, session_id: str, voice: bool) -> tuple[list[dict[str, Any]], dict[int, str]]:
         """What the model is sent, and (in a spoken turn) the positions in it of the messages
-        the person spoke (see ``spoken``)."""
+        the person spoke, with the language each was heard in (see ``spoken``)."""
         rows = self.store.context_rows(session_id)
-        voiced = self.store.spoken_ids(session_id) if voice else set()
+        voiced = self.store.spoken_languages(session_id) if voice else {}
         messages = [{"role": row.role, "content": row.content} for row in rows]
         return messages, {
-            i for i, row in enumerate(rows) if row.id is not None and row.id in voiced
+            i: voiced[row.id]
+            for i, row in enumerate(rows)
+            if row.id is not None and row.id in voiced
         }
 
     def _notes(self, session_id: str) -> list[dict[str, Any]]:

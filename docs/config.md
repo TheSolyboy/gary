@@ -391,9 +391,10 @@ voice = ""                         # a voice id; empty: the first stock ("premad
 tts_model = "eleven_flash_v2_5"    # text to speech
 stt_model = "scribe_v3"            # speech to text
 language = ""                      # a short code like en or no; empty: the provider detects it
-model = ""                         # a spoken turn's own model, provider/model; empty: the chat's
-effort = ""                        # its effort (low ... max); empty: the chat's
+model = ""                         # a spoken turn's own model: provider/model, "chat" for the chat's own, empty for a fast model by itself
+effort = ""                        # its effort (low ... max); empty: low with the fast model, else the chat's
 read_only = true                   # "Voice may only read" (below)
+trace = true                       # voice mode sends its trace (no words, no audio), kept under cache/voice-traces/
 ```
 
 The key is the secret `ELEVENLABS_API_KEY` in `.env`. Settings sets it with `PUT
@@ -425,9 +426,10 @@ and the history are as they were.
 
 ### The voice model, and what it may do (API level 28)
 
-A spoken turn runs on `model` and `effort` when they are set, and on the chat's own model and
-effort when they are empty (the effort of the chat is the one chosen for it, else the top-level
-`effort`). A typed turn in the same chat runs on the chat's own as always; the chat's model is
+A spoken turn runs on `model` and `effort` when they are set. (API level 28: empty meant the
+chat's own model and effort. Since API level 29 an empty `model` is a fast model chosen by itself
+and `"chat"` is the chat's own; see the third round below. The effort of the chat is the one
+chosen for it, else the top-level `effort`.) A typed turn in the same chat runs on the chat's own as always; the chat's model is
 never changed by a spoken turn. The point is a fast model for talking. Usage is counted under the
 model that ran. A voice model that cannot be used (its provider is not set up) ends the spoken
 turn with a sentence that says so and points to Settings > Voice.
@@ -475,8 +477,9 @@ model says the outcome.
 With `read_only = false` a spoken turn has the tools a typed turn has, still on the voice model.
 
 In the desktop app and the web UI, Settings > Voice has all three (the model and effort pickers
-start with "Same as the chat", and "Voice may only read" has a switch with one line saying what it
-means), and a Gary below API level 28 gets a line saying it is too old for them. The voice panel
+start with "Automatic" and "Same as the chat" since API level 29, and "Voice may only read" has a
+switch with one line saying what it means), and a Gary below API level 28 gets a line saying it is
+too old for them. The voice panel
 says which model is talking and, when reading only is on, "Reads only"; while a subagent works for
 it, a strip names the subagent, the model it runs on and what it is doing, and the subagent's
 approval is the card over the visualizer, with its name.
@@ -492,6 +495,46 @@ the same for both), so switching costs one cache write of the messages the other
 seen. Thinking blocks stay with the model that wrote them: a spoken turn on another model does not
 get the chat's earlier thinking, and the chat's model never gets the voice model's (the stored
 messages keep it all).
+
+### Voice, third round (API level 29)
+
+What broke when the owner talked to his own Gary (Opus, memory, next steps and reviews on), and
+what a spoken turn does now:
+
+- **A spoken turn is over when its answer is.** Next-step buttons have no use while talking: the
+  voice model is told not to offer them, and when it answers and then offers some anyway the turn
+  ends with that answer instead of asking the model once more (the steps are left out of the
+  stored answer, and no buttons are shown). A spoken turn is never reviewed: a review and its fix
+  turns took 30 seconds after the answer on Opus, while voice mode waited to listen. Ask for a
+  review in a typed message. The "no answer" nudge only ever comes when nothing was said yet.
+- **Memory never holds a spoken answer back for more than about a second**, the first message of
+  a chat included. What the search finds later goes into the turn's next request (with the results
+  of a tool) or, when the turn is over, into the chat's next turn; a search still running when the
+  turn ends goes on in the memory engine, and the next turn takes it when its own is late.
+- **A model of its own without setting one up.** With `model` empty a spoken turn runs on the fast
+  model of the chat's own provider: the first of its models whose name has `haiku`, then `flash`,
+  `mini`, `nano`, `lite` or `small` (Haiku 5.5 for a Claude chat), at `effort` or else low. A
+  provider without one keeps the chat's own model and effort. `model = "chat"` is "Same as the
+  chat"; a provider/model is that model. `GET /v1/voice` has `fast`, the model each provider would
+  talk on. Settings > Voice and the voice panel both change it.
+- **The language reaches the voice.** The apps send the language his words were heard in with the
+  message (`language` on the turn, kept as `meta.language`) and with each clip (`language` on
+  `POST /v1/voice/speak`); `language` set here wins over both. The model is told to answer in it
+  (a short "Hallo?" was answered in German before). Text to speech gets it as `language_code`
+  (ElevenLabs ignores it for a model that does not take it; it is not sent to
+  `eleven_multilingual_v2` and the English-only models). Transcribe answers the short code (`no`,
+  `en`), not ElevenLabs' `nor`. With no voice chosen the voice is one ElevenLabs has checked in the
+  language spoken (with the speech model in use first), then the first stock voice; a voice you
+  cloned never speaks by itself. `GET /v1/voice/models` lists the account's speech models with
+  their languages, for the choice in Settings > Voice; `eleven_flash_v2_5` stays the default as the
+  only low-latency model ElevenLabs lists for both Norwegian and English.
+- **The trace.** Voice mode in the apps sends what it does to `POST /v1/voice/trace`: every phase
+  change with its reason, each request to the daemon and how long it took, the microphone's level
+  when it decided someone started or stopped, clip timings and errors. No audio and no words: the
+  daemon keeps only flat events of short values and drops keys such as `text`. One file per voice
+  session in `cache/voice-traces/` in the Gary home (JSON lines), at most 256 KB each, the newest 20
+  kept; `GET /v1/voice/traces` lists them. `trace = false` (a switch in Settings > Voice) keeps
+  nothing.
 
 ## Attachments
 
@@ -690,7 +733,8 @@ Before every answer Gary asks the memory for what is relevant. That request star
 starts and runs beside everything else. The first message of a session (or the first since the
 daemon started) waits for it up to `first_recall_timeout_ms`. Later messages wait at most
 `recall_timeout_ms`; when their search is late they get the session's previous search instead
-(the way Hermes prefetches), and the late search keeps running so the next message has it.
+(the way Hermes prefetches), and the late search keeps running so the next message has it. A
+spoken message waits about a second at most, the first one too (see Voice).
 Memories already put into the session are not added again, and the model can always search
 further with `memory_recall`. `gary usage` shows how long recall took.
 
@@ -782,8 +826,8 @@ with file, line, problem and fix. Blocker and should findings start an automatic
 same session, stored as Gary's own message (marked `review`, never the owner's words), then a new
 review, up to `max_rounds` reviews. Nits never start a fix. An answer that is not the JSON asked
 for counts as one should finding. A failed review shows its error on the review card and the
-turn ends as usual. Stop stops the review and the fix turn too. Subagents, scheduled jobs and
-background notes are never reviewed. Each review is extra model calls on every turn that changes
+turn ends as usual. Stop stops the review and the fix turn too. Subagents, scheduled jobs,
+background notes and spoken turns (voice mode) are never reviewed. Each review is extra model calls on every turn that changes
 code.
 
 ## Session titles
@@ -817,6 +861,8 @@ unless every gate passed. The gate's wording is fixed in `gary/agent/gate.py`.
 [suggestions]
 enabled = true    # off removes the suggest tool and its line in the system prompt
 ```
+
+A spoken turn (voice mode) shows no buttons and ends with its answer (see Voice).
 
 ## Approval
 

@@ -173,6 +173,9 @@ def test_voice_is_off_until_it_is_turned_on_and_has_a_key(api, eleven):
         "model": "",
         "effort": "",
         "read_only": True,
+        "trace": True,
+        # the fake provider has no small model, so a spoken turn there runs on the chat's
+        "fast": {},
     }
     config = api.get("/v1/config").json()
     assert config["voice"] == off and config["secrets"]["ELEVENLABS_API_KEY"] is False
@@ -288,7 +291,8 @@ def test_transcribe_sends_the_audio_as_it_is_and_answers_text_language_and_time(
     )
     assert answer.status_code == 200, answer.text
     body = answer.json()
-    assert body["text"] == "hei" and body["language"] == "nor" and body["ms"] >= 0
+    # ElevenLabs says "nor" (ISO 639-3); the apps get the short code text to speech takes
+    assert body["text"] == "hei" and body["language"] == "no" and body["ms"] >= 0
     assert set(body) == {"text", "language", "ms"}
     (upload,) = eleven.uploads
     assert upload["model_id"] == "scribe_v3" and "language_code" not in upload
@@ -740,3 +744,105 @@ def test_the_note_is_added_to_a_copy_and_leaves_the_history_alone():
     assert [m for i, m in enumerate(out) if i != 2] == [m for i, m in enumerate(history) if i != 2]
     assert spoken([]) == [] and spoken(history[1:2]) == history[1:2]
     assert re.search(r"Voice turn", NOTE)
+
+
+# voice, third round (API 29): the language reaches the voice --------------------------------------
+
+
+def test_speak_passes_the_language_and_picks_a_voice_checked_in_it(api, eleven):
+    eleven.norwegian_voice()
+    switch_on(api)
+    # heard in Norwegian: the voice checked in it, and the language enforced
+    assert audio(api, "Hei der", language="no").status_code == 200
+    asked = eleven.requests[-1]
+    assert asked.path == "/v1/text-to-speech/voice03/stream"
+    assert asked.json() == {
+        "text": "Hei der",
+        "model_id": "eleven_flash_v2_5",
+        "language_code": "no",
+    }
+    # nothing heard: the first stock voice, and no language sent
+    assert audio(api, "Hello").status_code == 200
+    assert eleven.requests[-1].path == "/v1/text-to-speech/voice00/stream"
+    assert "language_code" not in eleven.requests[-1].json()
+    # the language he set wins over the one heard
+    switch_on(api, language="en")
+    audio(api, "Hello", language="no")
+    assert eleven.requests[-1].json()["language_code"] == "en"
+    # a model that takes no language code does not get one
+    switch_on(api, language="", tts_model="eleven_multilingual_v2")
+    audio(api, "Hei", language="no")
+    assert "language_code" not in eleven.requests[-1].json()
+    # a language that is not a code
+    bad = audio(api, "Hei", language="norsk!")
+    assert bad.status_code == 400 and "short code" in bad.json()["error"]
+
+
+def test_the_voice_list_names_languages_and_the_default_for_one(api, eleven):
+    eleven.norwegian_voice()
+    switch_on(api)
+    body = api.get("/v1/voice/voices").json()
+    assert body["default"] == "voice00"
+    assert body["voices"][-1]["languages"] == ["no", "en"]
+    assert api.get("/v1/voice/voices", params={"language": "no"}).json()["default"] == "voice03"
+    assert api.get("/v1/voice/voices", params={"language": "nor"}).json()["default"] == "voice03"
+
+
+def test_the_speech_models_of_the_account(api, eleven):
+    switch_on(api)
+    body = api.get("/v1/voice/models").json()
+    assert body["chosen"] == "eleven_flash_v2_5"
+    assert body["models"] == [
+        {
+            "id": "eleven_flash_v2_5",
+            "name": "Eleven Flash v2.5",
+            "languages": ["en", "no"],
+            "description": "Ultra-fast model optimized for real-time use",
+            "most_chars": 40000,
+        },
+        {"id": "eleven_multilingual_v2", "name": "Eleven Multilingual v2", "languages": ["en"]},
+    ]
+    api.get("/v1/voice/models")
+    assert sum(r.path == "/v1/models" for r in eleven.requests) == 1  # kept 10 minutes
+    switch_on(api, tts_model="eleven_multilingual_v2")
+    assert api.get("/v1/voice/models").json()["chosen"] == "eleven_multilingual_v2"
+
+
+def test_the_trace_route_keeps_events_without_words_and_can_be_off(api, home):
+    sent = {
+        "id": "trace-0001",
+        "client": "web",
+        "events": [{"t": 1, "kind": "phase", "to": "listening", "text": "hei"}],
+    }
+    assert api.post("/v1/voice/trace", json=sent).json() == {"kept": 1, "dropped": 0}
+    kept = (home / "cache/voice-traces/trace-0001.jsonl").read_text()
+    assert "listening" in kept and "hei" not in kept
+    assert api.get("/v1/voice/traces").json()["traces"][0]["id"] == "trace-0001"
+    assert api.post("/v1/voice/trace", json={"id": "x"}).status_code == 400
+    refused = api.post("/v1/voice/trace", json=sent, headers={"x-gary-agent": "1"})
+    assert refused.status_code == 403
+    assert (
+        api.patch("/v1/config", json={"voice": {"trace": False}}).json()["voice"]["trace"] is False
+    )
+    off = api.post("/v1/voice/trace", json=sent).json()
+    assert off == {"kept": 0, "dropped": 0, "off": True}
+    assert kept == (home / "cache/voice-traces/trace-0001.jsonl").read_text()
+
+
+def test_a_spoken_turn_takes_the_language_it_was_heard_in(api, provider):
+    session = api.post("/v1/sessions", json={}).json()["id"]
+    provider.turns = [text_turn("Hei!")]
+    with api.stream(
+        "POST",
+        f"/v1/sessions/{session}/turns",
+        json={"text": "Hallo?", "voice": True, "language": "nor"},
+    ) as r:
+        assert r.status_code == 200
+        list(r.iter_lines())
+    assert "[The user spoke Norwegian. Answer in Norwegian.]" in str(provider.requests[-1])
+    stored = api.get(f"/v1/sessions/{session}?messages=1").json()["messages"][0]
+    assert stored["meta"] == {"voice": True, "language": "no"}
+    bad = api.post(
+        f"/v1/sessions/{session}/turns", json={"text": "x", "voice": True, "language": 5}
+    )
+    assert bad.status_code == 400

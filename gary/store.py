@@ -719,12 +719,18 @@ class Store:
 
     def spoken_ids(self, session_id: str) -> set[int]:
         """The ids of the messages a person spoke (``meta.voice``, set by a spoken turn)."""
+        return set(self.spoken_languages(session_id))
+
+    def spoken_languages(self, session_id: str) -> dict[int, str]:
+        """The messages a person spoke, by id, each with the language it was heard in
+        (``meta.language``, "" when none was given)."""
         rows = self.conn.execute(
-            "SELECT id FROM messages WHERE session_id = ? AND meta IS NOT NULL AND"
+            "SELECT id, CASE WHEN json_valid(meta) THEN json_extract(meta, '$.language') END"
+            " FROM messages WHERE session_id = ? AND meta IS NOT NULL AND"
             " (CASE WHEN json_valid(meta) THEN json_extract(meta, '$.voice') END) = 1",
             (session_id,),
         ).fetchall()
-        return {int(row[0]) for row in rows}
+        return {int(row[0]): row[1] if isinstance(row[1], str) else "" for row in rows}
 
     def strip_thinking(self, session_id: str, *, since_id: int = 0) -> int:
         """Remove thinking blocks from what the model is sent. The originals are kept.

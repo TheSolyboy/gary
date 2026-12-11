@@ -724,8 +724,10 @@ EN: dict[str, str] = {
     "voice.turn_note": (
         "[Voice turn: the user is speaking to you and your answer will be read aloud. Answer in "
         "short spoken sentences, in the language the user spoke. Use no markdown, lists, code "
-        "blocks, links or emoji unless the user asks for them.]"
+        "blocks, links or emoji unless the user asks for them. Do not offer next steps with "
+        "suggest: nobody taps buttons while talking.]"
     ),
+    "voice.language_note": "[The user spoke {name}. Answer in {name}.]",
     # a read-only spoken turn (gary/agent/voice.py): what the voice model is told, and what a
     # refused call answers. For the model, so plain English like the tool descriptions.
     "voice.bad_model": (

@@ -4,11 +4,21 @@ Endpoints (https://elevenlabs.io/docs/api-reference, read 2026-12-09):
 
     GET  /v2/voices?page_size=100[&next_page_token=]    the voices of the account (and defaults);
                                        `category` "premade" marks a stock voice
+                                       and `verified_languages` [{language, model_id, ...}]
+    GET  /v1/models                    a list of {model_id, name, can_do_text_to_speech,
+                                        languages: [{language_id, name}], description,
+                                        maximum_text_length_per_request, ...}
     GET  /v1/user/subscription         {character_count, character_limit,
                                         next_character_count_reset_unix?, tier, ...}
-    POST /v1/speech-to-text            multipart: model_id, file, language_code?  -> {text, ...}
-    POST /v1/text-to-speech/{voice}/stream?output_format=mp3_44100_128   {text, model_id}
-                                       -> the audio as it is made
+    POST /v1/speech-to-text            multipart: model_id, file, language_code?  -> {text,
+                                        language_code (ISO 639-3, "nor"), ...}
+    POST /v1/text-to-speech/{voice}/stream?output_format=mp3_44100_128   {text, model_id,
+                                        language_code? (ISO 639-1, "no")} -> the audio as it
+                                        is made
+
+`language_code` in text to speech enforces the language (read 2026-12-11: "If the model does
+not support the provided language code, it will be ignored. This parameter is not supported for
+multilingual_v2 models."), so it is not sent to the models in NO_LANGUAGE_CODE.
 
 The key goes in the `xi-api-key` header. Errors are JSON with a `detail` that is an object
 (`{type, code, message}`) or, for a request ElevenLabs could not read, a list of `{msg}`.
@@ -27,7 +37,7 @@ import httpx2
 from gary import __version__
 from gary.net import tls_options
 from gary.strings import t
-from gary.voice import Transcript, Usage, Voice, VoiceError
+from gary.voice import SpeechModel, Transcript, Usage, Voice, VoiceError, short_language
 
 BASE_URL = "https://api.elevenlabs.io"
 OUTPUT_FORMAT = "mp3_44100_128"
@@ -36,12 +46,23 @@ CONNECT = 6.0
 # a clip is short; a recording may be 25 MB over a slow link
 TIMEOUTS = {
     "voices": httpx2.Timeout(10.0),
+    "models": httpx2.Timeout(10.0),
     "usage": httpx2.Timeout(10.0),
     "transcribe": httpx2.Timeout(60.0, connect=CONNECT),
     "speak": httpx2.Timeout(30.0, connect=CONNECT),  # per read: a silence this long is a failure
 }
 ERROR_BODY_BYTES = 8192
 HTTP = ("https://", "http://")
+# Models that take no language_code (multilingual v2 says so; the English-only ones have one)
+NO_LANGUAGE_CODE = frozenset(
+    {
+        "eleven_multilingual_v2",
+        "eleven_multilingual_v1",
+        "eleven_monolingual_v1",
+        "eleven_flash_v2",
+        "eleven_turbo_v2",
+    }
+)
 EXTENSIONS = {
     "audio/webm": "webm",
     "audio/ogg": "ogg",
@@ -134,6 +155,16 @@ class ElevenLabs:
             raise VoiceError(502, t("voice.unreachable", provider=self.label)) from exc
         return found
 
+    async def models(self) -> list[SpeechModel]:
+        try:
+            async with self._client("models") as client:
+                body = await self._json(await client.get("/v1/models"))
+        except httpx2.HTTPError as exc:
+            raise VoiceError(502, t("voice.unreachable", provider=self.label)) from exc
+        if not isinstance(body, list):
+            raise VoiceError(502, t("voice.bad_answer", provider=self.label))
+        return [m for m in map(_model, body) if m is not None]
+
     async def usage(self) -> Usage:
         try:
             async with self._client("usage") as client:
@@ -172,10 +203,17 @@ class ElevenLabs:
         if not isinstance(body, dict) or not isinstance(body.get("text"), str):
             raise VoiceError(502, t("voice.bad_answer", provider=self.label))
         spoken = body.get("language_code")
-        return Transcript(body["text"].strip(), spoken if isinstance(spoken, str) else "")
+        return Transcript(
+            body["text"].strip(), short_language(spoken or "") if isinstance(spoken, str) else ""
+        )
 
-    async def speak(self, text: str, *, voice: str, model: str) -> AsyncIterator[bytes]:
+    async def speak(
+        self, text: str, *, voice: str, model: str, language: str = ""
+    ) -> AsyncIterator[bytes]:
         sent = 0
+        asked: dict[str, Any] = {"text": text, "model_id": model}
+        if language and model not in NO_LANGUAGE_CODE:
+            asked["language_code"] = language
         try:
             async with (
                 self._client("speak") as client,
@@ -183,7 +221,7 @@ class ElevenLabs:
                     "POST",
                     f"/v1/text-to-speech/{voice}/stream",
                     params={"output_format": OUTPUT_FORMAT},
-                    json={"text": text, "model_id": model},
+                    json=asked,
                     headers={"accept": "audio/mpeg"},
                 ) as response,
             ):
@@ -210,12 +248,44 @@ def _count(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _model(item: Any) -> SpeechModel | None:
+    """A text-to-speech model from GET /v1/models; None for one that does not speak."""
+    if not isinstance(item, dict) or not isinstance(item.get("model_id"), str):
+        return None
+    if item.get("can_do_text_to_speech") is False or item.get("requires_alpha_access") is True:
+        return None
+    codes: list[str] = []
+    for entry in item.get("languages") or []:
+        code = (
+            short_language(str(entry.get("language_id") or "")) if isinstance(entry, dict) else ""
+        )
+        if code and code not in codes:
+            codes.append(code)
+    most = item.get("maximum_text_length_per_request")
+    description = item.get("description")
+    return SpeechModel(
+        id=item["model_id"][:64],
+        name=str(item.get("name") or item["model_id"])[:80],
+        languages=tuple(codes),
+        description=" ".join(description.split())[:300] if isinstance(description, str) else "",
+        most_chars=most if _count(most) else 0,
+    )
+
+
 def _voice(item: Any) -> Voice | None:
     if not isinstance(item, dict) or not isinstance(item.get("voice_id"), str):
         return None
     labels = item.get("labels")
     preview = item.get("preview_url")
     category = item.get("category")
+    verified: list[tuple[str, str]] = []
+    for entry in item.get("verified_languages") or []:
+        if not isinstance(entry, dict):
+            continue
+        code = short_language(str(entry.get("language") or entry.get("locale") or ""))
+        model = entry.get("model_id")
+        if code:
+            verified.append((code, model[:64] if isinstance(model, str) else ""))
     return Voice(
         id=item["voice_id"],
         name=str(item.get("name") or item["voice_id"])[:80],
@@ -224,4 +294,5 @@ def _voice(item: Any) -> Voice | None:
         else {},
         preview_url=preview if isinstance(preview, str) and preview.startswith(HTTP) else "",
         category=category[:40] if isinstance(category, str) else "",
+        verified=tuple(verified),
     )

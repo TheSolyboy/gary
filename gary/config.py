@@ -207,12 +207,17 @@ class VoiceConfig:
     tts_model: str = "eleven_flash_v2_5"
     stt_model: str = "scribe_v3"
     language: str = ""  # empty: the provider detects it
-    # A spoken turn's own model (provider/model) and effort; empty: the chat's own.
+    # A spoken turn's own model (provider/model) and effort. Model empty: a fast model of the
+    # chat's provider by itself; "chat": the chat's own. Effort empty: low with the fast model,
+    # else the chat's (gary/agent/voice.py).
     model: str = ""
     effort: str = ""
     # "Voice may only read": a spoken turn's own tool calls may not change anything; harder
     # jobs go to a subagent on the chat's model (gary/agent/voice.py).
     read_only: bool = True
+    # Voice mode in the apps sends its trace (phases, timings, levels, errors; no audio and no
+    # words), kept under cache/voice-traces/ (gary/voice/trace.py).
+    trace: bool = True
 
 
 @dataclass(frozen=True)
@@ -785,20 +790,26 @@ def _voice(raw: Any) -> VoiceConfig:
             raise ConfigError(f"[voice] {key} must be {what}")
         values[key] = value.strip().lower() if key == "language" else value.strip()
     model = raw.get("model", defaults.model)
-    if not isinstance(model, str) or (model.strip() and "/" not in model.strip()):
-        raise ConfigError("[voice] model must be written provider/model, or empty")
+    if not isinstance(model, str) or (
+        model.strip() and model.strip() != "chat" and "/" not in model.strip()
+    ):
+        raise ConfigError('[voice] model must be written provider/model, "chat" or empty')
     effort = raw.get("effort", defaults.effort)
     if not isinstance(effort, str) or (effort.strip() and effort.strip() not in EFFORTS):
         raise ConfigError(f"[voice] effort must be one of {', '.join(EFFORTS)}, or empty")
     read_only = raw.get("read_only", defaults.read_only)
     if not isinstance(read_only, bool):
         raise ConfigError("[voice] read_only must be true or false")
+    trace = raw.get("trace", defaults.trace)
+    if not isinstance(trace, bool):
+        raise ConfigError("[voice] trace must be true or false")
     return VoiceConfig(
         enabled=enabled,
         provider=provider,
         model=model.strip(),
         effort=effort.strip(),
         read_only=read_only,
+        trace=trace,
         **values,
     )
 

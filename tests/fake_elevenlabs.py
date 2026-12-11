@@ -3,7 +3,7 @@
     GARY_VOICE_ELEVENLABS_URL=http://127.0.0.1:7529 gary serve
     python -m tests.fake_elevenlabs --port 7529
 
-It answers the endpoints Gary uses (`GET /v2/voices`, `POST /v1/speech-to-text`,
+It answers the endpoints Gary uses (`GET /v2/voices`, `GET /v1/models`, `POST /v1/speech-to-text`,
 `POST /v1/text-to-speech/{voice}/stream`, `GET /v1/user/subscription`), checks the `xi-api-key`
 header, and remembers every request. ``chunks`` and ``delay`` shape the audio it streams;
 ``status`` and ``detail`` make it fail the way ElevenLabs does (a JSON ``detail``).
@@ -44,7 +44,29 @@ class FakeElevenLabs(Fake):
             }
             for n in range(3)
         ]
+        # GET /v1/models: a list (its documented shape), one model that does not speak
+        self.models: list[dict[str, Any]] = [
+            {
+                "model_id": "eleven_flash_v2_5",
+                "name": "Eleven Flash v2.5",
+                "can_do_text_to_speech": True,
+                "description": "Ultra-fast model optimized for real-time use",
+                "maximum_text_length_per_request": 40000,
+                "languages": [
+                    {"language_id": "en", "name": "English"},
+                    {"language_id": "no", "name": "Norwegian"},
+                ],
+            },
+            {
+                "model_id": "eleven_multilingual_v2",
+                "name": "Eleven Multilingual v2",
+                "can_do_text_to_speech": True,
+                "languages": [{"language_id": "en", "name": "English"}],
+            },
+            {"model_id": "eleven_english_sts_v2", "name": "STS", "can_do_text_to_speech": False},
+        ]
         self.page_size = 100
+
         self.transcript = {"language_code": "nor", "language_probability": 0.98, "text": " hei "}
         # "voices" | "stt" | "tts" | "usage" -> (status, body)
         self.status: dict[str, tuple[int, Any]] = {}
@@ -61,6 +83,21 @@ class FakeElevenLabs(Fake):
             "status": "active",
         }
 
+    def norwegian_voice(self) -> None:
+        """Add a voice ElevenLabs has checked in Norwegian (as GET /v2/voices documents it)."""
+        self.voices.append(
+            {
+                "voice_id": "voice03",
+                "name": "Voice 3",
+                "labels": {},
+                "category": "premade",
+                "verified_languages": [
+                    {"language": "no", "model_id": "eleven_flash_v2_5", "accent": "standard"},
+                    {"language": "en", "model_id": "eleven_multilingual_v2"},
+                ],
+            }
+        )
+
     def failing(self, what: str, status: int, detail: Any) -> None:
         self.status[what] = (status, {"detail": detail})
 
@@ -71,6 +108,10 @@ class FakeElevenLabs(Fake):
             )
         if request.path == "/v2/voices" and request.method == "GET":
             return self._voices(request)
+        if request.path == "/v1/models" and request.method == "GET":
+            if "models" in self.status:
+                return Response(*self.status["models"])
+            return Response(200, self.models)
         if request.path == "/v1/user/subscription" and request.method == "GET":
             if "usage" in self.status:
                 return Response(*self.status["usage"])

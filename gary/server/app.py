@@ -21,7 +21,8 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     POST /v1/sessions/{id}/model                  {model}
     POST /v1/sessions/{id}/effort                 {effort}: low ... max, or null for the config's
     POST /v1/sessions/{id}/turns                  {text, cwd?, attachments?: [upload id],
-                                                  preface?: [text], voice?: true} -> event
+                                                  preface?: [text], voice?: true, language?:
+                                                  the short code it was heard in} -> event
                                                   stream; voice: the text was spoken and the
                                                   answer is read aloud (the model is told, for
                                                   this turn only; it runs on [voice] model and
@@ -187,21 +188,36 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   `stale` when there is one)
     GET  /v1/voice                                {enabled, ready (on and the key is set), provider,
                                                   voice, tts_model, stt_model, language, model and
-                                                  effort (a spoken turn's own; "" = the chat's),
-                                                  read_only (a spoken turn may only read; harder
-                                                  jobs go to a subagent on the chat's model)}
-    GET  /v1/voice/voices                         {voices: [{id, name, labels?, preview_url?,
-                                                  category?}], default: the id used when none is
-                                                  chosen (the first stock voice)}, kept 10
-                                                  minutes; 409 when voice is off or has no key
+                                                  effort (a spoken turn's own; model "" = a fast
+                                                  model by itself, "chat" = the chat's; effort ""
+                                                  = low with the fast model, else the chat's),
+                                                  fast: {provider: provider/model}, read_only (a
+                                                  spoken turn may only read; harder jobs go to a
+                                                  subagent on the chat's model), trace}
+    GET  /v1/voice/voices?language=xx             {voices: [{id, name, labels?, preview_url?,
+                                                  category?, languages?}], default: the id used
+                                                  when none is chosen (for the language: a voice
+                                                  checked in it; else the first stock voice)},
+                                                  kept 10 minutes; 409 when voice is off or has
+                                                  no key
+    GET  /v1/voice/models                         {models: [{id, name, languages, description?,
+                                                  most_chars?}], chosen}: the account's speech
+                                                  models, kept 10 minutes
+    POST /v1/voice/trace                          {id, client, events: [{t, kind, ...}]} ->
+                                                  {kept, dropped} (`off` when [voice] trace is
+                                                  off); no words, no audio (gary/voice/trace.py)
+    GET  /v1/voice/traces                         {traces: [{id, bytes, modified}]}, newest first
     GET  /v1/voice/usage                          {used, limit, left, resets_at (Unix s or null),
                                                   tier, unit: "characters"}: this period's
                                                   credits at the provider, asked each time
     POST /v1/voice/transcribe?language=xx         the audio itself as the body (audio/webm, ogg,
                                                   mp4, mpeg or wav, at most 25 MB; 415 and 413
-                                                  otherwise) -> {text, language, ms}
-    POST /v1/voice/speak                          {text (1-3000 characters), voice?} -> audio/mpeg
-                                                  as the provider makes it, chunk by chunk; a
+                                                  otherwise) -> {text, language (a short code
+                                                  such as no or en), ms}
+    POST /v1/voice/speak                          {text (1-3000 characters), voice?, language?}
+                                                  -> audio/mpeg (in [voice] language, else in
+                                                  `language`, the one he was heard in) as the
+                                                  provider makes it, chunk by chunk; a
                                                   provider error is JSON before the first byte
     POST /v1/web/login                            {token} -> session cookie (web UI only)
     GET  /v1/web/session                          signed in? and the cookie's CSRF value
@@ -277,6 +293,7 @@ from gary.themes.ids import ThemeIdError, parse_id
 from gary.themes.store import ThemeFileMissing, ThemeInvalid, ThemeStore, active_id
 from gary.voice import VoiceError
 from gary.voice import service as voice_service
+from gary.voice.trace import TraceError, Traces
 
 # Types a browser may show as they are; anything else is sent as text or as bytes.
 SAFE_INLINE = (
@@ -425,7 +442,13 @@ USAGE_DAYS_MAX = 366
 #     (the chat's own when empty); with read_only (on by default) its own tool calls may only
 #     read (the terminal held to reading by the kernel) and a delegate it makes runs on the
 #     chat's model with every tool. A spoken message is stored with `meta.voice: true`.
-API_LEVEL = 28
+# 29: voice, third round (docs/config.md, Voice): a spoken turn ends with its answer (no
+#     review, next steps after the answer end it, memory waits about a second); [voice] model
+#     empty is a fast model by itself (`fast` in GET /v1/voice says which, per provider) and
+#     "chat" the chat's own; `language` on POST /v1/voice/speak and short codes from transcribe;
+#     GET /v1/voice/models (the account's speech models), `languages` on voices and
+#     ?language= for the default voice; [voice] trace and POST /v1/voice/trace (GET .../traces).
+API_LEVEL = 29
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -605,6 +628,7 @@ class TurnHub:
         preface: list[str] | None = None,
         label: str | None = None,
         voice: bool = False,
+        language: str = "",
     ) -> ActiveTurn:
         """``speaker``: the human who typed ``text`` ("owner", "channel:<platform>:<user>"),
         None for a turn no human started (see Agent.run_turn). ``label``: the next-step button
@@ -615,7 +639,9 @@ class TurnHub:
         turn = ActiveTurn(session_id, source)
         self._register(turn)
         turn.task = asyncio.create_task(
-            self._run(turn, text, cwd, attachments, first or [], speaker, preface, label, voice)
+            self._run(
+                turn, text, cwd, attachments, first or [], speaker, preface, label, voice, language
+            )
         )
         return turn
 
@@ -630,6 +656,7 @@ class TurnHub:
         preface: list[str] | None = None,
         label: str | None = None,
         voice: bool = False,
+        language: str = "",
     ) -> None:
         closing: dict[str, Any] = {"type": "stream_end"}
         session = self.runtime.store.get_session(turn.session_id)
@@ -647,6 +674,7 @@ class TurnHub:
                 preface=blocks,
                 **({"label": label} if label else {}),
                 **({"voice": True} if voice else {}),
+                **({"language": language} if voice and language else {}),
             ):
                 turn.keep(event)
                 wire = to_wire(event)
@@ -788,6 +816,7 @@ class App:
         self.theme_market = theme_market.Market()
         self._theme_tasks: set[asyncio.Task[Any]] = set()
         self.voices = voice_service.VoiceVoices()
+        self.traces = Traces(runtime.config.home)
 
     def _processes_changed(self, session_id: str) -> None:
         items = [p.info() for p in self.runtime.processes.of_session(session_id)]
@@ -905,7 +934,11 @@ class App:
     # voice -------------------------------------------------------------------------------------
 
     def _voice_json(self) -> dict[str, Any]:
-        return voice_service.state(self.runtime.config.voice)
+        from gary.agent.voice import fast_models
+
+        config = self.runtime.config
+        # the fast model each provider would talk on when [voice] model is empty (automatic)
+        return {**voice_service.state(config.voice), "fast": fast_models(config)}
 
     async def _voice(
         self, method: str, route: list[str], request: Request
@@ -916,10 +949,28 @@ class App:
         if method == "POST" and request.headers.get("x-gary-agent"):
             # Gary's own tools may not spend the owner's credits on speech
             raise HttpError(403, "Gary can't use voice by itself")
+        if route == ["trace"] and method == "POST":
+            if not config.trace:
+                return Response(200, {"kept": 0, "dropped": 0, "off": True})
+            try:
+                return Response(200, self.traces.add(request.json()))
+            except TraceError as exc:
+                raise HttpError(400, str(exc)) from exc
+        if route == ["traces"] and method == "GET":
+            return Response(200, {"traces": self.traces.list()})
         try:
             if route == ["voices"] and method == "GET":
                 provider = voice_service.ready(config)
-                return Response(200, await self.voices.list(provider))
+                language = request.query.get("language", "") or config.language
+                return Response(
+                    200,
+                    await self.voices.list(
+                        provider, voice_service.short_language(language), config.tts_model
+                    ),
+                )
+            if route == ["models"] and method == "GET":
+                provider = voice_service.ready(config)
+                return Response(200, await voice_service.models(provider, config, self.voices))
             if route == ["usage"] and method == "GET":
                 provider = voice_service.ready(config)
                 return Response(200, await voice_service.usage(provider))
@@ -1729,6 +1780,10 @@ class App:
             voice = body.get("voice", False)
             if not isinstance(voice, bool):
                 raise HttpError(400, "voice must be true or false")
+            # the language a spoken message was heard in (transcribe's `language`)
+            heard = body.get("language") or ""
+            if not isinstance(heard, str) or (heard and not voice_service.short_language(heard)):
+                raise HttpError(400, "language is a short code such as en or no")
             if self.hub.running(session.id):
                 raise HttpError(409, "a turn is already running in this session")
             blocks = self._attach(session, ids)
@@ -1745,6 +1800,7 @@ class App:
                     preface=preface,
                     label=label,
                     voice=voice,
+                    language=voice_service.short_language(heard) if voice else "",
                 ).stream()
             )
         if method == "GET" and len(action) == 2 and action[0] == "attachments":

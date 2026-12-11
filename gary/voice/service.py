@@ -18,10 +18,12 @@ from gary.voice import (
     MAX_SPEAK_CHARS,
     VOICE_ID,
     Provider,
+    SpeechModel,
     Usage,
     Voice,
     VoiceError,
     media_base,
+    short_language,
 )
 from gary.voice import provider as make_provider
 
@@ -42,6 +44,7 @@ def state(config: VoiceConfig) -> dict[str, Any]:
         "model": config.model,
         "effort": config.effort,
         "read_only": config.read_only,
+        "trace": config.trace,
     }
 
 
@@ -56,14 +59,19 @@ def ready(config: VoiceConfig) -> Provider:
 
 
 class VoiceVoices:
-    """The provider's voices, asked for at most once in 10 minutes (and again when the key
-    changes). One entry: there is one key at a time."""
+    """The provider's voices and speech models, each asked for at most once in 10 minutes (and
+    again when the key changes). One entry each: there is one key at a time."""
 
     def __init__(self) -> None:
         self._kept: tuple[tuple[str, str], float, list[Voice]] | None = None
+        self._models: tuple[tuple[str, str], float, list[SpeechModel]] | None = None
+
+    @staticmethod
+    def _who(provider: Provider) -> tuple[str, str]:
+        return (provider.name, hashlib.sha256(provider.key().encode()).hexdigest()[:16])
 
     async def _all(self, provider: Provider) -> list[Voice]:
-        who = (provider.name, hashlib.sha256(provider.key().encode()).hexdigest()[:16])
+        who = self._who(provider)
         now = time.monotonic()
         if self._kept is not None and self._kept[0] == who and now - self._kept[1] < VOICES_TTL:
             return self._kept[2]
@@ -71,26 +79,59 @@ class VoiceVoices:
         self._kept = (who, now, found)
         return found
 
-    async def list(self, provider: Provider) -> dict[str, Any]:
-        """{voices, default}: the account's voices and the one that speaks when none is chosen."""
+    async def list(self, provider: Provider, language: str = "", model: str = "") -> dict[str, Any]:
+        """{voices, default}: the account's voices and the one that speaks when none is chosen
+        (for ``language`` when one is given)."""
         found = await self._all(provider)
         return {
             "voices": [voice.wire() for voice in found],
-            "default": default_voice(found, provider) if found else "",
+            "default": default_voice(found, provider, language, model) if found else "",
         }
 
-    async def default_id(self, provider: Provider) -> str:
-        """The voice used when none is chosen: the account's first stock ("premade") voice, else
-        its first voice. An account's own voices (a clone made for something else) can come
-        first in the list, and should not speak for Gary unless the owner picks one."""
-        return default_voice(await self._all(provider), provider)
+    async def default_id(self, provider: Provider, language: str = "", model: str = "") -> str:
+        """The voice used when none is chosen (see ``default_voice``)."""
+        return default_voice(await self._all(provider), provider, language, model)
+
+    async def models(self, provider: Provider) -> list[SpeechModel]:
+        who = self._who(provider)
+        now = time.monotonic()
+        kept = self._models
+        if kept is not None and kept[0] == who and now - kept[1] < VOICES_TTL:
+            return kept[2]
+        found = await provider.models()
+        self._models = (who, now, found)
+        return found
 
 
-def default_voice(found: list[Voice], provider: Provider) -> str:
+def default_voice(
+    found: list[Voice], provider: Provider, language: str = "", model: str = ""
+) -> str:
+    """The voice that speaks when none is chosen. For a language: the first voice the provider
+    has checked in that language with this speech model, then in it with any model, then one
+    labelled with it. Otherwise (and when none is): the account's first stock ("premade") voice,
+    else its first voice. A voice the owner cloned is never picked by itself: an account's own
+    voice (a clone made for something else) should not speak for Gary unless he picks it."""
     if not found:
         raise VoiceError(409, t("voice.no_voices", provider=provider.label))
+    own = [voice for voice in found if voice.category != "cloned"]
+    if language:
+        for fits in (
+            lambda v: (language, model) in v.verified,
+            lambda v: any(code == language for code, _ in v.verified),
+            lambda v: short_language(v.labels.get("language", "")) == language,
+        ):
+            matching = [voice for voice in own if fits(voice)]
+            if matching:
+                stock = [voice for voice in matching if voice.category == "premade"]
+                return (stock or matching)[0].id
     stock = [voice for voice in found if voice.category == "premade"]
     return (stock or found)[0].id
+
+
+async def models(provider: Provider, config: VoiceConfig, voices: VoiceVoices) -> dict[str, Any]:
+    """{models, chosen}: the account's text-to-speech models and the one in use."""
+    found = await voices.models(provider)
+    return {"models": [model.wire() for model in found], "chosen": config.tts_model}
 
 
 async def usage(provider: Provider) -> dict[str, Any]:
@@ -120,7 +161,7 @@ async def transcribe(provider: Provider, config: VoiceConfig, request: Request) 
     )
     return {
         "text": heard.text,
-        "language": heard.language,
+        "language": short_language(heard.language),
         "ms": int((time.monotonic() - started) * 1000),
     }
 
@@ -137,8 +178,13 @@ async def speak(
     voice = body.get("voice") or config.voice
     if not isinstance(voice, str) or (voice and not VOICE_ID.fullmatch(voice)):
         raise VoiceError(400, t("voice.bad_voice"))
-    voice = voice or await voices.default_id(provider)
-    stream = provider.speak(text, voice=voice, model=config.tts_model)
+    # the language he set, else the one his words were heard in (the app passes it on)
+    heard = body.get("language") or ""
+    language = config.language or (_language(heard) if heard else "")
+    language = short_language(language)
+    model = config.tts_model
+    voice = voice or await voices.default_id(provider, language, model)
+    stream = provider.speak(text, voice=voice, model=model, language=language)
     try:
         first = await stream.__anext__()
     except BaseException:
