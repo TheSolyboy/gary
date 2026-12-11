@@ -36,15 +36,14 @@ eleven = voicing.eleven
 REPO = Path(__file__).resolve().parents[1]
 TOKEN = "ci-fake-token"
 
-# API 29 (voice, third round: phase 14, the daemon) added `trace` and `fast` to `voice` and new
-# words for a voice model without a slash ("chat" is now one). The phone's fake daemon
-# (apps/ios/ci) gets them in phase 14b; until then it is compared without them.
-API_BEFORE_VOICE_THREE = 28
-VOICE_THREE = ("trace", "fast")
 
-
-def before_voice_three(voice: dict) -> dict:
-    return {key: value for key, value in voice.items() if key not in VOICE_THREE}
+# `fast` (API 29) is what a voice model left empty talks on for each provider that is set up, so it
+# follows the daemon's providers. The fake has the owner's kind of Gary (claude on the
+# subscription, Haiku its fast model); `voice_api` below is a real gary serve set up the same way
+# and is compared with every key. The other daemons here run on the test provider (fake/fake-1,
+# no fast model), so those comparisons leave out `fast` alone.
+def but_fast(voice: dict) -> dict:
+    return {key: value for key, value in voice.items() if key != "fast"}
 
 
 def free_port() -> int:
@@ -352,9 +351,8 @@ def test_artifacts_are_in_the_real_daemons_shape(fake, api, provider, daemon):
     _, status = call(fake, "GET", "/v1/status")
     assert "artifacts" in status and "artifacts" in api.get("/v1/status").json()
     _, health = call(fake, "GET", "/v1/health")
-    # the fake speaks the real daemon's level (API 29 is phase 14b's to add to the fake, under
-    # apps/ios; until then it may be one behind)
-    assert health["api"] in (API_BEFORE_VOICE_THREE, api.get("/v1/health").json()["api"])
+    # the fake speaks the real daemon's level
+    assert health["api"] == api.get("/v1/health").json()["api"]
 
 
 def test_the_artifact_chat_is_stored_like_the_daemon_stores_it(fake):
@@ -596,7 +594,7 @@ def test_themes_are_the_real_daemons(fake, api, home):
     _, fake_config = call(fake, "GET", "/v1/config")
     for key in ("appearance", "themes"):
         assert set(fake_config[key]) == set(real_config[key]), key
-    assert fake_config["voice"] == before_voice_three(real_config["voice"])
+    assert but_fast(fake_config["voice"]) == but_fast(real_config["voice"])
     # the marketplace switched off answers the same, without asking the website
     assert api.patch("/v1/config", json={"themes": {"market": ""}}).status_code == 200
     _, off = call(fake, "PATCH", "/v1/config", {"themes": {"market": ""}})
@@ -608,8 +606,9 @@ def test_themes_are_the_real_daemons(fake, api, home):
         == {"themes": [], "off": True}
     )
     call(fake, "PATCH", "/v1/config", {"themes": {"market": "https://gary-agent.space"}})
-    real_voice = before_voice_three(api.get("/v1/voice").json())
-    assert call(fake, "GET", "/v1/voice") == (200, real_voice)
+    real_voice = but_fast(api.get("/v1/voice").json())
+    status, fake_voice = call(fake, "GET", "/v1/voice")
+    assert (status, but_fast(fake_voice)) == (200, real_voice)
 
 
 FILES = REPO / "apps/ios/ci/fake_theme_files/gary-themes~blueprint"
@@ -733,9 +732,22 @@ def test_the_marketplace_and_installs_answer_like_the_daemon(fake):
     assert status == 502 and stale["stale"] is True and stale["error"] and stale["themes"]
 
 
+# The owner's kind of Gary, as the fake has it: claude (here the test provider) with its models, so
+# `fast` is Haiku for claude, as on the fake
+CLAUDE_CONFIG = base.CONFIG.replace(
+    'model = "fake/fake-1"\n[providers.fake]\ntype = "fake"\n',
+    'model = "claude/claude-opus-5-5"\n[providers.claude]\ntype = "fake"\nmodels = '
+    + json.dumps(REAL_MODELS["providers"][0]["models"])
+    + "\n",
+)
+
+
 @pytest.fixture
-def voice_api(provider, home, eleven):
-    """A real gary serve with the fake ElevenLabs behind it (tests/test_voice.py's)."""
+def voice_api(provider, home, eleven, monkeypatch):
+    """A real gary serve with the fake ElevenLabs behind it (tests/test_voice.py's), on the
+    claude provider like the fake."""
+    assert CLAUDE_CONFIG != base.CONFIG
+    (home / "config.toml").write_text(CLAUDE_CONFIG, encoding="utf-8")
     running = base.Daemon().start()
     token = (home / TOKEN_FILE).read_text(encoding="ascii").strip()
     with httpx2.Client(
@@ -768,17 +780,18 @@ def test_voice_is_the_real_daemons(fake, voice_api):
         # off, as a fresh gary serve has it
         assert call(fake, "GET", "/v1/voice") == (
             200,
-            before_voice_three(api.get("/v1/voice").json()),
+            api.get("/v1/voice").json(),
         )
-        for path in ("/v1/voice/voices", "/v1/voice/usage"):
+        for path in ("/v1/voice/voices", "/v1/voice/usage", "/v1/voice/models"):
             real = api.get(path)
             assert call(fake, "GET", path) == (real.status_code, real.json()), path
+        assert api.get("/v1/voice").json()["fast"] == {"claude": "claude/claude-haiku-5-5"}
         # on, without a key
         assert api.patch("/v1/config", json={"voice": {"enabled": True}}).status_code == 200
         call(fake, "POST", "/v1/_fake", {"voice": "nokey"})
         assert call(fake, "GET", "/v1/voice") == (
             200,
-            before_voice_three(api.get("/v1/voice").json()),
+            api.get("/v1/voice").json(),
         )
         real = api.get("/v1/voice/voices")
         assert call(fake, "GET", "/v1/voice/voices") == (real.status_code, real.json())
@@ -787,20 +800,25 @@ def test_voice_is_the_real_daemons(fake, voice_api):
         call(fake, "POST", "/v1/_fake", {"voice": "on"})
         assert call(fake, "GET", "/v1/voice") == (
             200,
-            before_voice_three(api.get("/v1/voice").json()),
+            api.get("/v1/voice").json(),
         )
-        for path in ("/v1/voice/voices", "/v1/voice/usage"):
+        for path in (
+            "/v1/voice/voices",
+            "/v1/voice/usage",
+            "/v1/voice/models",
+            "/v1/voice/voices?language=no",
+        ):
             assert call(fake, "GET", path) == (200, api.get(path).json()), path
         _, fake_config = call(fake, "GET", "/v1/config")
         real_config = api.get("/v1/config").json()
-        assert fake_config["voice"] == before_voice_three(real_config["voice"])
+        assert fake_config["voice"] == real_config["voice"]
         assert fake_config["secrets"]["ELEVENLABS_API_KEY"] is True
         assert real_config["secrets"]["ELEVENLABS_API_KEY"] is True
         # what Settings > Voice changes
         for body in ({"voice": {"language": "no"}}, {"voice": {"voice": "voice01"}}):
             _, faked = call(fake, "PATCH", "/v1/config", body)
             real_voice = api.patch("/v1/config", json=body).json()["voice"]
-            assert faked["voice"] == before_voice_three(real_voice)
+            assert faked["voice"] == real_voice
         # the spoken turn's own model and effort, and "Voice may only read" (API 28): what is
         # written, what clears it, and every refusal in the daemon's words
         for body in (
@@ -815,12 +833,19 @@ def test_voice_is_the_real_daemons(fake, voice_api):
             },
             {"voice": {"model": None, "effort": ""}},
             {"voice": {"model": "", "effort": None}},
+            # API 29: "chat" is the chat's own, "" a fast model by itself; the trace switch; the
+            # speech model
+            {"voice": {"model": "chat"}},
+            {"voice": {"model": ""}},
+            {"voice": {"trace": False}},
+            {"voice": {"trace": True, "tts_model": "eleven_multilingual_v2"}},
+            {"voice": {"tts_model": "eleven_flash_v2_5"}},
         ):
             fake_status, faked = call(fake, "PATCH", "/v1/config", body)
             real = api.patch("/v1/config", json=body)
             assert fake_status == real.status_code == 200, body
-            assert faked["voice"] == before_voice_three(real.json()["voice"]), body
-            real_voice = before_voice_three(api.get("/v1/voice").json())
+            assert faked["voice"] == real.json()["voice"], body
+            real_voice = api.get("/v1/voice").json()
             assert call(fake, "GET", "/v1/voice") == (200, real_voice), body
         for body in (
             {"voice": {"model": "haiku"}},
@@ -830,20 +855,11 @@ def test_voice_is_the_real_daemons(fake, voice_api):
             {"voice": {"model": 5}},
             {"voice": {"nothing": True}},
             {"voice": {}},
+            {"voice": {"trace": "yes"}},
         ):
             fake_status, faked = call(fake, "PATCH", "/v1/config", body)
             real = api.patch("/v1/config", json=body)
             assert fake_status == real.status_code == 400, body
-            if body in (
-                {"voice": {"model": "haiku"}},
-                {"voice": {"model": 5}},
-                {"voice": {"nothing": True}},
-                {"voice": {}},
-            ):
-                # API 29's words name "chat", automatic and `trace` (phase 14b gives the fake
-                # the same): the same refusal, its first words the same
-                assert faked["error"][:15] == real.json()["error"][:15]
-                continue
             assert faked == real.json(), body
         # a recording, and one in a format the daemon does not read
         clip = b"RIFF....WAVEfmt " + bytes(4000)
@@ -851,24 +867,100 @@ def test_voice_is_the_real_daemons(fake, voice_api):
         real = api.post("/v1/voice/transcribe", content=clip, headers={"Content-Type": "audio/wav"})
         assert status == real.status_code == 200
         assert set(json.loads(heard)) == set(real.json()) == {"text", "language", "ms"}
+        # API 29: the language is a short code ("no", not ElevenLabs' "nor")
+        assert real.json()["language"] == "no"
+        assert json.loads(heard)["language"] == "en"
         status, _, refused = raw(fake, "/v1/voice/transcribe", clip, "audio/flac")
         real = api.post(
             "/v1/voice/transcribe", content=clip, headers={"Content-Type": "audio/flac"}
         )
         assert (status, json.loads(refused)) == (real.status_code, real.json())
-        # a clip of speech, and text that is empty or too long
+        # a clip of speech, and text that is empty or too long; a language he was heard in is
+        # checked only when none is set in Settings (it wins), so it is cleared first
+        call(fake, "PATCH", "/v1/config", {"voice": {"language": ""}})
+        assert api.patch("/v1/config", json={"voice": {"language": ""}}).status_code == 200
         said = json.dumps({"text": "Hello there."}).encode()
         status, kind, audio = raw(fake, "/v1/voice/speak", said, "application/json")
         real = api.post("/v1/voice/speak", json={"text": "Hello there."})
         assert status == real.status_code == 200
         assert kind == real.headers["content-type"] == "audio/mpeg"
         assert audio[:3] == real.content[:3] == b"ID3"
-        for body in ({"text": ""}, {"text": "x" * 3001}):
+        for body in ({"text": ""}, {"text": "x" * 3001}, {"text": "Hei.", "language": "klingon"}):
             status, _, refused = raw(
                 fake, "/v1/voice/speak", json.dumps(body).encode(), "application/json"
             )
             real = api.post("/v1/voice/speak", json=body)
             assert (status, json.loads(refused)) == (real.status_code, real.json()), body
+        # in the language he was heard in (API 29)
+        said = json.dumps({"text": "Hei der.", "language": "no"}).encode()
+        status, kind, _ = raw(fake, "/v1/voice/speak", said, "application/json")
+        real = api.post("/v1/voice/speak", json={"text": "Hei der.", "language": "no"})
+        assert (
+            (status, kind)
+            == (real.status_code, real.headers["content-type"])
+            == (200, "audio/mpeg")
+        )
+        # a spoken turn's language, refused in the same words
+        session_id = new_session(api)
+        _, created = call(fake, "POST", "/v1/sessions", {})
+        body = {"text": "Hallo?", "voice": True, "language": "klingon"}
+        status, refused = call(fake, "POST", f"/v1/sessions/{created['id']}/turns", body)
+        real = api.post(f"/v1/sessions/{session_id}/turns", json=body)
+        assert (
+            (status, refused)
+            == (real.status_code, real.json())
+            == (
+                400,
+                {"error": "language is a short code such as en or no"},
+            )
+        )
+        # the trace (API 29): kept, refused, the word keys dropped, off when switched off
+        for body in (
+            {"id": "ios-trace-1", "client": "ios", "events": [{"t": 1, "kind": "open"}]},
+            {
+                "id": "ios-trace-1",
+                "client": "ios",
+                "events": [
+                    {
+                        "t": 2,
+                        "kind": "phase",
+                        "from": "listening",
+                        "text": "his words",
+                        "db": -31.2,
+                    },
+                    {"t": 3, "kind": "Bad Kind"},
+                    {"kind": "no_time"},
+                ],
+            },
+            {"id": "a b", "client": "ios", "events": []},
+            {"id": "ios-trace-1", "client": "Not Ours!", "events": []},
+            {"id": "ios-trace-1", "client": "ios", "events": [{}] * 201},
+            ["not", "an", "object"],
+        ):
+            assert call(fake, "POST", "/v1/voice/trace", body) == (
+                (real := api.post("/v1/voice/trace", json=body)).status_code,
+                real.json(),
+            ), body
+        _, fake_traces = call(fake, "GET", "/v1/voice/traces")
+        real_traces = api.get("/v1/voice/traces").json()
+        assert [t["id"] for t in fake_traces["traces"]] == [t["id"] for t in real_traces["traces"]]
+        assert (
+            set(fake_traces["traces"][0])
+            == set(real_traces["traces"][0])
+            == {
+                "id",
+                "bytes",
+                "modified",
+            }
+        )
+        call(fake, "PATCH", "/v1/config", {"voice": {"trace": False}})
+        api.patch("/v1/config", json={"voice": {"trace": False}})
+        body = {"id": "ios-trace-2", "client": "ios", "events": [{"t": 1, "kind": "open"}]}
+        assert (
+            call(fake, "POST", "/v1/voice/trace", body)
+            == (200, api.post("/v1/voice/trace", json=body).json())
+            == (200, {"kept": 0, "dropped": 0, "off": True})
+        )
     finally:
         call(
             fake,
@@ -881,6 +973,8 @@ def test_voice_is_the_real_daemons(fake, voice_api):
                     "model": None,
                     "effort": None,
                     "read_only": True,
+                    "trace": True,
+                    "tts_model": "eleven_flash_v2_5",
                 }
             },
         )

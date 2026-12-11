@@ -33,9 +33,15 @@ Voice (API 25, 26, 28): switched off, as a fresh gary serve has it. `POST /v1/_f
 a transcription and a short clip of audio answer in the real daemon's JSON (captured from a gary
 serve with tests/fake_elevenlabs.py behind it), and the refusals are the daemon's words. API 28
 adds the spoken turn's own `model`, `effort` ("" is the chat's) and `read_only` (on) to `voice`;
-PATCH checks them in the daemon's words. `POST /v1/_fake {"api": 23}` makes it an older Gary (health
-says 23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only);
-`{"api": 28}` puts it back. The screenshot script uses it for "needs a newer Gary".
+PATCH checks them in the daemon's words. API 29 (voice, third round): `model` "" is a fast model by
+itself (`fast`, Haiku for the claude provider) and "chat" the chat's own; `trace` (on); the speech
+models (`GET /v1/voice/models`); `?language=` on the voices; transcribe answers a short code;
+`language` on speak and on a spoken turn, refused in the daemon's words; `POST /v1/voice/trace`
+keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
+`GET /v1/voice/traces` lists it. `POST /v1/_fake {"api": 23}` makes it an older Gary (health says
+23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only, below 29
+no trace or fast); `{"api": 29}` puts it back. The screenshot script uses it for "needs a newer
+Gary".
 """
 
 from __future__ import annotations
@@ -54,9 +60,10 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 28
+API = 29
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
-# below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only.
+# below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
+# trace and fast.
 SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.
@@ -251,7 +258,9 @@ CONFIG = {
     # API 24 and 25, as a real gary serve answers them
     "appearance": {"theme": "gary"}, "themes": {"market": "https://gary-agent.space"},
     "voice": {"enabled": False, "ready": False, "provider": "elevenlabs", "voice": "", "tts_model": "eleven_flash_v2_5",
-              "stt_model": "scribe_v3", "language": "", "model": "", "effort": "", "read_only": True},
+              "stt_model": "scribe_v3", "language": "", "model": "", "effort": "", "read_only": True,
+              # API 29: the trace switch, and what "" (automatic) talks on for each provider
+              "trace": True, "fast": {"claude": "claude/claude-haiku-5-5"}},
 }
 RESTART_KEYS = {"memory", "mcp_servers", "serve"}
 
@@ -267,6 +276,20 @@ VOICES = {
 }
 VOICE_USAGE = {"used": 12345, "limit": 30000, "left": 17655, "resets_at": 1767225600, "tier": "starter",
                "unit": "characters"}
+# GET /v1/voice/models (API 29), as a real gary serve answers with tests/fake_elevenlabs.py behind it
+SPEECH_MODELS = [
+    {"id": "eleven_flash_v2_5", "name": "Eleven Flash v2.5", "languages": ["en", "no"],
+     "description": "Ultra-fast model optimized for real-time use", "most_chars": 40000},
+    {"id": "eleven_multilingual_v2", "name": "Eleven Multilingual v2", "languages": ["en"]},
+]
+# what POST /v1/voice/trace was sent, by session id (the daemon writes cache/voice-traces/<id>.jsonl)
+TRACES = {}
+TRACE_ID = re.compile(r"[A-Za-z0-9_-]{6,64}")
+TRACE_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
+TRACE_CLIENT = re.compile(r"[a-z0-9_.-]{1,40}")
+TRACE_WORDS = {"text", "heard", "saying", "said", "words", "transcript", "answer", "question", "prompt"}
+# gary/voice/__init__.py: a language code is two or three letters (`nb-NO` is `nb`)
+LANGUAGE = re.compile(r"[A-Za-z]{2,3}")
 VOICE_OFF = "Voice is off. Turn it on in Settings > Voice."
 VOICE_NO_KEY = "Voice needs an API key. Add your ElevenLabs key in Settings > Voice."
 VOICE_TYPES = {"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav"}
@@ -276,15 +299,68 @@ VOICE_CLIP = base64.b64decode(
 )
 
 
-def config_view():
-    """GET /v1/config as the Gary of SHOWN_API answers it (the real shape at API 28)."""
+def voice_view():
+    """`voice` as the Gary of SHOWN_API has it (the real shape at API 29)."""
     level = SHOWN_API["level"]
+    hidden = {"trace", "fast"} if level < 29 else set()
+    if level < 28:
+        hidden |= {"model", "effort", "read_only"}
+    return {k: v for k, v in CONFIG["voice"].items() if k not in hidden}
+
+
+def config_view():
+    """GET /v1/config as the Gary of SHOWN_API answers it (the real shape at API 29)."""
     view = dict(CONFIG)
-    if level < 25:
+    if SHOWN_API["level"] < 25:
         view.pop("voice", None)
-    elif level < 28:
-        view["voice"] = {k: v for k, v in CONFIG["voice"].items() if k not in ("model", "effort", "read_only")}
+    else:
+        view["voice"] = voice_view()
     return view
+
+
+def short_language(code):
+    """gary/voice short_language: a language code as a short one ("nb-NO" is "no"), or ""."""
+    base = code.strip().lower().replace("_", "-").split("-", 1)[0]
+    if not LANGUAGE.fullmatch(base):
+        return ""
+    return {"eng": "en", "nor": "no", "nob": "no", "nno": "no", "nb": "no", "nn": "no"}.get(base, base)
+
+
+def trace_line(event):
+    """gary/voice/trace.py _line: one event as kept, or None."""
+    if not isinstance(event, dict) or len(event) > 16:
+        return None
+    t, kind = event.get("t"), event.get("kind")
+    number = isinstance(t, int | float) and not isinstance(t, bool) and t == t and abs(t) < 1e12
+    if not number or not isinstance(kind, str) or not TRACE_KEY.fullmatch(kind):
+        return None
+    kept = {}
+    for key, value in event.items():
+        if not isinstance(key, str) or not TRACE_KEY.fullmatch(key) or key in TRACE_WORDS:
+            continue
+        if isinstance(value, str):
+            kept[key] = value[:200]
+        elif value is None or isinstance(value, bool | int | float):
+            kept[key] = value
+    return kept
+
+
+def add_trace(body):
+    """POST /v1/voice/trace with the switch on: (answer, status) in the daemon's words."""
+    if not isinstance(body, dict):
+        return {"error": "send {id, client, events}"}, 400
+    trace_id, client, events = body.get("id"), body.get("client"), body.get("events")
+    if not isinstance(trace_id, str) or not TRACE_ID.fullmatch(trace_id):
+        return {"error": "id is 6 to 64 letters, digits, - or _"}, 400
+    if not isinstance(client, str) or not TRACE_CLIENT.fullmatch(client):
+        return {"error": "client is a short name such as web, desktop or ios"}, 400
+    if not isinstance(events, list) or len(events) > 200:
+        return {"error": "events is a list of at most 200"}, 400
+    kept = [line for line in map(trace_line, events) if line is not None]
+    TRACES.setdefault(trace_id, {"client": client, "events": [], "modified": int(time.time())})
+    TRACES[trace_id]["events"].extend(kept)
+    TRACES[trace_id]["modified"] = int(time.time())
+    return {"kept": len(kept), "dropped": len(events) - len(kept)}, 200
 
 
 def voice_ready():
@@ -292,14 +368,14 @@ def voice_ready():
     CONFIG["voice"]["ready"] = CONFIG["voice"]["enabled"] and CONFIG["secrets"].get("ELEVENLABS_API_KEY", False)
 
 
-VOICE_KEYS = {"enabled", "voice", "tts_model", "stt_model", "language", "model", "effort", "read_only"}
+VOICE_KEYS = {"enabled", "voice", "tts_model", "stt_model", "language", "model", "effort", "read_only", "trace"}
 
 
 def check_voice(value):
     """The daemon's checks of PATCH /v1/config {voice: {...}} (gary/configedit.py _voice)."""
     if not isinstance(value, dict) or not value or set(value) - VOICE_KEYS:
         return f"voice takes any of {', '.join(sorted(VOICE_KEYS))}"
-    for key in ("enabled", "read_only"):
+    for key in ("enabled", "read_only", "trace"):
         if key in value and not isinstance(value[key], bool):
             return f"voice {key} must be true or false"
     for key in ("model", "effort"):
@@ -309,9 +385,9 @@ def check_voice(value):
         if given is None or (isinstance(given, str) and not given.strip()):
             continue
         if not isinstance(given, str):
-            return f"voice {key} must be text, or null for the chat's own"
-        if key == "model" and "/" not in given:
-            return "the voice model must be written provider/model"
+            return f"voice {key} must be text, or null for automatic"
+        if key == "model" and given.strip() != "chat" and "/" not in given:
+            return 'the voice model must be written provider/model, or "chat"'
         if key == "effort" and given.strip() not in EFFORTS:
             return f"voice effort must be one of {', '.join(EFFORTS)}, or null"
     for key in ("voice", "tts_model", "stt_model", "language"):
@@ -900,7 +976,24 @@ class Handler(BaseHTTPRequestHandler):
     def voice(self, method, rest, query, body):
         """The voice routes, in the real daemon's words (gary/voice/service.py)."""
         if rest == [] and method == "GET":
-            return self.send_json(CONFIG["voice"])
+            return self.send_json(voice_view())
+        if rest == ["trace"] and method == "POST":
+            if not CONFIG["voice"].get("trace", True):
+                return self.send_json({"kept": 0, "dropped": 0, "off": True})
+            try:
+                sent = json.loads(body or b"null")
+            except ValueError:
+                sent = None
+            if not isinstance(sent, dict):
+                # the daemon's request.json()
+                return self.send_json({"error": "the body must be a JSON object"}, 400)
+            answer, status = add_trace(sent)
+            return self.send_json(answer, status)
+        if rest == ["traces"] and method == "GET":
+            listed = sorted(TRACES.items(), key=lambda item: item[1]["modified"], reverse=True)
+            return self.send_json({"traces": [
+                {"id": trace_id, "bytes": len(json.dumps(kept["events"])), "modified": kept["modified"]}
+                for trace_id, kept in listed]})
         if not CONFIG["voice"]["enabled"]:
             return self.send_json({"error": VOICE_OFF}, 409)
         if not CONFIG["secrets"].get("ELEVENLABS_API_KEY"):
@@ -909,16 +1002,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(VOICES)
         if rest == ["usage"] and method == "GET":
             return self.send_json(VOICE_USAGE)
+        if rest == ["models"] and method == "GET":
+            return self.send_json({"models": SPEECH_MODELS, "chosen": CONFIG["voice"]["tts_model"]})
         if rest == ["transcribe"] and method == "POST":
             kind = (self.headers.get("content-type") or "").split(";")[0].strip().lower()
             if kind not in VOICE_TYPES:
                 return self.send_json(
                     {"error": "That audio is not a format Gary reads. Send webm, ogg, mp4, mpeg or wav."}, 415)
-            return self.send_json({"text": "What is in the backup folder?", "language": "eng", "ms": 412})
+            return self.send_json({"text": "What is in the backup folder?", "language": "en", "ms": 412})
         if rest == ["speak"] and method == "POST":
-            text = json.loads(body or b"{}").get("text")
+            asked = json.loads(body or b"{}")
+            text = asked.get("text")
             if not isinstance(text, str) or not 1 <= len(text) <= 3000:
                 return self.send_json({"error": "text must be 1 to 3000 characters."}, 400)
+            # the language he set wins, else the one his words were heard in (checked only then)
+            language = asked.get("language") or ""
+            if not CONFIG["voice"]["language"] and language and (
+                    not isinstance(language, str) or not LANGUAGE.fullmatch(language.strip())):
+                return self.send_json({"error": "language is a short code such as en or no."}, 400)
             self.send_response(200)
             self.send_header("content-type", "audio/mpeg")
             self.send_header("content-length", str(len(VOICE_CLIP)))
@@ -1297,6 +1398,10 @@ class Handler(BaseHTTPRequestHandler):
                 label, words, problem = check_step(data)
                 if problem:
                     return self.send_json({"error": problem}, 400)
+                # the language a spoken message was heard in (API 29)
+                heard = data.get("language") or ""
+                if not isinstance(heard, str) or (heard and not short_language(heard)):
+                    return self.send_json({"error": "language is a short code such as en or no"}, 400)
                 stored = {"role": "user", "content": [text(words)]}
                 if label:
                     stored["meta"] = {"label": label}  # the owner's words are the label
