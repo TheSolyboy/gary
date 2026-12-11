@@ -161,13 +161,13 @@ Talking with Gary hands free (API 25, as on the desktop: docs/config.md, "Voice"
 keeps the ElevenLabs key; the phone sends a recording and gets text back, sends text and gets
 audio back. Everything said is an ordinary message in the open chat, sent with `voice: true`.
 
-- **The way in:** **Talk with Gary**, an orange button with a waveform and those words, right above
-  the text field, in every chat and on Home (Home's opens a new chat in voice mode). It is always
+- **The way in:** a small round button with a waveform in an orange ring, beside the mic in the
+  composer row, in every chat and on Home (Home's opens a new chat in voice mode). It is always
   drawn: a draft, files, a dictation, a running turn, a Gary below API 25, a Gary that has not
   answered yet, none of them hides it (GaryKit `VoiceWay.swift`: `talkState` has no input from the
   composer). When voice mode cannot start the button is dimmed where that is known, and a tap says
   why in one line over the composer (voice off or no key: with the way to Settings > Voice; a Gary
-  below API 25: "Voice mode needs a newer Gary" with "Needs a newer Gary" beside the button; a turn
+  below API 25: "Voice mode needs a newer Gary"; a turn
   running; Gary not answering). A tap asks Gary for its health and voice settings again first, so
   an updated Gary or voice switched on elsewhere is seen at once; the app also reads health again
   when it comes to the front. Send is always Send (dimmed when empty). The mic is a different thing

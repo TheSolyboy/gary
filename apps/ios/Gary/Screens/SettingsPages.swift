@@ -1301,8 +1301,8 @@ struct VoiceModeSettings: View {
             SettingToggle(
                 title: "Voice mode",
                 hint: voice.enabled
-                    ? "On. In a chat or on Home, Talk with Gary starts it."
-                    : "Off. Talk with Gary says so and leads here.",
+                    ? "On. The wave button by the message box starts it."
+                    : "Off. The wave button says so and leads here.",
                 on: voice.enabled, disabled: app.savingConfig
             ) { on in
                 Task { await app.changeConfig(["voice": .object(["enabled": .bool(on)])]) }

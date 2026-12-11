@@ -372,32 +372,34 @@ func voicePicture(_ pixels: [UInt8], w: Int, h: Int) -> CGImage? {
         decode: nil, shouldInterpolate: false, intent: .defaultIntent)
 }
 
-/// The way into voice mode: a labelled orange button over the text field, in every chat and on
-/// Home, whatever the composer holds (a draft, files, a dictation, a turn). It is never left out.
-/// When voice mode cannot start it is drawn dimmed, and a tap says why in one line. The words are
-/// there so it cannot be mistaken for the mic, which types what you say into the message.
-struct TalkPill: View {
+/// The way into voice mode: a small round button with a waveform, beside the mic in the composer
+/// row of every chat and on Home, whatever the composer holds (a draft, files, a dictation, a
+/// turn). It is never left out. When voice mode cannot start it is drawn dimmed, and a tap says
+/// why in one line. The orange ring sets it apart from the mic, which types what you say into
+/// the message.
+struct TalkButton: View {
     var identifier = "talk"
     let state: TalkState
     let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button(action: action) {
-                Label("Talk with Gary", systemImage: "waveform")
-            }
-            .buttonStyle(SmallButtonStyle(main: !talkDimmed(state)))
-            .accessibilityHint(talkWhy(state) ?? "Voice mode: you talk, and Gary answers out loud")
-            .accessibilityIdentifier(identifier)
-            if let caption = talkCaption(state) {
-                Text(caption)
-                    .font(Typeface.small)
-                    .foregroundStyle(Palette.muted)
-                    .lineLimit(2)
-                    .accessibilityIdentifier("talk-caption")
-            }
-            Spacer(minLength: 0)
+        let dimmed = talkDimmed(state)
+        Button(action: action) {
+            Image(systemName: "waveform")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(dimmed ? Palette.muted : Palette.orangeLight)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(dimmed ? Palette.hi.opacity(0.06) : Palette.orange.opacity(0.16)))
+                .overlay(
+                    Circle().strokeBorder(dimmed ? Palette.line2 : Palette.orange.opacity(0.55), lineWidth: 1)
+                )
+                .frame(width: 34, height: 38)
+                .opacity(dimmed ? 0.6 : 1)
         }
+        .accessibilityLabel("Talk with Gary")
+        .accessibilityValue(talkCaption(state) ?? "")
+        .accessibilityHint(talkWhy(state) ?? "Voice mode: you talk, and Gary answers out loud")
+        .accessibilityIdentifier(identifier)
     }
 }
 

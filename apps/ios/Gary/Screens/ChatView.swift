@@ -635,7 +635,7 @@ struct NewChatHeader: View {
                 .font(Typeface.sans(32, .regular, relativeTo: .largeTitle))
                 .tracking(-0.8)
                 .accessibilityAddTraits(.isHeader)
-            Text("Type, tap the mic to dictate, or tap Talk with Gary to speak with \(chat.agent.name).")
+            Text("Type, tap the mic to dictate, or tap the wave beside it to talk with \(chat.agent.name).")
                 .font(Typeface.callout)
                 .foregroundStyle(Palette.muted)
             VStack(alignment: .leading, spacing: 8) {
@@ -764,10 +764,6 @@ struct Composer: View {
             SlashMenu(
                 text: $chat.text,
                 commands: chat.id == nil ? [] : ChatModel.commands)
-            // the way into voice mode: always here, a draft or a dictation does not hide it
-            TalkPill(state: talkNow) {
-                Task { await talk() }
-            }
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: chat)
                 ComposerField(
@@ -782,6 +778,10 @@ struct Composer: View {
                 }
                 .padding(.vertical, 8)
                 VoiceButton(chat: chat)
+                // the way into voice mode: always here, a draft or a dictation does not hide it
+                TalkButton(state: talkNow) {
+                    Task { await talk() }
+                }
                 if chat.transcript.running {
                     Button {
                         Task { await chat.interrupt() }

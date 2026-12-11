@@ -321,10 +321,6 @@ struct HomeComposerBox: View {
                     dismiss: { why = nil })
             }
             SlashMenu(text: $composer.text)
-            // the way into voice mode: always here, a draft does not hide it
-            TalkPill(identifier: "home-talk", state: app.talk(busy: false)) {
-                Task { await talk() }
-            }
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: composer)
                 ComposerField(
@@ -334,6 +330,10 @@ struct HomeComposerBox: View {
                     composer.addPasted(images)
                 }
                 .padding(.vertical, 8)
+                // the way into voice mode: always here, a draft does not hide it
+                TalkButton(identifier: "home-talk", state: app.talk(busy: false)) {
+                    Task { await talk() }
+                }
                 Button {
                     focused = false
                     composer.send()
