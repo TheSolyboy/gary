@@ -8,11 +8,16 @@ import UIKit
 // is GaryKit's VoiceDriver (the desktop's lib/voice.ts, tested on its own); this file gives it a
 // microphone and a speaker made of AVAudioEngine, and the chat as its host.
 //
-// The sound: one AVAudioEngine with Apple's voice processing on the microphone (echo
-// cancellation, so Gary's voice from the speaker is taken out of what the microphone hears), the
-// audio session in playAndRecord / voiceChat, out of the loudspeaker unless headphones or a
-// Bluetooth headset are there. The silent switch does not mute it: voice mode is a conversation
-// he started, like a call. Other apps' music stops while it is open and may go on when it closes.
+// The sound: one AVAudioEngine, the audio session in playAndRecord, out of the loudspeaker unless
+// headphones are there. Gary's voice is played in full quality (the session's default mode, no
+// voice processing; Bluetooth headphones play in A2DP and the iPhone's own microphone listens),
+// because nobody is listened to while Gary speaks. Only with "Interrupt by talking" on, when the
+// microphone must hear him over Gary, is the call path used: Apple's voice processing on the
+// microphone (echo cancellation), the voiceChat mode and a Bluetooth headset's own microphone
+// (HFP), which makes Gary sound like a phone call. A change of that switch counts the next time
+// voice mode opens (the engine is made anew for it). The silent switch does not mute it: voice
+// mode is a conversation he started, like a call. Other apps' music stops while it is open and may
+// go on when it closes.
 // His words are recorded as AAC (audio/mp4, which gary serve takes); Gary's are played one clip a
 // sentence on a player node as each clip has arrived (the first sentence alone, so it starts
 // while the answer is still being written).
@@ -172,16 +177,32 @@ final class VoiceEngine {
     let playFormat = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
     private(set) var running = false
     private var attached = false
+    /// The engine has Apple's voice processing on (the call path), nil before it first started.
+    private(set) var processing: Bool?
+    /// How far behind the player Gary is heard, in samples of playFormat (the output's latency).
+    private(set) var lag = 0.0
 
     /// Start the session and the engine with the microphone's tap. Answers the microphone's format.
-    func start(ring: SampleRing, recorder: VoiceRecorder) throws -> AVAudioFormat {
+    /// `call`: the call path, for "Interrupt by talking" (echo cancellation, call quality).
+    func start(ring: SampleRing, recorder: VoiceRecorder, call: Bool) throws -> AVAudioFormat {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(
-            .playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+        if call {
+            try session.setCategory(
+                .playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+        } else {
+            // full quality: Bluetooth headphones play in A2DP (the iPhone's microphone listens)
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+        }
         try session.setActive(true)
+        // voice processing is not switched off and on again on one engine (that can leave the
+        // output unpatched): a change makes a new engine
+        if let processing, processing != call { remake() }
         let input = engine.inputNode
-        // echo cancellation: Gary's voice from the speaker is taken out of what the microphone hears
-        try? input.setVoiceProcessingEnabled(true)
+        if call {
+            // echo cancellation: Gary's voice from the speaker is taken out of what the microphone hears
+            try? input.setVoiceProcessingEnabled(true)
+        }
+        processing = call
         if !attached {
             engine.attach(player)
             attached = true
@@ -199,7 +220,22 @@ final class VoiceEngine {
         }
         player.play()
         running = true
+        lag = max(0, session.outputLatency + session.ioBufferDuration) * playFormat.sampleRate
         return format
+    }
+
+    /// Where the sound goes and comes from now, for the trace (port types, no names).
+    func route() -> [String: JSONValue] {
+        let session = AVAudioSession.sharedInstance()
+        let now = session.currentRoute
+        return [
+            "out": .string(now.outputs.map(\.portType.rawValue).joined(separator: ",")),
+            "in": .string(now.inputs.map(\.portType.rawValue).joined(separator: ",")),
+            "processing": .bool(processing ?? false),
+            "mode": .string(session.mode.rawValue),
+            "rate": .number(session.sampleRate),
+            "latency_ms": .number(lag / playFormat.sampleRate * 1000),
+        ]
     }
 
     /// Stop everything and give the sound back to other apps.
@@ -216,9 +252,14 @@ final class VoiceEngine {
     /// iOS reset its media services: the old engine is dead, so a new one is made.
     func rebuild() {
         stop()
+        remake()
+    }
+
+    private func remake() {
         engine = AVAudioEngine()
         player = AVAudioPlayerNode()
         attached = false
+        processing = nil
     }
 
     /// Where the player is, in samples of playFormat since it last started.
@@ -257,12 +298,13 @@ final class PhoneMic: VoiceMicrophone {
         self.engine = engine
     }
 
-    /// Ask for the microphone (the first time iOS asks him) and open it.
-    static func open(_ engine: VoiceEngine) async throws -> PhoneMic {
+    /// Ask for the microphone (the first time iOS asks him) and open it. `call`: the call path
+    /// (Interrupt by talking).
+    static func open(_ engine: VoiceEngine, call: Bool) async throws -> PhoneMic {
         guard await AVAudioApplication.requestRecordPermission() else { throw VoiceMicError(.micRefused) }
         let mic = PhoneMic(engine: engine)
         do {
-            let format = try engine.start(ring: mic.ring, recorder: mic.recorder)
+            let format = try engine.start(ring: mic.ring, recorder: mic.recorder, call: call)
             mic.format = format
             mic.window = voiceWindow(format.sampleRate)
             mic.reader = SoundReader(sampleRate: format.sampleRate, size: mic.window)
@@ -324,11 +366,16 @@ final class PhoneSpeaker: VoiceSpeaker {
     func say(_ text: String, fetch: @escaping @Sendable () async throws -> Data) {
         given += 1
         watching = true
+        // a clip is over when it is heard, not when the player has rendered it
+        timeline.lag = engine.lag
         queue.append(Clip(text: text, fetch: fetch))
         if !busy { pump() }
     }
 
     var pending: Int { given - started }
+
+    /// Something given has not been played to its end (being fetched, scheduled or heard).
+    var active: Bool { watching }
 
     private func pump() {
         busy = true
@@ -408,14 +455,20 @@ final class PhoneSpeaker: VoiceSpeaker {
 final class ChatVoiceHost: VoiceHost {
     private weak var chat: ChatModel?
     private let client: GaryClient
+    /// The Gary has voice's third round (API 29): the language goes with the turn and each clip.
+    private let three: Bool
+    /// It keeps traces (API 29 and Settings > Voice says so).
+    private let traces: Bool
 
-    init(chat: ChatModel, client: GaryClient) {
+    init(chat: ChatModel, client: GaryClient, api: Int?, settings: VoiceSettings?) {
         self.chat = chat
         self.client = client
+        three = hasVoiceThree(api)
+        traces = hasVoiceThree(api) && voiceTraceOn(settings)
     }
 
-    func send(_ text: String) async -> Bool {
-        await chat?.sendSpoken(text) ?? false
+    func send(_ text: String, language: String) async -> Bool {
+        await chat?.sendSpoken(text, language: three ? language : "") ?? false
     }
 
     func answer(question: String, text: String) async {
@@ -426,13 +479,19 @@ final class ChatVoiceHost: VoiceHost {
         await chat?.interrupt()
     }
 
-    func transcribe(_ recording: VoiceRecording) async throws -> String {
-        try await client.transcribe(recording).text
+    func transcribe(_ recording: VoiceRecording) async throws -> Transcription {
+        try await client.transcribe(recording)
     }
 
-    func speech(for text: String) -> @Sendable () async throws -> Data {
+    func speech(for text: String, language: String) -> @Sendable () async throws -> Data {
         let client = self.client
-        return { try await client.speak(text) }
+        // an older Gary does not take a language with a clip
+        let spoken = three ? language : ""
+        return { try await client.speak(text, language: spoken) }
+    }
+
+    func traceSender() -> VoiceTraceSend? {
+        traces ? voiceTraceSender(client) : nil
     }
 }
 
@@ -471,7 +530,10 @@ final class VoiceModeModel {
         bargeIn = UserDefaults.standard.bool(forKey: VoiceModeModel.bargeInKey)
         let engine = self.engine
         driver = VoiceDriver(
-            openMic: { try await PhoneMic.open(engine) },
+            // the call path only with "Interrupt by talking" on (kept on the phone, read as it opens)
+            openMic: {
+                try await PhoneMic.open(engine, call: UserDefaults.standard.bool(forKey: VoiceModeModel.bargeInKey))
+            },
             makeSpeaker: { events in PhoneSpeaker(engine: engine, events: events) })
         driver.onChange = { [weak self] in self?.changed() }
         driver.bargeIn = { [weak self] in self?.bargeIn ?? false }
@@ -528,7 +590,8 @@ final class VoiceModeModel {
         app.dismissKeyboard()
         self.chat = chat
         demo = false
-        driver.open(ChatVoiceHost(chat: chat, client: client))
+        let api = app.health?.api
+        driver.open(ChatVoiceHost(chat: chat, client: client, api: api, settings: settings ?? app.config?.voice))
         if (app.health?.api ?? 1) >= voiceUsageAPI {
             Task { self.usage = try? await client.voiceUsage() }
         }
@@ -582,12 +645,17 @@ final class VoiceModeModel {
     func pauseForBackground() {
         guard !demo else { return }
         driver.pause(VoiceWords.background)
+        // iOS may suspend the app at any moment now: what the trace holds goes at once
+        driver.trace.flush()
     }
 
     // --- inside ------------------------------------------------------------------------------
 
     private func changed() {
+        let before = state.phase
         state = driver.state
+        // the sound's route once the microphone is open, for the trace (port types only)
+        if before == .opening && state.phase == .listening { driver.trace.add("audio", engine.route()) }
         if driver.on && state.phase != .failed {
             startTicking()
         } else {

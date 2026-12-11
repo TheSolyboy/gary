@@ -168,7 +168,30 @@ shot 104-settings-voice-spoken-turns 6 "${GARY[@]}" -garyPage settings-voice
 fake PATCH /v1/config '{"voice": {"model": null, "effort": null, "read_only": false}}'
 shot 105-settings-voice-write-allowed 6 "${GARY[@]}" -garyPage settings-voice
 fake PATCH /v1/config '{"voice": {"read_only": true}}'
+# Voice, third round (API 29): Automatic picks a fast model (Haiku for claude), changed in the
+# panel; Settings > Voice has Automatic, the speech model and the trace; the approval card shows
+# once (in the panel; the transcript says where); and at API 28 the round-two page is unchanged.
+shot 115-voice-automatic-pickers 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
+shot 116-voice-approval-once 10 "${GARY[@]}" -garySession s-live -garyDemo voice-waiting
+shot 117-settings-voice-automatic 6 "${GARY[@]}" -garyPage settings-voice
+fake PATCH /v1/config '{"voice": {"model": "chat"}}'
+shot 118-voice-same-as-chat 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
+shot 119-settings-voice-same-as-chat 6 "${GARY[@]}" -garyPage settings-voice
+fake PATCH /v1/config '{"voice": {"model": null}}'
+fake POST /v1/_fake '{"api": 28}'
+shot 120-voice-api-28 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
+shot 121-settings-voice-api-28 6 "${GARY[@]}" -garyPage settings-voice
+fake POST /v1/_fake '{"api": 29}'
+# the wave in Folio (it was faint and grey on the paper): ready, dimmed, and voice mode there
+fake POST /v1/themes/install '{"id": "gary-themes/folio"}'
+fake PUT /v1/themes/active '{"id": "gary-themes/folio"}'
+shot 122-folio-talk-ready 6 "${GARY[@]}"
+shot 123-folio-voice-approval-once 10 "${GARY[@]}" -garySession s-live -garyDemo voice-waiting
 fake POST /v1/_fake '{"voice": "off"}'
+shot 124-folio-talk-dimmed 6 "${GARY[@]}"
+shot 125-folio-talk-dimmed-home 6 "${GARY[@]}" -garyPage home
+fake PUT /v1/themes/active '{"id": "gary"}'
+fake DELETE /v1/themes/gary-themes%2Ffolio
 # Talk with Gary on a Gary that is too old (the owner's everyday Gary is API 23): drawn, dimmed,
 # and a tap says why. Settings > Voice says it too; at API 27 it explains the new settings.
 fake POST /v1/_fake '{"api": 23}'
@@ -178,7 +201,7 @@ shot 108-talk-too-old-home 6 "${GARY[@]}" -garyPage home
 shot 109-settings-voice-too-old 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 27}'
 shot 110-settings-voice-api-27 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 28}'
+fake POST /v1/_fake '{"api": 29}'
 
 # Dynamic Type at a large accessibility size
 xcrun simctl ui "$UDID" content_size accessibility-extra-large
@@ -191,6 +214,7 @@ shot 63-large-type-settings-appearance 5 "${GARY[@]}" -garyPage settings-appeara
 shot 78-large-type-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 fake POST /v1/_fake '{"voice": "on"}'
 shot 79-large-type-settings-voice 6 "${GARY[@]}" -garyPage settings-voice
+shot 126-large-type-voice-pickers 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 fake POST /v1/_fake '{"voice": "off"}'
 fake PUT /v1/themes/active '{"id": "gary-themes/blueprint"}'
 shot 95-large-type-blueprint-chat 6 "${GARY[@]}" -garySession s-tools

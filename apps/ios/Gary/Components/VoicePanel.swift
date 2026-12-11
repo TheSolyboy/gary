@@ -27,7 +27,14 @@ struct VoicePanel: View {
     private var talker: String? {
         guard hasVoiceModel(app.health?.api), let settings = voice.settings ?? app.config?.voice else { return nil }
         return voiceTalker(
-            settings, chatModel: chat.currentModel, chatEffort: chat.currentEffort, defaultEffort: chat.defaultEffort)
+            settings, chatModel: chat.currentModel, chatEffort: chat.currentEffort, defaultEffort: chat.defaultEffort,
+            api: app.health?.api)
+    }
+
+    /// The voice settings when the model and effort can be changed right here (API 29).
+    private var pickable: VoiceSettings? {
+        guard hasVoiceThree(app.health?.api) else { return nil }
+        return voice.settings ?? app.config?.voice
     }
 
     /// A subagent works for the voice model (a `delegate` call that has not finished).
@@ -135,7 +142,9 @@ struct VoicePanel: View {
                 .accessibilityLabel("End voice mode")
                 .accessibilityIdentifier("voice-end")
             }
-            if let talker {
+            if let settings = pickable {
+                VoiceWhoPicker(settings: settings, chat: chat)
+            } else if let talker {
                 Text(talker)
                     .font(Typeface.chip)
                     .foregroundStyle(Palette.dim)
@@ -267,6 +276,141 @@ struct VoicePanel: View {
     }
 }
 
+/// Who talks in voice mode, changed right where he sees it (API 29, the desktop's panel pickers):
+/// the voice model (Automatic, Same as the chat, or a model) and its effort as two small menus,
+/// saved on Gary as Settings > Voice saves them, and a few words on why this one talks. The next
+/// spoken turn runs on what is picked.
+struct VoiceWhoPicker: View {
+    let settings: VoiceSettings
+    let chat: ChatModel
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let who = voiceWho(settings, api: app.health?.api, chatModel: chat.currentModel)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { parts(who) }
+            VStack(alignment: .leading, spacing: 6) { parts(who) }
+        }
+        .disabled(app.savingConfig)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("voice-model")
+        .task { await app.loadModels() }
+    }
+
+    @ViewBuilder
+    private func parts(_ who: VoiceWho) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "mic")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Palette.dim)
+                .accessibilityHidden(true)
+            modelMenu(who)
+            effortMenu(who)
+        }
+        Text(voiceTalkingWhy(who))
+            .font(Typeface.chip)
+            .foregroundStyle(Palette.dim)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("voice-model-why")
+    }
+
+    private func modelMenu(_ who: VoiceWho) -> some View {
+        let fast: String? = who.choice == .auto && who.own ? who.model : nil
+        let models = app.models?.all ?? []
+        return Menu {
+            ForEach(voiceModelChoices(fast: fast), id: \.value) { choice in
+                Button {
+                    save(["model": .string(choice.value)])
+                } label: {
+                    if settings.model == choice.value {
+                        Label("\(choice.label): \(choice.hint)", systemImage: "checkmark")
+                    } else {
+                        Text("\(choice.label): \(choice.hint)")
+                    }
+                }
+            }
+            Divider()
+            ForEach(models, id: \.self) { spec in
+                Button {
+                    save(["model": .string(spec)])
+                } label: {
+                    if settings.model == spec {
+                        Label(modelLabel(spec), systemImage: "checkmark")
+                    } else {
+                        Text(modelLabel(spec))
+                    }
+                }
+            }
+        } label: {
+            pill(modelLabel(who.model))
+        }
+        .accessibilityLabel("Voice model, \(modelLabel(who.model))")
+        .accessibilityIdentifier("voice-panel-model")
+    }
+
+    private func effortMenu(_ who: VoiceWho) -> some View {
+        let listed = app.config?.efforts ?? []
+        let efforts = listed.isEmpty ? (app.models?.efforts ?? []) : listed
+        let unset = voiceEffortUnset(who)
+        let shown = settings.effort.isEmpty ? unset : settings.effort
+        return Menu {
+            Button {
+                save(["effort": .null])
+            } label: {
+                if settings.effort.isEmpty {
+                    Label(unset, systemImage: "checkmark")
+                } else {
+                    Text(unset)
+                }
+            }
+            ForEach(efforts, id: \.self) { effort in
+                Button {
+                    save(["effort": .string(effort)])
+                } label: {
+                    if settings.effort == effort {
+                        Label(effort.capitalized, systemImage: "checkmark")
+                    } else {
+                        Text(effort.capitalized)
+                    }
+                }
+            }
+        } label: {
+            pill(shown)
+        }
+        .accessibilityLabel("Voice effort, \(shown)")
+        .accessibilityIdentifier("voice-panel-effort")
+    }
+
+    private func pill(_ words: String) -> some View {
+        HStack(spacing: 3) {
+            Text(words)
+                .font(Typeface.chip)
+                .foregroundStyle(Palette.text)
+                .lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 8, weight: .semibold))
+                .foregroundStyle(Palette.dim)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(Palette.hi.opacity(0.08)))
+        .overlay(Capsule().strokeBorder(Palette.line2, lineWidth: 1))
+        .contentShape(Capsule())
+    }
+
+    /// Kept on Gary as Settings > Voice keeps it; voice mode reads it from then on. A refusal
+    /// shows in the panel's note (the chat's problem line), in Gary's words.
+    private func save(_ change: [String: JSONValue]) {
+        Task {
+            if await app.changeConfig(["voice": .object(change)]) {
+                if let saved = app.config?.voice { app.voice.settings = saved }
+            } else {
+                chat.problem = app.configProblem
+            }
+        }
+    }
+}
+
 /// Haptics where the desktop has none: heard, sent, stopped, and his turn again (an approval
 /// already has the chat's own warning).
 func voiceHaptic(from old: VoicePhase, to new: VoicePhase) -> SensoryFeedback? {
@@ -383,18 +527,17 @@ struct TalkButton: View {
     let action: () -> Void
 
     var body: some View {
-        let dimmed = talkDimmed(state)
+        // read in body, so a theme change draws it again in the new colours; GaryKit's talkInk
+        // makes the grey and the ring read on a light ground (Folio's paper)
+        let ink = talkInk(Look.shared.paint.rgb, dimmed: talkDimmed(state))
         Button(action: action) {
             Image(systemName: "waveform")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(dimmed ? Palette.muted : Palette.orangeLight)
+                .foregroundStyle(Color(rgb: ink.glyph))
                 .frame(width: 30, height: 30)
-                .background(Circle().fill(dimmed ? Palette.hi.opacity(0.06) : Palette.orange.opacity(0.16)))
-                .overlay(
-                    Circle().strokeBorder(dimmed ? Palette.line2 : Palette.orange.opacity(0.55), lineWidth: 1)
-                )
+                .background(Circle().fill(Color(rgb: ink.fill).opacity(ink.fillAlpha)))
+                .overlay(Circle().strokeBorder(Color(rgb: ink.ring), lineWidth: 1))
                 .frame(width: 34, height: 38)
-                .opacity(dimmed ? 0.6 : 1)
         }
         .accessibilityLabel("Talk with Gary")
         .accessibilityValue(talkCaption(state) ?? "")

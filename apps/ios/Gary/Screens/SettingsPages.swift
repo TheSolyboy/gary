@@ -223,6 +223,39 @@ struct ModelChoice: View {
     }
 }
 
+/// Settings > Voice's model (API 29): Automatic ("") first, "Same as the chat" ("chat") second,
+/// then the providers' models, each saved as Gary takes it.
+struct VoiceModelSetting: View {
+    let voice: VoiceSettings
+    let pick: (String) -> Void
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Picker(selection: Binding(get: { voice.model }, set: { pick($0) })) {
+            ForEach(voiceModelChoices(fast: nil), id: \.value) { choice in
+                Text(choice.label).tag(choice.value)
+            }
+            ForEach(options, id: \.self) { spec in
+                Text(modelLabel(spec)).tag(spec)
+            }
+        } label: {
+            Text("Model").font(Typeface.callout)
+        }
+        .pickerStyle(.navigationLink)
+        .accessibilityIdentifier("voice-model-setting")
+        if app.models == nil, let problem = app.modelsProblem {
+            Text("Could not read the models: \(problem)").font(Typeface.small).foregroundStyle(Palette.error)
+        }
+    }
+
+    private var options: [String] {
+        var list = app.models?.all ?? []
+        let chosen = voice.model
+        if !chosen.isEmpty, chosen != voiceSameAsChat, !list.contains(chosen) { list.insert(chosen, at: 0) }
+        return list
+    }
+}
+
 /// A one-line text setting with its own Save (bank, dream model, allowed ids).
 struct TextSetting: View {
     let title: String
@@ -1236,6 +1269,9 @@ struct VoiceModeSettings: View {
     @Environment(AppModel.self) private var app
     @State private var voices: VoiceList?
     @State private var voicesProblem: String?
+    /// The account's speech models (API 29).
+    @State private var speechModels: SpeechModelList?
+    @State private var speechModelsProblem: String?
     @State private var usage: VoiceUsage?
     @State private var usageProblem: String?
     /// The voice whose preview is being fetched or played.
@@ -1288,7 +1324,8 @@ struct VoiceModeSettings: View {
                 // the model picker below lists the providers' models
                 await app.loadModels()
             }
-            .task(id: app.config?.voice?.ready ?? false) { await load() }
+            // the default voice follows the language set (API 29: one checked in it)
+            .task(id: "\(app.config?.voice?.ready ?? false) \(app.config?.voice?.language ?? "")") { await load() }
             .onChange(of: app.config?.voice) { _, voice in
                 // voice mode reads these as they were last seen: keep them in step with this page
                 if let voice { app.voice.settings = voice }
@@ -1321,10 +1358,13 @@ struct VoiceModeSettings: View {
         .listRowBackground(dim)
     }
 
-    /// The spoken turn's own model and effort, and whether it may only read (API 28).
+    /// The spoken turn's own model and effort, and whether it may only read (API 28; API 29 has
+    /// Automatic and the trace).
     @ViewBuilder
     private func spoken(_ config: ConfigState, _ voice: VoiceSettings) -> some View {
-        if hasVoiceModel(app.health?.api) {
+        if hasVoiceThree(app.health?.api) {
+            spokenThree(config, voice)
+        } else if hasVoiceModel(app.health?.api) {
             Section {
                 ModelChoice(
                     title: "Model", selection: voice.model.isEmpty ? nil : voice.model, allowDefault: "Same as the chat"
@@ -1374,6 +1414,68 @@ struct VoiceModeSettings: View {
         }
     }
 
+    /// Who answers when he talks (API 29): Automatic (a fast model of the chat's provider) first,
+    /// "Same as the chat" second, then the models; the effort with Automatic first; "Voice may
+    /// only read"; and the trace switch.
+    private func spokenThree(_ config: ConfigState, _ voice: VoiceSettings) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                VoiceModelSetting(voice: voice) { picked in
+                    Task { await app.changeConfig(["voice": .object(["model": .string(picked)])]) }
+                }
+                Text(voiceModelHint(voice, chatModel: config.model))
+                    .font(Typeface.small)
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("voice-model-hint")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Picker(
+                    selection: Binding(
+                        get: { voice.effort },
+                        set: { value in
+                            Task {
+                                await app.changeConfig(
+                                    ["voice": .object(["effort": value.isEmpty ? .null : .string(value)])])
+                            }
+                        })
+                ) {
+                    Text("Automatic").tag("")
+                    ForEach(config.efforts.isEmpty ? app.models?.efforts ?? [] : config.efforts, id: \.self) {
+                        Text($0.capitalized).tag($0)
+                    }
+                } label: {
+                    Text("Effort").font(Typeface.callout)
+                }
+                .accessibilityIdentifier("voice-effort-setting")
+                Text(voiceEffortHint(voice, chatModel: config.model))
+                    .font(Typeface.small)
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            SettingToggle(
+                title: "Voice may only read", hint: voiceReadOnlyHint, on: voice.readOnly,
+                disabled: app.savingConfig
+            ) { on in
+                Task { await app.changeConfig(["voice": .object(["read_only": .bool(on)])]) }
+            }
+            .accessibilityIdentifier("voice-read-only")
+            SettingToggle(
+                title: "Keep a trace on Gary", hint: voiceTraceHint, on: voice.trace ?? true,
+                disabled: app.savingConfig
+            ) { on in
+                Task { await app.changeConfig(["voice": .object(["trace": .bool(on)])]) }
+            }
+            .accessibilityIdentifier("voice-trace")
+        } header: {
+            Text("Who answers")
+        } footer: {
+            Text("A typed message in the same chat runs on the chat's own model. The model and effort can also be changed in voice mode, under the light.")
+        }
+        .listRowBackground(dim)
+        .disabled(app.savingConfig)
+    }
+
     private func picker(_ voice: VoiceSettings) -> some View {
         Section {
             HStack {
@@ -1395,12 +1497,39 @@ struct VoiceModeSettings: View {
             if let problem = previewProblem ?? voicesProblem {
                 NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
             }
+            if hasVoiceThree(app.health?.api) { speechModel(voice) }
         } header: {
             Text("Voice")
         } footer: {
             Text("Hear plays one short line in that voice, about 40 characters of your ElevenLabs credits.")
         }
         .listRowBackground(dim)
+    }
+
+    /// Which speech model reads the answers aloud (API 29): the account's own list.
+    private func speechModel(_ voice: VoiceSettings) -> some View {
+        let list = speechModels?.models ?? []
+        let known = list.contains { $0.id == voice.ttsModel }
+        return VStack(alignment: .leading, spacing: 6) {
+            Picker(
+                selection: Binding(
+                    get: { voice.ttsModel },
+                    set: { id in Task { await app.changeConfig(["voice": .object(["tts_model": .string(id)])]) } })
+            ) {
+                if !known { Text(voice.ttsModel).tag(voice.ttsModel) }
+                ForEach(list) { model in
+                    Text(model.speaks(voice.language) ? model.name : "\(model.name) (not your language)").tag(model.id)
+                }
+            } label: {
+                Text("Speech model").font(Typeface.callout)
+            }
+            .disabled(speechModels == nil || app.savingConfig)
+            .accessibilityIdentifier("voice-speech-model")
+            Text(speechModelsProblem ?? speechModelHint(speechModels, chosen: voice.ttsModel, language: voice.language))
+                .font(Typeface.small)
+                .foregroundStyle(speechModelsProblem == nil ? Palette.muted : Palette.error)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func voiceRow(id: String, info: VoiceInfo?, chosen: String) -> some View {
@@ -1471,7 +1600,10 @@ struct VoiceModeSettings: View {
         } header: {
             Text("Listening")
         } footer: {
-            Text("What you speak. Automatic lets ElevenLabs tell; Gary answers in the language you used.")
+            Text(
+                hasVoiceThree(app.health?.api)
+                    ? "What you speak. Automatic lets ElevenLabs tell; Gary answers, and his voice speaks, in the language it heard."
+                    : "What you speak. Automatic lets ElevenLabs tell; Gary answers in the language you used.")
         }
         .listRowBackground(dim)
     }
@@ -1498,7 +1630,7 @@ struct VoiceModeSettings: View {
             .padding(.vertical, 4)
             SettingToggle(
                 title: "Interrupt by talking",
-                hint: "Talk over Gary to stop him. Off: a tap on the light stops him. It learns how loud his voice comes back into the microphone; with the loudspeaker loud, headphones work best.",
+                hint: voiceBargeInHint,
                 on: app.voice.bargeIn
             ) { on in
                 app.voice.setBargeIn(on)
@@ -1570,11 +1702,20 @@ struct VoiceModeSettings: View {
             usage = nil
             return
         }
+        let three = hasVoiceThree(app.health?.api)
         do {
-            voices = try await client.voices()
+            voices = try await client.voices(language: three ? app.config?.voice?.language ?? "" : "")
             voicesProblem = nil
         } catch {
             voicesProblem = ApiError.wrap(error).message
+        }
+        if three {
+            do {
+                speechModels = try await client.voiceModels()
+                speechModelsProblem = nil
+            } catch {
+                speechModelsProblem = ApiError.wrap(error).message
+            }
         }
         guard (app.health?.api ?? 1) >= voiceUsageAPI else { return }
         do {
@@ -1592,7 +1733,9 @@ struct VoiceModeSettings: View {
         previewProblem = nil
         defer { if previewing == info.id { previewing = nil } }
         do {
-            let audio = try await client.speak(voicePreviewLine(info.name), voice: info.id)
+            // in the language set (API 29), so the voice is heard as it will speak
+            let language = hasVoiceThree(app.health?.api) ? app.config?.voice?.language ?? "" : ""
+            let audio = try await client.speak(voicePreviewLine(info.name), voice: info.id, language: language)
             let session = AVAudioSession.sharedInstance()
             try? session.setCategory(.playback, mode: .spokenAudio)
             try? session.setActive(true)

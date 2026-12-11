@@ -177,10 +177,19 @@ audio back. Everything said is an ordinary message in the open chat, sent with `
   `voiceSpeech.ts` ported case for case (`VoiceLoop.swift`, `VoiceEnd.swift`, `VoiceSpeech.swift`
   and their tests): listening, hearing, sending, thinking, speaking, listening again; an approval
   stops it until it is answered on screen (never by voice); a question is read out and his next
-  words answer it; what is spoken is the answer's text only, sentence by sentence as it streams.
-- **The sound** (`Components/VoiceMode.swift`): one AVAudioEngine with Apple's voice processing on
-  the microphone (echo cancellation), the session in playAndRecord / voiceChat, out of the
-  loudspeaker unless headphones or a Bluetooth headset are there. His words are recorded as AAC
+  words answer it; what is spoken is the answer's text only, sentence by sentence as it streams,
+  and the text before a tool call (a hand-over) at once. A turn that ends while its last words are
+  still being fetched or played goes to speaking, not listening: the microphone opens only after
+  the last word is heard. The language his words were heard in goes with his message and each
+  clip (API 29), so Gary answers and speaks in it.
+- **The sound** (`Components/VoiceMode.swift`): one AVAudioEngine, the session in playAndRecord,
+  out of the loudspeaker unless headphones are there. Gary is played in full quality (the
+  default mode, no voice processing; Bluetooth headphones in A2DP with the iPhone's microphone
+  listening), since nobody is listened to while he speaks. Only "Interrupt by talking" uses the
+  call path (Apple's voice processing for echo cancellation, voiceChat, a headset's own microphone
+  over HFP), which sounds like a phone call; a change counts the next time voice mode opens. A
+  clip ends when it is heard (the output's latency is added), not when it is rendered. His words
+  are recorded as AAC
   (audio/mp4). Gary's are played one clip a sentence on a player node as each clip arrives; the
   first sentence goes alone, so it is heard while the answer is still being written. The level
   and spectrum are read with the desktop's numbers (GaryKit `VoiceAudio.swift` writes out the
@@ -203,9 +212,22 @@ audio back. Everything said is an ordinary message in the open chat, sent with `
   subagent on the chat's own model (`delegate`; you approve what it needs on screen). The panel
   says which model is talking ("Haiku 5.5 · low") and, while a `delegate` call runs, that a
   subagent works and on what. A Gary below API 28 shows one line in place of the settings.
-- **Settings > Voice:** voice mode on or off, the ElevenLabs key, the voice (with Hear, which
-  speaks one short line through gary serve), the language, the visualizer (with a live preview),
-  interrupt by talking (off by default), and the credits used this period (API 26).
+- **Who talks (API 29):** with no model chosen, a fast model of the chat's provider talks
+  (Automatic: Haiku for claude, at low effort; the daemon's `fast`), "Same as the chat" is a choice,
+  and the model and effort are two small menus right in the panel, saved on Gary as Settings does.
+- **The trace (API 29):** voice mode sends what it did to its Gary in small batches (GaryKit
+  `VoiceTrace.swift`, as the desktop's `lib/voiceTrace.ts`): every phase change and its reason, the
+  microphone's level when it heard or stopped hearing someone, what was asked of the daemon and how
+  long it took, the sound's route (port types only), clips and errors. No words and no sound. The
+  daemon keeps the last 20 sessions under `cache/voice-traces/`. Settings > Voice > Keep a trace on
+  Gary, on by default.
+- **An approval in voice mode** is drawn once, in the panel; the transcript's row says it waits
+  below.
+- **Settings > Voice:** voice mode on or off, the ElevenLabs key, who answers (API 29: Automatic,
+  Same as the chat or a model; the effort; "Voice may only read"; the trace), the voice (with Hear,
+  which speaks one short line through gary serve, in the language set) and the speech model from
+  the account (API 29), the language, the visualizer (with a live preview), interrupt by talking
+  (off by default; it says what the call path costs), and the credits used this period (API 26).
 
 ## Dictation
 

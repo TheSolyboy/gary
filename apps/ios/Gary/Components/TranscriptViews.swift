@@ -424,12 +424,27 @@ struct StatusIcon: View {
     }
 }
 
+/// Voice mode is open in this chat and its panel holds the approval card (VoicePanel): the
+/// transcript says where to answer instead of drawing the same card a second time.
+private struct ApprovalInPanelKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
+extension EnvironmentValues {
+    var approvalInPanel: Bool {
+        get { self[ApprovalInPanelKey.self] }
+        set { self[ApprovalInPanelKey.self] = newValue }
+    }
+}
+
 /// One tool call: status icon, the tool's name in mono, what it did, the time on the right. A
-/// call that waits for the user gets its approval card under it.
+/// call that waits for the user gets its approval card under it (in voice mode, a line that
+/// points to the card in the panel).
 struct ToolLine: View {
     let row: ToolRow
     var onAnswer: ((ToolRow, Bool) -> Void)?
     var onReply: ((ToolRow, String?) -> Void)? = nil
+    @Environment(\.approvalInPanel) private var approvalInPanel
 
     private var active: Bool { row.status == .running || row.status == .waiting }
 
@@ -461,9 +476,19 @@ struct ToolLine: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(row.name), \(row.summary), \(row.status.rawValue)")
             if let approval = row.approval, approval.state == .pending {
-                ApprovalCard(row: row, reason: approval.reason, onAnswer: onAnswer)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 8)
+                if approvalInPanel {
+                    Label("Waiting for your approval below, in voice mode.", systemImage: "checkmark.shield")
+                        .font(Typeface.small)
+                        .foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
+                        .accessibilityIdentifier("approval-in-panel")
+                } else {
+                    ApprovalCard(row: row, reason: approval.reason, onAnswer: onAnswer)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 8)
+                }
             }
             if let question = row.question, question.state == .pending {
                 QuestionCard(row: row, question: question, onReply: onReply)

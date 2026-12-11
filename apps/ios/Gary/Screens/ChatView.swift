@@ -162,6 +162,8 @@ struct ChatScreen: View {
             readArea = area
         }
         .environment(\.cardArea, readArea)
+        // voice mode's panel holds the approval card while it is open (and has not failed)
+        .environment(\.approvalInPanel, app.voice.isOpen(in: chat) && app.voice.state.failure == nil)
     }
 
     var body: some View {
