@@ -169,3 +169,21 @@ describe("Gary's question in the protected zone", () => {
     expect(given).toEqual(["Yes"]);
   });
 });
+
+describe("the header over an answer", () => {
+  it("names the model that wrote it, and who went on when a second one did", () => {
+    const { getByTestId, queryByTestId, rerender } = render(
+      <GaryBlock items={[text("a", "Hei.")]} label="Haiku 5.5" by={null} />,
+    );
+    expect(getByTestId("answer-model").textContent).toBe("Haiku 5.5");
+    expect(queryByTestId("answered-by")).toBeNull();
+    rerender(<GaryBlock items={[text("a", "Hei.")]} label="Haiku 5.5" by="claude/claude-sonnet-5-5" />);
+    expect(getByTestId("answered-by").textContent).toBe("answered by Sonnet 5.5");
+  });
+
+  it("keeps the fallback row's own note when the chat says nothing of who wrote it", () => {
+    const fell = { kind: "fallback", key: "f", model: "a/b", fallback: "claude/claude-sonnet-5-5", reason: "529" } as Item;
+    const { getByTestId } = render(<GaryBlock items={[fell, text("a", "Hei.")]} label="Opus 5.5" />);
+    expect(getByTestId("answered-by").textContent).toBe("answered by Sonnet 5.5");
+  });
+});

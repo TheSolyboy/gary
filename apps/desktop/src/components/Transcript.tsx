@@ -118,9 +118,13 @@ export function GaryBlock({
   onStep,
   agent,
   live,
+  by,
 }: {
   items: Item[];
   label: string;
+  /** The model that wrote on after the first one ("answered by"); from the items' own fallback
+   * row when not given. */
+  by?: string | null;
   /** Whose answer this is: the agent's name and Quiff in its colour (Gary when not given). */
   agent?: { name: string; colour: string } | null;
   /** The live Quiff, under the newest content: this answer's portrait steps aside for it. */
@@ -153,10 +157,10 @@ export function GaryBlock({
       <div className="gcol">
         <div className="gw" {...part("message-head")}>
           <b data-testid="answer-agent">{agent?.name ?? "Gary"}</b>
-          <span className="mut">{label}</span>
-          {answeredBy(items) && (
+          <span className="mut" data-testid="answer-model">{label}</span>
+          {(by === undefined ? answeredBy(items) : by) && (
             <span className="mut" data-testid="answered-by">
-              answered by {modelLabel(answeredBy(items) ?? "")}
+              answered by {modelLabel((by === undefined ? answeredBy(items) : by) ?? "")}
             </span>
           )}
         </div>

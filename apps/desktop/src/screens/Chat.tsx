@@ -72,6 +72,8 @@ import { useDrawerSwipe } from "../lib/swipe";
 import { modelLabel, sessionTitle } from "../lib/strings";
 import {
   answerApproval,
+  answerLabel,
+  answerModels,
   answerQuestion,
   giveSecret,
   applyEvent,
@@ -935,13 +937,13 @@ export function Chat({
                   key={block.key}
                   agent={agent}
                   items={block.items}
-                  label={
-                    t.running && block === blocks[blocks.length - 1]
-                      ? "now"
-                      : session
-                        ? modelLabel(session.model)
-                        : ""
-                  }
+                  label={answerLabel(
+                    answerModels(t, block.items).model,
+                    session?.model ?? "",
+                    t.running && block === blocks[blocks.length - 1],
+                    modelLabel,
+                  )}
+                  by={answerModels(t, block.items).by}
                   onAnswer={answer}
                   onQuestion={reply}
                   sessionId={id ?? null}

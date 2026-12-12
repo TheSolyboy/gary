@@ -582,6 +582,10 @@ test("a spoken turn runs on the voice model, a typed turn in the same chat on th
   await expect(page.getByTestId("voice-who")).toContainText("is talking");
   await waitPhase(page, "speaking", 30_000);
   await panel(page).screenshot({ path: join(SHOTS, "voice-who.png") });
+  // while the answer streams, the header over it names the model that writes it: the voice
+  // model's, not the chat's (the owner's complaint: it said the chat's model)
+  await expect(page.getByTestId("answer-model").last()).toContainText("voice-fast");
+  await expect(page.getByTestId("answer-model").last()).not.toContainText("voice-test");
   await expect(page.getByTestId("feed")).toContainText("Shall I do that?", { timeout: 30_000 });
   await waitPhase(page, "listening", 60_000);
   await page.getByTestId("voice-end").click();
@@ -591,6 +595,20 @@ test("a spoken turn runs on the voice model, a typed turn in the same chat on th
   await page.getByTestId("send").click();
   await expect(page.getByTestId("send")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("feed")).toContainText("Typed: what is in the other folder?");
+
+  // done: the spoken answer is headed with the voice model, the typed one with the chat's
+  const heads = page.getByTestId("answer-model");
+  await expect(heads).toHaveCount(2);
+  await expect(heads.nth(0)).toHaveText("voice-fast");
+  await expect(heads.nth(1)).toHaveText("voice-test");
+  await expect(page.getByTestId("answered-by")).toHaveCount(0);
+  await page.screenshot({ path: join(SHOTS, "answer-headers.png") });
+  // and the same when the chat is opened again from history
+  await page.reload();
+  const again2 = page.getByTestId("answer-model");
+  await expect(again2).toHaveCount(2);
+  await expect(again2.nth(0)).toHaveText("voice-fast");
+  await expect(again2.nth(1)).toHaveText("voice-test");
 
   const asked = (await model()).asked.slice(first).filter((a) => a.tools > 0);
   const spoken = asked.filter((a) => a.text.includes("backup folder"));

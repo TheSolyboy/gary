@@ -712,6 +712,9 @@ export interface MessageMeta {
     fixing?: boolean;
   }[];
   suggestions?: NextStep[];
+  /** The model that wrote an assistant message, `provider/model` (API 30). Absent on the
+   * messages of an older chat: a client then names the chat's own model. */
+  model?: string;
 }
 
 /** A background process the model started (API 8). */

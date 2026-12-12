@@ -303,6 +303,59 @@ export function answeredBy(items: Item[]): string | null {
   return model;
 }
 
+/** What a model step writes: its words and its calls (the other items are Gary's own). */
+const WRITTEN = new Set<Item["kind"]>(["text", "tools", "artifact", "question", "todo"]);
+
+/** Note which model wrote the items from `from` on (API 30). Nothing is noted when the daemon
+ * did not say, so the header then names the chat's model as it always did. */
+function stamp(t: Transcript, from: number, model: string | null | undefined): void {
+  if (!model) return;
+  let next: Record<string, string> | null = null;
+  for (let i = from; i < t.items.length; i++) {
+    const item = t.items[i];
+    if (!WRITTEN.has(item.kind) || t.models[item.key]) continue;
+    next ??= { ...t.models };
+    next[item.key] = model;
+  }
+  if (next) t.models = next;
+}
+
+/** The models that wrote the items of one answer, in order, each once. */
+export function writers(t: Pick<Transcript, "models">, items: Item[]): string[] {
+  const out: string[] = [];
+  for (const item of items) {
+    const model = t.models[item.key];
+    if (model && !out.includes(model)) out.push(model);
+  }
+  return out;
+}
+
+/**
+ * The words after "Gary" over an answer: the model that wrote it (the chat's own when the daemon
+ * did not say), and while it streams "now", with the model first when it is not the chat's.
+ */
+export function answerLabel(writer: string | null, chat: string, live: boolean, name: (m: string) => string): string {
+  if (live) return writer && writer !== chat ? `${name(writer)} · now` : "now";
+  const model = writer ?? chat;
+  return model ? name(model) : "";
+}
+
+/**
+ * What the header over an answer names: the model that wrote it (the chat's own when the daemon
+ * did not say), and, when a second one wrote on, the last of them or the fallback the turn went
+ * over to ("answered by"). Null for a model means "the chat's".
+ */
+export function answerModels(
+  t: Pick<Transcript, "models">,
+  items: Item[],
+): { model: string | null; by: string | null } {
+  const wrote = writers(t, items);
+  const model = wrote[0] ?? null;
+  const last = wrote.length > 1 ? wrote[wrote.length - 1] : null;
+  const fell = answeredBy(items);
+  return { model, by: last ?? (fell && fell !== model ? fell : null) };
+}
+
 /** Done steps and all steps of a task list. */
 export function todoProgress(items: TodoItem[]): { done: number; total: number } {
   return { done: items.filter((i) => i.status === "completed").length, total: items.length };
@@ -319,10 +372,24 @@ export interface Transcript {
   /** Tokens used by the requests seen live in this transcript. */
   turnTokens: number;
   nextKey: number;
+  /** The model that wrote each text, tool call and question, by item key (API 30: from
+   * `step_started` live and `meta.model` in history). */
+  models: Record<string, string>;
+  /** The model of the step that is running (step_started). */
+  step: string | null;
 }
 
 export function emptyTranscript(): Transcript {
-  return { items: [], running: false, seq: 0, contextTokens: null, turnTokens: 0, nextKey: 0 };
+  return {
+    items: [],
+    running: false,
+    seq: 0,
+    contextTokens: null,
+    turnTokens: 0,
+    nextKey: 0,
+    models: {},
+    step: null,
+  };
 }
 
 function key(t: Transcript): string {
@@ -357,7 +424,9 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
   const cards = new Map<string, ArtifactItem>();
   const questions = new Map<string, Extract<Item, { kind: "question" }>>();
   messages.forEach((message, index) => {
+    const before = t.items.length;
     fromMessage(message);
+    if (message.role === "assistant") stamp(t, before, message.meta?.model);
     afterMessage(t, message.meta, index === messages.length - 1);
   });
   return t;
@@ -649,6 +718,7 @@ export function startTurn(previous: Transcript, text: string, attachments: Attac
   t.items.push({ kind: "user", key: key(t), text, ...(attachments.length ? { attachments } : {}) });
   t.running = true;
   t.seq = 0;
+  t.step = null;
   return t;
 }
 
@@ -661,7 +731,11 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
   if (event.type !== "retrying") {
     for (const item of t.items) if (item.kind === "retry" && !item.done) item.done = true;
   }
+  const before = t.items.length;
   switch (event.type) {
+    case "step_started":
+      t.step = typeof event.model === "string" && event.model ? event.model : null;
+      break;
     case "text_delta":
       appendText(t, String(event.text ?? ""));
       break;
@@ -1007,8 +1081,10 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
     case "stream_end":
       stopRunning(t);
       t.running = false;
+      t.step = null;
       break;
   }
+  stamp(t, before, t.step);
   return t;
 }
 
