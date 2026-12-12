@@ -824,49 +824,6 @@ may compile: push the branch and run `gh workflow run ios.yml -R TheSolyboy/gary
 simulator and makes screenshots: `gh run watch`, `gh run view --log-failed`, `gh run download`),
 and look at the screenshots of what you changed.
 
-## Auto mode (phases 15 and 16)
-
-The owner, in the same message:
-
-> Wouldn't this be smart to add as a mode that is always on? Or dynamic, so it decides itself.
-
-"This" is what voice mode does: a fast model answers, and what is harder goes to a smarter
-subagent. Decided (the owner's agent):
-
-- It becomes a **mode he can pick wherever he picks a model: "Auto"**, for a chat, for an
-  agent, and as the default for new chats (that is his "always on": he sets it as the
-  default). Fixed models stay as they are, and Auto is not the default until he makes it so.
-- In Auto a **fast model** answers and decides, turn by turn, whether the message is one for
-  the **smart model** (that is his "dynamic"). Both are settings (`[auto] fast`, `smart`;
-  empty smart: the default model), with their efforts.
-- Unlike voice, the fast model here is **not held to reading**: Auto is about speed and
-  quota, not safety. It has the tools and the approval rules any turn has. Voice keeps its own
-  switch; a spoken turn in an Auto chat follows voice's rules.
-- When it hands over, the **smart model gets the conversation, not a summary**, works with the
-  full tools, and **its answer is the answer he reads**, word for word, marked with the model
-  that wrote it. The fast model does not retell it (in a spoken turn it may say it shorter).
-- He can **overrule it for one message**, both ways (this one to the smart model; this one
-  stays fast), from the composer and by a slash command, and an answer from the fast model has
-  a way to "ask the smart model instead".
-- He always sees **which model answered** and, over time, what Auto saved: the usage views
-  split fast and smart.
-- The weak point is the fast model not knowing it is out of its depth. So before anyone calls
-  this good: **measure it** with the eval set (`docs/evals.md`, `evals/`), extended with
-  messages that must be handed over and messages that must not: how often it hands over when
-  it should and when it should not, answer quality against always-smart, tokens and time
-  against always-smart and always-fast. The numbers go in the handoff and decide what the
-  Settings text may promise. If the fast model's own judgement is not good enough, say so and
-  say what would be (a rule on top of it, a cheap classifier call, the smart model deciding
-  only on doubt): do not ship a mode that quietly gives worse answers.
-
-**Phase 15** (API 30): the daemon: the mode, the hand-over, the settings, the per-message
-overrule, usage split, the prompt cache with two models in one chat (phase 11 solved this for
-voice: reuse it), the evals and their numbers. Real model calls allowed for the evals: Haiku
-as fast, Sonnet and Opus as smart, at most 150 calls in all; say what it cost.
-**Phase 16**: the desktop app and web UI, then the iPhone app: Auto in every model picker, the
-settings, the overrule, the marks, the usage split; `build:web`; the phone compiled the same
-way as in phase 14b.
-
 ## Handoff notes
 
 (Each phase appends here.)
