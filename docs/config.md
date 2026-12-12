@@ -496,6 +496,15 @@ seen. Thinking blocks stay with the model that wrote them: a spoken turn on anot
 get the chat's earlier thinking, and the chat's model never gets the voice model's (the stored
 messages keep it all).
 
+**Which model wrote an answer (API level 30).** The session's model is the chat's setting; a
+spoken turn is written by the voice model, a fallback by the next model of the list, and a chat can
+change model between two turns. So each model step starts with a `step_started {model}` event
+(`provider/model`, again after a fallback took over), and each stored assistant message keeps the
+model in `meta.model`. The apps head each answer with that model, say "answered by" when a second
+model wrote on in the same turn, and show the chat's own model, as before, over an answer with no
+record (a message of a chat from before level 30). The top bar and the pickers keep showing the
+chat's model.
+
 ### Voice, third round (API level 29)
 
 What broke when the owner talked to his own Gary (Opus, memory, next steps and reviews on), and
