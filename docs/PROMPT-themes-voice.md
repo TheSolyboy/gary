@@ -3416,3 +3416,88 @@ Next: the owner's agent builds the branch on Codemagic for his phone. On it, he 
 on the loudspeaker and with AirPods: a greeting in Norwegian, a short answer, one with a tool
 call, an approval and a hand-over. He then reads the newest file in `cache/voice-traces/` on his
 Gary, then turns on Interrupt by talking and tries once more.
+
+### Phase 14c: the header over an answer names the model that wrote it (API 30)
+
+Done: over every answer, live while it streams and from history, in the desktop app, the web UI
+and the iPhone app, the header names the model that wrote that answer. The session's model stays
+where it is the chat's setting (top bar, pickers, session card). Commits on `feat/voice-three`,
+each pushed: `2146456` (the daemon), `468c563` (the app), `007b4bb` (the phone, the fake daemon, a
+UI test and two screenshots), `7bd5a10` (`build:web`), `9fa3f04` (`docs/config.md`), and the last
+one (this note). Scratch: `gary-work/themes-voice/v3/p14c/` (`bin/` the e2e stack on 7677 to
+7679 and 1427, `kit.sh` GaryKit on Linux, `ci1/` and `ci2/` the CI logs and screenshots).
+
+**How it works:**
+- Daemon (API 30): a `step_started {model}` event (`provider/model`) comes before each model
+  step, and again after a fallback took over. Each stored assistant message keeps the model that
+  wrote it in `meta.model` (a partial answer kept after a failure too). A spoken turn names the
+  voice model, a typed one the chat's, a fallback its own. A message from before API 30 has no
+  `meta.model`.
+- Clients (desktop, web, phone): the transcript keeps the model of each text, tool call, question
+  and artifact by item key (`Transcript.models`, `step`), filled from `step_started` live and from
+  `meta.model` in history. Nothing is stamped when the daemon does not say. The header is the
+  first writer's model; when a second model wrote on in the same turn it adds "answered by" with
+  the last one, the way the old fallback note did (that note still shows for a fallback row when
+  nothing else says).
+- Desktop and web while the answer streams: "Haiku 5.5 · now" when the writer is not the chat's
+  model, plain "now" as before when it is. Phone: always the model's name (it never had "now").
+- A daemon that cannot tell (an old chat, or an older Gary) gives today's label: the chat's model.
+  Typed turns on the chat's model look exactly as before.
+- No API gate in the apps: they read the field if it is there. A Gary at 29 works unchanged.
+
+**Proof (tool output, this machine):**
+- pytest `1719 passed, 2 skipped in 266.49s` (`--ignore=tests/test_push.py`, foreground);
+  `tests/test_push.py` `15 passed`; `ruff check gary tests` "All checks passed!"; `ruff format
+  --check gary tests` "226 files already formatted". New: `tests/test_answer_model.py` (8: a typed
+  turn live and stored, a spoken turn in a chat on another model through the HTTP routes, a chat
+  that changed model, an old chat with no record, a fallback, words kept after a failure, the wire
+  event) and one in `tests/test_ios_fake_daemon.py` (the fake and the daemon send and store it
+  alike, a spoken turn included). Six existing tests that listed exact events or stored metas got
+  `step_started` and `meta.model` added.
+- Vitest `Test Files 61 passed (61)`, `Tests 606 passed (606)` (12 new: `lib/answerModel.test.ts`
+  and two in `components/Transcript.test.tsx`); `tsc --noEmit` clean.
+- `e2e/voice.spec.ts` `20 passed (4.7m)`. The spoken-turn test now asserts the header while the
+  answer streams ("voice-fast", not "voice-test"), after it ends (spoken "voice-fast", typed
+  "voice-test", no "answered by"), and after a reload from history.
+- `scripts/check-web.mjs` "web UI: 54 files, 2285 kB, with chat, no updater"; `e2e/check-demo.mjs`
+  "no problems"; `npm run build:web` committed. `tests/test_memory_stage.py` needed a rebuilt
+  `memory-stage.html` (api.ts changed): done with `apps/ios/scripts/build-memory-stage.sh`.
+- GaryKit on Linux (Swift 6.2, scratch package): `✔ Test run with 351 tests in 57 suites passed`
+  (343 before, 8 new in `AnswerModelTests`).
+- GitHub CI (`ios.yml`, two runs):
+  - **Run 1 (48909198532, `7bd5a10`):** everything compiled, `✔ Test run with 372 tests in 62
+    suites passed`, the new UI test passed, one failure: `KeyboardTests
+    testTheSideBarPutsTheKeyboardAway` ("the keyboard stayed up over the side bar"), a test of
+    the keyboard that is not touched here. It failed on main's own CI in phase 14b (another
+    test of the same suite) and is flaky. The screenshot step was skipped because of it.
+  - **Run 2 (48911304447, `9fa3f04`):** `✔ Test run with 372 tests in 62 suites passed`, `**
+    TEST SUCCEEDED **` (that test passed this time, and so did
+    `testTheAnswerIsHeadedWithTheModelThatWroteIt`), 125 screenshots.
+- Screenshots looked at: 127 (a spoken question in a chat on Opus: the top bar says "Opus 5.5",
+  the answer is headed "Haiku 5.5") and 128 (an old chat with no record: headed "Opus 5.5"). The
+  desktop's `answer-headers.png` from the e2e shows "voice-fast" over the spoken answer and
+  "voice-test" over the typed one, with "Also used voice-fast" still in the session card.
+- Test daemon, fakes and preview (7677, 7678, 7679, 1427) are stopped.
+
+**Decided, and why:**
+- **A new event, not a field on `text_delta`:** the live header needs the model before the first
+  word and also over a step that only calls tools. The cost is that tests which list exact events
+  now see `step_started`.
+- **Per item, not per message:** a turn is several model steps, so a header can name two writers.
+  The model is kept by item key and the header reads the writers of one answer's items.
+- **The fallback case:** the model that failed before writing anything is never named; the answer
+  is headed with the fallback that wrote it. "Answered by" is for a turn in which two models
+  wrote. A subagent's hand-over is still a child row with its own model, not a second writer of
+  the header (it is a different session).
+- **"Haiku 5.5 · now" while live** only when the writer is not the chat's model, so a typed turn
+  on the chat's model is unchanged.
+- **The demo is unchanged:** its recorded chats have no record, so its headers stay the session's
+  model; it still says API 29.
+- **The fake daemon at API 30:** s-old is now a spoken question answered by Haiku in an Opus chat
+  (the screenshot), the reviewed and gated chats carry `meta.model`, the other chats stay "old".
+
+**Not verified:**
+- Real models: nothing here ran a real turn (no real model or ElevenLabs calls were made).
+- The iPhone on a device; the Tauri shells (only the web build in Chromium).
+- A fallback on screen: it is covered by the daemon test (events, stored model) and Vitest and
+  Swift cases, not by a browser or simulator run.
