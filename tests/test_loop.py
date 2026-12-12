@@ -48,10 +48,11 @@ async def test_plain_answer_is_streamed_stored_and_measured(config, store):
 
     events = await collect(agent, session.id, "Si hei\nmed mer tekst")
 
-    assert kinds(events) == ["TextDelta", "StepUsage", "TurnDone"]
-    assert isinstance(events[0], TextDelta) and events[0].text == "Hei på deg"
-    assert isinstance(events[1], StepUsage) and events[1].first_token_ms is not None
-    assert isinstance(events[2], TurnDone) and events[2].stop_reason == "end_turn"
+    assert kinds(events) == ["StepStarted", "TextDelta", "StepUsage", "TurnDone"]
+    assert events[0].model == FAKE_MODEL  # the model that writes the step, before its first word
+    assert isinstance(events[1], TextDelta) and events[1].text == "Hei på deg"
+    assert isinstance(events[2], StepUsage) and events[2].first_token_ms is not None
+    assert isinstance(events[3], TurnDone) and events[3].stop_reason == "end_turn"
 
     assert [m["role"] for m in store.messages(session.id)] == ["user", "assistant"]
     assert store.get_session(session.id).title == "Si hei"
@@ -71,9 +72,11 @@ async def test_tool_call_runs_and_result_goes_back_to_the_model(config, store):
 
     assert recorder.calls == [{"command": "ls"}]
     assert kinds(events) == [
+        "StepStarted",
         "StepUsage",
         "ToolStarted",
         "ToolFinished",
+        "StepStarted",
         "TextDelta",
         "StepUsage",
         "TurnDone",
@@ -274,6 +277,7 @@ async def test_interrupt_while_the_model_writes_keeps_what_was_shown(config, sto
     assert messages[-1] == {
         "role": "assistant",
         "content": [{"type": "text", "text": "Halvveis i en"}],
+        "meta": {"model": FAKE_MODEL},
     }
 
 

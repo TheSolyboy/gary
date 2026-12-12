@@ -219,6 +219,15 @@ class ToolFinished:
 
 
 @dataclass(frozen=True)
+class StepStarted:
+    """A model step begins on ``model`` (``provider/model``): the model that writes what follows
+    until the next ``StepStarted`` or a ``ModelFallback``. A client names it over the answer
+    while it streams; the finished message keeps it as ``meta.model``."""
+
+    model: str
+
+
+@dataclass(frozen=True)
 class StepUsage:
     """One model request has finished."""
 
@@ -351,6 +360,7 @@ Event = (
     | ToolStarted
     | ApprovalNeeded
     | ToolFinished
+    | StepStarted
     | StepUsage
     | ContextCompacted
     | MemoryRecalled
@@ -385,6 +395,7 @@ _WIRE_NAMES: dict[type, str] = {
     ToolStarted: "tool_started",
     ApprovalNeeded: "approval_needed",
     ToolFinished: "tool_finished",
+    StepStarted: "step_started",
     StepUsage: "step_usage",
     ContextCompacted: "context_compacted",
     MemoryRecalled: "memory_recalled",
@@ -466,6 +477,7 @@ def to_wire(event: Event) -> dict[str, object]:
 
 
 _PLAIN: dict[str, type] = {
+    "step_started": StepStarted,
     "tool_writing": ToolWriting,
     "subagent_started": SubagentStarted,
     "subagent_update": SubagentUpdate,

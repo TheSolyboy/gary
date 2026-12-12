@@ -128,10 +128,17 @@ def test_a_turn_streams_events_and_is_stored(api, provider):
 
     stream = run_turn(api, session_id, "si hei")
 
-    assert [e["type"] for e in stream] == ["text_delta", "step_usage", "turn_done", "stream_end"]
-    assert stream[0]["text"] == "Hei fra daemonen."
-    assert stream[1]["input_tokens"] == 10 and stream[1]["first_token_ms"] is not None
-    assert stream[2]["stop_reason"] == "end_turn"
+    assert [e["type"] for e in stream] == [
+        "step_started",
+        "text_delta",
+        "step_usage",
+        "turn_done",
+        "stream_end",
+    ]
+    assert stream[0]["model"] == "fake/fake-1"
+    assert stream[1]["text"] == "Hei fra daemonen."
+    assert stream[2]["input_tokens"] == 10 and stream[2]["first_token_ms"] is not None
+    assert stream[3]["stop_reason"] == "end_turn"
 
     session = api.get(f"/v1/sessions/{session_id}", params={"messages": 1}).json()
     assert session["title"] == "si hei" and session["message_count"] == 2
@@ -169,10 +176,12 @@ def test_approval_is_asked_over_the_api_and_a_no_stops_the_command(api, provider
                 assert answer.status_code == 200
 
     assert seen == [
+        "step_started",
         "step_usage",
         "tool_started",
         "approval_needed",
         "tool_finished",
+        "step_started",
         "text_delta",
         "step_usage",
         "turn_done",
@@ -228,14 +237,17 @@ def test_a_turn_survives_the_client_going_away(api, provider):
     ]
     session_id = new_session(api)
     with api.stream("POST", f"/v1/sessions/{session_id}/turns", json={"text": "fortell"}) as r:
-        first = next(events(r))
+        first = next(e for e in events(r) if e["type"] == "text_delta")
     assert first["text"] == "Første del. "  # ... and the client hangs up here
 
     with api.stream("GET", f"/v1/sessions/{session_id}/events", params={"after": 0}) as r:
         replay = list(events(r))
-    assert [e.get("text") for e in replay[:2]] == ["Første del. ", "Andre del."]
+    assert [e["text"] for e in replay if e["type"] == "text_delta"] == [
+        "Første del. ",
+        "Andre del.",
+    ]
     assert replay[-1]["type"] == "stream_end"
-    with api.stream("GET", f"/v1/sessions/{session_id}/events", params={"after": 3}) as r:
+    with api.stream("GET", f"/v1/sessions/{session_id}/events", params={"after": 4}) as r:
         assert [e["type"] for e in events(r)] == ["turn_done", "stream_end"]
     assert api.get(f"/v1/sessions/{session_id}").json()["message_count"] == 2
 

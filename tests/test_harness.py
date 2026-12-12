@@ -59,7 +59,8 @@ def instant_retries(monkeypatch):
 
 
 def kinds(events: list[Any]) -> list[str]:
-    return [type(e).__name__ for e in events]
+    """The events' names, without where each model step starts (tests/test_answer_model)."""
+    return [type(e).__name__ for e in events if type(e).__name__ != "StepStarted"]
 
 
 def overloaded(**extra: Any) -> ProviderError:
@@ -135,6 +136,7 @@ async def test_a_failure_after_text_keeps_the_text_and_is_not_retried(config, st
     assert store.messages(session.id)[-1] == {
         "role": "assistant",
         "content": [{"type": "text", "text": "Half an ans"}],
+        "meta": {"model": FAKE_MODEL},
     }
 
 

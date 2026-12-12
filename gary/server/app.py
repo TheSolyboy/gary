@@ -448,7 +448,11 @@ USAGE_DAYS_MAX = 366
 #     "chat" the chat's own; `language` on POST /v1/voice/speak and short codes from transcribe;
 #     GET /v1/voice/models (the account's speech models), `languages` on voices and
 #     ?language= for the default voice; [voice] trace and POST /v1/voice/trace (GET .../traces).
-API_LEVEL = 29
+# 30: the model that wrote an answer: a `step_started {model}` event before each model step (and
+#     again after a fallback took over), and `meta.model` on each stored assistant message. A
+#     spoken turn is written by the voice model, not the session's; a message of an older chat
+#     has no `meta.model`.
+API_LEVEL = 30
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024

@@ -27,6 +27,7 @@ from gary.agent import voice as voice_rules
 from gary.agent.events import (
     MemoryRecalled,
     ReviewStarted,
+    StepStarted,
     Suggestions,
     TextDelta,
     TurnDone,
@@ -68,7 +69,7 @@ def after_answer(events: list[Any]) -> list[str]:
     return [
         type(e).__name__
         for e in events[last + 1 :]
-        if not (isinstance(e, TextDelta) and not e.text)
+        if not (isinstance(e, TextDelta) and not e.text) and not isinstance(e, StepStarted)
     ]
 
 

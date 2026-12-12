@@ -37,7 +37,8 @@ def test_a_tapped_step_sends_the_gate_and_shows_the_label(api, provider):
     assert sent == gate.expand("the parser", gate.QUALITY_GATE)
 
     messages = api.get(f"/v1/sessions/{session_id}?messages=1").json()["messages"]
-    assert messages[3]["meta"] == {"suggestions": steps}  # the answer that offered them
+    # the answer that offered them, and the model that wrote it
+    assert messages[3]["meta"] == {"model": "fake/fake-1", "suggestions": steps}
     assert messages[4]["meta"] == {"label": "Run the quality gate"}
     assert "meta" not in messages[0]
 

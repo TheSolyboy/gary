@@ -37,6 +37,7 @@ from gary.agent.events import (
     ReviewFinished,
     ReviewStarted,
     SkillLoaded,
+    StepStarted,
     StepUsage,
     Suggestions,
     TextDelta,
@@ -869,6 +870,7 @@ class Agent:
         try:
             for _ in range(self.config.max_steps):
                 attempt = 0
+                yield StepStarted(spec)
                 while True:
                     started = time.monotonic()
                     first_token: float | None = None
@@ -923,7 +925,7 @@ class Agent:
                             continue
                         if text_parts or not wire.retryable(exc):
                             # Text the user saw is kept and the turn ends, as it always did.
-                            self._keep_partial(append, text_parts)
+                            self._keep_partial(append, text_parts, spec)
                             yield TurnError(str(exc))
                             return
                         wait = self._retry_wait(exc, attempt)
@@ -948,16 +950,17 @@ class Agent:
                             return
                         yield ModelFallback(spec, switched[0], str(exc))
                         spec, provider, model, images, pdfs = switched
+                        yield StepStarted(spec)
                         attempt = 0
                         continue
                     except BaseException:
                         # Ctrl+C, or the frontend stopped listening: keep what the user already saw.
-                        self._keep_partial(append, text_parts)
+                        self._keep_partial(append, text_parts, spec)
                         raise
                     break
 
                 if final is None:
-                    self._keep_partial(append, text_parts)
+                    self._keep_partial(append, text_parts, spec)
                     yield TurnError(t("error.no_completion"))
                     return
 
@@ -970,7 +973,9 @@ class Agent:
                 ends_spoken = voice and _answer_then_steps(final)
                 if final.content:
                     append(
-                        "assistant", _without_steps(final.content) if ends_spoken else final.content
+                        "assistant",
+                        _without_steps(final.content) if ends_spoken else final.content,
+                        meta={"model": spec},  # what wrote it: a client names it over the answer
                     )
                 store.record_usage(
                     session_id=session_id,
@@ -1619,7 +1624,7 @@ class Agent:
         return ["\n\n".join(lines)]
 
     @staticmethod
-    def _keep_partial(append: Any, text_parts: list[str]) -> None:
+    def _keep_partial(append: Any, text_parts: list[str], spec: str) -> None:
         text = "".join(text_parts).strip()
         if text:
-            append("assistant", [{"type": "text", "text": text}])
+            append("assistant", [{"type": "text", "text": text}], meta={"model": spec})
