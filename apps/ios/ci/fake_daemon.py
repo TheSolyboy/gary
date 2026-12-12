@@ -40,8 +40,13 @@ models (`GET /v1/voice/models`); `?language=` on the voices; transcribe answers 
 keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 `GET /v1/voice/traces` lists it. `POST /v1/_fake {"api": 23}` makes it an older Gary (health says
 23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only, below 29
-no trace or fast); `{"api": 29}` puts it back. The screenshot script uses it for "needs a newer
+no trace or fast); `{"api": 30}` puts it back. The screenshot script uses it for "needs a newer
 Gary".
+
+The model that wrote an answer (API 30): each turn starts with `step_started {model}`, as the
+daemon's does before every model step, and the answers of the chats that were written by a model
+other than the chat's (s-old: a spoken question, answered by Haiku in a chat on Opus) and of the
+reviewed chat carry `meta.model`; the other stored answers have none, as those of an old chat.
 """
 
 from __future__ import annotations
@@ -60,10 +65,11 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 29
+API = 30
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
-# trace and fast.
+# trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
+# they are there.
 SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.
@@ -165,11 +171,15 @@ LONG.append({"role": "assistant", "content": [text("Then we are done. Want the c
 MESSAGES["s-long"] = LONG
 MESSAGES["s-note"] = [{"role": "user", "content": [text("Draft the release note")]},
                       {"role": "assistant", "content": [text("Here is a first draft.")]}]
-MESSAGES["s-old"] = [{"role": "user", "content": [text("Jellyfin transcoding settings")]},
-                     {"role": "assistant", "content": [text("Use hardware acceleration with VA-API.")]}]
+# a spoken question in a chat on Opus: Gary's voice model (Haiku) wrote the answer (API 30)
+MESSAGES["s-old"] = [{"role": "user", "content": [text("Jellyfin transcoding settings")],
+                      "meta": {"voice": True, "language": "en"}},
+                     {"role": "assistant", "content": [text("Use hardware acceleration with VA-API.")],
+                      "meta": {"model": "claude/claude-haiku-5-5"}}]
 
 # The live turn of s-live: (seconds to wait first, event).
 LIVE = [
+    (0.0, {"type": "step_started", "model": "claude/claude-opus-5-5"}),
     (0.3, {"type": "memory_recalled", "ms": 284, "results": 6, "outcome": "ok"}),
     (0.4, {"type": "text_delta", "text": "I will list the images first, "}),
     (0.4, {"type": "text_delta", "text": "then check which ones the running stacks use."}),
@@ -881,7 +891,7 @@ MESSAGES["s-review"] = [
                                  tool_result("w2", "Wrote tests/test_coupons.py"),
                                  tool_result("w3", "2 passed in 0.04s")]},
     {"role": "assistant", "content": [text("Coupons work: `SAVE10` takes 10% off, and the test passes.")],
-     "meta": {"reviews": [review(1, "fix", FINDINGS, True)]}},
+     "meta": {"model": "claude/claude-opus-5-5", "reviews": [review(1, "fix", FINDINGS, True)]}},
     {"role": "user", "content": [text(fix_message(1, FINDINGS))],
      "meta": {"auto": "review", "round": 1, "findings": 2}},
     {"role": "assistant", "content": [
@@ -894,13 +904,15 @@ MESSAGES["s-review"] = [
     {"role": "assistant", "content": [text(
         "Fixed both: an unknown code now gives no discount, and the test covers unknown and expired "
         "codes. I left the frozenset nit as it is.")],
-     "meta": {"reviews": [review(2, "pass", [], False)], "suggestions": STEPS}},
+     "meta": {"model": "claude/claude-opus-5-5", "reviews": [review(2, "pass", [], False)],
+              "suggestions": STEPS}},
 ]
 
 
 def review_turn():
     """A turn that changes code, is reviewed, fixed and reviewed again, then offers next steps."""
     return [
+        (0.0, {"type": "step_started", "model": "claude/claude-opus-5-5"}),
         (0.5, {"type": "text_delta", "text": "Adding the coupons now."}),
         (0.3, {"type": "tool_started", "id": "r1", "name": "patch_file", "summary": "shop/checkout.py"}),
         (0.4, {"type": "tool_finished", "id": "r1", "name": "patch_file", "is_error": False, "seconds": 0.1,
@@ -926,6 +938,7 @@ def gate_turn():
     """The quality gate a tapped step asked for: one line per gate, and Deploy as the next step."""
     deploy = [{"label": "Deploy", "prompt": "Deploy the coupon change.", "action": ""}]
     return [
+        (0.0, {"type": "step_started", "model": "claude/claude-opus-5-5"}),
         (0.4, {"type": "tool_started", "id": "g1", "name": "terminal", "summary": "pytest -q"}),
         (0.8, {"type": "tool_finished", "id": "g1", "name": "terminal", "is_error": False, "seconds": 0.8,
                "preview": "212 passed in 3.10s"}),
@@ -937,6 +950,17 @@ def gate_turn():
         (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
         (0.1, {"type": "stream_end"}),
     ], deploy
+
+
+def turn_model(chat, spoken):
+    """The model that writes a turn's steps: the chat's, or for a spoken one the voice model
+    (gary/agent/voice.py: "" is a fast model of the chat's provider, "chat" the chat's own)."""
+    chosen = CONFIG["voice"].get("model") or ""
+    if not spoken or chosen == "chat":
+        return chat["model"]
+    if chosen:
+        return chosen
+    return CONFIG["voice"].get("fast", {}).get(chat["model"].split("/")[0]) or chat["model"]
 
 
 def check_step(data):
@@ -1254,6 +1278,7 @@ class Handler(BaseHTTPRequestHandler):
                         session_id, ago=0)
         ARTIFACTS.insert(0, made)
         return [
+            (0.0, {"type": "step_started", "model": "claude/claude-opus-5-5"}),
             (0.5, {"type": "text_delta", "text": "Making it now."}),
             (0.4, {"type": "tool_writing", "id": call, "name": "artifact"}),
             (2.0, {"type": "tool_started", "id": call, "name": "artifact", "summary": "create html: Focus timer"}),
@@ -1411,7 +1436,8 @@ class Handler(BaseHTTPRequestHandler):
                 if label:
                     script, deploy = gate_turn()
                     MESSAGES[found["id"]].append(
-                        {"role": "assistant", "content": [text("Every gate passed.")], "meta": {"suggestions": deploy}})
+                        {"role": "assistant", "content": [text("Every gate passed.")],
+                         "meta": {"model": found["model"], "suggestions": deploy}})
                     return self.sse(script)
                 if "coupon" in words.lower():
                     return self.sse(review_turn())
@@ -1419,6 +1445,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.sse(self.page_turn(found["id"]))
                 # slow enough for a screenshot (and the UI test) to catch Quiff at work
                 return self.sse([
+                    (0.0, {"type": "step_started", "model": turn_model(found, data.get("voice") is True)}),
                     (0.6, {"type": "text_delta", "text": "On it. "}),
                     (0.5, {"type": "tool_started", "id": "n1", "name": "read_file", "summary": "notes.md"}),
                     (2.0, {"type": "tool_finished", "id": "n1", "name": "read_file", "is_error": False, "seconds": 2.0, "preview": "# Notes"}),

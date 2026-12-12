@@ -3,7 +3,7 @@ import XCTest
 /// Voice, third round, as far as a simulator can show it (it has no microphone, so voice mode is
 /// the still state of `-garyDemo voice-<state>`): the approval card is drawn once, in the panel,
 /// with a line in the transcript saying where; and the voice model is changed right in the panel
-/// and saved on Gary (the fake gary serve on 127.0.0.1:7517, at API 29; without it the tests skip).
+/// and saved on Gary (the fake gary serve on 127.0.0.1:7517, at API 30; without it the tests skip).
 final class VoiceThreeTests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -42,6 +42,23 @@ final class VoiceThreeTests: XCTestCase {
         XCTAssertTrue(auto.waitForExistence(timeout: 5), "the menu has no Automatic")
         auto.tap()
         XCTAssertTrue(wait(for: why, label: "is talking, picked for speed"), "Automatic was not saved")
+    }
+
+    @MainActor
+    func testTheAnswerIsHeadedWithTheModelThatWroteIt() throws {
+        // a spoken question in a chat on Opus, written by Haiku: the header says Haiku, while the
+        // top bar keeps the chat's own model
+        let app = launch(["-garySession", "s-old"])
+        let head = app.staticTexts.matching(identifier: "answer-model").firstMatch
+        XCTAssertTrue(head.waitForExistence(timeout: 30), "no header over the answer")
+        XCTAssertEqual(head.label, "Haiku 5.5", "the header does not name the model that wrote the answer")
+        XCTAssertFalse(app.staticTexts.matching(identifier: "answered-by").firstMatch.exists)
+        // an old chat has no record: the chat's own model, as before
+        app.terminate()
+        let old = launch(["-garySession", "s-tools"])
+        let oldHead = old.staticTexts.matching(identifier: "answer-model").firstMatch
+        XCTAssertTrue(oldHead.waitForExistence(timeout: 30), "no header over the old answer")
+        XCTAssertEqual(oldHead.label, "Opus 5.5")
     }
 
     // --- helpers -------------------------------------------------------------------------------

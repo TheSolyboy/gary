@@ -979,3 +979,47 @@ def test_voice_is_the_real_daemons(fake, voice_api):
             },
         )
         call(fake, "POST", "/v1/_fake", {"voice": "off"})
+
+
+def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
+    """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
+    voice model and not the chat's, and a stored answer carries `meta.model`."""
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 30
+    # a chat on one model and a voice model of its own, on the real daemon and on the fake
+    assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
+    assert (
+        call(fake, "PATCH", "/v1/config", {"voice": {"model": "claude/claude-sonnet-5-5"}})[0]
+        == 200
+    )
+    provider.turns = [text_turn("Typed."), text_turn("Spoken.")]
+    real_id = api.post("/v1/sessions", json={"model": "fake/big-1"}).json()["id"]
+    _, made = call(fake, "POST", "/v1/sessions", {"model": "claude/claude-opus-5-5"})
+    chat_real, chat_fake = "fake/big-1", "claude/claude-opus-5-5"
+    for spoken, want_real, want_fake in (
+        (False, chat_real, chat_fake),
+        (True, "fake/small-1", "claude/claude-sonnet-5-5"),
+    ):
+        body = {"voice": True} if spoken else {}
+        real = run_turn(api, real_id, "hi", **body)
+        fake_events = fake_stream(fake, made["id"], "hi", **body)
+        # the first event of the turn, the same two keys, the model that writes it
+        assert real[0]["type"] == fake_events[0]["type"] == "step_started"
+        # (an event that was there before the client attached is marked `replay`, see Hub.stream)
+        assert set(real[0]) - {"replay"} == set(fake_events[0]) == {"type", "model"}
+        assert (real[0]["model"], fake_events[0]["model"]) == (want_real, want_fake)
+    # what is stored: the daemon keeps the model in the message's meta
+    stored = api.get(f"/v1/sessions/{real_id}?messages=1").json()["messages"]
+    assert [m["meta"]["model"] for m in stored if m["role"] == "assistant"] == [
+        chat_real,
+        "fake/small-1",
+    ]
+    # the fake's reviewed and gated chats have it, and a spoken chat of the fake has its answer's
+    _, review = call(fake, "GET", "/v1/sessions/s-review?messages=1")
+    answers = [m for m in review["messages"] if m["role"] == "assistant" and "meta" in m]
+    assert answers and all(m["meta"]["model"] == "claude/claude-opus-5-5" for m in answers)
+    _, spoken_chat = call(fake, "GET", "/v1/sessions/s-old?messages=1")
+    assert spoken_chat["messages"][0]["meta"] == {"voice": True, "language": "en"}
+    assert spoken_chat["messages"][1]["meta"] == {"model": "claude/claude-haiku-5-5"}
+    # the other chats are old ones: no record, the app names the chat's model
+    _, old = call(fake, "GET", "/v1/sessions/s-tools?messages=1")
+    assert all("meta" not in m for m in old["messages"])

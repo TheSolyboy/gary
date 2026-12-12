@@ -177,9 +177,44 @@ public struct Transcript: Sendable, Equatable {
     public var contextTokens: Int?
     /// Tokens used by the requests seen live in this transcript.
     public var turnTokens = 0
+    /// The model that wrote each text, tool call and artifact, by item id (API 30): from
+    /// `step_started` in a live turn and `meta.model` in history. Nothing is noted for a daemon
+    /// that does not say, so the header then names the chat's model as it always did.
+    public var models: [String: String] = [:]
+    /// The model of the step that is running (`step_started`).
+    public var step: String?
     var nextKey = 0
 
     public init() {}
+
+    /// Note which model wrote the items from `from` on.
+    mutating func stamp(from: Int, model: String?) {
+        guard let model, !model.isEmpty, from < items.count else { return }
+        for item in items[from...] {
+            switch item {
+            case .text, .tools, .artifact:
+                if models[item.id] == nil { models[item.id] = model }
+            default:
+                break
+            }
+        }
+    }
+
+    /// The models that wrote the items of one answer, in order, each once.
+    public func writers(of items: [Item]) -> [String] {
+        var out: [String] = []
+        for item in items {
+            if let model = models[item.id], !out.contains(model) { out.append(model) }
+        }
+        return out
+    }
+
+    /// What the header over an answer names: the model that wrote it (nil: the daemon did not
+    /// say, so the chat's own), and the last one when a second model wrote on ("answered by").
+    public func answerModels(of items: [Item]) -> (model: String?, by: String?) {
+        let wrote = writers(of: items)
+        return (wrote.first, wrote.count > 1 ? wrote.last : nil)
+    }
 
     mutating func newKey() -> String {
         nextKey += 1
@@ -193,7 +228,9 @@ public struct Transcript: Sendable, Equatable {
         var t = Transcript()
         var cards: Set<String> = []
         for (index, message) in messages.enumerated() {
+            let before = t.items.count
             t.add(message, cards: &cards)
+            if message.role == "assistant" { t.stamp(from: before, model: message.meta?["model"]?.stringValue) }
             t.after(message.meta, last: index == messages.count - 1)
         }
         return t
@@ -353,6 +390,7 @@ public struct Transcript: Sendable, Equatable {
         items.append(.user(key: newKey(), text: text, attachments: attachments))
         running = true
         seq = 0
+        step = nil
     }
 
     /// One event from the stream. Events at or below the last applied number are ignored, so a
@@ -360,7 +398,12 @@ public struct Transcript: Sendable, Equatable {
     public mutating func apply(_ event: WireEvent, now: Date = Date()) {
         if event.seq > 0, event.seq <= seq { return }
         if event.seq > 0 { seq = event.seq }
+        let before = items.count
+        defer { stamp(from: before, model: step) }
         switch event.type {
+        case "step_started":
+            let model = event.string("model")
+            step = model.isEmpty ? nil : model
         case "text_delta":
             appendText(event.string("text"))
         case "tool_writing":
@@ -510,6 +553,7 @@ public struct Transcript: Sendable, Equatable {
         case "stream_end":
             stopRunning()
             running = false
+            step = nil
         default:
             break
         }

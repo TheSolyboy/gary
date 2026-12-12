@@ -59,6 +59,8 @@ struct AgentBlock: View {
     let agent: Agent
     let items: [Item]
     let label: String
+    /// The model that wrote on after the first one, when a second did ("answered by").
+    var answeredBy: String? = nil
     var openTools = false
     var portrait = true
     var onAnswer: ((ToolRow, Bool) -> Void)?
@@ -79,6 +81,11 @@ struct AgentBlock: View {
                 }
                 Text(agent.name).font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
                 Text(label).font(Typeface.chip).foregroundStyle(Palette.dim)
+                    .accessibilityIdentifier("answer-model")
+                if let answeredBy {
+                    Text("answered by \(modelLabel(answeredBy))").font(Typeface.chip).foregroundStyle(Palette.dim)
+                        .accessibilityIdentifier("answered-by")
+                }
             }
             ForEach(items) { item in
                 row(item)

@@ -92,8 +92,12 @@ struct ChatScreen: View {
                             landing: block.id == newest ? chat : nil)
                     } else {
                         // the newest answer has the live Quiff under it instead of a portrait
+                        let who = chat.transcript.answerModels(of: block.items)
                         AgentBlock(
-                            agent: chat.agent, items: block.items, label: modelLabel(chat.currentModel),
+                            agent: chat.agent, items: block.items,
+                            // the model that wrote it: the voice model's for a spoken answer,
+                            // the chat's own for an old chat or a daemon that does not say
+                            label: modelLabel(who.model ?? chat.currentModel), answeredBy: who.by,
                             openTools: app.launch.demo == "tools-open",
                             portrait: chat.quiffInComposer || block.id != blocks.last?.id,
                             onAnswer: { row, approved in Task { await chat.answer(row, approved: approved) } },

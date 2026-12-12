@@ -221,6 +221,12 @@ audio back. Everything said is an ordinary message in the open chat, sent with `
   long it took, the sound's route (port types only), clips and errors. No words and no sound. The
   daemon keeps the last 20 sessions under `cache/voice-traces/`. Settings > Voice > Keep a trace on
   Gary, on by default.
+- **The model over an answer (API 30):** the header over each answer names the model that wrote
+  it, not the chat's: a spoken answer on the voice model, an answer before the chat changed model,
+  a fallback's. GaryKit's `Transcript.models` keeps it by item (live from `step_started`, in
+  history from `meta.model`), `answerModels(of:)` says it, and a second writer in one turn adds
+  "answered by". A chat with no record (an old one, an older Gary) is headed with the chat's own
+  model as before; the chat's model stays in the top bar and the pickers.
 - **An approval in voice mode** is drawn once, in the panel; the transcript's row says it waits
   below.
 - **Settings > Voice:** voice mode on or off, the ElevenLabs key, who answers (API 29: Automatic,

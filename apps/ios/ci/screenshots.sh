@@ -181,7 +181,11 @@ fake PATCH /v1/config '{"voice": {"model": null}}'
 fake POST /v1/_fake '{"api": 28}'
 shot 120-voice-api-28 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 shot 121-settings-voice-api-28 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 29}'
+fake POST /v1/_fake '{"api": 30}'
+# the header over an answer names the model that wrote it: a spoken question in a chat on Opus,
+# answered by Haiku (s-old), and below it the same chat's own model for an old answer (s-tools)
+shot 127-answer-header-voice-model 5 "${GARY[@]}" -garySession s-old
+shot 128-answer-header-old-chat 5 "${GARY[@]}" -garySession s-tools
 # the wave in Folio (it was faint and grey on the paper): ready, dimmed, and voice mode there
 fake POST /v1/themes/install '{"id": "gary-themes/folio"}'
 fake PUT /v1/themes/active '{"id": "gary-themes/folio"}'
@@ -201,7 +205,7 @@ shot 108-talk-too-old-home 6 "${GARY[@]}" -garyPage home
 shot 109-settings-voice-too-old 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 27}'
 shot 110-settings-voice-api-27 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 29}'
+fake POST /v1/_fake '{"api": 30}'
 
 # Dynamic Type at a large accessibility size
 xcrun simctl ui "$UDID" content_size accessibility-extra-large
