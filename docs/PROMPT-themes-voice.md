@@ -3248,3 +3248,214 @@ Not verified, or open:
 Next: phase 14b (the phone): port the reducer's `turn-ended {speaking}` with its test, the sound
 path, the trace (`client: "ios"`), the model in the panel (Automatic and "chat"), the language
 with the turn and each clip, the two leftovers, and the fake daemon at API 29.
+
+### Phase 14b: the iPhone app (voice, third round)
+
+Done: the phone part of "What done means". That is the loop's fix ported with its test (and two
+earlier desktop changes the phone never got), the speaker looked at, the sound path, the trace,
+Automatic and the model and effort in the voice panel, the language with the turn and each clip,
+Settings > Voice at API 29, and the two leftovers. The fake daemon is at API 29 and its test is
+equal to the real daemon again. The app was compiled and tested on GitHub (three runs, the last
+two green). Commits on `feat/voice-fixes`, each pushed:
+- `dbd311c`: GaryKit and its tests.
+- `24b7222`: the fake daemon at API 29 and its test.
+- `353ee07`: the app, UI tests, screenshots and README.
+- `823609b`: CI run 1's one failure, and a second reader's findings.
+- `28c2925`: the panel's pickers at large type, from run 2's screenshots.
+- The last one: this note.
+
+Nothing under `apps/desktop` or `gary/` was touched. Outside `apps/ios` only
+`tests/test_ios_fake_daemon.py` changed. Scratch is `gary-work/themes-voice/v3/p14b/`:
+- `kit.sh`: GaryKit on Linux.
+- `bin/serve.sh`: a test daemon on 7647 with the fake ElevenLabs on 7648.
+- `bin/serve-real.sh`: the real-model daemon on 7647. Its home `real-home/` is Opus at medium on
+  the subscription, with `[suggestions]` and `[review]` on and memory off.
+- `bin/capture.py`: the API 29 shapes, as they came, in `logs/capture1.txt` and `capture2.txt`.
+- `realkit/`: the phone's loop against a real daemon.
+- `ci1/` and `ci2/`: CI logs and screenshots.
+
+**Each cause, reproduced on the phone, then gone** (GaryKit on Linux, `logs/repro-before.log`
+against the code this phase started from):
+1. **"Listened over" (cause 2).** The phone's reducer had the same gap as the desktop's. On the
+   phone it is reachable: an approval answered while its one line ("I need your approval on
+   screen.") is still being fetched, and then the turn ends with nothing more to say.
+   - Old code: listening, with the microphone recording, and the line hushed (`hushes` 2 -> 3).
+   - New code: speaking, then listening when the line has played
+     (`aTurnThatEndsWhileItsLastWordsAreOnTheirWaySaysThemBeforeItListens`).
+   - The Vitest case is ported to `VoiceLoopTests`: `turnEnded(speaking:)`, and muted or failed
+     speech still listens at once.
+   - The driver now passes `speaking = words waiting || speaker.active`. `VoiceSpeaker` gained
+     `active`; the app's `PhoneSpeaker` answers it from "given and not yet played to its end".
+   - The desktop's e2e "short answer", three ways (streamed, all at once, late), is a driver test.
+     It passed before and after: the phone never sat in thinking with a clip pending on that path.
+2. **A drift: the hand-over's sentence.** Phase 12 gave the desktop `textClosed`/`speakSoFar`
+   (text followed by a tool call is complete and is said at once) and kept what was said before an
+   approval instead of hushing it. Phase 13 never ported either. On the old phone code, "I will
+   hand that to a helper." before a `delegate` call was not said until the turn ended (`said` was
+   `[]`), and words before an approval were dropped. Both are ported, with phase 12's Vitest cases
+   (`VoiceTextClosedTests`) and two driver tests. They fail on the old code and pass now.
+3. **The sound (cause 5, the phone's half).** This is decided and written; it cannot be heard on a
+   simulator (see the list at the end). With "Interrupt by talking" off (the default):
+   - The session is `playAndRecord` in the default mode, without voice processing or `voiceChat`.
+   - Bluetooth headphones play in A2DP; only `.allowBluetoothA2DP` is set, so the iPhone's own
+     microphone listens.
+
+   With it on, the old call path is used: `voiceChat`, voice processing, and HFP for a headset.
+   Changing the switch makes a new `AVAudioEngine` at the next open, because voice processing is
+   not switched off and on again on one engine. A clip now ends when it is heard
+   (`ClipTimeline.lag`, the output latency, read for each clip). The point is that without echo
+   cancellation the microphone does not open over the tail of a Bluetooth-delayed last word; a
+   GaryKit test covers it. Settings says what the switch costs.
+4. **The leftovers.**
+   - The approval card twice: in voice mode the transcript's row says "Waiting for your approval
+     below, in voice mode." and the card is in the panel only. If voice mode has failed, the
+     transcript draws the card again. The UI test `testTheApprovalCardIsShownOnceInVoiceMode`
+     counts one Deny.
+   - The faint wave in Folio: GaryKit `talkInk`. On Folio's paper the dimmed wave was 2.34:1 with
+     a 1.15:1 edge (it drew `muted` at 60% opacity); it is now 3.19:1 and 1.62:1. The ready wave
+     was already 5.1:1. In Gary's own theme the ready look is unchanged and the dimmed glyph moves
+     one step (2.9:1 to 3.0:1, `#625a55` to `#6a625e`).
+
+**For real.** `realkit/` runs GaryKit's `VoiceDriver`, as committed, against the real daemon:
+- The turn is real: POST with `voice` and `language: "no"`, streamed with `curl -N` because
+  Linux's URLSession does not stream, into a `Transcript` as `ChatModel` does.
+- The chat is on Opus 5.5 medium with the voice model left empty, and suggestions and review on.
+- The microphone and speaker are pretend: a voice for 1.5 s; each clip is fetched in 300 ms and
+  plays at 14 characters a second.
+
+There were four spoken turns: "Hallo?", "Hvor mange dager har en uke?", "Hva står i notes.md? Svar
+kort." (a `read_file`) and "Takk, det var alt.".
+- All five model steps ran on `claude/claude-haiku-5-5` (Automatic), with first tokens of 2485
+  (cold), 605, 818, 560 and 655 ms.
+- The answers came in Norwegian.
+- The turn ended 0, 5, 5 and 0 ms after the last text.
+- The loop listened again +0, +4, +0 and +0 ms after the last word was played, never before it.
+- No `suggestions` or `review` events.
+
+The fourth turn ran with the trace on. The daemon's file `real-home/cache/voice-traces/<id>.jsonl`
+has the header and 22 events: `open`, the phases with reasons, `speech_start`/`speech_end` with
+`db` and `floor`, `transcribe` (`language: "no"`, `type: "audio/mp4"`), `send`,
+`turn_ended {speaking: true, queued: 1}`, `clip`, `played`, `close`. It holds no words. Real model
+use this phase: 4 turns on Haiku, 0 on Opus. No ElevenLabs call was made; no key is here.
+
+API 29 on the phone, by place:
+- **GaryKit routes:** `trace`/`fast` in `VoiceSettings`; `voiceModels()`; `voices(language:)`;
+  `voiceTrace(id:client:events:)`; `speak(_:voice:language:)`; `turn(..., language:)`, which is
+  sent only with `voice`.
+- **The app on an older Gary:** it sends a language to the turn and to speak only on API 29 and
+  later, so a Gary at 28 is called exactly as before.
+- **`voiceWho`:** a port of `voiceWho.ts`. "" is Automatic (the provider's `fast` model, at low
+  effort) and "chat" is the chat's own. The panel's words are ported too.
+- **The panel (API 29):** two small menus under the state, model ("Automatic: a fast model, Haiku
+  5.5 here", "Same as the chat: ...", then the models) and effort ("low, automatic" first, then
+  the efforts). Both are saved with PATCH as Settings does, followed by "is talking, picked for
+  speed". A refusal shows in the panel's note. Below 29 the one line of round two stays.
+- **Settings > Voice (API 29):** "Who answers" has:
+  - the Model (Automatic, Same as the chat, the models), with the desktop's line under it ("...
+    Haiku 5.5 for Opus 5.5, at low effort ...");
+  - the Effort, Automatic first;
+  - "Voice may only read";
+  - "Keep a trace on Gary".
+
+  "Speech model" sits under the voices, from the account, and marks models that do not list the
+  language set. The voices and Hear follow the language set. Interrupt by talking says what the
+  call path costs. At API 28 the page is round two's (shot 121).
+- **The trace:** GaryKit `VoiceTrace`, a port of `voiceTrace.ts` with its three Vitest cases. It
+  sends batches of 40, or every 4 s, at most 3000 a session, as "ios". It also sends `audio` once
+  the microphone opens: the output and input port types, voice processing, the mode, the rate and
+  the latency. It is flushed when the app goes to the background.
+- **The fake daemon** is API 29:
+  - `trace` and `fast` (`{"claude": "claude/claude-haiku-5-5"}`), and "chat" and Automatic in the
+    daemon's words;
+  - the speech models, voices by language, and transcribe's short code;
+  - `language` on speak and on a spoken turn;
+  - `POST /v1/voice/trace` and `GET /v1/voice/traces` with the daemon's checks;
+  - `{"api": 29}` puts it back.
+
+  `tests/test_ios_fake_daemon.py` compares every key again, and API 28's `before_voice_three` is
+  gone. Its voice test runs a real daemon set up on claude like the fake, so `fast` is equal. The
+  other daemons in that file run on the test provider (fake/fake-1, no fast model) and leave out
+  `fast` alone. New comparisons: the models, voices by language, "chat"/""/trace/tts_model
+  patches, every refusal in full (no more first-15-characters), speak and turn languages, the
+  trace kept, refused, word keys dropped, and off.
+
+Proof (tool output):
+- GaryKit on Linux (Swift 6.2, scratch package): `✔ Test run with 343 tests in 56 suites passed`
+  (316 before).
+- GitHub CI (`ios.yml`, Xcode 26, iPhone simulator):
+  - **Run 1 (48891360336):** everything compiled and `✔ Test run with 364 tests in 61 suites
+    passed`. Every UI test passed but my new approval test, which counted Deny by an identifier
+    that the panel card's own replaced. Main's flaky `KeyboardTests` passed here.
+  - **Run 2 (48894635072):** `** TEST SUCCEEDED **`, both `VoiceThreeTests` passed (the panel's
+    model picked, saved and put back), and all 123 screenshots were taken.
+  - **Run 3 (48900098280, `28c2925`):** `✔ Test run with 364 tests in 61 suites passed`,
+    `** TEST SUCCEEDED **`, and 123 screenshots. In 126 the pills now stand whole, one under the
+    other ("Haiku 5.5", "low, automatic").
+- pytest `1710 passed, 2 skipped in 256.76s` (`--ignore=tests/test_push.py`, foreground);
+  `tests/test_push.py` `15 passed`; `ruff check gary tests` "All checks passed!"; `ruff format
+  --check gary tests` "225 files already formatted". `tests/test_memory_stage.py` is in that run.
+  `tests/test_ios_fake_daemon.py` `19 passed`.
+- Screenshots looked at (run 2):
+  - 115: pickers "Haiku 5.5" / "low, automatic" / "is talking, picked for speed".
+  - 116: one card in the panel, and the transcript's line.
+  - 117: Who answers with Automatic and the line.
+  - 120: API 28, unchanged "Opus 5.5 · medium".
+  - 122 and 124: Folio's wave ready (orange) and dimmed (grey that reads).
+  - 126: large type cut the pills; fixed in `28c2925` and seen whole in run 3.
+- All test daemons and fakes I started (7647, 7648) are stopped.
+
+Decided, and why:
+- **Full quality unless Interrupt by talking is on, Bluetooth included.** With HFP allowed a
+  headset is a call-quality path, which the brief says only the call path may use. The cost: with
+  AirPods, the iPhone's own microphone hears him. Settings says so.
+- **A clip ends when it is heard.** Without echo cancellation, the microphone must not open while
+  a Bluetooth headset is still playing the last word.
+- **Phase 12's two desktop changes are ported here.** They are part of "the same loop", and the
+  hand-over sentence is in "one that hands over to a subagent".
+- **The approval card stays in the panel**, by the light, and the transcript points to it. A
+  failed voice mode draws the card in the transcript again, since the panel then has none.
+- **The Talk wave's colours are a GaryKit function with tests**, not tuned by eye. One step on
+  Gary's own dimmed glyph is the price of a single rule.
+- **The trace is a new session after Go on**, as the desktop's retry. The pause flushes it.
+
+Not verified:
+- **The sound on a real iPhone.** A simulator cannot try the sound path; nobody has heard it yet.
+- **ElevenLabs for real:** the language reaching the voice was tried only against the fake.
+- The real memory engine.
+- A real subagent hand-over on the phone (only the driver test).
+
+Least sure to work on a real phone:
+1. `Gary/Components/VoiceMode.swift` `VoiceEngine.start`: `playAndRecord` in mode `.default` with
+   `[.defaultToSpeaker, .allowBluetoothA2DP]`. Check that Gary comes out of the loudspeaker at
+   full volume, not the earpiece, and that AirPods play in A2DP while the iPhone's microphone
+   still hears him from where the phone lies.
+2. Without voice processing the microphone has no automatic gain. Check that end of speech still
+   starts and ends on a normal voice at arm's length (the trace's `speech_start`/`speech_end`
+   `db` and `floor` will say), and that the loudspeaker's last word does not start "Hearing you"
+   (`ClipTimeline.lag` from `outputLatency + ioBufferDuration`).
+3. Switching Interrupt by talking and opening voice mode again makes a new `AVAudioEngine`
+   (`remake()`). Check both directions, and that voice processing really is off on the fresh
+   engine.
+4. Bluetooth latency changes mid-session are read for each clip, not watched. A headset that
+   connects mid-clip may cut that clip's tail.
+5. The trace while the app is suspended: one flush is attempted on the way to the background.
+   Whether it gets out before iOS suspends the app is unknown.
+6. The approval line ("I need your approval on screen.") now plays after what was said before the
+   call, so an approval is announced a sentence later than before.
+
+What to look for on the next screenshots (`ci/screenshots.sh` 115-126):
+- **115:** the panel with two pills under Speaking, "Haiku 5.5" and "low, automatic", and "is
+  talking, picked for speed".
+- **116 and 123** (Folio): the approval card in the panel only, and in the transcript a muted
+  shield line, "Waiting for your approval below, in voice mode.".
+- **117 and 119:** Who answers, with Automatic or Same as the chat and their lines; the speech
+  model under the voices once the fake has voice on.
+- **118:** "Opus 5.5" / "the chat's effort" / "is talking, the chat's own model".
+- **120 and 121:** API 28, round two unchanged.
+- **122, 124 and 125:** Folio's wave orange, and grey but legible.
+- **126:** the large-type panel, pills one under the other.
+
+Next: the owner's agent builds the branch on Codemagic for his phone. On it, he tries voice mode
+on the loudspeaker and with AirPods: a greeting in Norwegian, a short answer, one with a tool
+call, an approval and a hand-over. He then reads the newest file in `cache/voice-traces/` on his
+Gary, then turns on Interrupt by talking and tries once more.
