@@ -164,6 +164,17 @@ A provider gets its models in this order:
 2. what the provider answered.
 3. for providers of type `anthropic`, a built-in list of the current Claude models.
 
+`extra_models` adds models on top of that list, first in the picker, without replacing it. Use
+it for a model only your account may use, such as Claude Mythos after you are approved for
+Anthropic's Cyber Verification Program:
+
+```toml
+[providers.claude]
+type = "anthropic"
+subscription = true
+extra_models = ["claude-mythos-5-2"]
+```
+
 A provider on the Claude subscription is never asked. It shows what Anthropic answered for an
 `anthropic` provider with an API key, and the built-in list when there is none. The default
 model, the model in use and models used in recent sessions are always in the list, and any

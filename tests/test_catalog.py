@@ -274,6 +274,20 @@ def test_the_providers_answer_is_what_the_picker_lists(home, monkeypatch):
     assert groups["fast"].models == ("bare-denne",)  # a list in config wins over everything
 
 
+def test_extra_models_come_first_and_keep_the_list(home, monkeypatch):
+    extra = '[providers.claude]\nextra_models = ["claude-mythos-5-2"]\n'
+    config = CONFIG.replace("[providers.claude]\n", extra)
+    assert config != CONFIG
+    write(home, config)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    fetched = {"anthropic": ["claude-opus-5-5"]}
+
+    groups = {g.provider: g for g in model_groups(load_config(), [], fetched)}
+
+    assert groups["claude"].models == ("claude-mythos-5-2", "claude-opus-5-5")
+    assert groups["anthropic"].models == ("claude-opus-5-5",)
+
+
 def test_without_an_answer_the_picker_falls_back(home, monkeypatch):
     write(home, CONFIG)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
