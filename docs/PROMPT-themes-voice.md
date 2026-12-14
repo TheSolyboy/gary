@@ -3580,3 +3580,114 @@ one (this note). Scratch: `gary-work/themes-voice/v3/p14c/` (`bin/` the e2e stac
 - The iPhone on a device; the Tauri shells (only the web build in Chromium).
 - A fallback on screen: it is covered by the daemon test (events, stored model) and Vitest and
   Swift cases, not by a browser or simulator run.
+
+### Phase 17: hearing him, on a real phone (voice, fourth round, API 31)
+
+Done: the three faults, the replayable trace, kept recordings and the replay script, in the
+daemon, the desktop app and web UI, and the iPhone app. Each fault was reproduced in a test
+first, seen failing on the code this phase started from (`eae0bcc`), then passing. Commits on
+`feat/voice-four`, each pushed:
+- `0e31ebf`: the end-of-speech detector, the same in TypeScript, Swift and Python, with shared cases.
+- `3bb8bd8`: the loop and drivers: the microphone heard while a clip is on its way, the lead, Send now, the trace lines.
+- `d116613`: the daemon (API 31): scribe_v2, key terms, kept clips; the fake daemon at 31.
+- `de6016b`: Settings > Voice, Hearing you (desktop and phone).
+- `18cf0d9`: a UI test and two screenshots; CI exports the UI tests' pictures.
+- `790a08b`: `scripts/voice_replay.py`, and a private word out of a docstring (see below).
+- `9f8a0c8`: `build:web` and the e2e spec.
+- `1f57968`: `docs/config.md` (Voice > Hearing you).
+- `57930ef`: talking over Gary now records (a bug this phase had made, found in review).
+- the last one: this note.
+
+Scratch is `gary-work/themes-voice/v4/p17/`:
+- `kit.sh`: GaryKit on Linux. `REPRO_OLD`/`REPRO_HOOK` put files back as they were at HEAD to see a new test fail.
+- `bin/`: the e2e stack (fakes on 7688 and 7689, daemon on 7687, preview on 1428), `preview-base.sh` (the app at `eae0bcc`), `sim.py` (the detector's tuning runs).
+- `logs/`: `repro-*` (each fault failing on old code), `kit-new*`, `e2e-full3.log`, `ci1.log`.
+- `ci1/`, `ci2/`: CI screenshots.
+
+**The three faults, reproduced, then gone:**
+
+1. **It never stopped hearing.**
+   - Detector: the 9 shared cases from the trace (`tests/voice_ending_cases.json`) in Vitest (`voiceEnd.test.ts`, "the shared cases"), Swift (`VoiceEndSharedTests`) and pytest (`test_voice_ending.py`).
+   - On the old detector, 6 of the 9 never end, in TS and in Swift (`logs/repro-voiceEnd-ts-old.log`, `repro-voiceEnd-swift-old.log`): room louder after, steady noise mid-sentence, gain rising after, music under speech, loud room throughout, and the trace at 34719.
+   - Now all 9 end; the slowest is the room 30 dB louder from his last word on, at 2.08 s after him. The pause mid-sentence (0.7 s) stays one message.
+   - Python: `test_a_room_that_gets_louder_after_him_ends_the_message_the_old_rule_did_not`.
+   - Driver: `theTraceALoudMessageEndsThoughTheRoomStaysOverTheFloorItLearnt` (fails on the old driver, `logs/repro-driver-swift-old.log`).
+   - Browser e2e "the room gets louder as he stops": a fake microphone file with a hum rising 30 dB after the speech and staying 14 s. The old build started the message at 1483 ms and never ended it; the new one sends 1.1 to 2.6 s after the speech.
+   - The tap: "Send now" (desktop and phone), a tap on the light, or Space, while hearing. Covered by Vitest/Swift `send-now` cases, `aTapWhileHeIsHeardSendsWhatWasHeardNow`, the e2e "Send now" (the old build has no such button) and the UI test `testWhileHeIsHeardOneButtonSendsWhatWasHeard`.
+2. **It was deaf while it sent.**
+   - Loop: 9 new reducer cases each side ("hearing him while a clip is on its way" in `voiceLoop.test.ts` and `VoiceLoopHearingOnTests`). 8 fail on the old reducer (`logs/repro-voiceLoop-ts-old.log`).
+   - Driver: `theTraceAFaintSoundIsSentAndHisSentenceThatStartsMeanwhileIsKept` and `theTraceAWordsSaidWhileTheClipBeforeIsOnItsWayGoWithItAsOneMessage`. On the old driver the loop stays deaf in sending, no second recording starts, "I did not catch that" lands on his real sentence, and the sentence goes in two halves.
+   - Browser e2e "his sentence that starts while a faint sound is being sent": phases `hearing > sending > hearing > sending > thinking`, no note, and the second clip is a 16 kHz WAV over 2.6 s long (the lead and his whole sentence). On the old build the faint sound and the sentence ran into one clip, it came back empty, and his sentence was lost.
+3. **It heard him wrong.**
+   - `scribe_v2` is the default, with key terms on every clip: `test_voice_four.py` (11), `test_voice.py` (updated), the e2e (`keyterms` `["Gary"]`, then his own first).
+   - Not tried against the real ElevenLabs (see below).
+
+**The detector's new rule:** the room's floor keeps following the room while he talks. It is never below the quietest level of the last 2 s, nor below a level that has held within 8 dB for 1 s. Inside a message a frame counts as his speech only within 18 dB of his own voice in that message, and a weaker sound breaks a quiet spell only after 100 ms of it; a message ends 1.1 s after the last of it, and one whose loudest part was never 8 dB over the room as it is at its end is dropped.
+
+Settings (`ENDING` in each of the three, `ending`/`ending_more` in the trace):
+- From before: over_floor_db 13, quietest_db -52, hold_db 5, start_ms 120, end_ms 1100, least_speech_ms 300, longest_ms 120000, floor_db -60, floor_min_db -75, floor_rise 0.35, warm_ms 300.
+- floor_max_db is now -22 (it was -28).
+- New: room_ms 2000, steady_ms 1000, steady_db 8, voice_range_db 18, burst_ms 100, voice_rise_ms 150, voice_fall_db 3, lead_ms 600.
+
+**How it is built.**
+- *The loop* (both sides): `hears()` is listening, hearing and sending. The detector runs in all three. A message is `clips` on their way and `held` words; it goes when the last clip is back and he is not talking. A recording starts at the detector's start (or a hold, or talking over Gary), with the last 600 ms.
+- *Recording in the browser*: the WAV comes from a ScriptProcessor into `lib/voiceCapture.ts`, not MediaRecorder: 16 kHz mono, 32 KB/s.
+- *Recording on the phone*: `VoiceRecorder` keeps copies of the tap's last buffers (GaryKit `VoiceLead`) and writes them first into each AAC file. `finish()` is now synchronous.
+- *The trace* has `ending`, `ending_more`, `level` (about once a second while hearing, every 5 s otherwise: db, floor, voice, speaking, speech_ms, quiet_ms, phase) and `send_now`. `speech_*` events also carry `voice` and `phase`.
+- *The daemon (API 31)*:
+  - `[voice] key_terms` (his own) and `keep_clips` (default false); `stt_model` defaults to `scribe_v2`.
+  - `GET /v1/voice` adds `key_terms`, `auto_terms` (Gary, the agents, the enabled MCP servers), `stt_models` (`scribe_v2`, `scribe_v3`) and `keep_clips`.
+  - PATCH checks the terms in the daemon's words: at most 100, each at most 50 characters and 5 words, none of `< > { } [ ] \`.
+  - Transcribe sends `keyterms` (his own, then the automatic ones, at most 100; never to scribe_v1) and takes `?trace=`.
+  - `cache/voice-clips/<stamp>.<ext>` and `.json` hold what it was heard as, the model, the languages and the trace id: the newest 20, deleted when the switch goes off. `GET /v1/voice/clips` lists them.
+- *Replay*: `scripts/voice_replay.py <folder> [--models scribe_v2,scribe_v3 --home <gary home>] [--json]`.
+- *Settings > Voice > Hearing you* (desktop under Listening, phone its own section; API 31 only): "Hearing model", "Key terms" with Save and the line "Gary also sends ... by itself", and "Keep my recordings on Gary" with its line. The words are shared in `lib/voiceHearing.ts` and GaryKit `VoiceHearing.swift`, with the same tests.
+
+**Proof (tool output, this machine):**
+- pytest `1737 passed, 2 skipped in 272.18s` (`--ignore=tests/test_push.py`, foreground); `tests/test_push.py` `15 passed`; `ruff check` "All checks passed!", `ruff format --check` "234 files already formatted". New: `test_voice_four.py` 11, `test_voice_ending.py` 4, `test_voice_replay.py` 3; `test_ios_fake_daemon.py` 20 passed (it compares API 31 in full again).
+- Vitest `Test Files 63 passed (63)`, `Tests 635 passed (635)` (606 before); `tsc --noEmit` clean.
+- `e2e/voice.spec.ts` `25 passed (5.7m)` (20 before, 5 new). Two old tests needed changes:
+  - the connection-lost route glob, since the transcribe URL now has `?trace=`;
+  - the language test, stale since `e5cc00d`: one word is not believed to be in a language, and the spec still sent "hello".
+- `build:web` "web UI: 54 files, 2293 kB, with chat, no updater", committed; `check-demo.mjs` "no problems". `memory-stage.html` rebuilt (`api.ts` changed).
+- GaryKit on Linux (Swift 6.2): `✔ Test run with 375 tests in 61 suites passed` (351 before).
+- GitHub CI (`ios.yml`, Xcode 26):
+  - run 1 (49396629591, `18cf0d9`): `✔ Test run with 396 tests in 66 suites passed`, `** TEST SUCCEEDED **`, both `VoiceFourTests` passed, 137 pictures;
+  - run 2 (49406176686, `1f57968`): `✔ Test run with 396 tests in 66 suites passed`; every voice UI test passed. Three `KeyboardTests` cases failed ("the keyboard stayed up ..."), so `** TEST FAILED **` and no screenshots. The app code was the same as in run 1, where they passed; that suite failed on main's own CI in phases 14b and 14c too.
+  - run 3 (49410883820, `57930ef`, the talk-over fix compiled): `✔ Test run with 396 tests in 66 suites passed`, both `VoiceFourTests` and all `VoiceThreeTests` passed. One `KeyboardTests` case (`testTheComposerIsThereAfterAPageAndBack`) failed, so `** TEST FAILED **` and the screenshot step was skipped. That was the third run allowed.
+- Screenshots looked at:
+  - 129: Hearing you, an orange "Send now" beside End, "Tap the light or Send now to send it now.".
+  - Run 1's UI test pictures: the Settings one was taken one swipe too late (Visualizer and Credits, the section scrolled off). The test now takes it when the key terms are in view; runs 2 and 3 never got to the screenshot step, so **nobody has seen the phone's Hearing you section yet**. Its UI test checks passed in all three runs: the model picker, the key terms with "Gary also sends Gary, Merlin", and the switch.
+  - The desktop's `shots/settings-voice-hearing.png`: Hearing model "Scribe v2" with its line, Key terms "Haugesund, Karmøy" with "Gary also sends Gary by itself.", and the switch on.
+- All I started is stopped (7687 to 7689, 1428).
+
+**Decided, and why:**
+- **The rule is level only, with his own voice as the yardstick.** A phone sees level and nothing else cheaply, and three languages must give the same events. Music or a TV within about 18 dB of his voice can still hold a message open; then the tap sends, and kept clips show it.
+- **A room that steps up exactly at his last word ends at about 2.1 s, not 1.1 s**, when the new room is within 18 dB of his voice: the steady rule needs 1 s of it. A shorter window would cut a held vowel. A step 1 s or more before his end, or one well under his voice, ends at 1.1 s.
+- **A message is several clips when he talks on while one is sent; their words go as one message.** That is "kept" in the brief. If one clip fails, its words and the ones before it are dropped with a note, and he says them again.
+- **The browser records 16 kHz WAV.** MediaRecorder's webm cannot be cut to start before now. It is about 32 KB a second; ElevenLabs bills by time, not size. The phone keeps AAC.
+- **Key terms**: his own (`key_terms`) plus this home's names, always (no switch for the automatic ones), at most 100, because more than 100 costs at least 20 s a clip. Sent as one `keyterms` form field per term: the reference does not say how; this is the first thing to check on a real call.
+- **The private-words guard caught one word** (a private project's name, as a docstring example in `gary/voice/terms.py`) after `d116613` was pushed; `790a08b` replaces it. It stays in the pushed history (no force push).
+- **Talking over Gary** starts the recording at the trigger, with the 600 ms before it. In round one the first ~0.3 s were missing.
+
+**For the owner's agent, in the owner's config (`[voice]`):**
+- `stt_model`: remove it or set `"scribe_v2"`. A config that names `"scribe_v3"` keeps it, since the new default only applies when the key is not set.
+- `key_terms = ["Haugesund", ...]`: places and names he says (no person's name is needed for Gary and the agents, which go by themselves).
+- `keep_clips = true`, and tell him (the switch says what it does; turning it off deletes them).
+- `trace = true` (the default).
+- Then update gary serve to this branch (API 31) and build the phone. With an older Gary the phone and the web UI work as before: no Hearing you, nothing sent with the turn that an older daemon does not take (`?trace=` is ignored there).
+- After his next session: `scripts/voice_replay.py ~/.gary/cache/voice-clips` (and with `--models scribe_v2,scribe_v3 --home ~/.gary` and the key in the environment) and the newest `cache/voice-traces/*.jsonl` (`level` lines).
+
+**Not verified:**
+- **ElevenLabs for real**: that `keyterms` as repeated form fields is taken by `/v1/speech-to-text` (if not, the error comes back as a plain 4xx from transcribe and every clip fails, which the trace's `transcribe` events would show), the 20% surcharge, `scribe_v2` with key terms on his voice.
+- **The phone's sound**: nothing about the microphone path ran on a device.
+- Talking over Gary in a browser (no speakers in headless Chromium); it is covered by the Swift driver test only.
+
+**Only a real phone can show:**
+1. Whether the detector's numbers fit his iPhone's microphone without voice processing (no AGC): his voice at arm's length and the room's real floor. Look at `level` lines (db, floor, voice) in the trace.
+2. That a real fan, car or TV is steady within 8 dB over a second at 30 ms frames (the steady rule), and how far music is under his voice. The trace's `floor` follows; kept clips replay it.
+3. That his voice stays within 18 dB of itself in a message: turning away from the phone mid-sentence could end it early. Look for a `speech_end` with `quiet_ms` reached while he still talked; replay the clip.
+4. The lead on the phone: `VoiceRecorder` copies each tap buffer (an allocation about 47 times a second, on the tap's thread, not the render thread), and the AAC file starts with them. Check that the first syllable is in the clip (replay) and that nothing crackles.
+5. That speaking while a clip is on its way is heard: the engine keeps running in sending now. Look for `hearing` after `sending` in the trace.
+6. Send now under his thumb, at large type (the bar stacks).
+7. `VoiceMode.swift` `copyBuffer` (`update(from:count:)` on the float channels) for a two-channel input route.
