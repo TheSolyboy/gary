@@ -18,9 +18,11 @@ import UIKit
 // voice mode opens (the engine is made anew for it). The silent switch does not mute it: voice
 // mode is a conversation he started, like a call. Other apps' music stops while it is open and may
 // go on when it closes.
-// His words are recorded as AAC (audio/mp4, which gary serve takes); Gary's are played one clip a
-// sentence on a player node as each clip has arrived (the first sentence alone, so it starts
-// while the answer is still being written).
+// His words are recorded as AAC (audio/mp4, which gary serve takes), one file a message, starting
+// with the moment before its start was noticed (the tap keeps the last `Ending.leadMs` of sound);
+// the microphone is heard all the while voice mode listens, also while a message is on its way.
+// Gary's are played one clip a sentence on a player node as each clip has arrived (the first
+// sentence alone, so it starts while the answer is still being written).
 //
 // The phone's own rules: the screen stays awake while voice mode is open; a call, Siri or another
 // app taking the sound pauses it (and it goes on by itself when iOS says it may); the app going to
@@ -39,16 +41,27 @@ final class VoiceSoundTap: @unchecked Sendable {
     }
 }
 
-/// One recording at a time, written by the microphone's tap on the audio thread.
+/// One recording at a time, written by the microphone's tap on the audio thread, and the last
+/// moment of sound kept all the time, so a recording starts with what came just before it.
 final class VoiceRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var file: AVAudioFile?
     private var url: URL?
     private var frames: Int64 = 0
+    private var lead = VoiceLead<AVAudioPCMBuffer>(capacity: 0)
 
     var recording: Bool { lock.withLock { file != nil } }
 
-    /// Start a new recording in the microphone's format (any recording before it is thrown away).
+    /// The microphone's format is known: keep `Ending.leadMs` of it.
+    func prepare(format: AVAudioFormat) {
+        lock.withLock {
+            lead.clear()
+            lead.capacity = Int(format.sampleRate * Ending.standard.leadMs / 1000)
+        }
+    }
+
+    /// Start a new recording in the microphone's format, with the moment before now in it (any
+    /// recording before it is thrown away).
     func start(format: AVAudioFormat) {
         drop()
         let target = FileManager.default.temporaryDirectory
@@ -64,11 +77,19 @@ final class VoiceRecorder: @unchecked Sendable {
             file = made
             url = made == nil ? nil : target
             frames = 0
+            guard let made else { return }
+            for piece in lead.pieces {
+                if (try? made.write(from: piece)) != nil { frames += Int64(piece.frameLength) }
+            }
         }
     }
 
     func write(_ buffer: AVAudioPCMBuffer) {
         lock.withLock {
+            // the tap hands over the same buffer again: the lead keeps a copy
+            if lead.capacity > 0, let copy = copyBuffer(buffer) {
+                lead.add(copy, frames: Int(buffer.frameLength))
+            }
             guard let file else { return }
             do {
                 try file.write(from: buffer)
@@ -105,6 +126,18 @@ final class VoiceRecorder: @unchecked Sendable {
         }
         if let done { try? FileManager.default.removeItem(at: done) }
     }
+}
+
+/// A buffer of the microphone's sound, copied (the tap reuses its own).
+func copyBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
+        let from = buffer.floatChannelData, let to = copy.floatChannelData
+    else { return nil }
+    copy.frameLength = buffer.frameLength
+    for channel in 0..<Int(buffer.format.channelCount) {
+        to[channel].update(from: from[channel], count: Int(buffer.frameLength))
+    }
+    return copy
 }
 
 /// The microphone's tap, made outside the main actor: it runs on the audio thread.
@@ -308,6 +341,7 @@ final class PhoneMic: VoiceMicrophone {
         let mic = PhoneMic(engine: engine)
         do {
             let format = try engine.start(ring: mic.ring, recorder: mic.recorder, call: call)
+            mic.recorder.prepare(format: format)
             mic.format = format
             mic.window = voiceWindow(format.sampleRate)
             mic.reader = SoundReader(sampleRate: format.sampleRate, size: mic.window)
@@ -329,7 +363,7 @@ final class PhoneMic: VoiceMicrophone {
 
     var recording: Bool { recorder.recording }
 
-    func finish() async -> VoiceRecording? { recorder.finish() }
+    func finish() -> VoiceRecording? { recorder.finish() }
 
     func drop() { recorder.drop() }
 
@@ -482,8 +516,8 @@ final class ChatVoiceHost: VoiceHost {
         await chat?.interrupt()
     }
 
-    func transcribe(_ recording: VoiceRecording) async throws -> Transcription {
-        try await client.transcribe(recording)
+    func transcribe(_ recording: VoiceRecording, trace: String) async throws -> Transcription {
+        try await client.transcribe(recording, trace: trace)
     }
 
     func speech(for text: String, language: String) -> @Sendable () async throws -> Data {
@@ -631,6 +665,7 @@ final class VoiceModeModel {
     }
 
     func interrupt() { driver.interrupt() }
+    func sendNow() { driver.sendNow() }
     func hold() { driver.hold() }
     func release() { driver.release() }
     func retry() { driver.retry() }

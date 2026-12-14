@@ -1,5 +1,6 @@
 /**
- * Voice mode's sound: the microphone (its level, its spectrum, and recordings) and the speaker
+ * Voice mode's sound: the microphone (its level, its spectrum, and recordings cut from its sound
+ * kept without gaps) and the speaker
  * (Gary's answer played as it streams, with its level and spectrum too, for the visualizer).
  *
  * Playing: where the webview has Media Source for audio/mpeg (Chromium, WebView2, WKWebView on
@@ -10,7 +11,8 @@
  * browsers that block sound until a gesture let it play.
  */
 
-import { dbOf, rmsOf } from "./voiceEnd";
+import { Capture } from "./voiceCapture";
+import { ENDING, dbOf, rmsOf } from "./voiceEnd";
 
 /** The visualizer's view of a sound: its level (eased, and as it is this instant) and its
  * spectrum, each 0..1. */
@@ -120,28 +122,41 @@ export class MicError extends Error {
   }
 }
 
-/** The recording format this browser makes: webm/opus in Chromium, mp4 in WebKit. */
-export function recordingType(): string {
-  const can = (type: string) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported?.(type);
-  for (const type of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus", "audio/ogg"]) {
-    if (can(type)) return type;
-  }
-  return "";
+/** Whether this browser can hear the microphone's samples (Web Audio, in every browser voice mode
+ * runs in). */
+function canCapture(): boolean {
+  const Ctx = typeof window !== "undefined" ? (window.AudioContext ?? (window as unknown as { webkitAudioContext?: unknown }).webkitAudioContext) : undefined;
+  return Boolean(Ctx) && typeof (Ctx as typeof AudioContext).prototype.createScriptProcessor === "function";
 }
 
-/** The open microphone. One per voice mode; recordings come and go. */
+/**
+ * The open microphone. One per voice mode. Its samples are kept without gaps from the moment it
+ * opens (lib/voiceCapture.ts), and a recording is cut from them per message, starting `leadMs`
+ * before it was asked for: nothing he says is lost while an earlier clip is on its way.
+ */
 export class Mic {
-  private recorder: MediaRecorder | null = null;
-  private chunks: Blob[] = [];
   private readonly listener: Listener;
+  private readonly capture: Capture;
+  private readonly processor: ScriptProcessorNode;
+  private readonly sink: GainNode;
 
   private constructor(
     readonly stream: MediaStream,
     private readonly source: MediaStreamAudioSourceNode,
-    private readonly type: string,
   ) {
-    this.listener = new Listener(source.context.createAnalyser());
+    const ctx = source.context;
+    this.listener = new Listener(ctx.createAnalyser());
     source.connect(this.listener.analyser);
+    this.capture = new Capture(ctx.sampleRate, ENDING.leadMs);
+    // the samples themselves (a ScriptProcessor runs in every webview; it only plays into a
+    // silent node, which Chromium needs before it calls it)
+    this.processor = ctx.createScriptProcessor(2048, 1, 1);
+    this.processor.onaudioprocess = (event) => this.capture.push(event.inputBuffer.getChannelData(0));
+    this.sink = ctx.createGain();
+    this.sink.gain.value = 0;
+    source.connect(this.processor);
+    this.processor.connect(this.sink);
+    this.sink.connect(ctx.destination);
   }
 
   /** Open the microphone, inside the tap that asked for it. */
@@ -149,7 +164,7 @@ export class Mic {
     if (typeof window !== "undefined" && !window.isSecureContext) {
       throw new MicError("insecure", "");
     }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" || !recordingType()) {
+    if (!navigator.mediaDevices?.getUserMedia || !canCapture()) {
       throw new MicError("unsupported", "");
     }
     let stream: MediaStream;
@@ -167,7 +182,7 @@ export class Mic {
     }
     const ctx = audioContext();
     if (ctx.state === "suspended") void ctx.resume();
-    return new Mic(stream, ctx.createMediaStreamSource(stream), recordingType());
+    return new Mic(stream, ctx.createMediaStreamSource(stream));
   }
 
   db(): number {
@@ -182,52 +197,33 @@ export class Mic {
     return this.listener.fade();
   }
 
-  /** Start a new recording (any recording before it is thrown away). */
+  /** Start a new recording, with the moment before now in it (any recording before is thrown
+   * away). */
   record(): void {
-    this.drop();
-    this.chunks = [];
-    const recorder = new MediaRecorder(this.stream, { mimeType: this.type });
-    recorder.ondataavailable = (event) => {
-      if (event.data.size) this.chunks.push(event.data);
-    };
-    recorder.start(250);
-    this.recorder = recorder;
+    this.capture.begin();
   }
 
   get recording(): boolean {
-    return this.recorder?.state === "recording";
+    return this.capture.recording;
   }
 
-  /** End the recording and hand it over. */
-  finish(): Promise<Blob | null> {
-    const recorder = this.recorder;
-    this.recorder = null;
-    if (!recorder || recorder.state === "inactive") return Promise.resolve(null);
-    return new Promise((resolve) => {
-      recorder.onstop = () => {
-        const type = (recorder.mimeType || this.type).split(";")[0];
-        resolve(this.chunks.length ? new Blob(this.chunks, { type }) : null);
-        this.chunks = [];
-      };
-      recorder.stop();
-    });
+  /** End the recording and hand it over (a 16 kHz WAV), or null when nothing was recorded. */
+  async finish(): Promise<Blob | null> {
+    const file = this.capture.finish();
+    return file ? new Blob([file as BlobPart], { type: "audio/wav" }) : null;
   }
 
   /** End the recording and throw it away. */
   drop(): void {
-    const recorder = this.recorder;
-    this.recorder = null;
-    this.chunks = [];
-    if (recorder && recorder.state !== "inactive") {
-      recorder.ondataavailable = null;
-      recorder.onstop = null;
-      recorder.stop();
-    }
+    this.capture.drop();
   }
 
   close(): void {
     this.drop();
+    this.processor.onaudioprocess = null;
     this.source.disconnect();
+    this.processor.disconnect();
+    this.sink.disconnect();
     for (const track of this.stream.getTracks()) track.stop();
   }
 }

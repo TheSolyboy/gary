@@ -32,7 +32,7 @@ public func hasVoiceThree(_ api: Int?) -> Bool {
 }
 
 /// GET /v1/voice and `voice` in /v1/config (API 25; model, effort and read_only from API 28,
-/// trace and fast from API 29).
+/// trace and fast from API 29; key terms, the speech to text models and kept clips from API 31).
 public struct VoiceSettings: Codable, Sendable, Equatable {
     public var enabled: Bool
     /// On, and the provider's key is set.
@@ -57,9 +57,21 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
     /// The fast model each provider talks on when `model` is "", "provider/model" by provider
     /// (API 29; empty when none).
     public var fast: [String: String]
+    /// His key terms, sent with every clip (API 31).
+    public var keyTerms: [String]
+    /// This home's names, sent after his key terms by itself (API 31).
+    public var autoTerms: [String]
+    /// The speech to text models to choose from, the default first (API 31).
+    public var sttModels: [String]
+    /// His last spoken clips are kept on Gary for finding faults (API 31; nil before it).
+    public var keepClips: Bool?
 
     enum CodingKeys: String, CodingKey {
         case enabled, ready, provider, voice, language, model, effort, trace, fast
+        case keyTerms = "key_terms"
+        case autoTerms = "auto_terms"
+        case sttModels = "stt_models"
+        case keepClips = "keep_clips"
         case ttsModel = "tts_model"
         case sttModel = "stt_model"
         case readOnly = "read_only"
@@ -69,7 +81,8 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
         enabled: Bool, ready: Bool, provider: String = "elevenlabs", voice: String = "",
         ttsModel: String = "", sttModel: String = "", language: String = "",
         model: String = "", effort: String = "", readOnly: Bool = true, trace: Bool? = nil,
-        fast: [String: String] = [:]
+        fast: [String: String] = [:], keyTerms: [String] = [], autoTerms: [String] = [], sttModels: [String] = [],
+        keepClips: Bool? = nil
     ) {
         self.enabled = enabled
         self.ready = ready
@@ -83,6 +96,10 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
         self.readOnly = readOnly
         self.trace = trace
         self.fast = fast
+        self.keyTerms = keyTerms
+        self.autoTerms = autoTerms
+        self.sttModels = sttModels
+        self.keepClips = keepClips
     }
 
     public init(from decoder: any Decoder) throws {
@@ -99,6 +116,10 @@ public struct VoiceSettings: Codable, Sendable, Equatable {
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? true
         trace = try c.decodeIfPresent(Bool.self, forKey: .trace)
         fast = (try? c.decodeIfPresent([String: String].self, forKey: .fast)) ?? [:]
+        keyTerms = (try? c.decodeIfPresent([String].self, forKey: .keyTerms)) ?? []
+        autoTerms = (try? c.decodeIfPresent([String].self, forKey: .autoTerms)) ?? []
+        sttModels = (try? c.decodeIfPresent([String].self, forKey: .sttModels)) ?? []
+        keepClips = try c.decodeIfPresent(Bool.self, forKey: .keepClips)
     }
 }
 
@@ -398,10 +419,17 @@ extension GaryClient {
     /// The provider's credits this period (API 26).
     public func voiceUsage() async throws -> VoiceUsage { try await get("/v1/voice/usage") }
 
-    /// A recording as text. `language`: a short code, or nil for the setting's.
-    public func transcribe(_ recording: VoiceRecording, language: String? = nil) async throws -> Transcription {
+    /// A recording as text. `language`: a short code, or nil for the setting's. `trace`: voice
+    /// mode's trace session, kept with the clip when Gary keeps recordings (API 31; an older Gary
+    /// ignores it).
+    public func transcribe(_ recording: VoiceRecording, language: String? = nil, trace: String = "") async throws
+        -> Transcription
+    {
+        var query: [String] = []
+        if let language, !language.isEmpty { query.append("language=" + percentEncode(language)) }
+        if !trace.isEmpty { query.append("trace=" + percentEncode(trace)) }
         var path = "/v1/voice/transcribe"
-        if let language, !language.isEmpty { path += "?language=" + percentEncode(language) }
+        if !query.isEmpty { path += "?" + query.joined(separator: "&") }
         let data = try await send("POST", path, body: recording.data, contentType: recording.type)
         return try decode(Transcription.self, data)
     }

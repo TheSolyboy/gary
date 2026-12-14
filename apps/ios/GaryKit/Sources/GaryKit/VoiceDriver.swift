@@ -6,8 +6,10 @@ import Foundation
 // (Components/VoiceMode.swift) and the chat (ChatModel).
 //
 // The loop's states are VoiceLoop.swift; this does what they ask. While listening the microphone
-// is open and EndOfSpeech says when he has finished; the recording goes to POST
-// /v1/voice/transcribe and his words are sent as his message with `voice: true`. While the turn
+// is open and EndOfSpeech says when he has started and finished; each message's recording (with
+// the moment before its start) goes to POST /v1/voice/transcribe and his words are sent as his
+// message with `voice: true`. The microphone is heard while a recording is on its way too: what he
+// says meanwhile is recorded and goes with it, one message. While the turn
 // streams, Sentences hands out each finished sentence and it is read aloud through POST
 // /v1/voice/speak, so speech starts long before the answer is complete. An approval stops
 // everything until it is answered on screen; a question is read out and his next words answer it.
@@ -43,11 +45,13 @@ public protocol VoiceMicrophone: AnyObject {
     func db() -> Double
     /// The sound now, for the visualizer.
     func read() -> VoiceSound
-    /// Start a new recording (any recording before it is thrown away).
+    /// Start a new recording, with the moment before now in it (`Ending.leadMs`; any recording
+    /// before it is thrown away).
     func record()
     var recording: Bool { get }
-    /// End the recording and hand it over (nil when nothing was recorded).
-    func finish() async -> VoiceRecording?
+    /// End the recording and hand it over (nil when nothing was recorded). At once: the next
+    /// recording may start a moment later.
+    func finish() -> VoiceRecording?
     /// End the recording and throw it away.
     func drop()
     func close()
@@ -103,7 +107,8 @@ public protocol VoiceHost: AnyObject {
     /// Stop the running turn.
     func interruptTurn() async
     /// The recording as text, and the language it was heard in (POST /v1/voice/transcribe).
-    func transcribe(_ recording: VoiceRecording) async throws -> Transcription
+    /// `trace`: voice mode's trace session, kept with the clip when Gary keeps recordings.
+    func transcribe(_ recording: VoiceRecording, trace: String) async throws -> Transcription
     /// How to get the audio of `text` (POST /v1/voice/speak), spoken in `language` (a short code,
     /// or "" for the setting's), to run off the main actor.
     func speech(for text: String, language: String) -> @Sendable () async throws -> Data
@@ -114,8 +119,9 @@ public protocol VoiceHost: AnyObject {
 /// Below this share of the period's characters left, voice mode says so quietly.
 public let voiceLowCredits = 0.1
 
-/// A recording with nothing said in it is started again after this long, so it stays small.
-let freshMs = 30_000.0
+/// How often the trace gets a line about the microphone: while he talks, and while it waits.
+let levelEveryMs = 1000.0
+let levelIdleEveryMs = 5000.0
 
 /// Why voice mode cannot open right now, in one line, or nil when it can. A feature that is off
 /// says so; it does not hide.
@@ -161,10 +167,10 @@ public final class VoiceDriver {
     /// The microphone's frames are read (listening or hearing).
     private var listeningOn = false
     private var lastFrame: Double?
+    private var lastLevel = 0.0
     /// While Gary speaks, with "interrupt by talking" on: listening for him talking over.
     private var overOn = false
     private var lastOver: Double?
-    private var recordingSince = 0.0
     private var heldVoicedMs = 0.0
     // the answer being spoken
     private var sentences = Sentences()
@@ -181,6 +187,7 @@ public final class VoiceDriver {
     /// Goes up when voice mode is opened or closed: an answer from before is dropped.
     private var generation = 0
     private var opening: Task<Void, Never>?
+    /// The clips on their way, one after another (their words go together in order).
     private var sending: Task<Void, Never>?
 
     public init(
@@ -204,6 +211,7 @@ public final class VoiceDriver {
         language = ""
         trace.start(host.traceSender())
         trace.add("open", ["barge_in": .bool(bargeIn())])
+        traceEnding()
         dispatch(.open)
         speaker = makeSpeaker(
             VoiceSpeakerEvents(
@@ -313,9 +321,12 @@ public final class VoiceDriver {
     /// Push to talk: held (a long press on the visualizer).
     public func hold() {
         if state.phase == .speaking || state.phase == .thinking { interrupt() }
-        guard voiceListens(state.phase) else { return }
-        heldVoicedMs = 0
-        if !(mic?.recording ?? false) { startRecording() }
+        guard voiceHears(state.phase) else { return }
+        // what he said before the hold goes in the recording too, unless it is a message already
+        // on its way
+        if state.phase != .hearing || !(mic?.recording ?? false) { mic?.record() }
+        heldVoicedMs = ending.speaking ? ending.voicedMs : 0
+        ending.reset()
         dispatch(.hold)
     }
 
@@ -324,10 +335,21 @@ public final class VoiceDriver {
         let enough = heldVoicedMs >= Ending.standard.leastSpeechMs
         dispatch(.release(enough: enough))
         if enough {
-            sendRecording()
+            sendClip()
         } else {
-            startRecording()
+            mic?.drop()
         }
+    }
+
+    /// He tapped while he was heard: send what was heard so far, now.
+    public func sendNow() {
+        guard state.phase == .hearing, !state.holding else { return }
+        trace.add(
+            "send_now",
+            ["speech_ms": .number(ending.voicedMs.rounded()), "quiet_ms": .number(ending.quietMs.rounded())])
+        ending.reset()
+        dispatch(.sendNow)
+        sendClip()
     }
 
     /// The sound to draw now: his voice while listening, Gary's while speaking.
@@ -414,8 +436,8 @@ public final class VoiceDriver {
         queue(t.running && !textClosed(t.items) ? sentences.push(text) : sentences.end(text))
     }
 
-    /// Wait for what voice mode started in the background (opening the microphone, a recording
-    /// on its way): for tests.
+    /// Wait for what voice mode started in the background (opening the microphone, the clips on
+    /// their way): for tests.
     public func settled() async {
         await opening?.value
         await sending?.value
@@ -439,10 +461,8 @@ public final class VoiceDriver {
             }
             trace.add("phase", fields)
         }
-        if voiceListens(after.phase) && !voiceListens(before.phase) { startListening() }
-        if !voiceListens(after.phase) && voiceListens(before.phase) {
-            stopListening(drop: after.phase != .sending)
-        }
+        if voiceHears(after.phase) && !voiceHears(before.phase) { startListening() }
+        if !voiceHears(after.phase) && voiceHears(before.phase) { stopListening() }
         if after.phase == .speaking && before.phase != .speaking { watchTalkOver() }
         if after.phase != .speaking { overOn = false }
         if case .heard = event, after.phase == .thinking, before.question == nil {
@@ -524,26 +544,22 @@ public final class VoiceDriver {
     }
 
     private func startListening() {
-        guard mic != nil else { return }
+        guard let mic else { return }
         speaker?.hush()
         ending.reset()
-        startRecording()
+        mic.drop()
         listeningOn = true
         lastFrame = nil
+        lastLevel = now()
     }
 
-    private func stopListening(drop: Bool = true) {
+    private func stopListening() {
         listeningOn = false
-        if drop { mic?.drop() }
-    }
-
-    private func startRecording() {
-        mic?.record()
-        recordingSince = now()
+        mic?.drop()
     }
 
     private func frame() {
-        guard let mic, voiceListens(state.phase) else { return }
+        guard let mic, voiceHears(state.phase) else { return }
         let t = now()
         let ms = min(200, t - (lastFrame ?? t))
         lastFrame = t
@@ -553,83 +569,148 @@ public final class VoiceDriver {
             if db > tune.quietestDb && db > ending.floor + tune.overFloorDb - tune.holdDb { heldVoicedMs += ms }
             return
         }
+        // his voice in the message, as it was before an end forgets it
+        let loudest = ending.loudest
         let heard = ending.feed(db, ms)
         if let heard {
-            trace.add("speech_\(heard.rawValue)", ["db": .number(db), "floor": .number(ending.floor)])
+            trace.add(
+                "speech_\(heard.rawValue)",
+                [
+                    "db": .number(db), "floor": .number(ending.floor),
+                    "voice": .number(heard == .start ? ending.voice : loudest),
+                    "phase": .string(state.phase.rawValue),
+                ])
+        }
+        // what the microphone does, about once a second while he talks (and now and then while not)
+        if t - lastLevel >= (ending.speaking ? levelEveryMs : levelIdleEveryMs) {
+            lastLevel = t
+            trace.add("level", voiceLevelLine(db, ending, phase: state.phase))
         }
         switch heard {
         case .start?:
+            // the recording starts with the moment before the start was noticed
+            mic.record()
             dispatch(.speechStart)
         case .drop?:
+            mic.drop()
             dispatch(.speechDropped)
-            startRecording()
         case .end?:
             dispatch(.speechEnd)
-            sendRecording()
+            sendClip()
         case nil:
-            if state.phase == .listening && t - recordingSince > freshMs { startRecording() }
+            break
         }
     }
 
-    /// The recording, as text, sent as his message (or his answer to the question).
-    private func sendRecording() {
-        guard let mic, let host else { return }
+    /// The recording of what he said, on its way to be turned into text: after the clips before it,
+    /// so their words go together in order. The microphone goes on meanwhile.
+    private func sendClip() {
+        guard let mic, host != nil else { return }
         let mine = generation
+        let before = sending
+        let audio = mic.finish()
         sending = Task { [weak self] in
-            let audio = await mic.finish()
-            guard let self, mine == self.generation, self.state.phase == .sending else { return }
-            guard let audio else {
-                self.dispatch(.heard(""))
-                return
-            }
-            let question = self.state.question
-            let text: String
-            let began = self.now()
+            await before?.value
+            await self?.hear(audio, mine)
+        }
+    }
+
+    /// One clip as text; when it was the last of his message, the message goes.
+    private func hear(_ audio: VoiceRecording?, _ mine: Int) async {
+        guard let host, mine == generation, state.clips > 0 else { return }
+        var said = ""
+        if let audio {
+            let began = now()
             let bytes = JSONValue.number(Double(audio.data.count))
             let type = JSONValue.string(audio.type.split(separator: ";").first.map(String.init) ?? "")
             do {
-                let heard = try await host.transcribe(audio)
-                text = heard.text
+                let heard = try await host.transcribe(audio, trace: trace.session)
+                guard mine == generation else { return }
                 // the answer is spoken in the language he was heard in (one set in Settings wins
                 // on the daemon)
-                if !heard.language.isEmpty { self.language = heard.language }
-                self.trace.add(
+                if !heard.language.isEmpty { language = heard.language }
+                said = speakable(heard.text).isEmpty ? "" : heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                trace.add(
                     "transcribe",
                     [
-                        "ms": .number(self.now() - began), "bytes": bytes, "type": type,
-                        "chars": .number(Double(text.count)), "language": .string(heard.language),
+                        "ms": .number(now() - began), "bytes": bytes, "type": type,
+                        "chars": .number(Double(heard.text.count)), "language": .string(heard.language),
+                        "phase": .string(state.phase.rawValue),
                     ])
             } catch {
-                guard mine == self.generation, self.state.phase == .sending else { return }
+                guard mine == generation else { return }
                 let api = ApiError.wrap(error)
                 if api.kind == .aborted { return }
                 let status: Int? = api.kind == .down ? nil : (api.status ?? 0)
-                self.trace.add(
+                trace.add(
                     "transcribe",
                     [
-                        "ms": .number(self.now() - began), "bytes": bytes, "type": type,
+                        "ms": .number(now() - began), "bytes": bytes, "type": type,
                         "status": status.map { .number(Double($0)) } ?? .null, "error": .string(api.message),
                     ])
-                self.dispatch(.hearingFailed(status: status, message: api.message))
+                dispatch(.hearingFailed(status: status, message: api.message))
                 return
             }
-            guard mine == self.generation, self.state.phase == .sending else { return }
-            let said = speakable(text).isEmpty ? "" : text.trimmingCharacters(in: .whitespacesAndNewlines)
-            self.dispatch(.heard(said))
-            if said.isEmpty { return }
-            let sent = self.now()
-            if let question {
-                await host.answer(question: question, text: said)
-            } else if !(await host.send(said, language: self.language)) {
-                self.trace.add("send", ["ok": .bool(false), "ms": .number(self.now() - sent)])
-                // it could not be sent (the chat shows why): listen again
-                self.awaitingTurn = false
-                self.dispatch(.turnEnded(speaking: false))
-            } else {
-                self.trace.add("send", ["ok": .bool(true), "ms": .number(self.now() - sent)])
-            }
+        }
+        let question = state.question
+        let before = state.phase
+        dispatch(.heard(said))
+        guard before == .sending, state.phase == .thinking else { return }
+        // the last clip of his message is back: it goes, as his message or his answer
+        let message = state.heard
+        let sent = now()
+        if let question {
+            await host.answer(question: question, text: message)
+        } else if !(await host.send(message, language: language)) {
+            trace.add("send", ["ok": .bool(false), "ms": .number(now() - sent)])
+            // it could not be sent (the chat shows why): listen again
+            awaitingTurn = false
+            dispatch(.turnEnded(speaking: false))
+        } else {
+            trace.add("send", ["ok": .bool(true), "ms": .number(now() - sent)])
         }
     }
+
+    /// The detector's settings, once a session, in two events (the daemon keeps 16 keys an event).
+    private func traceEnding() {
+        let named = Ending.standard.named
+        let half = (named.count + 1) / 2
+        var first: [String: JSONValue] = [:]
+        var second: [String: JSONValue] = [:]
+        for (i, (name, value)) in named.enumerated() {
+            if i < half {
+                first[voiceSnake(name)] = .number(value)
+            } else {
+                second[voiceSnake(name)] = .number(value)
+            }
+        }
+        trace.add("ending", first)
+        trace.add("ending_more", second)
+    }
+}
+
+/// What the microphone does now, for the trace: the level, the floor, his voice, how long it has
+/// been speech and quiet.
+public func voiceLevelLine(_ db: Double, _ e: EndOfSpeech, phase: VoicePhase) -> [String: JSONValue] {
+    func round(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+    return [
+        "db": .number(round(db)), "floor": .number(round(e.floor)), "voice": .number(round(e.voice)),
+        "speaking": .bool(e.speaking), "speech_ms": .number(e.voicedMs.rounded()),
+        "quiet_ms": .number(e.quietMs.rounded()), "phase": .string(phase.rawValue),
+    ]
+}
+
+/// `leadMs` as `lead_ms`.
+func voiceSnake(_ name: String) -> String {
+    var out = ""
+    for character in name {
+        if character.isUppercase {
+            out += "_" + character.lowercased()
+        } else {
+            out.append(character)
+        }
+    }
+    return out
 }
 
 /// A duration in milliseconds.

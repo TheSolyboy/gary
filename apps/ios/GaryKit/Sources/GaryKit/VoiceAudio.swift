@@ -329,3 +329,36 @@ public struct ClipTimeline: Sendable {
         until = 0
     }
 }
+
+/// The last `capacity` frames of the microphone's sound, kept in the pieces they came in (the
+/// microphone's tap hands over buffers of a few hundred frames): a recording starts with them, so
+/// a message carries the moment before its start was noticed (`Ending.leadMs`).
+public struct VoiceLead<Piece> {
+    public var capacity: Int
+    public private(set) var pieces: [Piece] = []
+    private var sizes: [Int] = []
+    /// The frames kept now.
+    public private(set) var frames = 0
+
+    public init(capacity: Int) {
+        self.capacity = capacity
+    }
+
+    /// A new piece of `count` frames; the oldest go while the rest still hold `capacity`.
+    public mutating func add(_ piece: Piece, frames count: Int) {
+        pieces.append(piece)
+        sizes.append(count)
+        frames += count
+        while let oldest = sizes.first, frames - oldest >= capacity {
+            frames -= oldest
+            sizes.removeFirst()
+            pieces.removeFirst()
+        }
+    }
+
+    public mutating func clear() {
+        pieces = []
+        sizes = []
+        frames = 0
+    }
+}

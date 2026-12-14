@@ -176,13 +176,18 @@ final class FakeMic: VoiceMicrophone {
     /// What finish() hands over (nil: nothing was recorded).
     var recorded: VoiceRecording? = VoiceRecording(data: Data([1]), type: "audio/mp4")
 
-    func db() -> Double { level }
+    /// How many times the level was read (the loop hears the microphone).
+    var reads = 0
+    func db() -> Double {
+        reads += 1
+        return level
+    }
     func read() -> VoiceSound { VoiceSound(level: voiceLevelOf(level), instant: voiceLevelOf(level)) }
     func record() {
         records += 1
         recording = true
     }
-    func finish() async -> VoiceRecording? {
+    func finish() -> VoiceRecording? {
         recording = false
         return recorded
     }
@@ -269,10 +274,34 @@ final class FakeChat: VoiceHost {
     }
     func answer(question: String, text: String) async { answers.append((question, text)) }
     func interruptTurn() async { interrupts += 1 }
-    func transcribe(_ recording: VoiceRecording) async throws -> Transcription {
-        if let hearingError { throw hearingError }
-        return Transcription(text: heard, language: heardIn, ms: 5)
+    func transcribe(_ recording: VoiceRecording, trace: String) async throws -> Transcription {
+        transcribed.append(recording)
+        if !gated {
+            if let hearingError { throw hearingError }
+            if !heards.isEmpty { return Transcription(text: heards.removeFirst(), language: heardIn, ms: 5) }
+            return Transcription(text: heard, language: heardIn, ms: 5)
+        }
+        // the test says when each clip comes back (`back`): he talks on meanwhile
+        return await withCheckedContinuation { waiting.append($0) }
     }
+
+    /// The clips turned into text so far, in order.
+    var transcribed: [VoiceRecording] = []
+    /// What the next clips are heard as, in order (then `heard`).
+    var heards: [String] = []
+    /// Each clip waits for `back` (a slow speech to text).
+    var gated = false
+    private var waiting: [CheckedContinuation<Transcription, Never>] = []
+
+    /// The oldest clip on its way comes back as `text`.
+    func back(_ text: String) async {
+        guard !waiting.isEmpty else { return }
+        waiting.removeFirst().resume(returning: Transcription(text: text, language: heardIn, ms: 700))
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    /// Clips waiting for `back`.
+    var onTheirWay: Int { waiting.count }
     func speech(for text: String, language: String) -> @Sendable () async throws -> Data {
         spokenIn.append(language)
         return { Data() }
@@ -329,10 +358,37 @@ struct Rig {
         }
     }
 
+    /// Him talking at `db` for `ms`: syllables with short dips, 30 ms frames (speech is never one
+    /// steady level, which end of speech takes for a hum).
+    func talk(_ db: Double, for ms: Double) {
+        var spent = 0.0
+        var frame = 0
+        while spent < ms {
+            mic.level = frame % 8 < 6 ? db : db - 16
+            clock.ms += 30
+            spent += 30
+            frame += 1
+            driver.tick()
+        }
+        mic.level = db
+    }
+
+    /// Let what the loop started run (a clip going on its way).
+    func yields() async {
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    /// Whether the loop hears the microphone now (it reads its level, frame by frame).
+    func hears() -> Bool {
+        let before = mic.reads
+        hear(mic.level, for: 60)
+        return mic.reads > before
+    }
+
     /// Talk, stop, and wait for his words to be sent.
     func say() async {
         hear(-70, for: 400)
-        hear(-20, for: 1500)
+        talk(-20, for: 1500)
         hear(-70, for: 1300)
         await driver.settled()
     }
@@ -388,8 +444,11 @@ struct VoiceDriverTests {
     @Test func oneWholeSpokenExchange() async {
         let r = await rig()
         #expect(r.driver.state.phase == .listening)
-        #expect(r.mic.recording)
+        // the microphone is heard; a recording starts when he talks
+        #expect(r.hears())
+        #expect(!r.mic.recording)
         await r.say()
+        #expect(r.mic.records == 1)
         // his words went out as his message
         #expect(r.chat.sent == ["What is in the backup folder?"])
         #expect(r.driver.state.phase == .thinking)
@@ -416,7 +475,7 @@ struct VoiceDriverTests {
         r.speaker.done()
         // all said and the turn over: listening again
         #expect(r.driver.state.phase == .listening)
-        #expect(r.mic.recording)
+        #expect(r.hears())
     }
 
     @Test func silenceAndACoughAreNeverSent() async {
@@ -427,6 +486,105 @@ struct VoiceDriverTests {
         await r.driver.settled()
         #expect(r.chat.sent.isEmpty)
         #expect(r.driver.state.phase == .listening)
+    }
+
+    // Voice round four, from the phone's trace (docs/PROMPT-themes-voice.md): what he says while a
+    // clip is on its way is heard, and a room that stays louder after him does not keep it hearing.
+
+    @Test func theTraceAFaintSoundIsSentAndHisSentenceThatStartsMeanwhileIsKept() async {
+        let r = await rig()
+        r.chat.gated = true
+        r.hear(-61, for: 900)
+        // 12116: a faint sound, 16 dB over the room, is a message of its own
+        r.hear(-44.5, for: 400)
+        r.hear(-61, for: 1300)
+        await r.yields()
+        #expect(r.driver.state.phase == .sending)
+        #expect(r.chat.onTheirWay == 1)
+        // 14497: he starts his sentence before it is back (the old loop was deaf here)
+        r.talk(-25, for: 300)
+        #expect(r.driver.state.phase == .hearing)
+        #expect(r.mic.records == 2)
+        // the faint sound had no words: nothing is said about it, and he is still heard
+        await r.chat.back("")
+        #expect(r.driver.state.phase == .hearing)
+        #expect(r.driver.state.note == nil)
+        r.talk(-20, for: 1500)
+        r.hear(-61, for: 1300)
+        await r.yields()
+        #expect(r.driver.state.phase == .sending)
+        await r.chat.back("What is the weather in Haugesund right now?")
+        await r.driver.settled()
+        #expect(r.chat.sent == ["What is the weather in Haugesund right now?"])
+        #expect(r.chat.transcribed.count == 2)
+        #expect(r.driver.state.phase == .thinking)
+    }
+
+    @Test func theTraceAWordsSaidWhileTheClipBeforeIsOnItsWayGoWithItAsOneMessage() async {
+        let r = await rig()
+        r.chat.gated = true
+        r.hear(-61, for: 900)
+        r.talk(-20, for: 1200)
+        r.hear(-61, for: 1200)
+        await r.yields()
+        #expect(r.driver.state.phase == .sending)
+        r.talk(-20, for: 800)
+        await r.chat.back("Wake me at half past six")
+        #expect(r.driver.state.phase == .hearing)
+        #expect(r.chat.sent.isEmpty)
+        r.hear(-61, for: 1300)
+        await r.yields()
+        await r.chat.back("tomorrow.")
+        await r.driver.settled()
+        #expect(r.chat.sent == ["Wake me at half past six tomorrow."])
+    }
+
+    @Test func theTraceALoudMessageEndsThoughTheRoomStaysOverTheFloorItLearnt() async {
+        let r = await rig()
+        r.hear(-62, for: 900)
+        // 34719: loud speech, then a hum 14 dB over the floor the microphone learnt
+        r.talk(-14, for: 2000)
+        r.hear(-48, for: 1500)
+        await r.driver.settled()
+        #expect(r.chat.sent == ["What is in the backup folder?"])
+    }
+
+    @Test func aTapWhileHeIsHeardSendsWhatWasHeardNow() async {
+        let r = await rig()
+        r.hear(-62, for: 900)
+        r.talk(-20, for: 1500)
+        #expect(r.driver.state.phase == .hearing)
+        r.driver.sendNow()
+        #expect(r.driver.state.phase == .sending)
+        await r.driver.settled()
+        #expect(r.chat.sent == ["What is in the backup folder?"])
+        // nothing to send while listening
+        let listening = await rig()
+        listening.driver.sendNow()
+        #expect(listening.driver.state.phase == .listening)
+    }
+
+    @Test func theTraceSaysWhatTheMicrophoneDidAndTheDetectorsSettings() async {
+        let box = TraceBox()
+        let r = await rig(traces: box)
+        r.hear(-62, for: 900)
+        r.talk(-20, for: 2500)
+        r.hear(-62, for: 1300)
+        await r.driver.settled()
+        r.driver.close()
+        for _ in 0..<20 { await Task.yield() }
+        let ending = box.kind("ending").first ?? [:]
+        let more = box.kind("ending_more").first ?? [:]
+        #expect(ending["over_floor_db"] == .number(13))
+        #expect(more["lead_ms"] == .number(Ending.standard.leadMs))
+        #expect(ending.count + more.count == Ending.standard.named.count + 4)
+        // about once a second while he talks: the level, the floor, his voice, speech and quiet
+        let levels = box.kind("level").filter { $0["speaking"] == .bool(true) }
+        #expect(levels.count >= 2)
+        let line = levels.first ?? [:]
+        for key in ["db", "floor", "voice", "speech_ms", "quiet_ms", "phase"] { #expect(line[key] != nil, "\(key)") }
+        // the end says how loud his voice was in the message, not the reset detector's -100
+        #expect(box.kind("speech_end").first?["voice"] == .number(-20))
     }
 
     @Test func interruptingStopsGaryAndTheTurnAndListens() async {
@@ -511,7 +669,7 @@ struct VoiceDriverTests {
         #expect(r.driver.state.phase == .speaking)
         r.speaker.done()
         #expect(r.driver.state.phase == .listening)
-        #expect(r.mic.recording)
+        #expect(r.hears())
     }
 
     @Test func whatIsSaidBeforeAHandOverIsSpokenAtOnceAndNotTwice() async {
@@ -951,5 +1109,37 @@ struct VoiceSoundTests {
         #expect(line.sounding(now: 110))
         #expect(!line.sounding(now: 120))
         #expect(line.window(now: 22, count: 4) == [0, 0, 0.5, 0.5])
+    }
+}
+
+@Suite("What came just before a message")
+struct VoiceLeadTests {
+    @Test func keepsAtLeastTheLeadAndNoMoreThanItNeeds() {
+        // 600 ms at 48 kHz, from buffers of 1024 frames
+        var lead = VoiceLead<Int>(capacity: 28_800)
+        for n in 0..<100 { lead.add(n, frames: 1024) }
+        #expect(lead.frames >= 28_800)
+        #expect(lead.frames - 1024 < 28_800)
+        #expect(lead.pieces.last == 99)
+        #expect(lead.pieces == Array((100 - lead.pieces.count)..<100))
+    }
+
+    @Test func beforeTheLeadIsFullAllOfItIsKept() {
+        var lead = VoiceLead<String>(capacity: 1000)
+        lead.add("a", frames: 300)
+        lead.add("b", frames: 300)
+        #expect(lead.pieces == ["a", "b"])
+        #expect(lead.frames == 600)
+        lead.clear()
+        #expect(lead.pieces.isEmpty)
+        #expect(lead.frames == 0)
+    }
+
+    @Test func noLeadKeepsNothing() {
+        var lead = VoiceLead<Int>(capacity: 0)
+        lead.add(1, frames: 10)
+        lead.add(2, frames: 10)
+        #expect(lead.pieces.isEmpty)
+        #expect(lead.frames == 0)
     }
 }

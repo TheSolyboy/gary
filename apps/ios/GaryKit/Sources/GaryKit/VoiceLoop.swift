@@ -8,7 +8,10 @@ import Foundation
 //   opening -> listening -> hearing -> sending -> thinking -> speaking -> listening ...
 //
 // - listening: the microphone is open and nobody talks yet. hearing: he is talking (or holds
-//   the push-to-talk). sending: the recording is being turned into text.
+//   the push-to-talk). sending: the recording is being turned into text. The microphone stays
+//   open in all three: what he says while a clip is on its way is heard (hearing again), and the
+//   words of each clip are put together into one message (`clips` on their way, `held` words
+//   back already) that goes when the last clip is back and he is not talking.
 // - thinking: his words were sent as his message and the turn runs. speaking: Gary's answer is
 //   being read aloud, sentence by sentence as it streams; when it has all been said and the
 //   turn is over, listening again.
@@ -75,6 +78,10 @@ public struct VoiceState: Sendable, Equatable {
     public var turnDone: Bool
     /// This answer is not spoken any more (he interrupted, or speech failed): the text is on screen.
     public var muted: Bool
+    /// Clips of the message he is saying that are on their way to be turned into text.
+    public var clips: Int
+    /// The words of the clips that came back, waiting for the rest of the message.
+    public var held: String
 
     /// The defaults are `off`'s.
     public init(
@@ -86,7 +93,9 @@ public struct VoiceState: Sendable, Equatable {
         holding: Bool = false,
         question: String? = nil,
         turnDone: Bool = true,
-        muted: Bool = false
+        muted: Bool = false,
+        clips: Int = 0,
+        held: String = ""
     ) {
         self.phase = phase
         self.failure = failure
@@ -97,6 +106,8 @@ public struct VoiceState: Sendable, Equatable {
         self.question = question
         self.turnDone = turnDone
         self.muted = muted
+        self.clips = clips
+        self.held = held
     }
 
     public static let off = VoiceState()
@@ -111,6 +122,8 @@ public enum VoiceEvent: Sendable, Equatable {
     case speechEnd
     case hold
     case release(enough: Bool)
+    /// He tapped to send what was heard so far.
+    case sendNow
     case heard(String)
     /// `status` nil: Gary could not be reached.
     case hearingFailed(status: Int?, message: String)
@@ -142,6 +155,7 @@ extension VoiceEvent {
         case .speechEnd: "speech-end"
         case .hold: "hold"
         case .release: "release"
+        case .sendNow: "send-now"
         case .heard: "heard"
         case .hearingFailed: "hearing-failed"
         case .turnStarted: "turn-started"
@@ -177,6 +191,16 @@ public enum VoiceWords {
 /// The phases where the microphone is open.
 public func voiceListens(_ phase: VoicePhase) -> Bool {
     phase == .listening || phase == .hearing
+}
+
+/// The phases where the microphone is heard: listening, and while a clip is on its way too.
+public func voiceHears(_ phase: VoicePhase) -> Bool {
+    voiceListens(phase) || phase == .sending
+}
+
+/// Two pieces of what he said, as one.
+private func joined(_ held: String, _ text: String) -> String {
+    [held, text].filter { !$0.isEmpty }.joined(separator: " ")
 }
 
 /// A question id counts as set the way it does on the desktop (an empty id does not).
@@ -217,38 +241,50 @@ public func voiceStep(_ state: VoiceState, _ event: VoiceEvent) -> VoiceState {
         next.saying = ""
         return next
     case .speechStart:
-        guard phase == .listening else { return state }
+        // he talks while the clip before is on its way: it is heard, and goes with it
+        guard phase == .listening || phase == .sending else { return state }
         next.phase = .hearing
         return next
     case .speechDropped:
         guard phase == .hearing, !state.holding else { return state }
-        next.phase = .listening
+        next.phase = state.clips > 0 ? .sending : .listening
         return next
-    case .speechEnd:
+    case .speechEnd, .sendNow:
         guard phase == .hearing, !state.holding else { return state }
         next.phase = .sending
+        next.clips = state.clips + 1
         return next
     case .hold:
-        guard voiceListens(phase) else { return state }
+        guard voiceHears(phase) else { return state }
         next.phase = .hearing
         next.holding = true
         return next
     case let .release(enough):
         guard state.holding else { return state }
         next.holding = false
-        next.phase = enough ? .sending : .listening
+        if enough {
+            next.phase = .sending
+            next.clips = state.clips + 1
+        } else {
+            next.phase = state.clips > 0 ? .sending : .listening
+        }
         return next
     case let .heard(said):
-        guard phase == .sending else { return state }
-        let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty {
+        guard state.clips > 0, phase == .sending || phase == .hearing else { return state }
+        next.clips = state.clips - 1
+        let held = joined(state.held, said.trimmingCharacters(in: .whitespacesAndNewlines))
+        next.held = held
+        // more of the message is on its way, or he is still talking: it waits for the rest
+        if next.clips > 0 || phase == .hearing { return next }
+        if held.isEmpty {
             next.phase = .listening
             next.note = VoiceNote(kind: .notUnderstood, message: VoiceWords.notUnderstood)
             return next
         }
         // his words go out as his message (or as the answer to the question): a new answer begins
+        next.held = ""
         next.phase = .thinking
-        next.heard = text
+        next.heard = held
         next.saying = ""
         next.note = nil
         next.question = nil
@@ -256,20 +292,23 @@ public func voiceStep(_ state: VoiceState, _ event: VoiceEvent) -> VoiceState {
         next.muted = false
         return next
     case let .hearingFailed(status, message):
-        guard phase == .sending else { return state }
+        guard state.clips > 0, phase == .sending || phase == .hearing else { return state }
         // 409: voice is off, has no key, the key was refused or the credits are spent
-        if status == 409 {
+        if status == 409 || status == nil {
             next.phase = .failed
-            next.failure = VoiceFailure(kind: .voice, message: message)
+            next.failure = VoiceFailure(kind: status == 409 ? .voice : .connection, message: message)
+            next.clips = 0
+            next.held = ""
+            next.holding = false
             return next
         }
-        if status == nil {
-            next.phase = .failed
-            next.failure = VoiceFailure(kind: .connection, message: message)
-            return next
-        }
-        next.phase = .listening
+        // the words before the clip that failed are dropped with it (he says it again); what he
+        // says on after it is a message of its own
         next.note = VoiceNote(kind: .hearingFailed, message: message)
+        next.clips = state.clips - 1
+        next.held = ""
+        if next.clips > 0 || phase == .hearing { return next }
+        next.phase = .listening
         return next
     case .turnStarted:
         next.turnDone = false

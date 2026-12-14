@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OFF, VOICE_WORDS, listens, phaseLabel, step, type VoiceEvent, type VoiceState } from "./voiceLoop";
+import { OFF, VOICE_WORDS, hears, listens, phaseLabel, step, type VoiceEvent, type VoiceState } from "./voiceLoop";
 
 function run(...events: VoiceEvent[]): VoiceState {
   return events.reduce(step, OFF);
@@ -200,5 +200,87 @@ describe("the voice loop", () => {
     expect(phaseLabel(run(...ASKED, { type: "say", text: "x" }))).toBe("Speaking");
     expect(phaseLabel(run(...ASKED, { type: "approval" }))).toBe("Waiting for your approval");
     expect(phaseLabel(OFF)).toBe("");
+  });
+});
+
+/**
+ * Voice round four, from the phone's trace: the microphone stays open while a clip is turned into
+ * text. The same cases are in the phone's VoiceLoopTests.swift.
+ */
+describe("hearing him while a clip is on its way", () => {
+  it("the trace: a faint sound is sent, he starts his sentence meanwhile, the faint sound's empty text costs nothing", () => {
+    let s = run(...OPEN, { type: "speech-start" }, { type: "speech-end" });
+    expect(s).toMatchObject({ phase: "sending", clips: 1 });
+    // 14497: he is talking while the faint sound is on its way
+    s = step(s, { type: "speech-start" });
+    expect(s.phase).toBe("hearing");
+    // the faint sound had no words: nothing is said about it, he is still heard
+    s = step(s, { type: "heard", text: "" });
+    expect(s).toMatchObject({ phase: "hearing", clips: 0, held: "", note: null });
+    s = step(s, { type: "speech-end" });
+    expect(s).toMatchObject({ phase: "sending", clips: 1 });
+    s = step(s, { type: "heard", text: "What is the weather in Haugesund right now?" });
+    expect(s).toMatchObject({ phase: "thinking", heard: "What is the weather in Haugesund right now?", clips: 0, held: "" });
+  });
+
+  it("a sentence that starts while the one before is being sent goes with it, as one message", () => {
+    let s = run(...OPEN, { type: "speech-start" }, { type: "speech-end" }, { type: "speech-start" });
+    s = step(s, { type: "heard", text: "Wake me at half past six" });
+    // he is still talking: the first part waits for the rest
+    expect(s).toMatchObject({ phase: "hearing", held: "Wake me at half past six" });
+    s = step(s, { type: "speech-end" });
+    s = step(s, { type: "heard", text: "tomorrow." });
+    expect(s).toMatchObject({ phase: "thinking", heard: "Wake me at half past six tomorrow." });
+  });
+
+  it("two clips on their way at once: the message goes when the last is back", () => {
+    let s = run(...OPEN, { type: "speech-start" }, { type: "speech-end" }, { type: "speech-start" }, { type: "speech-end" });
+    expect(s).toMatchObject({ phase: "sending", clips: 2 });
+    s = step(s, { type: "heard", text: "Turn the light" });
+    expect(s).toMatchObject({ phase: "sending", clips: 1, held: "Turn the light" });
+    s = step(s, { type: "heard", text: "up." });
+    expect(s).toMatchObject({ phase: "thinking", heard: "Turn the light up." });
+  });
+
+  it("a clip with no words and nothing after it says so and listens", () => {
+    let s = run(...OPEN, { type: "speech-start" }, { type: "speech-end" }, { type: "heard", text: "" });
+    expect(s).toMatchObject({ phase: "listening", note: { kind: "not-understood" } });
+  });
+
+  it("a cough while a clip is on its way is dropped, and the clip still goes", () => {
+    let s = run(...OPEN, { type: "speech-start" }, { type: "speech-end" }, { type: "speech-start" }, { type: "speech-dropped" });
+    expect(s).toMatchObject({ phase: "sending", clips: 1 });
+    s = step(s, { type: "heard", text: "Hello?" });
+    expect(s).toMatchObject({ phase: "thinking", heard: "Hello?" });
+  });
+
+  it("a tap while hearing sends what was heard so far", () => {
+    let s = run(...OPEN, { type: "speech-start" }, { type: "send-now" });
+    expect(s).toMatchObject({ phase: "sending", clips: 1 });
+    // not while holding (letting go sends), and not when nobody talks
+    expect(run(...OPEN, { type: "send-now" }).phase).toBe("listening");
+    expect(run(...OPEN, { type: "hold" }, { type: "send-now" })).toMatchObject({ phase: "hearing", holding: true });
+  });
+
+  it("push to talk works while a clip is on its way", () => {
+    let s = run(...OPEN, { type: "speech-start" }, { type: "speech-end" }, { type: "hold" });
+    expect(s).toMatchObject({ phase: "hearing", holding: true, clips: 1 });
+    s = step(s, { type: "release", enough: false });
+    expect(s).toMatchObject({ phase: "sending", clips: 1 });
+  });
+
+  it("a clip that could not be heard while he talks on: a note, and what he says on is heard", () => {
+    let s = run(...OPEN, { type: "speech-start" }, { type: "speech-end" }, { type: "speech-start" });
+    s = step(s, { type: "hearing-failed", status: 502, message: "ElevenLabs is down." });
+    expect(s).toMatchObject({ phase: "hearing", clips: 0, note: { kind: "hearing-failed" } });
+    // voice switched off meanwhile stops voice mode whatever
+    s = run(...OPEN, { type: "speech-start" }, { type: "speech-end" }, { type: "speech-start" });
+    s = step(s, { type: "hearing-failed", status: 409, message: "Voice is off." });
+    expect(s).toMatchObject({ phase: "failed", clips: 0 });
+  });
+
+  it("the microphone is heard in sending too, and nowhere else but listening and hearing", () => {
+    for (const phase of ["listening", "hearing", "sending"] as const) expect(hears(phase)).toBe(true);
+    for (const phase of ["off", "opening", "thinking", "speaking", "waiting", "failed"] as const) expect(hears(phase)).toBe(false);
   });
 });

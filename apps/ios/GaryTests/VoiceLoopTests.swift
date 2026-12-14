@@ -238,3 +238,110 @@ struct VoiceLoopTests {
         #expect(voicePhaseLabel(VoiceState.off) == "")
     }
 }
+
+/// Voice round four, from the phone's trace: the microphone stays open while a clip is turned into
+/// text. The desktop's lib/voiceLoop.test.ts has the same cases.
+@Suite("Hearing him while a clip is on its way")
+struct VoiceLoopHearingOnTests {
+    @Test func theTraceAFaintSoundIsSentHeStartsMeanwhileItsEmptyTextCostsNothing() {
+        var s = run(opened + [.speechStart, .speechEnd])
+        #expect(s.phase == .sending)
+        #expect(s.clips == 1)
+        // 14497: he is talking while the faint sound is on its way
+        s = voiceStep(s, .speechStart)
+        #expect(s.phase == .hearing)
+        // the faint sound had no words: nothing is said about it, he is still heard
+        s = voiceStep(s, .heard(""))
+        #expect(s.phase == .hearing)
+        #expect(s.clips == 0)
+        #expect(s.held == "")
+        #expect(s.note == nil)
+        s = voiceStep(s, .speechEnd)
+        #expect(s.phase == .sending)
+        #expect(s.clips == 1)
+        s = voiceStep(s, .heard("What is the weather in Haugesund right now?"))
+        #expect(s.phase == .thinking)
+        #expect(s.heard == "What is the weather in Haugesund right now?")
+        #expect(s.clips == 0)
+        #expect(s.held == "")
+    }
+
+    @Test func aSentenceThatStartsWhileTheOneBeforeIsBeingSentGoesWithItAsOneMessage() {
+        var s = run(opened + [.speechStart, .speechEnd, .speechStart])
+        s = voiceStep(s, .heard("Wake me at half past six"))
+        // he is still talking: the first part waits for the rest
+        #expect(s.phase == .hearing)
+        #expect(s.held == "Wake me at half past six")
+        s = voiceStep(s, .speechEnd)
+        s = voiceStep(s, .heard("tomorrow."))
+        #expect(s.phase == .thinking)
+        #expect(s.heard == "Wake me at half past six tomorrow.")
+    }
+
+    @Test func twoClipsOnTheirWayAtOnceTheMessageGoesWhenTheLastIsBack() {
+        var s = run(opened + [.speechStart, .speechEnd, .speechStart, .speechEnd])
+        #expect(s.phase == .sending)
+        #expect(s.clips == 2)
+        s = voiceStep(s, .heard("Turn the light"))
+        #expect(s.phase == .sending)
+        #expect(s.clips == 1)
+        #expect(s.held == "Turn the light")
+        s = voiceStep(s, .heard("up."))
+        #expect(s.phase == .thinking)
+        #expect(s.heard == "Turn the light up.")
+    }
+
+    @Test func aClipWithNoWordsAndNothingAfterItSaysSoAndListens() {
+        let s = run(opened + [.speechStart, .speechEnd, .heard("")])
+        #expect(s.phase == .listening)
+        #expect(s.note?.kind == .notUnderstood)
+    }
+
+    @Test func aCoughWhileAClipIsOnItsWayIsDroppedAndTheClipStillGoes() {
+        var s = run(opened + [.speechStart, .speechEnd, .speechStart, .speechDropped])
+        #expect(s.phase == .sending)
+        #expect(s.clips == 1)
+        s = voiceStep(s, .heard("Hello?"))
+        #expect(s.phase == .thinking)
+        #expect(s.heard == "Hello?")
+    }
+
+    @Test func aTapWhileHearingSendsWhatWasHeardSoFar() {
+        let s = run(opened + [.speechStart, .sendNow])
+        #expect(s.phase == .sending)
+        #expect(s.clips == 1)
+        // not while holding (letting go sends), and not when nobody talks
+        #expect(run(opened + [.sendNow]).phase == .listening)
+        let held = run(opened + [.hold, .sendNow])
+        #expect(held.phase == .hearing)
+        #expect(held.holding)
+    }
+
+    @Test func pushToTalkWorksWhileAClipIsOnItsWay() {
+        var s = run(opened + [.speechStart, .speechEnd, .hold])
+        #expect(s.phase == .hearing)
+        #expect(s.holding)
+        #expect(s.clips == 1)
+        s = voiceStep(s, .release(enough: false))
+        #expect(s.phase == .sending)
+        #expect(s.clips == 1)
+    }
+
+    @Test func aClipThatCouldNotBeHeardWhileHeTalksOnANoteAndWhatHeSaysOnIsHeard() {
+        var s = run(opened + [.speechStart, .speechEnd, .speechStart])
+        s = voiceStep(s, .hearingFailed(status: 502, message: "ElevenLabs is down."))
+        #expect(s.phase == .hearing)
+        #expect(s.clips == 0)
+        #expect(s.note?.kind == .hearingFailed)
+        // voice switched off meanwhile stops voice mode whatever
+        s = run(opened + [.speechStart, .speechEnd, .speechStart])
+        s = voiceStep(s, .hearingFailed(status: 409, message: "Voice is off."))
+        #expect(s.phase == .failed)
+        #expect(s.clips == 0)
+    }
+
+    @Test func theMicrophoneIsHeardInSendingTooAndNowhereElseButListeningAndHearing() {
+        for phase: VoicePhase in [.listening, .hearing, .sending] { #expect(voiceHears(phase)) }
+        for phase: VoicePhase in [.off, .opening, .thinking, .speaking, .waiting, .failed] { #expect(!voiceHears(phase)) }
+    }
+}

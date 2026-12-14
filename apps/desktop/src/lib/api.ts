@@ -44,6 +44,8 @@ export const VOICE_MODEL_API = 28;
 /** Voice, third round: `model` "" is a fast model by itself (`fast`), "chat" the chat's own; the
  * language heard goes with the turn and each clip; the speech models; the trace (`trace`). */
 export const VOICE_THREE_API = 29;
+/** Voice, fourth round: key terms, the speech to text models, kept recordings. */
+export const VOICE_FOUR_API = 31;
 
 /** GET /v1/voice and `voice` in /v1/config (API 25). */
 export interface VoiceSettings {
@@ -68,6 +70,14 @@ export interface VoiceSettings {
   trace?: boolean;
   /** API 29: the fast model each provider talks on when `model` is "", as provider/model. */
   fast?: Record<string, string>;
+  /** API 31: his key terms, sent with every clip. */
+  key_terms?: string[];
+  /** API 31: this home's names (Gary, the agents, the MCP servers), sent after his by itself. */
+  auto_terms?: string[];
+  /** API 31: the speech to text models to choose from, the default first. */
+  stt_models?: string[];
+  /** API 31: his last spoken clips are kept on Gary for finding faults. */
+  keep_clips?: boolean;
 }
 
 /** A text-to-speech model of the account (GET /v1/voice/models, API 29). */
@@ -1546,10 +1556,13 @@ export class GaryClient {
   voiceUsage() {
     return this.get<VoiceUsage>("/v1/voice/usage");
   }
-  /** A recording as text. `type` is the recording's media type (audio/webm, audio/mp4...). */
-  async transcribe(audio: Blob, signal?: AbortSignal): Promise<{ text: string; language: string; ms: number }> {
+  /** A recording as text. `type` is the recording's media type (audio/wav, audio/mp4...).
+   * `trace`: voice mode's trace session, kept with the clip when Gary keeps recordings (API 31;
+   * an older Gary ignores it). */
+  async transcribe(audio: Blob, signal?: AbortSignal, trace = ""): Promise<{ text: string; language: string; ms: number }> {
     const type = (audio.type || "audio/webm").split(";")[0].trim();
-    const response = await this.send("POST", "/v1/voice/transcribe", undefined, signal, true, {
+    const query = trace ? `?trace=${enc(trace)}` : "";
+    const response = await this.send("POST", `/v1/voice/transcribe${query}`, undefined, signal, true, {
       data: await audio.arrayBuffer(),
       headers: { "Content-Type": type },
     });

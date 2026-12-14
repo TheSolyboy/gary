@@ -7,8 +7,9 @@ import UIKit
 // Gary is saying as captions under it; the transcript stays above, scrollable as always. An
 // approval shows here, over the visualizer, and is answered here by hand (never by voice).
 //
-// Tap the visualizer to stop Gary talking; press and hold it to talk in a noisy room (it sends
-// when you let go); End leaves voice mode. The chat stays.
+// Tap the visualizer to stop Gary talking; while he is heard, a tap (or Send now) sends what was
+// heard so far; press and hold it to talk in a noisy room (it sends when you let go); End leaves
+// voice mode. The chat stays.
 
 /// A press on the visualizer longer than this is push to talk; shorter is a tap.
 private let holdAfter: Duration = .milliseconds(280)
@@ -81,8 +82,8 @@ struct VoicePanel: View {
                 .accessibilityElement()
                 .accessibilityLabel(stageLabel(state))
                 .accessibilityAddTraits(.isButton)
-                .accessibilityHint(state.phase == .speaking || state.phase == .thinking ? "Stops Gary talking" : "")
-                .accessibilityAction { voice.interrupt() }
+                .accessibilityHint(stageHint(state))
+                .accessibilityAction { tapped() }
                 .accessibilityAction(named: holding ? "Send what I said" : "Talk now") {
                     // VoiceOver cannot hold: one action starts the recording, the next sends it
                     if holding {
@@ -134,6 +135,7 @@ struct VoicePanel: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("voice-state")
                 Spacer(minLength: 0)
+                sendButton(state)
                 Button {
                     voice.close()
                 } label: {
@@ -245,9 +247,42 @@ struct VoicePanel: View {
                 if wasHolding {
                     voice.release()
                 } else {
-                    voice.interrupt()
+                    tapped()
                 }
             }
+    }
+
+    /// A tap: while he is heard it sends what was heard so far, else it stops Gary talking.
+    private func tapped() {
+        if voice.state.phase == .hearing {
+            voice.sendNow()
+        } else {
+            voice.interrupt()
+        }
+    }
+
+    /// Send now, while he is heard: what was heard so far goes at once.
+    @ViewBuilder
+    private func sendButton(_ state: VoiceState) -> some View {
+        if state.phase == .hearing && !state.holding {
+            Button {
+                voice.sendNow()
+            } label: {
+                Label("Send now", systemImage: "arrow.up")
+                    .font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
+            }
+            .buttonStyle(GaryButtonStyle(kind: .orange))
+            .accessibilityLabel("Send what you said now")
+            .accessibilityIdentifier("voice-send")
+        }
+    }
+
+    private func stageHint(_ state: VoiceState) -> String {
+        switch state.phase {
+        case .speaking, .thinking: "Stops Gary talking"
+        case .hearing: state.holding ? "" : "Sends what you said now"
+        default: ""
+        }
     }
 
     private func stageLabel(_ state: VoiceState) -> String {
@@ -272,7 +307,8 @@ struct VoicePanel: View {
     private func hint(_ state: VoiceState) -> String? {
         switch state.phase {
         case .speaking, .thinking: "Tap the light to stop him."
-        case .listening, .hearing: "Talk when you are ready. Hold the light to talk in a noisy room."
+        case .hearing: state.holding ? "Let go to send." : "Tap the light or Send now to send it now."
+        case .listening, .sending: "Talk when you are ready. Hold the light to talk in a noisy room."
         default: nil
         }
     }

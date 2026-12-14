@@ -4,8 +4,9 @@
  * above, scrollable as always. An approval shows here, over the visualizer, and is answered here
  * by hand (never by voice).
  *
- * Tap the visualizer (or Space, or Esc) to stop Gary talking; press and hold it (or hold Space)
- * to talk in a noisy room; Esc while listening, or End, leaves voice mode. The chat stays.
+ * Tap the visualizer (or Space, or Esc) to stop Gary talking; while he is heard, a tap (or Space,
+ * or Send now) sends what was heard so far; press and hold it (or hold Space) to talk in a noisy
+ * room; Esc while listening, or End, leaves voice mode. The chat stays.
  */
 
 import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
@@ -100,6 +101,9 @@ export function VoicePanel({
       if (holding.current) {
         holding.current = false;
         voice.release();
+      } else if (!typing(event.target)) {
+        // a tap of Space while he is heard sends what was heard
+        voice.sendNow();
       }
     };
     window.addEventListener("keydown", down);
@@ -122,10 +126,11 @@ export function VoicePanel({
   }, []);
   const lift = useCallback(() => {
     if (pressed.current !== null) {
-      // a tap: stop him talking
+      // a tap: send what was heard while he is heard, else stop Gary talking
       window.clearTimeout(pressed.current);
       pressed.current = null;
-      voice.interrupt();
+      if (voice.state.phase === "hearing") voice.sendNow();
+      else voice.interrupt();
       return;
     }
     if (holding.current) {
@@ -143,9 +148,12 @@ export function VoicePanel({
   const hint =
     phase === "speaking" || phase === "thinking"
       ? "Tap, Space or Esc to stop him"
-      : phase === "listening" || phase === "hearing"
-        ? "Hold to talk in a noisy room. Esc leaves"
-        : "";
+      : phase === "hearing" && !state.holding
+        ? "Tap or Space sends it now"
+        : phase === "listening" || phase === "hearing" || phase === "sending"
+          ? "Hold to talk in a noisy room. Esc leaves"
+          : "";
+  const sendable = phase === "hearing" && !state.holding;
 
   return (
     <div
@@ -276,7 +284,7 @@ export function VoicePanel({
             className="vm-stage"
             role="button"
             tabIndex={-1}
-            aria-label={phase === "speaking" ? "Stop Gary talking" : "Hold to talk"}
+            aria-label={phase === "speaking" ? "Stop Gary talking" : sendable ? "Send what I said now" : "Hold to talk"}
             onPointerDown={press}
             onPointerUp={lift}
             onPointerCancel={lift}
@@ -308,6 +316,12 @@ export function VoicePanel({
               </span>
             )}
             <span className="vhint">{hint}</span>
+            {sendable && (
+              <button {...part("button", "button-primary")} className="ab vsend" onClick={() => voice.sendNow()} data-testid="voice-send" title="Send what was heard (Space)">
+                <Icon name="send" small />
+                Send now
+              </button>
+            )}
             <button {...part("button")} className="ab" onClick={() => voice.close()} data-testid="voice-end" title="End voice mode (Esc)">
               <Icon name="x" small />
               End
