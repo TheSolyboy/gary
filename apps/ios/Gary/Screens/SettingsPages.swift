@@ -1264,6 +1264,92 @@ struct VoicePage: View {
     }
 }
 
+/// How Gary hears you (API 31, the desktop's rows under Listening): the speech to text model, his
+/// key terms with what Gary sends by itself, and kept recordings for finding faults.
+struct VoiceHearingSettings: View {
+    let voice: VoiceSettings
+    @Environment(AppModel.self) private var app
+    /// The key terms as he types them, saved with Save.
+    @State private var terms = ""
+    @State private var termsProblem: String?
+
+    var body: some View {
+        Section {
+            model
+            keyTerms
+            SettingToggle(
+                title: voiceKeepClipsLabel, hint: voiceKeepClipsHint, on: voice.keepClips == true,
+                disabled: app.savingConfig
+            ) { on in
+                Task { await app.changeConfig(["voice": .object(["keep_clips": .bool(on)])]) }
+            }
+            .accessibilityIdentifier("voice-keep-clips")
+        } header: {
+            Text("Hearing you")
+        }
+        .listRowBackground(dim)
+        .onAppear { terms = voiceKeyTermsText(voice.keyTerms) }
+        .onChange(of: voice.keyTerms) { _, saved in terms = voiceKeyTermsText(saved) }
+    }
+
+    private var model: some View {
+        let known = voice.sttModels.contains(voice.sttModel)
+        return VStack(alignment: .leading, spacing: 6) {
+            Picker(
+                selection: Binding(
+                    get: { voice.sttModel },
+                    set: { id in Task { await app.changeConfig(["voice": .object(["stt_model": .string(id)])]) } })
+            ) {
+                if !known && !voice.sttModel.isEmpty {
+                    Text(voiceHearingModelName(voice.sttModel)).tag(voice.sttModel)
+                }
+                ForEach(voice.sttModels, id: \.self) { id in
+                    Text(voiceHearingModelName(id)).tag(id)
+                }
+            } label: {
+                Text("Hearing model").font(Typeface.callout)
+            }
+            .disabled(app.savingConfig)
+            .accessibilityIdentifier("voice-stt-model")
+            Text(voiceHearingModelHint(voice.sttModel))
+                .font(Typeface.small)
+                .foregroundStyle(Palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var keyTerms: some View {
+        let changed = voiceKeyTerms(terms) != voice.keyTerms
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Key terms").font(Typeface.callout)
+            TextField("Haugesund, Karmøy", text: $terms, axis: .vertical)
+                .font(Typeface.callout)
+                .lineLimit(1...4)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("voice-key-terms")
+            if changed {
+                Button("Save key terms") { Task { await save() } }
+                    .buttonStyle(GaryButtonStyle(kind: .orange))
+                    .disabled(app.savingConfig)
+                    .accessibilityIdentifier("voice-key-terms-save")
+            }
+            Text(termsProblem ?? voiceKeyTermsHint(voice.autoTerms))
+                .font(Typeface.small)
+                .foregroundStyle(termsProblem == nil ? Palette.muted : Palette.error)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("voice-key-terms-hint")
+        }
+    }
+
+    private func save() async {
+        let list: [JSONValue] = voiceKeyTerms(terms).map { .string($0) }
+        let saved = await app.changeConfig(["voice": .object(["key_terms": .array(list)])])
+        // the daemon says why a term cannot be one (too long, a bracket)
+        termsProblem = saved ? nil : app.configProblem
+    }
+}
+
 /// Voice mode's part of Settings > Voice, as the desktop's page has it.
 struct VoiceModeSettings: View {
     @Environment(AppModel.self) private var app
@@ -1286,6 +1372,7 @@ struct VoiceModeSettings: View {
                 spoken(config, voice)
                 if voice.ready { picker(voice) }
                 listening(voice)
+                if hasVoiceFour(app.health?.api) { VoiceHearingSettings(voice: voice) }
                 thisPhone
                 if voice.ready, (app.health?.api ?? 1) >= voiceUsageAPI { credits }
             } else if let config = app.config, config.voice == nil {

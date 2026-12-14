@@ -36,6 +36,7 @@ import {
   MEMORY_EDIT_API,
   MIN_API,
   VOICE_MODEL_API,
+  VOICE_FOUR_API,
   VOICE_THREE_API,
   VOICE_USAGE_API,
   type SpeechModelInfo,
@@ -76,6 +77,7 @@ import { AUTO_EFFORT, SAME_AS_CHAT, voiceModelChoices } from "../lib/voiceWho";
 import { playClip } from "../lib/voiceAudio";
 import { ConnectionForm } from "./ConnectionForm";
 import { part } from "../lib/parts";
+import { KEEP_CLIPS_HINT, KEEP_CLIPS_LABEL, hearingModelHint, hearingModelName, keyTerms, keyTermsHint, keyTermsText } from "../lib/voiceHearing";
 
 // The iPhone app's pairing code (and its QR library) only in the app: the web UI has no token.
 // The mode is compared here, not through WEB, so the web build drops the import entirely.
@@ -874,6 +876,9 @@ function VoiceSection({
           )}
         </select>
       </Row>
+      {(health.api ?? 1) >= VOICE_FOUR_API && voice.stt_models && (
+        <VoiceHearing voice={voice} change={change} busy={busy} />
+      )}
       <VoiceWho voice={voice} change={change} busy={busy} chatModel={config.model} />
       {three && "trace" in voice && (
         <Row
@@ -918,6 +923,74 @@ function VoiceSection({
         </>
       )}
     </Section>
+  );
+}
+
+/** How Gary hears you (API 31): the speech to text model, his key terms, kept recordings. */
+export function VoiceHearing({
+  voice,
+  change,
+  busy,
+}: {
+  voice: VoiceSettings;
+  change: (changes: Record<string, unknown>) => Promise<void>;
+  busy: boolean;
+}) {
+  const saved = keyTermsText(voice.key_terms ?? []);
+  const [terms, setTerms] = useState(saved);
+  useEffect(() => setTerms(saved), [saved]);
+  const models = voice.stt_models ?? [];
+  const changed = keyTermsText(keyTerms(terms)) !== saved;
+  // a term the daemon refuses (too long, a bracket) is said at the top of the page, as any change
+  const save = () => change({ voice: { key_terms: keyTerms(terms) } });
+  return (
+    <>
+      <Row label="Hearing model" hint={hearingModelHint(voice.stt_model)} wide>
+        <select
+          className="finput"
+          value={voice.stt_model}
+          disabled={busy}
+          onChange={(e) => void change({ voice: { stt_model: e.target.value } })}
+          aria-label="Hearing model"
+          data-testid="voice-stt-model"
+        >
+          {!models.includes(voice.stt_model) && <option value={voice.stt_model}>{hearingModelName(voice.stt_model)}</option>}
+          {models.map((id) => (
+            <option key={id} value={id}>
+              {hearingModelName(id)}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row label="Key terms" hint={keyTermsHint(voice.auto_terms ?? [])} wide>
+        <span className="vterms">
+          <input
+            className="finput"
+            value={terms}
+            placeholder="Haugesund, Karmøy"
+            disabled={busy}
+            onChange={(e) => setTerms(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && changed && void save()}
+            aria-label="Key terms"
+            data-testid="voice-key-terms"
+          />
+          {changed && (
+            <button {...part("button", "button-primary")} className="ab vsend" disabled={busy} onClick={() => void save()} data-testid="voice-key-terms-save">
+              Save
+            </button>
+          )}
+        </span>
+      </Row>
+      <Row label={KEEP_CLIPS_LABEL} hint={KEEP_CLIPS_HINT} wide>
+        <Switch
+          on={voice.keep_clips === true}
+          disabled={busy}
+          label={KEEP_CLIPS_LABEL}
+          onChange={(on) => void change({ voice: { keep_clips: on } })}
+          testId="voice-keep-clips"
+        />
+      </Row>
+    </>
   );
 }
 
