@@ -1,11 +1,17 @@
 /**
  * When a spoken message has ended, from the microphone's level frame by frame.
  *
- * Every number that decides it is in `ENDING`, the one place to tune it: a pause between words
- * or sentences must not end the recording, and the recording must not wait long after the
- * person is done. The level is compared with a noise floor that follows the room (it falls at
- * once to a quieter level and rises slowly), so a fan or a street does not count as speech.
- * A recording with too little speech in it (a cough, a click, a door) is dropped, not sent.
+ * Every number that decides it is in `ENDING`, the one place to tune it (the phone's VoiceEnd.swift
+ * and the daemon's gary/voice/ending.py are the same detector; tests/voice_ending_cases.json holds
+ * frames and the events all three must give). A frame is speech when it is clearly over the room's
+ * noise floor. The floor follows the room and is never below the quietest level of the last
+ * `roomMs`, nor below a level that has held steady for `steadyMs`, so a fan, a car or a phone whose
+ * gain rose stops counting as speech even while a message goes on. Inside a message a frame also
+ * counts only when it is within `voiceRangeDb` of his own voice in that message, so music or a TV
+ * well under his voice does not hold the message open, and a weak sound breaks a quiet spell only
+ * when it lasts `burstMs`. A message ends after `endMs` with no speech. One with too little speech
+ * in it (a cough, a click), or whose loudest part was never clearly over the room as it is at its
+ * end (the room got louder and nobody spoke), is dropped, not sent.
  */
 
 export const ENDING = {
@@ -26,14 +32,29 @@ export const ENDING = {
   /** The floor before anything is heard, and the range it may move in. */
   floorDb: -60,
   floorMinDb: -75,
-  floorMaxDb: -28,
+  floorMaxDb: -22,
   /** How fast the floor rises towards a louder room, per second (a share of the gap). */
   floorRise: 0.35,
   /** The first this-many ms after the microphone opens only listen to the room. */
   warmMs: 300,
+  /** The floor is never below the quietest level of this long... */
+  roomMs: 2000,
+  /** ...nor below a level that has held this long within `steadyDb` (a fan, a hum: speech is
+   * never that even). */
+  steadyMs: 1000,
+  steadyDb: 8,
+  /** In a message, a frame this far under his voice is not his speech (music, a TV). */
+  voiceRangeDb: 18,
+  /** In a message, a weaker sound breaks a quiet spell only after this much of it in a row. */
+  burstMs: 100,
+  /** His voice's level rises towards a louder frame this fast, and falls this many dB a second. */
+  voiceRiseMs: 150,
+  voiceFallDb: 3,
+  /** A message's recording starts this long before its start was noticed. */
+  leadMs: 600,
 } as const;
 
-export type Ending = typeof ENDING;
+export type Ending = { readonly [K in keyof typeof ENDING]: number };
 
 /** dB full scale of an RMS level (0..1); silence is -100. */
 export function dbOf(rms: number): number {
@@ -49,17 +70,29 @@ export function rmsOf(samples: ArrayLike<number>): number {
 
 export type EndEvent = "start" | "end" | "drop" | null;
 
+const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
+
 export class EndOfSpeech {
   floor: number;
   /** Speech has started (a message is being said). */
   speaking = false;
   /** Milliseconds of speech heard since the start. */
   voicedMs = 0;
+  /** Milliseconds since the last speech, in a message. */
+  quietMs = 0;
+  /** Milliseconds since the start. */
+  lengthMs = 0;
+  /** His voice's level in this message (-100 before it is known), and its highest. */
+  voice = -100;
+  loudest = -100;
   private run = 0;
-  private quiet = 0;
-  private length = 0;
+  private runTop = -100;
+  private burst = 0;
   private warm = 0;
   private warmSum = 0;
+  /** The last frames, oldest first, as [dB, ms]. */
+  private room: [number, number][] = [];
+  private roomMs = 0;
 
   constructor(private readonly tune: Ending = ENDING) {
     this.floor = tune.floorDb;
@@ -68,50 +101,81 @@ export class EndOfSpeech {
   /** One frame of `ms` milliseconds at `db`. Says when a message starts, ends, or is dropped. */
   feed(db: number, ms: number): EndEvent {
     const t = this.tune;
+    this.remember(db, ms);
     if (this.warm < t.warmMs) {
       // the room: the floor is the average of the first frames
       this.warm += ms;
       this.warmSum += db * ms;
-      this.floor = Math.max(t.floorMinDb, Math.min(t.floorMaxDb, this.warmSum / this.warm));
+      this.floor = clamp(this.warmSum / this.warm, t.floorMinDb, t.floorMaxDb);
       return null;
     }
     const over = this.speaking ? t.overFloorDb - t.holdDb : t.overFloorDb;
-    const voiced = db > t.quietestDb && db > this.floor + over;
+    let voiced = db > t.quietestDb && db > this.floor + over;
+    if (this.speaking && db <= this.voice - t.voiceRangeDb) voiced = false;
     if (!voiced) this.follow(db, ms);
+    // the room as it is now: never below its quietest level of the last roomMs, nor below a
+    // level that has held steady for steadyMs
+    const room = this.span(t.roomMs);
+    if (room) this.floor = Math.max(this.floor, clamp(room[0], t.floorMinDb, t.floorMaxDb));
+    const steady = this.span(t.steadyMs);
+    if (steady && steady[1] - steady[0] <= t.steadyDb) {
+      this.floor = Math.max(this.floor, clamp(steady[0], t.floorMinDb, t.floorMaxDb));
+    }
     if (!this.speaking) {
-      this.run = voiced ? this.run + ms : 0;
+      if (voiced) {
+        this.run += ms;
+        this.runTop = Math.max(this.runTop, db);
+      } else {
+        this.run = 0;
+        this.runTop = -100;
+      }
       if (this.run >= t.startMs) {
         this.speaking = true;
         this.voicedMs = this.run;
-        this.quiet = 0;
-        this.length = this.run;
+        this.quietMs = 0;
+        this.lengthMs = this.run;
+        this.voice = this.loudest = this.runTop;
+        this.burst = this.run;
         return "start";
       }
       return null;
     }
-    this.length += ms;
+    this.lengthMs += ms;
     if (voiced) {
       this.voicedMs += ms;
-      this.quiet = 0;
+      this.burst += ms;
+      // his voice breaks a quiet spell at once; a weaker sound (a beat under it, a click) only
+      // when it goes on for a moment
+      const strong = db > this.voice - t.voiceRangeDb / 2;
+      this.quietMs = strong || this.burst >= t.burstMs ? 0 : this.quietMs + ms;
+      if (this.voice <= -100) this.voice = db;
+      else if (db > this.voice) this.voice += (db - this.voice) * Math.min(1, ms / t.voiceRiseMs);
+      else this.voice = Math.max(db, this.voice - (t.voiceFallDb * ms) / 1000);
+      this.loudest = Math.max(this.loudest, this.voice);
     } else {
-      this.quiet += ms;
+      this.burst = 0;
+      this.quietMs += ms;
     }
-    if (this.quiet >= t.endMs || this.length >= t.longestMs) {
-      const enough = this.voicedMs >= t.leastSpeechMs;
+    if (this.quietMs >= t.endMs || this.lengthMs >= t.longestMs) {
+      const heard = this.voicedMs >= t.leastSpeechMs;
+      const clear = this.loudest > this.floor + t.overFloorDb - t.holdDb;
       this.reset();
-      return enough ? "end" : "drop";
+      return heard && clear ? "end" : "drop";
     }
     return null;
   }
 
   /** He is already talking (he talked over Gary): a message has started. */
   begin(): void {
+    const t = this.tune;
     this.speaking = true;
-    this.voicedMs = this.tune.startMs;
+    this.voicedMs = t.startMs;
+    this.quietMs = 0;
+    this.lengthMs = t.startMs;
+    this.voice = this.loudest = -100; // learnt from his next frames
     this.run = 0;
-    this.quiet = 0;
-    this.length = this.tune.startMs;
-    this.warm = this.tune.warmMs;
+    this.burst = t.startMs;
+    this.warm = t.warmMs;
   }
 
   /** Whether what was heard so far is enough to send (push to talk ends on release). */
@@ -123,15 +187,42 @@ export class EndOfSpeech {
   reset(): void {
     this.speaking = false;
     this.voicedMs = 0;
+    this.quietMs = 0;
+    this.lengthMs = 0;
+    this.voice = -100;
+    this.loudest = -100;
     this.run = 0;
-    this.quiet = 0;
-    this.length = 0;
+    this.runTop = -100;
+    this.burst = 0;
+  }
+
+  private remember(db: number, ms: number): void {
+    this.room.push([db, ms]);
+    this.roomMs += ms;
+    const keep = Math.max(this.tune.roomMs, this.tune.steadyMs);
+    while (this.room.length > 1 && this.roomMs - this.room[0][1] >= keep) this.roomMs -= this.room.shift()![1];
+  }
+
+  /** The quietest and loudest of the newest frames that make up `ms`, or null while fewer than
+   * that were heard. */
+  private span(ms: number): [number, number] | null {
+    let low = 100;
+    let high = -200;
+    let seen = 0;
+    for (let i = this.room.length - 1; i >= 0; i--) {
+      const [db, length] = this.room[i];
+      low = Math.min(low, db);
+      high = Math.max(high, db);
+      seen += length;
+      if (seen >= ms) return [low, high];
+    }
+    return null;
   }
 
   /** The floor drops to a quieter frame at once and creeps up towards a louder room. */
   private follow(db: number, ms: number): void {
     const t = this.tune;
-    const level = Math.max(t.floorMinDb, Math.min(t.floorMaxDb, db));
+    const level = clamp(db, t.floorMinDb, t.floorMaxDb);
     if (level < this.floor) this.floor = level;
     else this.floor += (level - this.floor) * Math.min(1, (t.floorRise * ms) / 1000);
   }

@@ -116,6 +116,82 @@ struct VoiceEndTests {
     }
 }
 
+/// The cases the desktop, the phone and the daemon's replay script share (VoiceEndCases.swift is
+/// tests/voice_ending_cases.json, written by scripts/voice_ending_cases.py from the phone's trace of
+/// voice round four).
+private struct SharedCases: Decodable {
+    struct Case: Decodable {
+        let name: String
+        let what: String
+        let stops: [Int]
+        let most_after: Int
+        let frames: [Double]
+        let events: [[SharedValue]]
+    }
+
+    let frame_ms: Int
+    let ending: [String: Double]
+    let cases: [Case]
+}
+
+/// An event's kind or time, as the JSON has them side by side.
+private enum SharedValue: Decodable, Equatable {
+    case text(String)
+    case number(Int)
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if let number = try? value.decode(Int.self) {
+            self = .number(number)
+        } else {
+            self = .text(try value.decode(String.self))
+        }
+    }
+}
+
+private func sharedCases() throws -> SharedCases {
+    try JSONDecoder().decode(SharedCases.self, from: Data(voiceEndCasesJSON.utf8))
+}
+
+@Suite("The shared cases (desktop, phone and the replay script give the same events)")
+struct VoiceEndSharedTests {
+    @Test func hasTheSameSettings() throws {
+        let shared = try sharedCases()
+        var camel: [String: Double] = [:]
+        for (key, value) in shared.ending {
+            let parts = key.split(separator: "_").map(String.init)
+            let name = parts[0] + parts.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+            camel[name] = value
+        }
+        var mine: [String: Double] = [:]
+        for (name, value) in Ending.standard.named { mine[name] = value }
+        #expect(mine == camel)
+    }
+
+    @Test func eachCaseGivesTheSameEventsAndEndsSoonAfterHeStops() throws {
+        let shared = try sharedCases()
+        #expect(shared.cases.count >= 9)
+        for c in shared.cases {
+            let detector = EndOfSpeech()
+            var events: [[SharedValue]] = []
+            for (i, db) in c.frames.enumerated() {
+                if let event = detector.feed(db, Double(shared.frame_ms)) {
+                    events.append([.text(event.rawValue), .number((i + 1) * shared.frame_ms)])
+                }
+            }
+            var ends: [Int] = []
+            for event in events where event.first == .text("end") {
+                if case let .number(at) = event[1] { ends.append(at) }
+            }
+            #expect(ends.count == c.stops.count, "\(c.name): \(events)")
+            for (stop, end) in zip(c.stops, ends) {
+                #expect(end >= stop && end - stop <= c.most_after, "\(c.name): ended at \(end), he stopped at \(stop)")
+            }
+            #expect(events == c.events, "\(c.name)")
+        }
+    }
+}
+
 /// Gary's playing level: words with pauses.
 private func gary(_ i: Int) -> Double {
     i % 30 < 22 ? -24 + 4 * sin(Double(i) * 0.7) : -80

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ENDING, EndOfSpeech, TALK_OVER, TalkOver, dbOf, rmsOf, type EndEvent } from "./voiceEnd";
 
@@ -99,6 +100,51 @@ describe("when a spoken message ends", () => {
     expect(rmsOf([1, -1, 1, -1])).toBe(1);
     expect(rmsOf([])).toBe(0);
   });
+});
+
+/**
+ * The cases the desktop, the phone and the daemon's replay script share (tests/voice_ending_cases
+ * .json, written by scripts/voice_ending_cases.py from the phone's trace of voice round four):
+ * each must give exactly the events the Python detector gave, and each message must end soon
+ * after he stopped talking.
+ */
+interface SharedCase {
+  name: string;
+  what: string;
+  stops: number[];
+  most_after: number;
+  frames: number[];
+  events: [string, number][];
+}
+const shared: { frame_ms: number; ending: Record<string, number>; cases: SharedCase[] } = JSON.parse(
+  readFileSync(new URL("../../../../tests/voice_ending_cases.json", import.meta.url), "utf8"),
+);
+
+describe("the shared cases (desktop, phone and the replay script give the same events)", () => {
+  it("has the same settings", () => {
+    const camel = (key: string) => key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+    const settings = Object.fromEntries(Object.entries(shared.ending).map(([k, v]) => [camel(k), v]));
+    expect({ ...ENDING }).toEqual(settings);
+  });
+
+  for (const c of shared.cases) {
+    it(`${c.name}: ${c.what}`, () => {
+      const detector = new EndOfSpeech();
+      const events: [string, number][] = [];
+      c.frames.forEach((db, i) => {
+        const event = detector.feed(db, shared.frame_ms);
+        if (event) events.push([event, (i + 1) * shared.frame_ms]);
+      });
+      // each message he said ended, soon after he stopped
+      const ends = events.filter(([e]) => e === "end").map(([, at]) => at);
+      expect(ends.length, JSON.stringify(events)).toBe(c.stops.length);
+      c.stops.forEach((stop, i) => {
+        expect(ends[i]).toBeGreaterThanOrEqual(stop);
+        expect(ends[i] - stop).toBeLessThanOrEqual(c.most_after);
+      });
+      expect(events).toEqual(c.events);
+    });
+  }
 });
 
 describe("talking over Gary", () => {
