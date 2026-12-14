@@ -37,10 +37,12 @@ final class VoiceFourTests: XCTestCase {
         let hint = app.descendants(matching: .any).matching(identifier: "voice-key-terms-hint").firstMatch
         XCTAssertTrue(hint.exists)
         XCTAssertTrue(hint.label.contains("Gary also sends Gary, Merlin"), "the names Gary adds are not said: \(hint.label)")
-        app.swipeUp()
-        let keep = app.descendants(matching: .any).matching(identifier: "voice-keep-clips").firstMatch
-        XCTAssertTrue(keep.waitForExistence(timeout: 5), "no switch for kept recordings")
+        // the picture while the key terms are in view (the section's top with them)
         self.keep(app, "settings-voice-hearing")
+        let keep = app.descendants(matching: .any).matching(identifier: "voice-keep-clips").firstMatch
+        if !(keep.exists && keep.isHittable) { app.swipeUp() }
+        XCTAssertTrue(keep.waitForExistence(timeout: 5), "no switch for kept recordings")
+        self.keep(app, "settings-voice-kept-recordings")
     }
 
     // --- helpers -------------------------------------------------------------------------------

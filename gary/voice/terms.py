@@ -38,7 +38,7 @@ def problem(term: object) -> str | None:
 
 
 def _name(text: str) -> str:
-    """A name as a key term: `garasjebok-supabase` is `garasjebok supabase`; empty when it cannot
+    """A name as a key term: `home-assistant` is `home assistant`; empty when it cannot
     be one."""
     words = " ".join(FORBIDDEN.sub(" ", text.replace("_", " ").replace("-", " ")).split())
     return words if problem(words) is None else ""
