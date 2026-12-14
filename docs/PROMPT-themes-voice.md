@@ -824,6 +824,85 @@ may compile: push the branch and run `gh workflow run ios.yml -R TheSolyboy/gary
 simulator and makes screenshots: `gh run watch`, `gh run view --log-failed`, `gh run download`),
 and look at the screenshots of what you changed.
 
+## Voice, fourth round (phase 17): hearing him, on a real phone
+
+The owner tried build 30 on his iPhone against his own Gary and said (translated):
+
+> Still doesn't work. I talked and it heard completely wrong: I asked about the weather in
+> Haugesund and it thought I asked what was in my head. And this time it did start listening,
+> but it was not sent when I was done talking.
+
+The phone's trace of that session (the daemon keeps them; this is the whole of it, times in ms):
+
+```
+308    listening            (mode Default, built-in microphone, speaker, no voice processing)
+1213   speech_start  floor -62.1 db -46.6
+3481   speech_end    floor -61.7 db -58.8        -> heard "Halloes." (he said "Hallo")
+...    Gary answers; 11516 played -> listening
+12116  speech_start  floor -60.8 db -44.5        (0.6 s after Gary's last word; a faint sound)
+13615  speech_end    floor -63.2 db -61.8        -> transcribe: 0 chars, 734 ms -> 14349 listening
+14497  speech_start  floor -63.2 db -25.8        (already loud: he was talking before 14349)
+19315  speech_end                                -> heard "Eh, eh, vet du hva jeg har i hodet
+                                                    sånn her akkurat nå?" (he asked what the
+                                                    weather in Haugesund is right now)
+...    Gary answers; 33685 played -> listening
+34719  speech_start  floor -61.9 db -13.6
+61549  close   (27 seconds in "hearing"; no speech_end ever came; he gave up)
+```
+
+Three faults, each to be reproduced in a test before it is fixed:
+
+1. **It never stopped hearing.** After he finished, 27 seconds passed without a speech end.
+   The end-of-speech detector (`apps/desktop/src/lib/voiceEnd.ts` and GaryKit's
+   `VoiceEnd.swift`, the same logic) only lets its noise floor follow frames that are not
+   speech, so once the room is more than a few dB over the old floor (a fan, a car, a TV, the
+   phone's own gain rising after he stops), every frame counts as speech and nothing brings it
+   back. What done means: a message ends about a second after he stops, whatever the room
+   does after or during it (a steady noise that starts mid-sentence, a room 30 dB louder than
+   when the microphone opened, music), and still does not cut him off at a pause between
+   sentences; and whenever it is hearing, one obvious tap sends what it has now.
+2. **It is deaf while it sends.** While a recording is being transcribed nothing is recorded,
+   so what he says then is lost, and a faint sound taken for speech (12116 above) cost him the
+   start of his real sentence. What done means: the microphone is captured without gaps for as
+   long as voice mode listens; a message carries a little of what came just before its start
+   was noticed; speech that begins while an earlier clip is on its way is kept; a clip that
+   comes back with no words costs him nothing.
+3. **It heard him wrong.** The owner's agent replayed 24 real recordings of his voice
+   (Norwegian, west-coast dialect, a phone's far microphone) through ElevenLabs: `scribe_v3`
+   got the content wrong in several ("Vekk meg halv syv i morgen" came back as "Rekk meg
+   halsen din nå", "Skru opp lyset" as "Skal vi ha lyset?", "femti prosent" as "70 prosent"),
+   with and without key terms; `scribe_v2` with key terms agreed with itself on 97% of the
+   words and made sense every time. Decided: the default speech-to-text model is `scribe_v2`;
+   Gary sends **key terms** with every clip (a list in `[voice]`, in Settings > Voice, with a
+   useful default: Gary, the agents' names, and what else the daemon already knows are names
+   in this home, within the provider's limits; read its reference for the parameter); the
+   model stays a choice in Settings > Voice.
+
+And so the next report can be replayed instead of guessed at:
+
+- The trace says what the microphone did while hearing: a line about once a second (level,
+  floor, how long it has been speech and quiet), and the detector's settings once per session.
+- **Kept recordings, for finding faults**: a switch in Settings > Voice, off by default, with a
+  plain line saying what it does: his last 20 spoken clips are kept in his own Gary's home
+  (`cache/voice-clips/`, the audio as it arrived, what it was heard as, the model and language,
+  the trace id), nowhere else, oldest dropped, all deleted when the switch goes off. The
+  owner's agent will turn it on in the owner's Gary and tell him.
+- A script in the repo (`scripts/voice_replay.py` or the like) that takes a folder of such
+  clips and says, per clip, where the end-of-speech detector would start and end a message
+  (the Python port of the detector is checked against the TypeScript and Swift ones with
+  shared cases) and what each speech-to-text model hears: the tool the owner's agent uses on
+  his real clips.
+
+Proof: the three faults as tests in the loop's and the detector's suites (Vitest and Swift,
+the same cases, taken from the trace above: the faint sound, the sentence that starts while
+sending, the room that gets louder and stays so, a pause mid-sentence, music under speech);
+the daemon's tests for key terms, the default model, kept clips (the cap, deletion, nothing
+kept when off) and the trace lines; the voice e2e spec with a fake microphone file that has
+noise rising after the speech; the phone compiled and its tests green on GitHub
+(`gh workflow run ios.yml -R TheSolyboy/gary --ref <branch>`, at most three runs), with the
+screenshots of what changed looked at. No real model calls. Real ElevenLabs: none (the fake
+answers speech to text).
+
 ## Handoff notes
 
 (Each phase appends here.)
