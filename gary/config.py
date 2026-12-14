@@ -23,6 +23,8 @@ from gary.themes.ids import parse_id as parse_theme_id
 from gary.voice import LANGUAGE as VOICE_LANGUAGE
 from gary.voice import MODEL_ID, VOICE_ID
 from gary.voice import PROVIDERS as VOICE_PROVIDERS
+from gary.voice.terms import MOST as KEY_TERMS_MOST
+from gary.voice.terms import problem as key_term_problem
 
 DEFAULT_MODEL = "anthropic/claude-opus-5-5"
 DEFAULT_PROFILE = "default"
@@ -205,8 +207,13 @@ class VoiceConfig:
     provider: str = "elevenlabs"
     voice: str = ""  # a voice id; empty: the provider's first default voice
     tts_model: str = "eleven_flash_v2_5"
-    stt_model: str = "scribe_v3"
+    # Speech to text. scribe_v2: on the owner's own recordings (Norwegian, a dialect, a phone's far
+    # microphone) it got the words right where scribe_v3 did not (docs/config.md, Voice).
+    stt_model: str = "scribe_v2"
     language: str = ""  # empty: the provider detects it
+    # Words speech to text is told to expect (names, places), sent with every clip after his own:
+    # Gary, the agents' and the MCP servers' names are always added (gary/voice/terms.py).
+    key_terms: tuple[str, ...] = ()
     # A spoken turn's own model (provider/model) and effort. Model empty: a fast model of the
     # chat's provider by itself; "chat": the chat's own. Effort empty: low with the fast model,
     # else the chat's (gary/agent/voice.py).
@@ -218,6 +225,9 @@ class VoiceConfig:
     # Voice mode in the apps sends its trace (phases, timings, levels, errors; no audio and no
     # words), kept under cache/voice-traces/ (gary/voice/trace.py).
     trace: bool = True
+    # Keep his last spoken clips in cache/voice-clips/ (the audio and what it was heard as), for
+    # finding faults; off by default, and all deleted when it goes off (gary/voice/clips.py).
+    keep_clips: bool = False
 
 
 @dataclass(frozen=True)
@@ -803,6 +813,18 @@ def _voice(raw: Any) -> VoiceConfig:
     trace = raw.get("trace", defaults.trace)
     if not isinstance(trace, bool):
         raise ConfigError("[voice] trace must be true or false")
+    keep_clips = raw.get("keep_clips", defaults.keep_clips)
+    if not isinstance(keep_clips, bool):
+        raise ConfigError("[voice] keep_clips must be true or false")
+    terms = raw.get("key_terms", list(defaults.key_terms))
+    if not isinstance(terms, list):
+        raise ConfigError("[voice] key_terms must be a list of words")
+    if len(terms) > KEY_TERMS_MOST:
+        raise ConfigError(f"[voice] key_terms has at most {KEY_TERMS_MOST} terms")
+    for term in terms:
+        why = key_term_problem(term)
+        if why:
+            raise ConfigError(f"[voice] key_terms: {why}")
     return VoiceConfig(
         enabled=enabled,
         provider=provider,
@@ -810,6 +832,8 @@ def _voice(raw: Any) -> VoiceConfig:
         effort=effort.strip(),
         read_only=read_only,
         trace=trace,
+        keep_clips=keep_clips,
+        key_terms=tuple(" ".join(t.split()) for t in terms),
         **values,
     )
 

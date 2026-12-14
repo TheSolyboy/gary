@@ -293,6 +293,8 @@ from gary.themes.ids import ThemeIdError, parse_id
 from gary.themes.store import ThemeFileMissing, ThemeInvalid, ThemeStore, active_id
 from gary.voice import VoiceError
 from gary.voice import service as voice_service
+from gary.voice import terms as voice_terms
+from gary.voice.clips import Clips
 from gary.voice.trace import TraceError, Traces
 
 # Types a browser may show as they are; anything else is sent as text or as bytes.
@@ -452,7 +454,12 @@ USAGE_DAYS_MAX = 366
 #     again after a fallback took over), and `meta.model` on each stored assistant message. A
 #     spoken turn is written by the voice model, not the session's; a message of an older chat
 #     has no `meta.model`.
-API_LEVEL = 30
+# 31: voice, fourth round (docs/config.md, Voice): speech to text is scribe_v2 by default and
+#     takes key terms ([voice] key_terms, his own; `auto_terms` in GET /v1/voice are this home's
+#     names, always sent after them), `stt_models` (what can be chosen) and `keep_clips` (kept
+#     recordings in cache/voice-clips/, GET /v1/voice/clips) in GET /v1/voice and PATCH voice;
+#     POST /v1/voice/transcribe?trace=<id> names the trace a kept clip belongs to.
+API_LEVEL = 31
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -821,6 +828,7 @@ class App:
         self._theme_tasks: set[asyncio.Task[Any]] = set()
         self.voices = voice_service.VoiceVoices()
         self.traces = Traces(runtime.config.home)
+        self.clips = Clips(runtime.config.home)
 
     def _processes_changed(self, session_id: str) -> None:
         items = [p.info() for p in self.runtime.processes.of_session(session_id)]
@@ -941,8 +949,13 @@ class App:
         from gary.agent.voice import fast_models
 
         config = self.runtime.config
-        # the fast model each provider would talk on when [voice] model is empty (automatic)
-        return {**voice_service.state(config.voice), "fast": fast_models(config)}
+        # the fast model each provider would talk on when [voice] model is empty (automatic), and
+        # the names this home sends with every clip after his own key terms
+        return {
+            **voice_service.state(config.voice),
+            "fast": fast_models(config),
+            "auto_terms": voice_terms.automatic(config),
+        }
 
     async def _voice(
         self, method: str, route: list[str], request: Request
@@ -962,6 +975,8 @@ class App:
                 raise HttpError(400, str(exc)) from exc
         if route == ["traces"] and method == "GET":
             return Response(200, {"traces": self.traces.list()})
+        if route == ["clips"] and method == "GET":
+            return Response(200, {"clips": self.clips.list(), "on": config.keep_clips})
         try:
             if route == ["voices"] and method == "GET":
                 provider = voice_service.ready(config)
@@ -980,7 +995,14 @@ class App:
                 return Response(200, await voice_service.usage(provider))
             if route == ["transcribe"] and method == "POST":
                 provider = voice_service.ready(config)
-                return Response(200, await voice_service.transcribe(provider, config, request))
+                heard = await voice_service.transcribe(
+                    provider, config, request, voice_terms.sent(self.runtime.config)
+                )
+                if config.keep_clips:
+                    voice_service.keep_clip(self.clips, config, request, heard)
+                elif self.clips.folder.exists():
+                    self.clips.clear()  # the switch went off in the file itself
+                return Response(200, heard)
             if route == ["speak"] and method == "POST":
                 provider = voice_service.ready(config)
                 chunks = await voice_service.speak(provider, config, self.voices, request.json())
@@ -1953,6 +1975,9 @@ class App:
                 self.scheduler.default_model = config.model
                 self.jobs.default_zone = config.timezone
                 await self.channels.apply(config)
+                if not config.voice.keep_clips:
+                    # kept recordings go as soon as the switch is off
+                    self.clips.clear()
                 return Response(200, self._config_json())
             raise HttpError(405, "method not allowed")
         if len(route) == 2 and route[0] == "secrets" and method in ("PUT", "DELETE"):

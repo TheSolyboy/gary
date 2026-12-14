@@ -68,6 +68,10 @@ class FakeElevenLabs(Fake):
         self.page_size = 100
 
         self.transcript = {"language_code": "nor", "language_probability": 0.98, "text": " hei "}
+        # what the next clips are heard as, in order (then ``transcript``), and how long each
+        # takes (a slow speech to text: he talks on meanwhile)
+        self.transcripts: list[str] = []
+        self.stt_wait = 0.0
         # "voices" | "stt" | "tts" | "usage" -> (status, body)
         self.status: dict[str, tuple[int, Any]] = {}
         self.chunks = [b"ID3" + b"\x00" * 1000, b"a" * 1000, b"b" * 1000]
@@ -118,7 +122,7 @@ class FakeElevenLabs(Fake):
                 return Response(*self.status["usage"])
             return Response(200, self.subscription)
         if request.path == "/v1/speech-to-text" and request.method == "POST":
-            return self._stt(request)
+            return self._stt_after(request)
         parts = request.path.strip("/").split("/")
         if parts[:2] == ["v1", "text-to-speech"] and parts[3:] == ["stream"]:
             return self._tts(request, parts[2])
@@ -141,6 +145,11 @@ class FakeElevenLabs(Fake):
             },
         )
 
+    async def _stt_after(self, request: Request) -> Response:
+        if self.stt_wait:
+            await asyncio.sleep(self.stt_wait)
+        return self._stt(request)
+
     def _stt(self, request: Request) -> Response:
         if "stt" in self.status:
             return Response(*self.status["stt"])
@@ -155,10 +164,17 @@ class FakeElevenLabs(Fake):
                     "content_type": part.get_content_type(),
                     "size": len(part.get_payload(decode=True)),
                 }
+            elif name == "keyterms":
+                # one field per term
+                fields.setdefault("keyterms", []).append(part.get_payload(decode=True).decode())
             else:
                 fields[name] = part.get_payload(decode=True).decode()
+        fields["at"] = time.time()
         self.uploads.append(fields)
-        return Response(200, {**self.transcript, "words": []})
+        heard = dict(self.transcript)
+        if self.transcripts:
+            heard["text"] = self.transcripts.pop(0)
+        return Response(200, {**heard, "words": []})
 
     def _tts(self, request: Request, voice: str) -> Response | ByteStream:
         if "tts" in self.status:
@@ -252,7 +268,8 @@ class SpeakingFake(FakeElevenLabs):
 
     def control(self, request: Request) -> Response:
         """``GET /_fake``: what was asked (``spoken``, ``uploads``). ``POST /_fake`` with any of
-        ``{"transcript": "words" (or "" for nothing understood), "language": "en",
+        ``{"transcript": "words" (or "" for nothing understood), "transcripts": [what the next
+        clips are heard as, in order], "stt_wait": seconds each clip takes, "language": "en",
         "fail": {"stt"|"tts"|"voices"|"usage": [status, detail] or null}, "delay": seconds,
         "first_wait": seconds before a clip's first byte,
         "fail_after": chunks or null, "usage": {...subscription fields}, "reset": true}``."""
@@ -264,10 +281,16 @@ class SpeakingFake(FakeElevenLabs):
             self.uploads.clear()
             self.status.clear()
             self.fail_after = None
+            self.transcripts = []
+            self.stt_wait = 0.0
         if "transcript" in body:
             self.transcript["text"] = str(body["transcript"])
         if "language" in body:
             self.transcript["language_code"] = str(body["language"])
+        if isinstance(body.get("transcripts"), list):
+            self.transcripts = [str(text) for text in body["transcripts"]]
+        if "stt_wait" in body:
+            self.stt_wait = float(body["stt_wait"])
         for what, failure in (body.get("fail") or {}).items():
             if failure is None:
                 self.status.pop(what, None)

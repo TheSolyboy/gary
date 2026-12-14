@@ -43,7 +43,10 @@ TOKEN = "ci-fake-token"
 # and is compared with every key. The other daemons here run on the test provider (fake/fake-1,
 # no fast model), so those comparisons leave out `fast` alone.
 def but_fast(voice: dict) -> dict:
-    return {key: value for key, value in voice.items() if key != "fast"}
+    """`voice` without what depends on the home: the fast model of its provider and the names
+    (agents, MCP servers) it sends as key terms. The voice test's daemon is set up like the fake
+    and compares those too."""
+    return {key: value for key, value in voice.items() if key not in ("fast", "auto_terms")}
 
 
 def free_port() -> int:
@@ -734,11 +737,17 @@ def test_the_marketplace_and_installs_answer_like_the_daemon(fake):
 
 # The owner's kind of Gary, as the fake has it: claude (here the test provider) with its models, so
 # `fast` is Haiku for claude, as on the fake
-CLAUDE_CONFIG = base.CONFIG.replace(
-    'model = "fake/fake-1"\n[providers.fake]\ntype = "fake"\n',
-    'model = "claude/claude-opus-5-5"\n[providers.claude]\ntype = "fake"\nmodels = '
-    + json.dumps(REAL_MODELS["providers"][0]["models"])
-    + "\n",
+CLAUDE_CONFIG = (
+    base.CONFIG.replace(
+        'model = "fake/fake-1"\n[providers.fake]\ntype = "fake"\n',
+        'model = "claude/claude-opus-5-5"\n[providers.claude]\ntype = "fake"\nmodels = '
+        + json.dumps(REAL_MODELS["providers"][0]["models"])
+        + "\n",
+    )
+    # the fake's agents and MCP servers: the names its voice sends as key terms (API 31)
+    + '[agents.gary]\nname = "Gary"\n[agents.merlin]\nname = "Merlin"\n'
+    + '[mcp_servers.codemagic]\nurl = "http://127.0.0.1:9/mcp"\n'
+    + '[mcp_servers.laptop]\nurl = "http://127.0.0.1:9/mcp"\n'
 )
 
 
@@ -840,6 +849,10 @@ def test_voice_is_the_real_daemons(fake, voice_api):
             {"voice": {"trace": False}},
             {"voice": {"trace": True, "tts_model": "eleven_multilingual_v2"}},
             {"voice": {"tts_model": "eleven_flash_v2_5"}},
+            # API 31: his key terms, kept recordings, the speech to text model
+            {"voice": {"key_terms": ["  Haugesund ", "Karmøy bru"]}},
+            {"voice": {"keep_clips": True, "stt_model": "scribe_v3"}},
+            {"voice": {"keep_clips": False, "stt_model": "scribe_v2", "key_terms": []}},
         ):
             fake_status, faked = call(fake, "PATCH", "/v1/config", body)
             real = api.patch("/v1/config", json=body)
@@ -856,6 +869,11 @@ def test_voice_is_the_real_daemons(fake, voice_api):
             {"voice": {"nothing": True}},
             {"voice": {}},
             {"voice": {"trace": "yes"}},
+            {"voice": {"keep_clips": "yes"}},
+            {"voice": {"key_terms": "Haugesund"}},
+            {"voice": {"key_terms": ["a {b}"]}},
+            {"voice": {"key_terms": ["one two three four five six"]}},
+            {"voice": {"key_terms": [""]}},
         ):
             fake_status, faked = call(fake, "PATCH", "/v1/config", body)
             real = api.patch("/v1/config", json=body)
@@ -984,7 +1002,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
 def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
-    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 30
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 31
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (

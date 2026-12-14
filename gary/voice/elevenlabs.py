@@ -10,8 +10,9 @@ Endpoints (https://elevenlabs.io/docs/api-reference, read 2026-12-09):
                                         maximum_text_length_per_request, ...}
     GET  /v1/user/subscription         {character_count, character_limit,
                                         next_character_count_reset_unix?, tier, ...}
-    POST /v1/speech-to-text            multipart: model_id, file, language_code?  -> {text,
-                                        language_code (ISO 639-3, "nor"), ...}
+    POST /v1/speech-to-text            multipart: model_id, file, language_code?, keyterms (one
+                                        field per term) -> {text, language_code (ISO 639-3,
+                                        "nor"), language_probability, ...}
     POST /v1/text-to-speech/{voice}/stream?output_format=mp3_44100_128   {text, model_id,
                                         language_code? (ISO 639-1, "no")} -> the audio as it
                                         is made
@@ -19,6 +20,13 @@ Endpoints (https://elevenlabs.io/docs/api-reference, read 2026-12-09):
 `language_code` in text to speech enforces the language (read 2026-12-11: "If the model does
 not support the provided language code, it will be ignored. This parameter is not supported for
 multilingual_v2 models."), so it is not sent to the models in NO_LANGUAGE_CODE.
+
+Key terms (`keyterms`, read 2026-12-14): a list of strings, at most 1000, each at most 50
+characters and 5 words, none of `< > { } [ ]` or a backslash; with Scribe v2 and v3 (not v1);
+20 % more per clip, and over 100 terms a clip is billed as at least 20 seconds (gary/voice/terms.py
+sends at most 100). The page does not say how a list goes in a multipart form: it goes as one
+`keyterms` field per term, as the realtime route takes them in its query and as such forms are
+read.
 
 The key goes in the `xi-api-key` header. Errors are JSON with a `detail` that is an object
 (`{type, code, message}`) or, for a request ElevenLabs could not read, a list of `{msg}`.
@@ -63,6 +71,10 @@ NO_LANGUAGE_CODE = frozenset(
         "eleven_turbo_v2",
     }
 )
+# Speech to text models that can be chosen, the default first (scribe_v1 is retired and takes no
+# key terms)
+STT_MODELS = ("scribe_v2", "scribe_v3")
+NO_KEYTERMS = frozenset({"scribe_v1", "scribe_v1_experimental"})
 EXTENSIONS = {
     "audio/webm": "webm",
     "audio/ogg": "ogg",
@@ -125,6 +137,7 @@ class ElevenLabs:
     name = "elevenlabs"
     label = "ElevenLabs"
     key_name = "ELEVENLABS_API_KEY"
+    stt_models = STT_MODELS
 
     def key(self) -> str:
         return (os.environ.get(self.key_name) or "").strip()
@@ -199,12 +212,20 @@ class ElevenLabs:
         )
 
     async def transcribe(
-        self, audio: bytes, media_type: str, *, model: str, language: str
+        self,
+        audio: bytes,
+        media_type: str,
+        *,
+        model: str,
+        language: str,
+        key_terms: list[str] | tuple[str, ...] = (),
     ) -> Transcript:
         name = f"audio.{EXTENSIONS.get(media_type, 'bin')}"
-        data = {"model_id": model, "tag_audio_events": "false", "diarize": "false"}
+        data: dict[str, Any] = {"model_id": model, "tag_audio_events": "false", "diarize": "false"}
         if language:
             data["language_code"] = language
+        if key_terms and model not in NO_KEYTERMS:
+            data["keyterms"] = list(key_terms)  # one field per term
         try:
             async with self._client("transcribe") as client:
                 response = await client.post(

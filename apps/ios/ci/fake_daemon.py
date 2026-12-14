@@ -38,9 +38,11 @@ itself (`fast`, Haiku for the claude provider) and "chat" the chat's own; `trace
 models (`GET /v1/voice/models`); `?language=` on the voices; transcribe answers a short code;
 `language` on speak and on a spoken turn, refused in the daemon's words; `POST /v1/voice/trace`
 keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
-`GET /v1/voice/traces` lists it. `POST /v1/_fake {"api": 23}` makes it an older Gary (health says
+`GET /v1/voice/traces` lists it. API 31 (voice, fourth round): `stt_model` is scribe_v2, `key_terms`
+(PATCH checks them in the daemon's words), `auto_terms` (this fake's agents and MCP servers),
+`stt_models`, `keep_clips` and `GET /v1/voice/clips` (none kept here); transcribe takes `?trace=`. `POST /v1/_fake {"api": 23}` makes it an older Gary (health says
 23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only, below 29
-no trace or fast); `{"api": 30}` puts it back. The screenshot script uses it for "needs a newer
+no trace or fast, below 31 no key terms, kept clips or speech to text models); `{"api": 31}` puts it back. The screenshot script uses it for "needs a newer
 Gary".
 
 The model that wrote an answer (API 30): each turn starts with `step_started {model}`, as the
@@ -65,7 +67,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 30
+API = 31
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -268,9 +270,14 @@ CONFIG = {
     # API 24 and 25, as a real gary serve answers them
     "appearance": {"theme": "gary"}, "themes": {"market": "https://gary-agent.space"},
     "voice": {"enabled": False, "ready": False, "provider": "elevenlabs", "voice": "", "tts_model": "eleven_flash_v2_5",
-              "stt_model": "scribe_v3", "language": "", "model": "", "effort": "", "read_only": True,
+              "stt_model": "scribe_v2", "language": "", "model": "", "effort": "", "read_only": True,
               # API 29: the trace switch, and what "" (automatic) talks on for each provider
-              "trace": True, "fast": {"claude": "claude/claude-haiku-5-5"}},
+              "trace": True,
+              # API 31: his key terms, kept recordings, the speech to text models to choose from
+              "key_terms": [], "keep_clips": False, "stt_models": ["scribe_v2", "scribe_v3"],
+              "fast": {"claude": "claude/claude-haiku-5-5"},
+              # API 31: this home's names, sent after his key terms (Gary, the agents, the MCP servers)
+              "auto_terms": ["Gary", "Merlin", "codemagic", "laptop"]},
 }
 RESTART_KEYS = {"memory", "mcp_servers", "serve"}
 
@@ -312,7 +319,9 @@ VOICE_CLIP = base64.b64decode(
 def voice_view():
     """`voice` as the Gary of SHOWN_API has it (the real shape at API 29)."""
     level = SHOWN_API["level"]
-    hidden = {"trace", "fast"} if level < 29 else set()
+    hidden = {"key_terms", "keep_clips", "stt_models", "auto_terms"} if level < 31 else set()
+    if level < 29:
+        hidden |= {"trace", "fast"}
     if level < 28:
         hidden |= {"model", "effort", "read_only"}
     return {k: v for k, v in CONFIG["voice"].items() if k not in hidden}
@@ -378,16 +387,43 @@ def voice_ready():
     CONFIG["voice"]["ready"] = CONFIG["voice"]["enabled"] and CONFIG["secrets"].get("ELEVENLABS_API_KEY", False)
 
 
-VOICE_KEYS = {"enabled", "voice", "tts_model", "stt_model", "language", "model", "effort", "read_only", "trace"}
+VOICE_KEYS = {"enabled", "voice", "tts_model", "stt_model", "language", "model", "effort", "read_only", "trace",
+              "keep_clips", "key_terms"}
+# gary/voice/terms.py: a key term is at most 50 characters and 5 words, without these
+KEY_TERM_FORBIDDEN = re.compile(r"[<>{}\[\]\\]")
+
+
+def key_term_problem(term):
+    """gary/voice/terms.py problem: why a key term cannot be one, or None."""
+    if not isinstance(term, str) or not term.strip():
+        return "a key term is a word or a few"
+    text = " ".join(term.split())
+    if len(text) > 50:
+        return "a key term is at most 50 characters"
+    if len(text.split(" ")) > 5:
+        return "a key term is at most 5 words"
+    if KEY_TERM_FORBIDDEN.search(text):
+        return "a key term cannot have < > { } [ ] or \\"
+    return None
 
 
 def check_voice(value):
     """The daemon's checks of PATCH /v1/config {voice: {...}} (gary/configedit.py _voice)."""
     if not isinstance(value, dict) or not value or set(value) - VOICE_KEYS:
         return f"voice takes any of {', '.join(sorted(VOICE_KEYS))}"
-    for key in ("enabled", "read_only", "trace"):
+    for key in ("enabled", "read_only", "trace", "keep_clips"):
         if key in value and not isinstance(value[key], bool):
             return f"voice {key} must be true or false"
+    if "key_terms" in value:
+        terms = value["key_terms"]
+        if not isinstance(terms, list):
+            return "voice key_terms is a list of words"
+        if len(terms) > 100:
+            return "voice key_terms has at most 100 terms"
+        for term in terms:
+            why = key_term_problem(term)
+            if why:
+                return f"{why}: {str(term)[:60]!r}"
     for key in ("model", "effort"):
         if key not in value:
             continue
@@ -442,6 +478,8 @@ def merge(into, changes):
             for field, given in value.items():
                 if field in ("model", "effort"):
                     given = (given or "").strip()
+                elif field == "key_terms":
+                    given = [" ".join(term.split()) for term in given]
                 elif isinstance(given, str):
                     given = given.strip()
                 into[key][field] = given
@@ -1013,6 +1051,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "the body must be a JSON object"}, 400)
             answer, status = add_trace(sent)
             return self.send_json(answer, status)
+        if rest == ["clips"] and method == "GET":
+            # API 31: kept recordings (the fake keeps none)
+            return self.send_json({"clips": [], "on": CONFIG["voice"]["keep_clips"]})
         if rest == ["traces"] and method == "GET":
             listed = sorted(TRACES.items(), key=lambda item: item[1]["modified"], reverse=True)
             return self.send_json({"traces": [

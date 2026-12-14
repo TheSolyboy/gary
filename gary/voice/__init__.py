@@ -116,6 +116,7 @@ class Provider(Protocol):
     name: str  # the id in `[voice] provider`
     label: str  # what the person reads: "ElevenLabs"
     key_name: str  # the secret that holds the key
+    stt_models: tuple[str, ...]  # the speech to text models one can choose, the default first
 
     def key(self) -> str:
         """The key, or "" when none is set."""
@@ -131,8 +132,16 @@ class Provider(Protocol):
         ...
 
     async def transcribe(
-        self, audio: bytes, media_type: str, *, model: str, language: str
-    ) -> Transcript: ...
+        self,
+        audio: bytes,
+        media_type: str,
+        *,
+        model: str,
+        language: str,
+        key_terms: list[str] | tuple[str, ...] = (),
+    ) -> Transcript:
+        """The recording as text. ``key_terms``: words to expect (names, places)."""
+        ...
 
     def speak(
         self, text: str, *, voice: str, model: str, language: str = ""

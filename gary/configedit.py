@@ -34,6 +34,8 @@ from gary.config import (
 from gary.providers.presets import PRESETS
 from gary.themes.ids import ThemeIdError
 from gary.themes.ids import parse_id as parse_theme_id
+from gary.voice.terms import MOST as KEY_TERMS_MOST
+from gary.voice.terms import problem as key_term_problem
 
 # Secrets the apps may set. Others stay a matter for the file itself.
 SECRET_NAMES = (
@@ -299,9 +301,9 @@ class ConfigEditor:
     def _voice(doc: Any, value: Any) -> None:
         """Voice: on or off, the voice and the two models, the language ("" = detect), the
         spoken turn's own model ("" or null = a fast model by itself, "chat" = the chat's own)
-        and effort ("" or null = automatic), whether it may only read, and whether voice mode
-        sends its trace. The config loader checks every value before anything is written; the
-        key is a secret."""
+        and effort ("" or null = automatic), whether it may only read, whether voice mode
+        sends its trace, his key terms, and whether his clips are kept. The config loader
+        checks every value before anything is written; the key is a secret."""
         allowed = {
             "enabled",
             "voice",
@@ -312,6 +314,8 @@ class ConfigEditor:
             "effort",
             "read_only",
             "trace",
+            "keep_clips",
+            "key_terms",
         }
         if not isinstance(value, dict) or not value or set(value) - allowed:
             raise ChangeError(f"voice takes any of {', '.join(sorted(allowed))}")
@@ -322,6 +326,19 @@ class ConfigEditor:
             table["read_only"] = _bool(value["read_only"], "voice read_only")
         if "trace" in value:
             table["trace"] = _bool(value["trace"], "voice trace")
+        if "keep_clips" in value:
+            table["keep_clips"] = _bool(value["keep_clips"], "voice keep_clips")
+        if "key_terms" in value:
+            terms = value["key_terms"]
+            if not isinstance(terms, list):
+                raise ChangeError("voice key_terms is a list of words")
+            if len(terms) > KEY_TERMS_MOST:
+                raise ChangeError(f"voice key_terms has at most {KEY_TERMS_MOST} terms")
+            for term in terms:
+                why = key_term_problem(term)
+                if why:
+                    raise ChangeError(f"{why}: {str(term)[:60]!r}")
+            table["key_terms"] = [" ".join(term.split()) for term in terms]
         for key in ("model", "effort"):
             if key not in value:
                 continue

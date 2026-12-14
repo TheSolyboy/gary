@@ -26,6 +26,8 @@ from gary.voice import (
     short_language,
 )
 from gary.voice import provider as make_provider
+from gary.voice.clips import Clips
+from gary.voice.trace import ID as TRACE_ID
 
 VOICES_TTL = 600.0  # seconds the voice list is kept
 
@@ -45,6 +47,9 @@ def state(config: VoiceConfig) -> dict[str, Any]:
         "effort": config.effort,
         "read_only": config.read_only,
         "trace": config.trace,
+        "key_terms": list(config.key_terms),
+        "keep_clips": config.keep_clips,
+        "stt_models": list(make_provider(config.provider).stt_models),
     }
 
 
@@ -145,7 +150,10 @@ def _language(value: Any) -> str:
     return value.strip().lower()
 
 
-async def transcribe(provider: Provider, config: VoiceConfig, request: Request) -> dict[str, Any]:
+async def transcribe(
+    provider: Provider, config: VoiceConfig, request: Request, key_terms: list[str]
+) -> dict[str, Any]:
+    """The recording as text: {text, language, ms}, with ``key_terms`` (gary/voice/terms.py)."""
     media = media_base(request.headers.get("content-type", ""))
     if media not in AUDIO_TYPES:
         raise VoiceError(415, t("voice.bad_type"))
@@ -157,13 +165,32 @@ async def transcribe(provider: Provider, config: VoiceConfig, request: Request) 
     language = _language(asked) if asked else config.language
     started = time.monotonic()
     heard = await provider.transcribe(
-        request.body, media, model=config.stt_model, language=language
+        request.body, media, model=config.stt_model, language=language, key_terms=key_terms
     )
     return {
         "text": heard.text,
         "language": short_language(heard.language),
         "ms": int((time.monotonic() - started) * 1000),
     }
+
+
+def keep_clip(clips: Clips, config: VoiceConfig, request: Request, heard: dict[str, Any]) -> None:
+    """Keep the clip just heard and what it was heard as ([voice] keep_clips)."""
+    trace = request.query.get("trace", "")
+    asked = request.query.get("language", "")
+    clips.keep(
+        request.body,
+        media_base(request.headers.get("content-type", "")),
+        {
+            "heard": heard["text"],
+            "language": heard["language"],
+            "language_asked": asked or config.language,
+            "model": config.stt_model,
+            "provider": config.provider,
+            "ms": heard["ms"],
+            "trace": trace if TRACE_ID.fullmatch(trace) else "",
+        },
+    )
 
 
 async def speak(

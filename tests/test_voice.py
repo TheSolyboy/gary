@@ -36,7 +36,7 @@ def test_voice_config_defaults_are_off_with_the_current_models(tmp_path):
         provider="elevenlabs",
         voice="",
         tts_model="eleven_flash_v2_5",
-        stt_model="scribe_v3",
+        stt_model="scribe_v2",
         language="",
     )
     custom = parse_config(
@@ -169,14 +169,20 @@ def test_voice_is_off_until_it_is_turned_on_and_has_a_key(api, eleven):
         "provider": "elevenlabs",
         "voice": "",
         "tts_model": "eleven_flash_v2_5",
-        "stt_model": "scribe_v3",
+        "stt_model": "scribe_v2",
         "language": "",
         "model": "",
         "effort": "",
         "read_only": True,
         "trace": True,
+        # API 31: his key terms, kept recordings, the models speech to text can be
+        "key_terms": [],
+        "keep_clips": False,
+        "stt_models": ["scribe_v2", "scribe_v3"],
         # the fake provider has no small model, so a spoken turn there runs on the chat's
         "fast": {},
+        # this home's names, sent after his key terms
+        "auto_terms": ["Gary"],
     }
     config = api.get("/v1/config").json()
     assert config["voice"] == off and config["secrets"]["ELEVENLABS_API_KEY"] is False
@@ -296,7 +302,7 @@ def test_transcribe_sends_the_audio_as_it_is_and_answers_text_language_and_time(
     assert body["text"] == "hei" and body["language"] == "" and body["ms"] >= 0
     assert set(body) == {"text", "language", "ms"}
     (upload,) = eleven.uploads
-    assert upload["model_id"] == "scribe_v3" and "language_code" not in upload
+    assert upload["model_id"] == "scribe_v2" and "language_code" not in upload
     assert upload["file"] == {
         "filename": "audio.webm",
         "content_type": "audio/webm",
@@ -310,7 +316,7 @@ def test_transcribe_sends_the_audio_as_it_is_and_answers_text_language_and_time(
     assert eleven.uploads[1]["language_code"] == "no" and eleven.uploads[1]["file"]["filename"] == (
         "audio.ogg"
     )
-    api.patch("/v1/config", json={"voice": {"language": "sv", "stt_model": "scribe_v2"}})
+    api.patch("/v1/config", json={"voice": {"language": "sv", "stt_model": "scribe_v3"}})
     for kind, name in (
         ("audio/mp4", "audio.mp4"),
         ("audio/mpeg", "audio.mp3"),
@@ -319,7 +325,7 @@ def test_transcribe_sends_the_audio_as_it_is_and_answers_text_language_and_time(
         api.post("/v1/voice/transcribe", content=clip, headers={"content-type": kind})
         assert eleven.uploads[-1]["file"]["filename"] == name
         assert eleven.uploads[-1]["language_code"] == "sv"  # the setting, when none is asked
-        assert eleven.uploads[-1]["model_id"] == "scribe_v2"
+        assert eleven.uploads[-1]["model_id"] == "scribe_v3"
     api.post(
         "/v1/voice/transcribe?language=en", content=clip, headers={"content-type": "audio/wav"}
     )
