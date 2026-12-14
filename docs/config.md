@@ -389,12 +389,14 @@ enabled = false
 provider = "elevenlabs"
 voice = ""                         # a voice id; empty: the first stock ("premade") voice of your ElevenLabs account
 tts_model = "eleven_flash_v2_5"    # text to speech
-stt_model = "scribe_v3"            # speech to text
+stt_model = "scribe_v2"            # speech to text (scribe_v2 or scribe_v3)
 language = ""                      # a short code like en or no; empty: the provider detects it
 model = ""                         # a spoken turn's own model: provider/model, "chat" for the chat's own, empty for a fast model by itself
 effort = ""                        # its effort (low ... max); empty: low with the fast model, else the chat's
 read_only = true                   # "Voice may only read" (below)
 trace = true                       # voice mode sends its trace (no words, no audio), kept under cache/voice-traces/
+key_terms = []                     # words to hear right ("Haugesund"); Gary, the agents and MCP servers are added
+keep_clips = false                 # keep the last 20 spoken clips in cache/voice-clips/, for finding faults
 ```
 
 The key is the secret `ELEVENLABS_API_KEY` in `.env`. Settings sets it with `PUT
@@ -544,6 +546,52 @@ what a spoken turn does now:
   session in `cache/voice-traces/` in the Gary home (JSON lines), at most 256 KB each, the newest 20
   kept; `GET /v1/voice/traces` lists them. `trace = false` (a switch in Settings > Voice) keeps
   nothing.
+
+### Hearing you (API level 31)
+
+The fourth round, from a trace of the owner's phone: the message never ended in a room that got
+louder, what he said while a clip was being turned into text was lost, and the words came back
+wrong.
+
+- **End of speech follows the room while he talks.** A frame is speech when it is clearly over the
+  room's floor, and the floor is never below the quietest level of the last 2 s, nor below a level
+  that has held within 8 dB for 1 s (a fan, a hum, a phone whose gain rose). Inside a message a
+  frame counts only when it is within 18 dB of his own voice in that message, and a weaker sound
+  (a beat under him, a click) breaks a quiet spell only after 100 ms of it. A message ends 1.1 s
+  after his last word; one whose loudest part was never clearly over the room as it is at its end
+  is dropped. In tests a room 30 dB louder from his last word on ends it 2.1 s after him, a steady
+  noise or music that started earlier 1.1 s after him, and a 0.7 s pause never ends it. The same
+  detector is in the desktop (`lib/voiceEnd.ts`), the phone (`VoiceEnd.swift`) and the daemon
+  (`gary/voice/ending.py`); `tests/voice_ending_cases.json` holds the cases all three must give the
+  same events for (`scripts/voice_ending_cases.py` writes it). Every number is in one place in
+  each (`ENDING`). While he is heard, a tap (or Send now, or Space) sends what was heard so far.
+- **The microphone is heard without gaps.** It stays open while a clip is turned into text: what
+  he says meanwhile is recorded and goes with it as one message, and a clip with no words costs
+  nothing. Each message's recording starts 600 ms before its start was noticed (`lead_ms`). The
+  browser records 16 kHz mono WAV (32 KB a second); the phone records AAC.
+- **Speech to text is `scribe_v2`** by default: on 24 real recordings of spoken Norwegian from a
+  phone at a distance, `scribe_v3` got the content wrong in several where `scribe_v2` with key
+  terms agreed with itself on 97% of the words. `stt_model` stays a choice (Settings > Voice >
+  Hearing model; `stt_models` in `GET /v1/voice` lists what can be chosen).
+- **Key terms** go with every clip (ElevenLabs' `keyterms`): his own (`key_terms`, Settings >
+  Voice), then this home's names, Gary, the agents and the MCP servers (`auto_terms` in `GET
+  /v1/voice`), at most 100 in all. A term is at most 50 characters and 5 words, without `< > { }
+  [ ]` or a backslash. ElevenLabs charges 20% more for a clip with key terms (and over 100 of them,
+  at least 20 seconds a clip, which is why Gary sends at most 100). They are sent as one form
+  field per term; the reference does not say how a list goes in a form, so this is the one thing
+  here to check on the first real call.
+- **Kept recordings, for finding faults.** `keep_clips = true` (Settings > Voice, off by default)
+  keeps his last 20 spoken clips in `cache/voice-clips/` in the Gary home, nowhere else: the audio
+  as it arrived and a `.json` with what it was heard as, the model, the language and the voice
+  trace it belongs to (`POST /v1/voice/transcribe?trace=<id>`). The oldest go first, and all of
+  them are deleted when the switch goes off. `GET /v1/voice/clips` lists them.
+- **Replaying them.** `scripts/voice_replay.py <folder>` says, per clip, where end of speech would
+  start and end a message (the Python port, in the apps' 30 ms frames) and, with `--models
+  scribe_v2,scribe_v3` and `ELEVENLABS_API_KEY` in the environment, what each model hears, with
+  the key terms of `--home`'s config. WAV is read directly; the phone's m4a needs ffmpeg.
+- **The trace** also has the detector's settings once a session (`ending`, `ending_more`) and a
+  line about the microphone about once a second while he is heard, every 5 s otherwise (`level`:
+  the level, the floor, his voice, the speech and quiet so far, the phase), and `send_now`.
 
 ## Attachments
 
