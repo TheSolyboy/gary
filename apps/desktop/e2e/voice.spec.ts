@@ -431,7 +431,7 @@ test("failures: the key refused, speech not understood, the provider down mid-an
   // the connection lost while sending what he said
   await eleven({ reset: true, transcript: "Hello" });
   page = await open(TALK());
-  await page.route("**/v1/voice/transcribe", (route) => route.abort());
+  await page.route("**/v1/voice/transcribe*", (route) => route.abort());
   await page.getByTestId("voice-open").click();
   await expect(page.getByTestId("voice-failure")).toHaveAttribute("data-kind", "connection", { timeout: 15_000 });
   await expect(page.getByTestId("voice-retry")).toBeVisible();
@@ -785,7 +785,8 @@ test("the moment Gary has said his answer he listens: next steps after it do not
 
 test("the language he was heard in reaches the model and the voice", async () => {
   await voiceSettings({ model: "", effort: "", read_only: true });
-  await eleven({ reset: true, transcript: "hello", language: "nor" });
+  // a sentence: a word or two is not believed to be in the language it was guessed in (e5cc00d)
+  await eleven({ reset: true, transcript: "Hei, hva ligger i backup-mappen?", language: "nor" });
   const first = (await model()).asked.length;
   const page = await open(TALK());
   await page.getByTestId("voice-open").click();
@@ -860,4 +861,156 @@ test("voice mode keeps its trace on Gary: phases, timings and levels, no words; 
   await again.waitForTimeout(1000);
   expect((await api("GET", "/v1/voice/traces")).data.traces.length).toBe(before);
   await voiceSettings({ trace: true });
+});
+
+// --- voice, fourth round: hearing him on a real phone ------------------------------------------
+
+/** A steady hiss and hum (a fan, a phone whose gain rose), rising from the room to `level` over
+ * `rise` seconds and staying there. */
+function hum(seconds: number, level: number, rise = 0.4): number[] {
+  let s = 7;
+  const random = () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296);
+  return Array.from({ length: Math.round(seconds * RATE) }, (_, i) => {
+    const t = i / RATE;
+    const gain = Math.min(1, t / rise);
+    const tone = 0.6 * Math.sin(2 * Math.PI * 100 * t) + 0.3 * Math.sin(2 * Math.PI * 200 * t);
+    return Math.max(0.0015, gain * level) * (tone + (random() - 0.5) * 0.8);
+  });
+}
+
+/** He talks (the end at 4.0 s, as TALK), and the room gets about 30 dB louder as he stops and
+ * stays so for 14 s. */
+const LOUDER = () => wav("louder", [quiet(1.2), speech(1.2, 1), quiet(0.6), speech(1.0, 2), hum(14, 0.05)]);
+/** The trace at 12116: a faint sound, then his sentence starting 3 s after it, while the faint
+ * sound is still being turned into text (it ends a second or two after the sound: the browser's
+ * gain control stretches its tail; and takes 1.5 s). */
+const FAINT_THEN_TALK = () =>
+  wav("faint-then-talk", [quiet(1.5), speech(0.45, 4, 0.012), quiet(3.0), speech(2.2, 5), quiet(9)]);
+/** A long sentence (8 s), for Send now. */
+const LONG = () => wav("long", [quiet(1.2), speech(8, 6), quiet(4)]);
+
+test("the room gets louder as he stops: the message still ends about a second after him", async () => {
+  // voice round four, fault 1: on his phone the message never ended (27 s in hearing)
+  await eleven({ reset: true, transcript: "What is the weather in Haugesund right now?" });
+  const page = await open(LOUDER());
+  await page.getByTestId("voice-open").click();
+  await waitPhase(page, "listening");
+  const listening = Date.now();
+  await waitPhase(page, "sending", 15_000);
+  const sending = Date.now();
+  // the speech ends 4.0 s after the microphone opened; the hum (from then on, 14 s of it) does
+  // not keep the message open
+  const after = (sending - listening) / 1000;
+  expect(after, `sent ${after} s after the microphone opened`).toBeLessThan(4.0 + 2.6);
+  expect(after).toBeGreaterThan(4.6);
+  await waitPhase(page, "thinking", 10_000);
+  await expect(page.getByTestId("feed")).toContainText("Haugesund");
+  await page.getByTestId("voice-end").click();
+});
+
+test("his sentence that starts while a faint sound is being sent is heard and sent, and the empty one costs nothing", async () => {
+  // voice round four, fault 2: the microphone was deaf while a clip was turned into text
+  await eleven({ reset: true, transcripts: ["", "What is the weather in Haugesund right now?"], stt_wait: 1.5 });
+  const asked = (await model()).asked.length;
+  const page = await open(FAINT_THEN_TALK());
+  await page.getByTestId("voice-open").click();
+  await waitPhase(page, "thinking", 20_000);
+  const log: string[] = await page.evaluate(() => (window as unknown as { phaseLog: string[] }).phaseLog);
+  const before = log.slice(0, log.indexOf("thinking") + 1);
+  // the faint sound went, and he was heard while it was on its way: sending, hearing, sending
+  expect(before.slice(-5), before.join(" > ")).toEqual(["hearing", "sending", "hearing", "sending", "thinking"]);
+  // no "I did not catch that" for the faint sound, and his words went as his message
+  await expect(page.getByTestId("voice-note")).toHaveCount(0);
+  const told = (await model()).asked.slice(asked).filter((a) => a.text.includes("Haugesund"));
+  expect(told.length).toBe(1);
+  const { uploads } = (await eleven()) as unknown as { uploads: { file: { size: number; content_type: string }; keyterms?: string[]; model_id: string; at: number }[] };
+  expect(uploads).toHaveLength(2);
+  // the second clip holds his whole sentence and the moment before it was noticed: 16 kHz WAV,
+  // 32 KB a second, at least 0.6 s of lead and 2.2 s of speech
+  expect(uploads[1].file.content_type).toBe("audio/wav");
+  expect(uploads[1].file.size).toBeGreaterThan(32_000 * 2.6);
+  // scribe_v2 with the key terms (this home's names: Gary)
+  expect(uploads[1].model_id).toBe("scribe_v2");
+  expect(uploads[1].keyterms).toEqual(["Gary"]);
+  await page.getByTestId("voice-end").click();
+});
+
+test("while he is heard, Send now sends what was heard at once", async () => {
+  await eleven({ reset: true, transcript: "Wake me at half past six" });
+  const page = await open(LONG());
+  await page.getByTestId("voice-open").click();
+  await waitPhase(page, "hearing", 8000);
+  await page.waitForTimeout(1500);
+  await expect(page.getByTestId("voice-send")).toBeVisible();
+  await panel(page).screenshot({ path: join(SHOTS, "voice-send-now.png") });
+  const tapped = Date.now();
+  await page.getByTestId("voice-send").click();
+  await waitPhase(page, "sending", 2000);
+  expect(Date.now() - tapped).toBeLessThan(1500);
+  await waitPhase(page, "thinking", 10_000);
+  // sent while he was still talking (the sentence runs 8 s)
+  expect((await eleven()).uploads).toHaveLength(1);
+  await page.getByTestId("voice-end").click();
+});
+
+test("Settings > Voice: the hearing model, key terms with this home's names, kept recordings kept and deleted", async () => {
+  expect((await api("GET", "/v1/health")).data.api).toBeGreaterThanOrEqual(31);
+  await voiceSettings({ key_terms: [], keep_clips: false });
+  const page = await open(SILENCE());
+  await page.goto(`${APP}/#/settings/voice`);
+  await expect(page.getByTestId("voice-stt-model")).toHaveValue("scribe_v2");
+  await expect(page.getByTestId("voice-stt-model").locator("option")).toHaveText(["Scribe v2", "Scribe v3"]);
+  await page.getByTestId("voice-key-terms").fill("Haugesund, Karmøy");
+  await page.getByTestId("voice-key-terms-save").click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data.key_terms).toEqual(["Haugesund", "Karmøy"]);
+  await expect(page.getByText("Gary also sends Gary by itself.")).toBeVisible();
+  await page.getByTestId("voice-keep-clips").click();
+  await expect.poll(async () => (await api("GET", "/v1/voice")).data.keep_clips).toBe(true);
+  await page.getByTestId("voice-key-terms").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(SHOTS, "settings-voice-hearing.png"), fullPage: false });
+  // a spoken message: kept with what it was heard as and the trace it belongs to
+  await eleven({ reset: true, transcript: "What is in the backup folder?" });
+  const talk = await open(TALK());
+  await talk.getByTestId("voice-open").click();
+  await waitPhase(talk, "thinking", 15_000);
+  await talk.getByTestId("voice-end").click();
+  const uploads = (await eleven()).uploads as { keyterms?: string[] }[];
+  expect(uploads[0].keyterms).toEqual(["Haugesund", "Karmøy", "Gary"]);
+  const clips = (await api("GET", "/v1/voice/clips")).data;
+  expect(clips.on).toBe(true);
+  expect(clips.clips.length).toBeGreaterThan(0);
+  const meta = JSON.parse(readFileSync(join(HOME!, "cache", "voice-clips", `${clips.clips[0].name}.json`), "utf8"));
+  expect(meta.heard).toBe("What is in the backup folder?");
+  expect(meta.type).toBe("audio/wav");
+  expect(meta.trace).toMatch(/^[a-z0-9-]{6,}$/);
+  expect((await api("GET", "/v1/voice/traces")).data.traces.map((t: { id: string }) => t.id)).toContain(meta.trace);
+  // off: all of them deleted (open() closed the first page's browser)
+  await talk.goto(`${APP}/#/settings/voice`);
+  await talk.getByTestId("voice-keep-clips").click();
+  await expect.poll(async () => (await api("GET", "/v1/voice/clips")).data.clips.length).toBe(0);
+  expect(existsSync(join(HOME!, "cache", "voice-clips"))).toBe(false);
+  await voiceSettings({ key_terms: [], keep_clips: false });
+});
+
+test("the trace says what the microphone did: the detector's settings, a level line about once a second", async () => {
+  await eleven({ reset: true, transcript: "hello", language: "eng" });
+  const page = await open(LOUDER());
+  await page.getByTestId("voice-open").click();
+  await waitPhase(page, "thinking", 15_000);
+  await page.getByTestId("voice-end").click();
+  await page.waitForTimeout(500);
+  const newest = (await api("GET", "/v1/voice/traces")).data.traces[0].id;
+  const lines = readFileSync(join(HOME!, "cache", "voice-traces", `${newest}.jsonl`), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const ending = lines.find((l) => l.kind === "ending");
+  const more = lines.find((l) => l.kind === "ending_more");
+  expect(ending.over_floor_db).toBe(13);
+  expect(more.lead_ms).toBe(600);
+  const levels = lines.filter((l) => l.kind === "level" && l.speaking);
+  expect(levels.length).toBeGreaterThanOrEqual(2);
+  for (const key of ["db", "floor", "voice", "speech_ms", "quiet_ms", "phase"]) expect(levels[0]).toHaveProperty(key);
+  const end = lines.find((l) => l.kind === "speech_end");
+  expect(end.voice).toBeGreaterThan(end.floor + 8);
 });
