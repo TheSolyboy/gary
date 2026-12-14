@@ -188,8 +188,10 @@ final class FakeMic: VoiceMicrophone {
         recording = true
     }
     func finish() -> VoiceRecording? {
+        // nothing was recording: nothing to hand over, as the phone's recorder
+        let was = recording
         recording = false
-        return recorded
+        return was ? recorded : nil
     }
     func drop() {
         drops += 1
@@ -848,6 +850,13 @@ struct VoiceDriverTests {
         r.hear(-12, for: 600)
         #expect(r.driver.state.phase == .hearing)
         #expect(r.driver.state.muted)
+        // what he says over Gary is recorded from the moment before it stopped Gary, and sent
+        #expect(r.mic.recording)
+        r.chat.heard = "Stop, I meant the other folder."
+        r.talk(-14, for: 900)
+        r.hear(-70, for: 1400)
+        await r.driver.settled()
+        #expect(r.chat.sent.last == "Stop, I meant the other folder.")
     }
 
     @Test func talkingOverGaryIsOffByDefault() async {

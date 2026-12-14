@@ -398,8 +398,10 @@ export class VoiceMode {
       last = now;
       if (!this.talkOver.feed(mic.db(), speaker.db(), ms)) return;
       this.interrupt();
-      // he is talking already: the message has begun
+      // he is talking already: the message has begun, and its recording (with the moment
+      // before, as any start)
       this.ending.begin();
+      mic.record();
       this.dispatch({ type: "speech-start" });
     }, FRAME_MS);
   }

@@ -538,8 +538,10 @@ public final class VoiceDriver {
         lastOver = t
         guard talkOver.feed(mic: mic.db(), gary: speaker.db(), ms: ms) else { return }
         interrupt()
-        // he is talking already: the message has begun
+        // he is talking already: the message has begun, and its recording (with the moment
+        // before, as any start)
         ending.begin()
+        mic.record()
         dispatch(.speechStart)
     }
 
