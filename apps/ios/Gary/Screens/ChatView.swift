@@ -143,8 +143,8 @@ struct ChatScreen: View {
         .onChange(of: chat.transcript) { _, transcript in
             // keep the newest text in view, unless the user scrolled up to read
             if atBottom { position.scrollTo(edge: .bottom) }
-            // voice mode speaks the answer as it streams, and stops for an approval
-            if app.voice.isOpen(in: chat) { app.voice.follow(transcript) }
+            // (voice mode follows the transcript from ChatModel, never from here: an onChange
+            // runs once a frame and would miss the end of a short turn)
         }
         .onChange(of: chat.link) { _, link in
             if link == .lost, app.voice.isOpen(in: chat) { app.voice.lost() }

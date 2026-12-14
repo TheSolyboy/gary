@@ -453,6 +453,7 @@ final class ChatModel: FileTray {
         turnStartedAt = Date()
         joinedTurn = false
         transcript.startTurn(text: shown, attachments: attachments)
+        tellVoice()
     }
 
     /// The flight has landed: the Quiff at the end shows.
@@ -488,9 +489,20 @@ final class ChatModel: FileTray {
         }
     }
 
+    /// Voice mode hears of every change to the transcript from here, where it is made. It used to
+    /// hear from a view's `onChange`, which SwiftUI runs once a frame at most: when a turn's last
+    /// events came together (a short spoken answer does: its text, `turn_done` and `stream_end`
+    /// in one read) the change that said the turn was over was dropped, and voice mode waited in
+    /// Thinking for good.
+    private func tellVoice() {
+        guard let app, app.voice.isOpen(in: self) else { return }
+        app.voice.follow(transcript)
+    }
+
     private func apply(_ event: WireEvent) {
         let pendingBefore = transcript.pendingApprovals.count
         transcript.apply(event)
+        tellVoice()
         switch event.type {
         case "tool_started":
             pulseState = quiffToolState(event.string("name"))
@@ -514,6 +526,7 @@ final class ChatModel: FileTray {
 
     private func turnEnded() {
         transcript.running = false
+        tellVoice()
         ending = transcript.quiffEndState
         if ending == .done { turnsDone += 1 }
         endingClear?.cancel()
@@ -588,10 +601,12 @@ final class ChatModel: FileTray {
     func answer(_ row: ToolRow, approved: Bool) async {
         guard let id, let client else { return }
         transcript.answerApproval(id: row.id, approved: approved)
+        tellVoice()
         do {
             try await client.answer(session: id, approval: row.id, approved: approved)
         } catch {
             transcript.approvalFailed(id: row.id)
+            tellVoice()
             problem =
                 (error as? ApiError)?.status == 404 ? "That approval is no longer waiting." : message(error)
             errors += 1
@@ -601,10 +616,12 @@ final class ChatModel: FileTray {
     func reply(_ row: ToolRow, answer: String?) async {
         guard let id, let client else { return }
         transcript.answerQuestion(id: row.id, answer: answer)
+        tellVoice()
         do {
             try await client.answer(session: id, question: row.id, answer: answer)
         } catch {
             transcript.questionFailed(id: row.id)
+            tellVoice()
             problem =
                 (error as? ApiError)?.status == 404 ? "That question is no longer waiting." : message(error)
             errors += 1
