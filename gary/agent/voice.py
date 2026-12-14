@@ -121,6 +121,8 @@ def notes(read_only: bool, language: str = "") -> list[dict[str, Any]]:
         blocks.append(
             {"type": "text", "text": t("voice.language_note", name=language_name(language))}
         )
+    else:
+        blocks.append({"type": "text", "text": t("voice.language_unsure")})
     return blocks
 
 

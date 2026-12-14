@@ -23,6 +23,7 @@ from tests.fake_elevenlabs import KEY, FakeElevenLabs
 provider = serve.provider  # the real daemon's fake model, shared with test_serve
 PORT = 7529
 NOTE = t("voice.turn_note")
+UNSURE = t("voice.language_unsure")
 
 
 # config ----------------------------------------------------------------------------------------
@@ -291,8 +292,8 @@ def test_transcribe_sends_the_audio_as_it_is_and_answers_text_language_and_time(
     )
     assert answer.status_code == 200, answer.text
     body = answer.json()
-    # ElevenLabs says "nor" (ISO 639-3); the apps get the short code text to speech takes
-    assert body["text"] == "hei" and body["language"] == "no" and body["ms"] >= 0
+    # one word is too little to believe the language it was guessed to be in
+    assert body["text"] == "hei" and body["language"] == "" and body["ms"] >= 0
     assert set(body) == {"text", "language", "ms"}
     (upload,) = eleven.uploads
     assert upload["model_id"] == "scribe_v3" and "language_code" not in upload
@@ -323,6 +324,30 @@ def test_transcribe_sends_the_audio_as_it_is_and_answers_text_language_and_time(
         "/v1/voice/transcribe?language=en", content=clip, headers={"content-type": "audio/wav"}
     )
     assert eleven.uploads[-1]["language_code"] == "en"  # a request's own language wins
+
+
+def test_a_language_is_believed_from_a_few_words_on_and_only_when_the_provider_is_sure(api, eleven):
+    switch_on(api)
+    clip = b"\x1aE\xdf\xa3" + b"\x00" * 5000
+
+    def heard(text: str, probability: float, code: str = "nor", asked: str = "") -> str:
+        eleven.transcript = {
+            "language_code": code,
+            "language_probability": probability,
+            "text": text,
+        }
+        path = "/v1/voice/transcribe" + (f"?language={asked}" if asked else "")
+        answer = api.post(path, content=clip, headers={"content-type": "audio/webm"})
+        assert answer.status_code == 200, answer.text
+        return answer.json()["language"]
+
+    # ElevenLabs says "nor" (ISO 639-3); the apps get the short code text to speech takes
+    assert heard("hva er klokka nå", 0.98) == "no"
+    assert heard("Hallo?", 0.77, code="ita") == ""  # measured: a first "Hallo?" heard as Italian
+    assert heard("Ja takk.", 0.99) == ""
+    assert heard("hva er klokka nå", 0.62) == "no"  # what a real Norwegian sentence scores
+    assert heard("hva er klokka nå", 0.3) == ""
+    assert heard("Hallo?", 0.4, asked="no") == "no"  # a language he set is not second-guessed
 
 
 def test_transcribe_refuses_what_it_cannot_read_before_it_asks_the_provider(
@@ -634,7 +659,10 @@ def test_a_spoken_turn_tells_the_model_for_that_turn_only(api, provider, tmp_pat
     # message the person spoke, after what they said
     first, second = provider.requests[:2]
     assert notes(first) == notes(second) == 1
-    assert first["messages"][-1]["content"][-1] == {"type": "text", "text": NOTE}
+    assert first["messages"][-1]["content"][-2:] == [
+        {"type": "text", "text": NOTE},
+        {"type": "text", "text": UNSURE},  # no language came with the words
+    ]
     assert first["messages"][-1]["content"][0] == {"type": "text", "text": "hva står i fila"}
     spoken_message = next(m for m in second["messages"] if NOTE in str(m["content"]))
     assert spoken_message["role"] == "user"
@@ -656,7 +684,7 @@ def test_a_spoken_turn_tells_the_model_for_that_turn_only(api, provider, tmp_pat
     # message only says it was spoken
     serve.run_turn(api, session_id, "og nå?", voice=True)
     fourth = provider.requests[3]
-    assert notes(fourth) == 2 and fourth["messages"][-1]["content"][-1]["text"] == NOTE
+    assert notes(fourth) == 2 and fourth["messages"][-1]["content"][-2]["text"] == NOTE
     assert fourth["messages"][0] == first["messages"][0]
     stored = api.get(f"/v1/sessions/{session_id}", params={"messages": 1}).json()["messages"]
     assert [m.get("meta", {}).get("voice") for m in stored if m["role"] == "user"] == [
@@ -740,7 +768,11 @@ def test_the_note_is_added_to_a_copy_and_leaves_the_history_alone():
     before = repr(history)
     out = spoken(history)
     assert repr(history) == before
-    assert out[2]["content"] == [{"type": "text", "text": "three"}, {"type": "text", "text": NOTE}]
+    assert out[2]["content"] == [
+        {"type": "text", "text": "three"},
+        {"type": "text", "text": NOTE},
+        {"type": "text", "text": UNSURE},
+    ]
     assert [m for i, m in enumerate(out) if i != 2] == [m for i, m in enumerate(history) if i != 2]
     assert spoken([]) == [] and spoken(history[1:2]) == history[1:2]
     assert re.search(r"Voice turn", NOTE)

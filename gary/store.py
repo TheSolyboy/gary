@@ -732,6 +732,25 @@ class Store:
         ).fetchall()
         return {int(row[0]): row[1] if isinstance(row[1], str) else "" for row in rows}
 
+    def last_spoken_language(self, session_id: str = "") -> str:
+        """The language the newest spoken message was heard in ("" when none): of one chat, or
+        with no id of any chat, among the last few thousand messages."""
+        heard = "(CASE WHEN json_valid(meta) THEN json_extract(meta, '$.language') END)"
+        where, args = (
+            ("session_id = ?", (session_id,))
+            if session_id
+            else (
+                "id > (SELECT COALESCE(MAX(id), 0) FROM messages) - 5000",
+                (),
+            )
+        )
+        row = self.conn.execute(
+            f"SELECT {heard} FROM messages WHERE {where} AND meta IS NOT NULL"
+            f" AND COALESCE({heard}, '') != '' ORDER BY id DESC LIMIT 1",
+            args,
+        ).fetchone()
+        return row[0] if row and isinstance(row[0], str) else ""
+
     def strip_thinking(self, session_id: str, *, since_id: int = 0) -> int:
         """Remove thinking blocks from what the model is sent. The originals are kept.
 

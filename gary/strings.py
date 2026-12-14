@@ -728,6 +728,10 @@ EN: dict[str, str] = {
         "suggest: nobody taps buttons while talking.]"
     ),
     "voice.language_note": "[The user spoke {name}. Answer in {name}.]",
+    "voice.language_unsure": (
+        "[Which language the user spoke could not be told from so few words. Answer in the "
+        "language this user has been talking to you in, or normally uses with you.]"
+    ),
     # a read-only spoken turn (gary/agent/voice.py): what the voice model is told, and what a
     # refused call answers. For the model, so plain English like the tool descriptions.
     "voice.bad_model": (

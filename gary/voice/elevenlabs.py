@@ -108,6 +108,19 @@ def provider_error(status: int, raw: bytes) -> VoiceError:
     return VoiceError(502, t("voice.provider_error", provider=name, status=status, message=say))
 
 
+# A language heard is believed only from a few words on. The provider's own probability tells
+# little (measured: "Hallo?" heard as Italian at 0.77, a whole Norwegian sentence as Norwegian
+# at 0.62), so it only rules out the plainly unsure.
+SURE_WORDS = 3
+SURE_PROBABILITY = 0.5
+
+
+def _sure(text: str, probability: Any) -> bool:
+    if len(text.split()) < SURE_WORDS:
+        return False
+    return not isinstance(probability, (int, float)) or probability >= SURE_PROBABILITY
+
+
 class ElevenLabs:
     name = "elevenlabs"
     label = "ElevenLabs"
@@ -202,10 +215,14 @@ class ElevenLabs:
             raise VoiceError(502, t("voice.unreachable", provider=self.label)) from exc
         if not isinstance(body, dict) or not isinstance(body.get("text"), str):
             raise VoiceError(502, t("voice.bad_answer", provider=self.label))
+        text = body["text"].strip()
         spoken = body.get("language_code")
-        return Transcript(
-            body["text"].strip(), short_language(spoken or "") if isinstance(spoken, str) else ""
-        )
+        heard = short_language(spoken or "") if isinstance(spoken, str) else ""
+        if not language and not _sure(text, body.get("language_probability")):
+            # A word or two ("Hallo?") is guessed, often wrongly (Italian, German): no language
+            # is better than a wrong one, which the answer and the voice would then follow.
+            heard = ""
+        return Transcript(text, heard)
 
     async def speak(
         self, text: str, *, voice: str, model: str, language: str = ""

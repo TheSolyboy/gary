@@ -572,8 +572,15 @@ def test_the_notes_say_what_the_voice_model_may_do():
     note = t("voice.read_only_note")
     for words in ("only read", "delegate", "chat's own model", "approves on screen", "one short"):
         assert words in note
-    assert [b["text"] for b in voice.notes(True)] == [note, t("voice.turn_note")]
-    assert [b["text"] for b in voice.notes(False)] == [t("voice.turn_note")]
+    assert [b["text"] for b in voice.notes(True)] == [
+        note,
+        t("voice.turn_note"),
+        t("voice.language_unsure"),
+    ]
+    assert [b["text"] for b in voice.notes(False)] == [
+        t("voice.turn_note"),
+        t("voice.language_unsure"),
+    ]
     for key in (
         "voice.read_only_note",
         "voice.refused",

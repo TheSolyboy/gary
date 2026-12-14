@@ -437,7 +437,9 @@ class Agent:
             auto_memory=auto_memory,
             label=label,
             voice=voice,
-            language=(self.config.voice.language or language) if voice else "",
+            language=(self.config.voice.language or language or self._last_heard(session_id))
+            if voice
+            else "",
         )
         try:
             async for event in turn:
@@ -450,6 +452,11 @@ class Agent:
                 self.store.strip_thinking(session_id, since_id=shared["spoken_from"])
             if busy is not None:
                 busy.discard(session_id)
+
+    def _last_heard(self, session_id: str) -> str:
+        """The language to go on in after words too few to tell ("Ja.", "Hallo?"): the one this
+        chat's last spoken message was heard in, else the one he last spoke to Gary in at all."""
+        return self.store.last_spoken_language(session_id) or self.store.last_spoken_language()
 
     def _reviews(self, session_id: str, speaker: str | None) -> bool:
         """Review after build applies: it is on, and this is a top-level turn a person started

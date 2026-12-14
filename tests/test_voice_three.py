@@ -403,9 +403,12 @@ def test_the_heard_language_is_in_each_spoken_messages_notes_for_good():
     first, current = out[0]["content"], out[2]["content"]
     assert first[-1]["text"] == t("voice.language_note", name="Norwegian")
     assert current[-1]["text"] == t("voice.language_note", name="English")
-    # a message heard in no known language gets no language note
+    # a message heard in no known language says so, instead of naming a guess
     plain = spoken(history, marked={0: "", 2: ""})
-    assert plain[2]["content"][-1]["text"] == t("voice.turn_note")
+    assert [b["text"] for b in plain[2]["content"][-2:]] == [
+        t("voice.turn_note"),
+        t("voice.language_unsure"),
+    ]
 
 
 async def test_a_spoken_turn_keeps_the_language_it_was_heard_in_and_the_set_one_wins(
@@ -423,6 +426,40 @@ async def test_a_spoken_turn_keeps_the_language_it_was_heard_in_and_the_set_one_
     # the earlier message keeps its own note (the prompt cache), the new one has the set one
     assert second[0]["content"][-1]["text"] == t("voice.language_note", name="Norwegian")
     assert second[-1]["content"][-1]["text"] == t("voice.language_note", name="German")
+
+
+async def test_words_too_few_to_tell_go_on_in_the_language_he_was_talking(config, store, tmp_path):
+    provider = RoutingProvider(
+        {
+            "PARENT": [
+                text_turn("Hei."),
+                text_turn("Oslo."),
+                text_turn("Ja."),
+                text_turn("Hei igjen."),
+            ]
+        }
+    )
+    agent = _agent(config, store, provider, enabled=False)
+    session = store.create_session(model=FAKE_MODEL, cwd=str(tmp_path))
+    # the first word of a chat, heard in no language: the model is told so, not a guess
+    await turn(agent, session.id, "PARENT Hallo?", tmp_path, voice=True, language="")
+    assert provider.requests[0]["messages"][-1]["content"][-1]["text"] == t("voice.language_unsure")
+    await turn(
+        agent, session.id, "PARENT hva er hovedstaden i Norge", tmp_path, voice=True, language="no"
+    )
+    # a short word after that goes on in Norwegian, and is kept as such
+    await turn(agent, session.id, "PARENT Ja.", tmp_path, voice=True, language="")
+    last = provider.requests[2]["messages"][-1]["content"][-1]["text"]
+    assert last == t("voice.language_note", name="Norwegian")
+    spoke = [m["meta"].get("language") for m in store.messages(session.id) if m["role"] == "user"]
+    assert spoke == [None, "no", "no"]
+    # and so does the first word of his next chat: the language he last spoke to Gary in
+    other = store.create_session(model=FAKE_MODEL, cwd=str(tmp_path))
+    await turn(agent, other.id, "PARENT Hallo?", tmp_path, voice=True, language="")
+    note = provider.requests[-1]["messages"][-1]["content"][-1]["text"]
+    assert note == t("voice.language_note", name="Norwegian")
+    assert store.last_spoken_language(session.id) == "no" and store.last_spoken_language() == "no"
+    assert store.last_spoken_language("no-such-chat") == ""
 
 
 class _Provider:
