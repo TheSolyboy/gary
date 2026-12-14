@@ -123,6 +123,9 @@ jobs:
           fi
           bash apps/ios/ci/screenshots.sh "${{ steps.sim.outputs.udid }}" \
             "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Gary.app" "$RUNNER_TEMP/screenshots"
+          # the pictures the UI tests keep (screens a launch argument cannot scroll to)
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/GaryTests.xcresult" \
+            --output-path "$RUNNER_TEMP/screenshots/ui-tests" || true
 
       - name: Upload screenshots
         if: always()

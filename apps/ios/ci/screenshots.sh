@@ -181,7 +181,16 @@ fake PATCH /v1/config '{"voice": {"model": null}}'
 fake POST /v1/_fake '{"api": 28}'
 shot 120-voice-api-28 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 shot 121-settings-voice-api-28 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 30}'
+fake POST /v1/_fake '{"api": 31}'
+# Voice, fourth round (API 31): while he is heard, Send now sends what was heard (a tap on the
+# light does too); Settings > Voice's "Hearing you" (hearing model, key terms, kept recordings)
+# is below the fold: the UI test VoiceFourTests scrolls to it and keeps a picture (ui-tests/)
+shot 129-voice-hearing-send-now 5 "${GARY[@]}" -garyDemo voice-hearing
+fake POST /v1/_fake '{"voice": "on"}'
+fake PATCH /v1/config '{"voice": {"key_terms": ["Haugesund", "Karmøy"], "keep_clips": true}}'
+shot 130-settings-voice-api-31 6 "${GARY[@]}" -garyPage settings-voice
+fake PATCH /v1/config '{"voice": {"key_terms": [], "keep_clips": false}}'
+fake POST /v1/_fake '{"voice": "off"}'
 # the header over an answer names the model that wrote it: a spoken question in a chat on Opus,
 # answered by Haiku (s-old), and below it the same chat's own model for an old answer (s-tools)
 shot 127-answer-header-voice-model 5 "${GARY[@]}" -garySession s-old
@@ -205,7 +214,7 @@ shot 108-talk-too-old-home 6 "${GARY[@]}" -garyPage home
 shot 109-settings-voice-too-old 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 27}'
 shot 110-settings-voice-api-27 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 30}'
+fake POST /v1/_fake '{"api": 31}'
 
 # Dynamic Type at a large accessibility size
 xcrun simctl ui "$UDID" content_size accessibility-extra-large
