@@ -42,13 +42,16 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 (PATCH checks them in the daemon's words), `auto_terms` (this fake's agents and MCP servers),
 `stt_models`, `keep_clips` and `GET /v1/voice/clips` (none kept here); transcribe takes `?trace=`. `POST /v1/_fake {"api": 23}` makes it an older Gary (health says
 23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only, below 29
-no trace or fast, below 31 no key terms, kept clips or speech to text models); `{"api": 31}` puts it back. The screenshot script uses it for "needs a newer
+no trace or fast, below 31 no key terms, kept clips or speech to text models); `{"api": 32}` puts it back. The screenshot script uses it for "needs a newer
 Gary".
 
 The model that wrote an answer (API 30): each turn starts with `step_started {model}`, as the
 daemon's does before every model step, and the answers of the chats that were written by a model
 other than the chat's (s-old: a spoken question, answered by Haiku in a chat on Opus) and of the
 reviewed chat carry `meta.model`; the other stored answers have none, as those of an old chat.
+
+API 32: `context_compacted` may carry `notice` (why a compaction could not make enough room). The
+fake never compacts, so it sends none.
 """
 
 from __future__ import annotations
@@ -67,7 +70,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 31
+API = 32
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
