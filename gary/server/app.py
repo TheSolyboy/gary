@@ -459,7 +459,10 @@ USAGE_DAYS_MAX = 366
 #     names, always sent after them), `stt_models` (what can be chosen) and `keep_clips` (kept
 #     recordings in cache/voice-clips/, GET /v1/voice/clips) in GET /v1/voice and PATCH voice;
 #     POST /v1/voice/transcribe?trace=<id> names the trace a kept clip belongs to.
-API_LEVEL = 31
+# 32: `notice` on `context_compacted`: why a compaction could not make enough room, when it could
+#     not (docs/config.md, Compaction of long sessions). Absent from older daemons; an older app
+#     ignores it. A compaction may now also come inside a long turn, between tool rounds.
+API_LEVEL = 32
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024

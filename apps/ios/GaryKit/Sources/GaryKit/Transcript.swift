@@ -519,6 +519,10 @@ public struct Transcript: Sendable, Equatable {
                 .compacted(
                     key: newKey(), before: event.int("tokens_before"), after: event.int("tokens_after"),
                     summarized: event.bool("summarized")))
+            // why the compaction could not make enough room, when it could not (API 32)
+            if let notice = event.optionalString("notice"), !notice.isEmpty {
+                items.append(.notice(key: newKey(), tone: .muted, text: notice))
+            }
         case "review_started":
             items.append(.review(key: newKey(), review: ReviewRound(event.fields, verdict: "checking")))
         case "review_finished":

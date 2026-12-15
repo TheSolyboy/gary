@@ -89,6 +89,21 @@ describe("a live turn", () => {
     ]);
   });
 
+  it("a compaction shows its row, and why it could not make room when it could not", () => {
+    seq = 0;
+    const notice = "Compaction could only bring this chat down to 52 000 tokens.";
+    const t = apply(startTurn(emptyTranscript(), "q"), [
+      ev("context_compacted", { tokens_before: 64000, tokens_after: 30000, summarized: true }),
+      ev("context_compacted", { tokens_before: 68000, tokens_after: 52000, summarized: true, notice }),
+    ]);
+    expect(t.items.slice(1)).toMatchObject([
+      { kind: "compacted", before: 64000, after: 30000, summarized: true },
+      { kind: "compacted", before: 68000, after: 52000, summarized: true },
+      { kind: "notice", tone: "muted", text: notice },
+    ]);
+    expect(t.items).toHaveLength(4);
+  });
+
   it("an interrupt stops the running rows", () => {
     seq = 0;
     const t = apply(startTurn(emptyTranscript(), "q"), [

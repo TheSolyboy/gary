@@ -61,6 +61,22 @@ struct LiveTurnTests {
         if case .notice(_, let tone, _) = t.items[2] { #expect(tone == .error) }
     }
 
+    @Test func aCompactionSaysWhyItCouldNotMakeRoom() {
+        var ev = Events()
+        var t = Transcript()
+        t.startTurn(text: "q")
+        let notice = "Compaction could only bring this chat down to 52 000 tokens."
+        t.apply([
+            ev("context_compacted", ["tokens_before": 64000, "tokens_after": 30000, "summarized": true]),
+            ev(
+                "context_compacted",
+                ["tokens_before": 68000, "tokens_after": 52000, "summarized": true, "notice": .string(notice)]),
+        ])
+        #expect(Array(t.items.dropFirst()).map(\.kind) == ["compacted", "compacted", "notice"])
+        #expect(t.text(at: 3) == notice)
+        if case .notice(_, let tone, _) = t.items[3] { #expect(tone == .muted) }
+    }
+
     @Test func anInterruptStopsTheRunningRows() {
         var ev = Events()
         var t = Transcript()
