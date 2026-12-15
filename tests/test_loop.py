@@ -461,3 +461,56 @@ async def test_rejected_thinking_blocks_are_dropped_once_and_the_request_retried
     provider.turns = [[ThinkingRejected("x")], [ThinkingRejected("x")]]
     events = await collect(make_agent(config, store, provider), session.id, "igjen")
     assert isinstance(events[-1], TurnError)
+
+
+REASONING = {"type": "reasoning", "reasoning": "Jeg ser i mappen.", "provider": "p", "model": "m"}
+
+
+async def test_reasoning_from_a_step_is_in_the_history_of_the_next_and_survives_the_store(
+    config, store
+):
+    from gary.providers.base import Completed, Usage
+
+    call = {"type": "tool_use", "id": "t1", "name": "terminal", "input": {"command": "ls"}}
+    provider = FakeProvider(
+        [
+            [Completed([REASONING, call], "tool_use", Usage(1, 1), "fake-1")],
+            text_turn("Ferdig."),
+            text_turn("Igjen."),
+        ]
+    )
+    session = store.create_session(model=FAKE_MODEL)
+    await collect(
+        make_agent(config, store, provider, [Recorder().tool]), session.id, "hva ligger her?"
+    )
+    # the second step of the same turn sees what the first thought
+    assert provider.requests[1]["messages"][1]["content"][0] == REASONING
+
+    # and so does a later turn, which loads it from the database again
+    reopened = Store(config.db_path)
+    try:
+        await collect(make_agent(config, reopened, provider, [Recorder().tool]), session.id, "mer")
+    finally:
+        reopened.close()
+    assert provider.requests[2]["messages"][1]["content"][0] == REASONING
+
+
+async def test_rejected_thinking_takes_reasoning_out_as_well(config, store):
+    from gary.providers.base import ThinkingRejected
+
+    session = store.create_session(model=FAKE_MODEL)
+    store.add_message(session.id, "user", [{"type": "text", "text": "hei"}])
+    store.add_message(session.id, "assistant", [REASONING, {"type": "text", "text": "hei selv"}])
+    provider = FakeProvider([[ThinkingRejected("signature")], text_turn("Nå går det.")])
+
+    await collect(make_agent(config, store, provider), session.id, "videre")
+
+    assert provider.requests[1]["messages"][1]["content"] == [{"type": "text", "text": "hei selv"}]
+    assert store.messages(session.id)[1]["content"][0] == REASONING  # the original stays
+
+
+def test_a_spoken_turn_on_another_model_is_not_sent_the_chats_reasoning():
+    from gary.agent.loop import _without_thinking
+
+    message = {"role": "assistant", "content": [REASONING, {"type": "text", "text": "svar"}]}
+    assert _without_thinking(message)["content"] == [{"type": "text", "text": "svar"}]

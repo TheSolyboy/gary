@@ -150,6 +150,7 @@ class AnthropicProvider:
         import anthropic
 
         client = await self._client_for_request()
+        messages = _without_reasoning(messages)
 
         wire_tools = [{**tool, "eager_input_streaming": True} for tool in tools] if tools else []
         wire_system: Any = system
@@ -303,6 +304,24 @@ def _is_thinking_mismatch(message: str) -> bool:
     return "thinking" in lowered and (
         "bound to a different conversation" in lowered or "signature" in lowered
     )
+
+
+def _without_reasoning(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The history without the ``reasoning`` blocks an OpenAI-compatible model left in it
+    (reasoning_content). They are not Anthropic's thinking blocks and the API refuses them."""
+    if not any(
+        isinstance(b, dict) and b.get("type") == "reasoning"
+        for m in messages
+        if isinstance(m.get("content"), list)
+        for b in m["content"]
+    ):
+        return messages
+    return [
+        {**m, "content": [b for b in m["content"] if b.get("type") != "reasoning"]}
+        if isinstance(m.get("content"), list)
+        else m
+        for m in messages
+    ]
 
 
 def _block_to_dict(block: Any, back: dict[str, str] | None = None) -> dict[str, Any]:

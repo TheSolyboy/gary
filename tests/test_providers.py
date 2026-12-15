@@ -8,7 +8,7 @@ from typing import Any
 import httpx2
 import pytest
 
-from gary.config import ProviderConfig
+from gary.config import EFFORTS, ProviderConfig
 from gary.providers.anthropic import FALLBACK_BETA, AnthropicProvider
 from gary.providers.base import Completed, ProviderError, TextDelta, ToolUseStarted, Usage
 from gary.providers.openai_compat import OpenAICompatProvider, to_openai_messages
@@ -418,3 +418,206 @@ async def test_anthropic_reports_rejected_thinking_blocks_as_their_own_error():
 
     with pytest.raises(ThinkingRejected):
         await drain(anthropic_provider(handler), model="claude-opus-5-5")
+
+
+# OpenAI-compatible: reasoning effort and reasoning_content ---------------------------------
+
+
+def recording(seen: list[dict[str, Any]], replies: list[bytes] | None = None):
+    """A handler that keeps every request body; it answers with the replies in turn, or a plain
+    "Hei" when there are none left."""
+    queue = list(replies or [])
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(json.loads(request.content))
+        content = queue.pop(0) if queue else sse([chunk({"content": "Hei"}, "stop")])
+        return httpx2.Response(200, content=content, headers={"content-type": "text/event-stream"})
+
+    return handler
+
+
+@pytest.mark.parametrize("effort", EFFORTS)
+async def test_openai_sends_the_chosen_effort_when_the_provider_accepts_it(effort: str):
+    seen: list[dict[str, Any]] = []
+    await drain(openai_provider(recording(seen), reasoning_effort=True), effort=effort)
+    # Every effort Gary has maps onto one the endpoints accept: they stop at low, medium, high.
+    assert (
+        seen[0]["reasoning_effort"]
+        == {
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "high",
+            "max": "high",
+        }[effort]
+    )
+
+
+async def test_openai_sends_no_effort_unless_the_provider_is_set_up_for_it():
+    seen: list[dict[str, Any]] = []
+    await drain(openai_provider(recording(seen)), effort="high")  # nothing said
+    await drain(openai_provider(recording(seen), reasoning_effort=False), effort="high")
+    await drain(openai_provider(recording(seen), reasoning_effort=True), effort=None)  # none chosen
+    assert len(seen) == 3
+    assert all("reasoning_effort" not in body for body in seen)
+
+
+async def test_openai_extra_body_wins_over_the_chosen_effort():
+    seen: list[dict[str, Any]] = []
+    own = openai_provider(
+        recording(seen), reasoning_effort=True, extra_body={"reasoning_effort": "minimal"}
+    )
+    await drain(own, effort="high")
+    assert seen[0]["reasoning_effort"] == "minimal"
+
+    # The OpenRouter spelling is the user's own choice as well: nothing is added beside it.
+    nested = {"reasoning": {"effort": "low"}}
+    await drain(
+        openai_provider(recording(seen), reasoning_effort=True, extra_body=nested), effort="high"
+    )
+    assert seen[1]["reasoning"] == {"effort": "low"} and "reasoning_effort" not in seen[1]
+
+
+def reasoning_turn() -> bytes:
+    call = {
+        "index": 0,
+        "id": "c1",
+        "function": {"name": "terminal", "arguments": '{"command": "ls"}'},
+    }
+    return sse(
+        [
+            chunk({"reasoning_content": "Jeg bør "}),
+            chunk({"reasoning_content": "se i mappen."}),
+            chunk({"content": "Ser etter."}),
+            chunk({"tool_calls": [call]}, "tool_calls"),
+        ]
+    )
+
+
+async def next_request(provider, seen, first: list[dict[str, Any]], **overrides):
+    """Run one step, put its answer and a tool result into the history, run the next step."""
+    events = await drain(provider, messages=first, **overrides)
+    done = events[-1]
+    assert isinstance(done, Completed)
+    history = [
+        *first,
+        {"role": "assistant", "content": done.content},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "a"}]},
+    ]
+    await drain(provider, messages=history, **overrides)
+    return done, seen[-1]
+
+
+START = [{"role": "user", "content": [{"type": "text", "text": "hva ligger her?"}]}]
+
+
+async def test_openai_hands_the_reasoning_back_with_its_tool_call_when_switched_on():
+    seen: list[dict[str, Any]] = []
+    provider = openai_provider(recording(seen, [reasoning_turn()]), reasoning_content=True)
+    done, second = await next_request(provider, seen, START)
+
+    assert done.content[0] == {
+        "type": "reasoning",
+        "reasoning": "Jeg bør se i mappen.",
+        "provider": "lokal",
+        "model": "m-1",
+    }
+    assistant = second["messages"][-2]
+    assert assistant["role"] == "assistant"
+    assert assistant["reasoning_content"] == "Jeg bør se i mappen."
+    assert assistant["tool_calls"][0]["id"] == "c1"
+    assert second["messages"][-1]["role"] == "tool"  # the reasoning rides before the result
+
+
+async def test_openai_keeps_reasoning_out_when_not_switched_on():
+    seen: list[dict[str, Any]] = []
+    provider = openai_provider(recording(seen, [reasoning_turn()]))
+    done, second = await next_request(provider, seen, START)
+
+    assert not any(b["type"] == "reasoning" for b in done.content)  # not even stored
+    assert "reasoning_content" not in json.dumps(second)
+
+
+async def test_openai_reads_the_reasoning_field_under_either_name():
+    turn = sse([chunk({"reasoning": "Tenker."}), chunk({"content": "Ja."}, "stop")])
+    done = (await drain(openai_provider(recording([], [turn]), reasoning_content=True)))[-1]
+    assert done.content[0]["reasoning"] == "Tenker."
+    assert done.content[1] == {"type": "text", "text": "Ja."}
+
+
+def test_reasoning_goes_only_to_the_provider_and_model_that_wrote_it():
+    mine = {"type": "reasoning", "reasoning": "A", "provider": "lokal", "model": "m-1"}
+    other_provider = {**mine, "provider": "annen"}
+    other_model = {**mine, "model": "m-2"}
+    history = [
+        {"role": "assistant", "content": [mine, {"type": "text", "text": "x"}]},
+        {"role": "assistant", "content": [other_provider, {"type": "text", "text": "y"}]},
+        {"role": "assistant", "content": [other_model, {"type": "text", "text": "z"}]},
+        # signed Anthropic thinking is not reasoning_content either
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "T", "signature": "s"},
+                {"type": "text", "text": "w"},
+            ],
+        },
+    ]
+    sent = to_openai_messages("", history, reasoning_for=("lokal", "m-1"))
+    assert [m.get("reasoning_content") for m in sent] == ["A", None, None, None]
+    # With it off, or for a provider that never asked, none of it is sent
+    for plain in (
+        to_openai_messages("", history),
+        to_openai_messages("", history, reasoning_for=None),
+    ):
+        assert not any("reasoning_content" in m for m in plain)
+
+
+async def test_the_other_providers_never_see_the_reasoning_block():
+    block = {"type": "reasoning", "reasoning": "A", "provider": "lokal", "model": "m-1"}
+    history = [
+        *START,
+        {"role": "assistant", "content": [block, {"type": "text", "text": "Hei"}]},
+        {"role": "user", "content": [{"type": "text", "text": "mer"}]},
+    ]
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(json.loads(request.content))
+        return httpx2.Response(
+            200, content=anthropic_stream(), headers={"content-type": "text/event-stream"}
+        )
+
+    await drain(anthropic_provider(handler), model="claude-opus-5-5", messages=history)
+    assert seen[0]["messages"][1]["content"] == [{"type": "text", "text": "Hei"}]
+
+    from gary.providers.codex import to_input
+
+    assert "reasoning" not in json.dumps(to_input(history))
+
+
+async def test_reasoning_survives_the_store_and_a_second_provider_with_it_off(store):
+    seen: list[dict[str, Any]] = []
+    provider = openai_provider(recording(seen, [reasoning_turn()]), reasoning_content=True)
+    done = (await drain(provider, messages=START))[-1]
+    session = store.create_session(model="lokal/m-1")
+    store.add_message(session.id, "user", START[0]["content"])
+    store.add_message(session.id, "assistant", done.content)
+    store.add_message(
+        session.id,
+        "user",
+        [{"type": "tool_result", "tool_use_id": "c1", "content": "a"}],
+    )
+    loaded = store.context(session.id)  # stored as JSON and loaded again
+
+    await drain(provider, messages=loaded)
+    assert seen[-1]["messages"][-2]["reasoning_content"] == "Jeg bør se i mappen."
+    # the same chat on the same server with the setting off, or on another provider name
+    off = openai_provider(recording(seen))
+    await drain(off, messages=loaded)
+    assert "reasoning_content" not in json.dumps(seen[-1])
+    elsewhere = ProviderConfig(
+        name="annen", type="openai", base_url="http://x/v1", options={"reasoning_content": True}
+    )
+    other = OpenAICompatProvider(elsewhere, transport=httpx2.MockTransport(recording(seen)))
+    await drain(other, messages=loaded)
+    assert "reasoning_content" not in json.dumps(seen[-1])

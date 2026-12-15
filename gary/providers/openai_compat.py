@@ -37,11 +37,26 @@ _FINISH = {
 }
 
 
-def to_openai_messages(system: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+# Chat Completions endpoints stop at these; Gary's xhigh and max have no word of their own there.
+EFFORT = {"low": "low", "medium": "medium", "high": "high", "xhigh": "high", "max": "high"}
+
+# What the stream calls the model's reasoning: reasoning_content (Qwen, DeepSeek, llama.cpp,
+# vLLM) or reasoning (newer vLLM, Ollama, OpenRouter). It is sent back as reasoning_content.
+REASONING_FIELDS = ("reasoning_content", "reasoning")
+
+
+def to_openai_messages(
+    system: str,
+    messages: list[dict[str, Any]],
+    *,
+    reasoning_for: tuple[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """Convert the neutral conversation to Chat Completions messages.
 
     Tool results become ``tool`` messages, images and PDFs become content parts, and blocks only
-    Anthropic understands are left out.
+    Anthropic understands are left out. ``reasoning_for`` is the (provider, model) this request
+    goes to when it takes ``reasoning_content`` back: only a ``reasoning`` block that this very
+    pair wrote is sent, so another model's or provider's reasoning never reaches it.
     """
     out: list[dict[str, Any]] = []
     if system:
@@ -62,6 +77,15 @@ def to_openai_messages(system: str, messages: list[dict[str, Any]]) -> list[dict
             if not text and not calls:
                 continue
             entry: dict[str, Any] = {"role": "assistant", "content": text or None}
+            reasoning = "".join(
+                str(b.get("reasoning") or "")
+                for b in blocks
+                if b.get("type") == "reasoning"
+                and reasoning_for is not None
+                and (b.get("provider"), b.get("model")) == reasoning_for
+            )
+            if reasoning:
+                entry["reasoning_content"] = reasoning
             if calls:
                 entry["tool_calls"] = calls
             out.append(entry)
@@ -126,6 +150,10 @@ class OpenAICompatProvider:
         self._config = config
         self._transport = transport
         self._client: httpx2.AsyncClient | None = None
+        # Both are off unless the provider's table says true: an endpoint that does not know a
+        # field may refuse the whole request, which is worse than an effort that is ignored.
+        self._send_effort = config.options.get("reasoning_effort") is True
+        self._keep_reasoning = config.options.get("reasoning_content") is True
 
     def _get_client(self) -> httpx2.AsyncClient:
         if self._client is None:
@@ -154,7 +182,9 @@ class OpenAICompatProvider:
     ) -> AsyncIterator[StreamEvent]:
         body: dict[str, Any] = {
             "model": model,
-            "messages": to_openai_messages(system, messages),
+            "messages": to_openai_messages(
+                system, messages, reasoning_for=(self.name, model) if self._keep_reasoning else None
+            ),
             "stream": True,
             "stream_options": {"include_usage": True},
         }
@@ -165,9 +195,18 @@ class OpenAICompatProvider:
         cap_field = self._config.options.get("max_tokens_field")
         if cap_field:
             body[cap_field] = max_tokens
-        body.update(self._config.options.get("extra_body", {}))
+        extra_body = self._config.options.get("extra_body", {})
+        # What the user wrote in extra_body wins, including the other spelling of the same thing.
+        if (
+            self._send_effort
+            and effort in EFFORT
+            and not {"reasoning_effort", "reasoning"} & set(extra_body)
+        ):
+            body["reasoning_effort"] = EFFORT[effort]
+        body.update(extra_body)
 
         text_parts: list[str] = []
+        reasoning_parts: list[str] = []
         calls: dict[int, dict[str, str]] = {}
         finish: str | None = None
         usage = Usage()
@@ -202,6 +241,11 @@ class OpenAICompatProvider:
                         usage = _usage(chunk["usage"])
                     for choice in chunk.get("choices") or []:
                         delta = choice.get("delta") or {}
+                        if self._keep_reasoning:
+                            for field in REASONING_FIELDS:
+                                if isinstance(delta.get(field), str) and delta[field]:
+                                    reasoning_parts.append(delta[field])
+                                    break
                         if delta.get("content"):
                             text_parts.append(delta["content"])
                             yield TextDelta(delta["content"])
@@ -226,6 +270,13 @@ class OpenAICompatProvider:
 
         content: list[dict[str, Any]] = []
         text = "".join(text_parts)
+        reasoning = "".join(reasoning_parts)
+        if reasoning and (text or calls):  # never a message of nothing but reasoning
+            # First, as Anthropic's thinking blocks are. Marked with who wrote it: see
+            # to_openai_messages.
+            content.append(
+                {"type": "reasoning", "reasoning": reasoning, "provider": self.name, "model": model}
+            )
         if text:
             content.append({"type": "text", "text": text})
         for index in sorted(calls):

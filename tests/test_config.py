@@ -223,3 +223,22 @@ def test_tls_setup_is_skipped_only_for_plain_http():
     assert tls_options("HTTP://localhost/mcp") == {"verify": False}
     assert tls_options("https://api.example.com/v1") == {}
     assert tls_options(None) == {} and tls_options("") == {}
+
+
+def test_the_reasoning_switches_of_a_provider_must_be_true_or_false(home):
+    write(
+        home,
+        '[providers.lokal]\ntype = "openai"\nbase_url = "http://localhost:8080/v1"\n'
+        "reasoning_effort = true\nreasoning_content = false\n",
+    )
+    assert load_config().provider("lokal").options == {
+        "reasoning_effort": True,
+        "reasoning_content": False,
+    }
+    write(
+        home,
+        '[providers.lokal]\ntype = "openai"\nbase_url = "http://localhost:8080/v1"\n'
+        'reasoning_effort = "high"\n',
+    )
+    with pytest.raises(ConfigError, match="reasoning_effort must be true or false"):
+        load_config()

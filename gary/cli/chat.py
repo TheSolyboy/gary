@@ -1315,7 +1315,10 @@ class Chat:
             console.notice(t("cli.effort_set", effort=choice))
         provider = self.session.model.partition("/")[0]
         kind = self.config.providers.get(provider)
-        if choice and kind is not None and kind.type != "anthropic":
+        takes_effort = kind is not None and (
+            kind.type == "anthropic" or kind.options.get("reasoning_effort") is True
+        )
+        if choice and kind is not None and not takes_effort:
             console.notice(t("cli.effort_not_used", provider=provider))
 
     def _memory_view(self) -> None:
