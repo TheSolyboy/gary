@@ -876,6 +876,32 @@ max_attempts = 3           # failed summaries before the turn goes on with pruni
 Gary knows the window of the Claude models (1M for the current ones, 200K for older ones) and
 assumes 128K for everything else, so set `context_window` for local models.
 
+**Inside a long turn.** One job can take a hundred tool calls or more in a single turn, and the
+threshold is then reached in the middle of it. The turn is compacted like any other part of the
+conversation, between two tool rounds, and goes on:
+
+- The user's message that started the turn is kept word for word, with its attachments, just
+  before the summary. The summary covers the earlier turns and the work of this turn so far:
+  what was done and found, and what Gary was in the middle of. The task list is added to it
+  as it is.
+- The newest tool rounds stay as they are, each call with its result, so Gary goes on from the
+  last result it saw.
+- Inside a turn the tail is smaller when the system prompt and the tools take most of the
+  `target_ratio` aim: down to the last two rounds, the most room a compaction can make.
+
+A compaction has made enough room when it leaves at least a quarter of the trigger free below
+it. When the system prompt and the tools are so large that it cannot, the chat says so once, and
+the next compaction waits until the session has grown by a quarter of the trigger again (never
+past 90% of the window) instead of coming back a few tool calls later. Raise `threshold`, or give
+the agent fewer tools, to get more room.
+
+A spoken turn never waits for a summary. When a compaction is due, it is left to the next typed
+turn. Only when the session is past 90% of the window does a spoken turn compact, and then it
+shortens old tool output, which needs no model call.
+
+How full the context is comes from the chat's own model requests. The trust check and the
+summaries are counted in what the chat cost, not in its context size.
+
 Compaction is what changes earlier context. It removes thinking blocks from the messages it
 keeps, because the Anthropic API only accepts a thinking block in the exact conversation that
 produced it. Three other things change it between compactions: a screenshot in a tool result
