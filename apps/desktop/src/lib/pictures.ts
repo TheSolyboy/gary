@@ -114,14 +114,15 @@ function webp(b: Uint8Array): PictureFacts | null {
   } else {
     return null;
   }
+  // the chunks the RIFF header says it holds (a decoder reads no further)
+  const last = Math.min(b.length, 8 + le32(b, 4));
   let at = 12;
-  while (at + 8 <= b.length) {
+  while (at + 8 <= last) {
     const type = ascii(b, at, 4);
     const size = le32(b, at + 4);
-    const end = at + 8 + size + (size & 1);
-    if (at + 8 + size > b.length) return null;
+    if (at + 8 + size > last) return null;
     if (type === "ANIM" || type === "ANMF") animated = true;
-    at = end;
+    at += 8 + size + (size & 1);
   }
   return { kind: "webp", width, height, animated };
 }

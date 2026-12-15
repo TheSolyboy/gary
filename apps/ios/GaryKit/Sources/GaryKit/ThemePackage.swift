@@ -78,10 +78,13 @@ public func themePictureIsStill(_ data: Data) -> Bool {
         return at > 8
     case "image/webp":
         if b.count >= 21 && text(12) == "VP8X" && b[20] & 0x02 != 0 { return false }
+        // the chunks the RIFF header says it holds (a decoder reads no further)
+        let riff = Int(b[4]) | Int(b[5]) << 8 | Int(b[6]) << 16 | Int(b[7]) << 24
+        let last = min(b.count, 8 + riff)
         var at = 12
-        while at + 8 <= b.count {
+        while at + 8 <= last {
             let size = Int(b[at + 4]) | Int(b[at + 5]) << 8 | Int(b[at + 6]) << 16 | Int(b[at + 7]) << 24
-            if at + 8 + size > b.count { return false }
+            if at + 8 + size > last { return false }
             let kind = text(at)
             if kind == "ANIM" || kind == "ANMF" { return false }
             at += 8 + size + (size & 1)

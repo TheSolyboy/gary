@@ -683,11 +683,13 @@ def _webp_facts(raw: bytes) -> tuple[int, int, bool] | None:
         height = int.from_bytes(raw[27:30], "little") + 1
     else:
         return None
+    # the chunks the RIFF header says it holds (a decoder reads no further)
+    end = min(len(raw), 8 + int.from_bytes(raw[4:8], "little"))
     i = 12
-    while i + 8 <= len(raw):
+    while i + 8 <= end:
         kind = raw[i : i + 4]
         (size,) = struct.unpack("<I", raw[i + 4 : i + 8])
-        if i + 8 + size > len(raw):
+        if i + 8 + size > end:
             return None
         animated = animated or kind in _WEBP_FRAMES
         i += 8 + size + (size & 1)

@@ -543,9 +543,11 @@ def test_a_picture_whose_chunks_do_not_add_up_cannot_be_read():
     assert schema.check_image("a.png", cut) == ["a.png: the picture cannot be read"]
     broken = webp_chunks((b"VP8L", b"\x2f" + b"\0" * 8))[:-3]
     assert schema.check_image("a.webp", broken) == ["a.webp: the picture cannot be read"]
-    # still pictures with bytes after their end keep passing, as before
+    # still pictures with bytes after their end keep passing, as before (junk included)
     assert schema.check_image("a.png", png(pad=100)) == []
     assert schema.check_image("a.webp", webp(pad=101)) == []
+    assert schema.check_image("a.webp", webp() + b"JUNK\xff\xff\xff\x7f") == []
+    assert schema.check_image("a.png", png() + b"\x7f\xff\xff\xffacTL") == []
 
 
 def test_a_package_costs_at_most_36_million_pixels_decoded_in_all():
