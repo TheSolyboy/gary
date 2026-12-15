@@ -335,7 +335,9 @@ func checkLook(_ value: JSONValue) -> ThemeLook? {
 /// A theme as the daemon sends it, checked for shape: every colour a hex colour, every number a
 /// finite number in its range, every font from the list, and for a schema 2 theme its package
 /// part (checkLook). Returns a clean copy, or nil. The same rules as the desktop's checkTheme().
-public func checkTheme(_ value: JSONValue?) -> Theme? {
+/// A name or an author that passes for Gary (ThemeNames.swift) is refused too, as the daemon
+/// refuses it; only Gary's own theme (`builtin`) may carry the name.
+public func checkTheme(_ value: JSONValue?, builtin: Bool = false) -> Theme? {
     guard let value, value.objectValue != nil, let schema = value["gary_theme"]?.numberValue,
         schema == 1 || schema == 2
     else { return nil }
@@ -355,6 +357,7 @@ public func checkTheme(_ value: JSONValue?) -> Theme? {
         let description = text(missingOrNull("description") ?? .string(""), 140),
         let version = text(missingOrNull("version") ?? .string("1.0"), 14)
     else { return nil }
+    if !builtin, themeNameProblem(name: name, author: author) != nil { return nil }
     guard let scheme = value["scheme"]?.stringValue, scheme == "dark" || scheme == "light" else { return nil }
     guard let colours = value["colors"]?.objectValue, let fonts = value["fonts"]?.objectValue else { return nil }
     var clean = Theme.gary.colors
@@ -763,6 +766,16 @@ public func hasThemes(_ api: Int?) -> Bool {
     (api ?? 1) >= themesAPI
 }
 
+/// What a theme is called where its own name may not be shown (the name passes for Gary).
+public let refusedThemeName = "A theme with a hidden name"
+
+/// The problem to show when a theme's JSON, as sent, has a name or an author that passes for
+/// Gary or his own look; nil when it has not (or is not a theme's shape at all).
+public func refusedNames(_ value: JSONValue?) -> String? {
+    guard let value, value.objectValue != nil else { return nil }
+    return themeNameProblem(name: value["name"]?.stringValue ?? "", author: value["author"]?.stringValue ?? "")
+}
+
 /// One installed theme as GET /v1/themes lists it. `theme` is nil when the stored file has a
 /// `problem`, or when what came is not a theme's shape.
 public struct ThemeEntry: Decodable, Sendable, Equatable, Identifiable {
@@ -803,13 +816,18 @@ public struct ThemeEntry: Decodable, Sendable, Equatable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         source = try c.decodeIfPresent(String.self, forKey: .source) ?? "file"
-        theme = checkTheme(try c.decodeIfPresent(JSONValue.self, forKey: .theme))
+        let given = try c.decodeIfPresent(JSONValue.self, forKey: .theme)
+        // only Gary's own entry may be named Gary
+        theme = checkTheme(given, builtin: source == "builtin" && id == defaultThemeID)
         repo = try? c.decodeIfPresent(String.self, forKey: .repo)
         path = try? c.decodeIfPresent(String.self, forKey: .path)
         sha = try? c.decodeIfPresent(String.self, forKey: .sha)
         installedAt = try? c.decodeIfPresent(String.self, forKey: .installedAt)
         problem = try? c.decodeIfPresent(String.self, forKey: .problem)
         rev = try? c.decodeIfPresent(String.self, forKey: .rev)
+        // an older daemon let it through: shown as a theme with a problem, never worn (the daemon's
+        // own answer for such a file)
+        if problem == nil, theme == nil, let why = refusedNames(given) { problem = why }
     }
 
     /// The theme that can be applied: none with a `problem`, whatever `theme` says.
@@ -863,6 +881,9 @@ public struct MarketTheme: Decodable, Sendable, Equatable, Identifiable {
     public var update: Bool
     /// It carries a stylesheet: it restyles the layout on the desktop and the web (API 27).
     public var hasCss: Bool
+    /// Why this theme is not offered: its name or author passes for Gary or his own look. Its
+    /// `name` and `author` are then not its own words (`refusedThemeName`).
+    public var refusal: String?
 
     enum CodingKeys: String, CodingKey {
         case id, repo, path, sha, url, name, author, description, version, theme, installs, installed, update
@@ -876,9 +897,20 @@ public struct MarketTheme: Decodable, Sendable, Equatable, Identifiable {
         path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
         sha = (try? c.decodeIfPresent(String.self, forKey: .sha)) ?? ""
         url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? ""
-        theme = checkTheme(try c.decodeIfPresent(JSONValue.self, forKey: .theme))
-        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? theme?.name ?? id
-        author = (try? c.decodeIfPresent(String.self, forKey: .author)) ?? theme?.author ?? ""
+        let given = try c.decodeIfPresent(JSONValue.self, forKey: .theme)
+        theme = checkTheme(given)
+        var listedName = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? theme?.name ?? id
+        var listedAuthor = (try? c.decodeIfPresent(String.self, forKey: .author)) ?? theme?.author ?? ""
+        // the listing's name and author, and the theme's own, are all judged: a theme that passes
+        // for Gary shows under neither, and cannot be previewed or installed from here
+        refusal = themeNameProblem(name: listedName, author: listedAuthor) ?? refusedNames(given)
+        if refusal != nil {
+            theme = nil
+            listedName = refusedThemeName
+            listedAuthor = ""
+        }
+        name = listedName
+        author = listedAuthor
         description = (try? c.decodeIfPresent(String.self, forKey: .description)) ?? theme?.description ?? ""
         version = (try? c.decodeIfPresent(String.self, forKey: .version)) ?? theme?.version ?? "1.0"
         installs = (try? c.decodeIfPresent(Int.self, forKey: .installs)) ?? 0
@@ -1110,7 +1142,7 @@ public struct ThemeWear: Sendable, Equatable {
     public mutating func restore(_ data: Data?) {
         guard let data, let stored = try? JSONDecoder().decode(JSONValue.self, from: data),
             stored["v"]?.numberValue == 1, let id = stored["id"]?.stringValue, !id.isEmpty,
-            let theme = checkTheme(stored["theme"])
+            let theme = checkTheme(stored["theme"], builtin: id == defaultThemeID)
         else { return }
         apply(id, theme, rev: stored["rev"]?.stringValue)
     }

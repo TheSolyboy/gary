@@ -14,7 +14,7 @@ private func json(_ text: String) -> JSONValue {
 /// Paper, as themeApply.test.ts has it: a light theme (with the ok, wait, err and link colours
 /// schema.py gives a light theme, so it passes the daemon's colour checks the phone runs too).
 private let paperJSON = """
-    {"gary_theme": 1, "name": "Paper", "author": "Gary", "description": "", "version": "1.0", "scheme": "light",
+    {"gary_theme": 1, "name": "Paper", "author": "someone", "description": "", "version": "1.0", "scheme": "light",
      "colors": {"bg": "#f4efe6", "accent": "#b4541a", "accent2": "#87401a", "text": "#2a211b", "muted": "#6e6660",
        "dim": "#928a84", "ok": "#1f8f4d", "wait": "#5b45c9", "err": "#c8321e", "link": "#1f6fd0",
        "panel": "#e9e3dc", "glow": "#c97f53"},
@@ -138,7 +138,8 @@ struct ThemeShapeTests {
         #expect(theme?.json["extra"] == nil)
         // and the copy reads back as the same theme
         #expect(checkTheme(theme!.json) == theme)
-        #expect(checkTheme(Theme.gary.json) == .gary)
+        #expect(checkTheme(Theme.gary.json, builtin: true) == .gary)
+        #expect(checkTheme(Theme.gary.json) == nil)  // only Gary's own entry may be named Gary
     }
 
     @Test(arguments: [
@@ -422,7 +423,7 @@ struct ThemeRouteTests {
 
     @Test func theMarketplaceItsStatesAndTheListFromBefore() async throws {
         let transport = FakeTransport()
-        let one = #"{"id": "gary-themes/paper", "repo": "gary-themes/paper", "path": "", "sha": "4bd26dc39c84f523217b1fea256ce369984f1978", "url": "https://github.com/gary-themes/paper", "name": "Paper", "author": "Gary", "description": "A light theme.", "version": "1.0", "theme": \#(paperJSON), "installs": 37, "created_at": "2026-11-06T12:00:00Z", "updated_at": "2026-11-06T12:00:00Z", "installed": true, "update": false}"#
+        let one = #"{"id": "gary-themes/paper", "repo": "gary-themes/paper", "path": "", "sha": "4bd26dc39c84f523217b1fea256ce369984f1978", "url": "https://github.com/gary-themes/paper", "name": "Paper", "author": "someone", "description": "A light theme.", "version": "1.0", "theme": \#(paperJSON), "installs": 37, "created_at": "2026-11-06T12:00:00Z", "updated_at": "2026-11-06T12:00:00Z", "installed": true, "update": false}"#
         let broken = #"{"id": "x/y", "name": "Y", "theme": {"gary_theme": 1}, "installs": 1}"#
         transport.answer("GET /v1/themes/market?sort=new", json: #"{"themes": [\#(one), \#(broken)], "total": 2}"#)
         transport.answer("GET /v1/themes/market?sort=top&q=no%20match", json: #"{"themes": [], "total": 0}"#)

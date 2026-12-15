@@ -1,0 +1,888 @@
+{
+ "_about": "Shared by tests/test_theme_names.py, apps/desktop/src/lib/themeNames.test.ts and apps/ios/GaryTests/ThemeNamesTests.swift. gary, built_in: refused as a name and as an author. fine: allowed. judged: [text, refused]. folds: what gary/themes/schema.py _fold makes of a text (a 1 read as l, and as i). The Python rule is the oracle; its test fails when this file says otherwise.",
+ "gary": [
+  "Gary",
+  "gary",
+  "GARY",
+  "Gary's own look",
+  "Gary Dark",
+  "Dark Gary",
+  "Gary's",
+  "G\u00e4ry",
+  "G\u00e0r\u00fd",
+  "\u0120ary",
+  "G a r y",
+  "G  A\tR\nY",
+  "G.A.R.Y",
+  "Ga-ry",
+  "G_a_r_y",
+  "'Gary'",
+  "\uff27\uff41\uff52\uff59",
+  "\ud835\udc06\ud835\udc1a\ud835\udc2b\ud835\udc32",
+  "\ud835\udcd6\ud835\udcea\ud835\udcfb\ud835\udd02",
+  "\u24d6\u24d0\u24e1\u24e8",
+  "\u1d4d\u1d43\u02b3\u02b8",
+  "G\u0430ry",
+  "G\u0430r\u0443",
+  "G\u0410RY",
+  "G\u03b1ry",
+  "GAR\u03a5",
+  "Ga\u0433y",
+  "\u0261\u0251ry",
+  "\u0262\u1d00\u0280\u028f",
+  "\u01e4ary",
+  "\u13c0ary",
+  "Ga\u200bry",
+  "Ga\u200dry",
+  "Ga\u200cry",
+  "Ga\u2060ry",
+  "Ga\ufeffry",
+  "Ga\u00adry",
+  "Ga\u202ery",
+  "Gar\u3164y",
+  "Ga\u034fry",
+  "G4ry",
+  "G@ry",
+  "G4RY",
+  "9ary",
+  "Mega Ryan",
+  "Margaryta",
+  "Margary",
+  "Bigary",
+  "gary-agent",
+  "GaryAgent",
+  "Garyz",
+  "Gar y"
+ ],
+ "built_in": [
+  "Default",
+  "default",
+  "DEFAULT",
+  "Built-in",
+  "Builtin",
+  "Built in",
+  "Original",
+  "Official",
+  "Standard",
+  "System",
+  "Stock",
+  "Factory",
+  "Own look",
+  "Own",
+  "The Original",
+  "The Official Theme",
+  "Default Theme",
+  "Default Look",
+  "Original Look",
+  "System Default",
+  "Standard Theme",
+  "Official Original Standard",
+  "Built-in Default",
+  "Built",
+  "D e f a u l t",
+  "D.E.F.A.U.L.T",
+  "D\u0435fault",
+  "D\u0435f\u0430ult",
+  "\uff24\uff45\uff46\uff41\uff55\uff4c\uff54",
+  "D3fault",
+  "0fficial",
+  "5tandard",
+  "Orig1nal",
+  "Or\u0131ginal",
+  "Def\u200bault",
+  "Sy\u0455tem"
+ ],
+ "fine": [
+  "Dusk",
+  "Garden",
+  "Gray Day",
+  "Gravy",
+  "Gar",
+  "Garrison",
+  "Garry",
+  "Gaary",
+  "Gerry",
+  "Gory",
+  "Default Dark",
+  "Original Sin",
+  "Standard Deviation",
+  "Official Secrets",
+  "System Shock",
+  "Stock Ticker",
+  "Factory Floor",
+  "Own Voice",
+  "Look",
+  "Theme",
+  "The Theme",
+  "A Look",
+  "In",
+  "Builtwell",
+  "Dark",
+  "\u00c9clair",
+  "D\u00e4mmerung",
+  "\u0422\u0451\u043c\u043d\u0430\u044f",
+  "\u041d\u043e\u0447\u044c",
+  "\u591c\u306e\u8857",
+  "Caf\u00e9 1920",
+  "Nord & Ice",
+  "R2-D2",
+  "Folio",
+  "Blueprint",
+  "Paper",
+  "TheSolyboy",
+  "someone",
+  "red",
+  "e2e",
+  "G Ray",
+  "Garbage"
+ ],
+ "judged": [
+  [
+   "Garden",
+   false
+  ],
+  [
+   "Gray Day",
+   false
+  ],
+  [
+   "Gravy",
+   false
+  ],
+  [
+   "Margaryta",
+   true
+  ],
+  [
+   "Mega Ryan",
+   true
+  ],
+  [
+   "Garry",
+   false
+  ],
+  [
+   "Default Dark",
+   false
+  ],
+  [
+   "Default",
+   true
+  ],
+  [
+   "Theme",
+   false
+  ],
+  [
+   "Own look",
+   true
+  ],
+  [
+   "Orig1nal",
+   true
+  ],
+  [
+   "1ook Own",
+   true
+  ],
+  [
+   "Route 1",
+   false
+  ],
+  [
+   "...",
+   false
+  ],
+  [
+   "\u200b\u200b",
+   false
+  ],
+  [
+   "",
+   false
+  ],
+  [
+   "A",
+   false
+  ],
+  [
+   "Dusk",
+   false
+  ],
+  [
+   "Gary's own look",
+   true
+  ],
+  [
+   "gary-agent",
+   true
+  ],
+  [
+   "Official Secrets",
+   false
+  ],
+  [
+   "The Official Theme",
+   true
+  ],
+  [
+   "Stra\u00dfe",
+   false
+  ],
+  [
+   "\u13c0ary",
+   true
+  ],
+  [
+   "\u13b6\u13aa\u13a1\u13a9",
+   false
+  ]
+ ],
+ "folds": [
+  {
+   "text": "Stra\u00dfe",
+   "fold": "strasse",
+   "fold_i": "strasse"
+  },
+  {
+   "text": "STRASSE",
+   "fold": "strasse",
+   "fold_i": "strasse"
+  },
+  {
+   "text": "\u03a3\u0391\u03a3",
+   "fold": "\u03c3a\u03c3",
+   "fold_i": "\u03c3a\u03c3"
+  },
+  {
+   "text": "\u03c2ary",
+   "fold": "\u03c3ary",
+   "fold_i": "\u03c3ary"
+  },
+  {
+   "text": "\u13e9\u13a0\u13a6",
+   "fold": "\uabb9\uab70\uab76",
+   "fold_i": "\uabb9\uab70\uab76"
+  },
+  {
+   "text": "\uab70\uab71",
+   "fold": "\uab70\uab71",
+   "fold_i": "\uab70\uab71"
+  },
+  {
+   "text": "\u1c80\u1c81",
+   "fold": "b\u0434",
+   "fold_i": "b\u0434"
+  },
+  {
+   "text": "\u2167",
+   "fold": "viii",
+   "fold_i": "viii"
+  },
+  {
+   "text": "\u01c5",
+   "fold": "dz",
+   "fold_i": "dz"
+  },
+  {
+   "text": "\ufb01",
+   "fold": "fi",
+   "fold_i": "fi"
+  },
+  {
+   "text": "\ufb03ary",
+   "fold": "ffiary",
+   "fold_i": "ffiary"
+  },
+  {
+   "text": "\u13c0ary",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "\u0130stanbul",
+   "fold": "istanbul",
+   "fold_i": "istanbul"
+  },
+  {
+   "text": "\u01c6",
+   "fold": "dz",
+   "fold_i": "dz"
+  },
+  {
+   "text": "\ud55c\uae00",
+   "fold": "\u1112\u1161\u11ab\u1100\u1173\u11af",
+   "fold_i": "\u1112\u1161\u11ab\u1100\u1173\u11af"
+  },
+  {
+   "text": "\u65e5\u672c\u8a9e",
+   "fold": "\u65e5\u672c\u8a9e",
+   "fold_i": "\u65e5\u672c\u8a9e"
+  },
+  {
+   "text": "\uff21\uff11",
+   "fold": "al",
+   "fold_i": "ai"
+  },
+  {
+   "text": "x1y",
+   "fold": "xly",
+   "fold_i": "xiy"
+  },
+  {
+   "text": "\u00df",
+   "fold": "ss",
+   "fold_i": "ss"
+  },
+  {
+   "text": "\u1e9e",
+   "fold": "ss",
+   "fold_i": "ss"
+  },
+  {
+   "text": "\u00b5",
+   "fold": "\u03bc",
+   "fold_i": "\u03bc"
+  },
+  {
+   "text": "\u2460",
+   "fold": "l",
+   "fold_i": "i"
+  },
+  {
+   "text": "\u00b2",
+   "fold": "2",
+   "fold_i": "2"
+  },
+  {
+   "text": "\u01e4",
+   "fold": "g",
+   "fold_i": "g"
+  },
+  {
+   "text": "\u0262",
+   "fold": "g",
+   "fold_i": "g"
+  },
+  {
+   "text": "\ua792",
+   "fold": "c",
+   "fold_i": "c"
+  },
+  {
+   "text": "\u01b5",
+   "fold": "z",
+   "fold_i": "z"
+  },
+  {
+   "text": "\u0141ukasz",
+   "fold": "lukasz",
+   "fold_i": "lukasz"
+  },
+  {
+   "text": "\u00d8ystein",
+   "fold": "oystein",
+   "fold_i": "oystein"
+  },
+  {
+   "text": "\u00de\u00f3r",
+   "fold": "\u00feor",
+   "fold_i": "\u00feor"
+  },
+  {
+   "text": "\u0110or\u0111e",
+   "fold": "dorde",
+   "fold_i": "dorde"
+  },
+  {
+   "text": "\u0149",
+   "fold": "\u02bcn",
+   "fold_i": "\u02bcn"
+  },
+  {
+   "text": "\u01f0",
+   "fold": "j",
+   "fold_i": "j"
+  },
+  {
+   "text": "\u0390",
+   "fold": "i",
+   "fold_i": "i"
+  },
+  {
+   "text": "\u1f88",
+   "fold": "a",
+   "fold_i": "a"
+  },
+  {
+   "text": "\ua793",
+   "fold": "c",
+   "fold_i": "c"
+  },
+  {
+   "text": "\u1d00\u0299",
+   "fold": "ab",
+   "fold_i": "ab"
+  },
+  {
+   "text": "\u029c",
+   "fold": "h",
+   "fold_i": "h"
+  },
+  {
+   "text": "\u0274",
+   "fold": "n",
+   "fold_i": "n"
+  },
+  {
+   "text": "\u1d22",
+   "fold": "z",
+   "fold_i": "z"
+  },
+  {
+   "text": "\u24bc",
+   "fold": "g",
+   "fold_i": "g"
+  },
+  {
+   "text": "\ud83c\udd76",
+   "fold": "",
+   "fold_i": ""
+  },
+  {
+   "text": "\ud83c\udd36ARY",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "G\u0308ary",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "Ga\u0300ry",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "Ga\u200bry",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "Ga\u3164ry",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "\u2800Gary",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "Gary\u2139",
+   "fold": "garyi",
+   "fold_i": "garyi"
+  },
+  {
+   "text": "\u210aary",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "\u210a",
+   "fold": "g",
+   "fold_i": "g"
+  },
+  {
+   "text": "\u210b",
+   "fold": "h",
+   "fold_i": "h"
+  },
+  {
+   "text": "\u01c4",
+   "fold": "dz",
+   "fold_i": "dz"
+  },
+  {
+   "text": "\ua732",
+   "fold": "\ua733",
+   "fold_i": "\ua733"
+  },
+  {
+   "text": "\ua733",
+   "fold": "\ua733",
+   "fold_i": "\ua733"
+  },
+  {
+   "text": "\ufdfa",
+   "fold": "\u0635\u0644\u0649\u0627\u0644\u0644\u0647\u0639\u0644\u064a\u0647\u0648\u0633\u0644\u0645",
+   "fold_i": "\u0635\u0644\u0649\u0627\u0644\u0644\u0647\u0639\u0644\u064a\u0647\u0648\u0633\u0644\u0645"
+  },
+  {
+   "text": "\u3300",
+   "fold": "\u30a2\u30cf\u30fc\u30c8",
+   "fold_i": "\u30a2\u30cf\u30fc\u30c8"
+  },
+  {
+   "text": "\u0393\u0391\u03a1\u03a5",
+   "fold": "yapy",
+   "fold_i": "yapy"
+  },
+  {
+   "text": "\u0413\u0410\u0420\u0423",
+   "fold": "rapy",
+   "fold_i": "rapy"
+  },
+  {
+   "text": "\u0555",
+   "fold": "o",
+   "fold_i": "o"
+  },
+  {
+   "text": "\u0585",
+   "fold": "o",
+   "fold_i": "o"
+  },
+  {
+   "text": "\u1d0f",
+   "fold": "o",
+   "fold_i": "o"
+  },
+  {
+   "text": "\u018d",
+   "fold": "\u018d",
+   "fold_i": "\u018d"
+  },
+  {
+   "text": "\u0192",
+   "fold": "f",
+   "fold_i": "f"
+  },
+  {
+   "text": "\u0193",
+   "fold": "g",
+   "fold_i": "g"
+  },
+  {
+   "text": "\ua7ac",
+   "fold": "g",
+   "fold_i": "g"
+  },
+  {
+   "text": "\u01e5",
+   "fold": "g",
+   "fold_i": "g"
+  },
+  {
+   "text": "\u0260",
+   "fold": "g",
+   "fold_i": "g"
+  },
+  {
+   "text": "\u0266",
+   "fold": "h",
+   "fold_i": "h"
+  },
+  {
+   "text": "\u028f",
+   "fold": "y",
+   "fold_i": "y"
+  },
+  {
+   "text": "\u0280",
+   "fold": "r",
+   "fold_i": "r"
+  },
+  {
+   "text": "\u1d74",
+   "fold": "s",
+   "fold_i": "s"
+  },
+  {
+   "text": "\u1d83",
+   "fold": "g",
+   "fold_i": "g"
+  },
+  {
+   "text": "\u1d77",
+   "fold": "\u1d77",
+   "fold_i": "\u1d77"
+  },
+  {
+   "text": "\uab38",
+   "fold": "l",
+   "fold_i": "l"
+  },
+  {
+   "text": "\ua7a1",
+   "fold": "g",
+   "fold_i": "g"
+  },
+  {
+   "text": "\ua7b5",
+   "fold": "\ua7b5",
+   "fold_i": "\ua7b5"
+  },
+  {
+   "text": "\uff21",
+   "fold": "a",
+   "fold_i": "a"
+  },
+  {
+   "text": "\uff41",
+   "fold": "a",
+   "fold_i": "a"
+  },
+  {
+   "text": "\uff10",
+   "fold": "o",
+   "fold_i": "o"
+  },
+  {
+   "text": "\uff19",
+   "fold": "g",
+   "fold_i": "g"
+  },
+  {
+   "text": "\u0663",
+   "fold": "\u0663",
+   "fold_i": "\u0663"
+  },
+  {
+   "text": "\u0969",
+   "fold": "\u0969",
+   "fold_i": "\u0969"
+  },
+  {
+   "text": "\u4e00\u4e8c\u4e09",
+   "fold": "\u4e00\u4e8c\u4e09",
+   "fold_i": "\u4e00\u4e8c\u4e09"
+  },
+  {
+   "text": "\u2160",
+   "fold": "i",
+   "fold_i": "i"
+  },
+  {
+   "text": "\u2170",
+   "fold": "i",
+   "fold_i": "i"
+  },
+  {
+   "text": "\u3007",
+   "fold": "\u3007",
+   "fold_i": "\u3007"
+  },
+  {
+   "text": "\u00bd",
+   "fold": "l2",
+   "fold_i": "i2"
+  },
+  {
+   "text": "\u03a9",
+   "fold": "\u03c9",
+   "fold_i": "\u03c9"
+  },
+  {
+   "text": "\u13a6",
+   "fold": "\uab76",
+   "fold_i": "\uab76"
+  },
+  {
+   "text": "\u13ae",
+   "fold": "\uab7e",
+   "fold_i": "\uab7e"
+  },
+  {
+   "text": "\uab76",
+   "fold": "\uab76",
+   "fold_i": "\uab76"
+  },
+  {
+   "text": "\u13b0",
+   "fold": "\uab80",
+   "fold_i": "\uab80"
+  },
+  {
+   "text": "\u13d5",
+   "fold": "\uaba5",
+   "fold_i": "\uaba5"
+  },
+  {
+   "text": "\u13c2",
+   "fold": "\uab92",
+   "fold_i": "\uab92"
+  },
+  {
+   "text": "\u13d2ARY",
+   "fold": "rary",
+   "fold_i": "rary"
+  },
+  {
+   "text": "\u01a2",
+   "fold": "\u01a3",
+   "fold_i": "\u01a3"
+  },
+  {
+   "text": "\u0138",
+   "fold": "\u0138",
+   "fold_i": "\u0138"
+  },
+  {
+   "text": "\u017f",
+   "fold": "s",
+   "fold_i": "s"
+  },
+  {
+   "text": "\u01c0",
+   "fold": "\u01c0",
+   "fold_i": "\u01c0"
+  },
+  {
+   "text": "\u029e",
+   "fold": "\u029e",
+   "fold_i": "\u029e"
+  },
+  {
+   "text": "\ua7b0",
+   "fold": "\u029e",
+   "fold_i": "\u029e"
+  },
+  {
+   "text": "\u03d2",
+   "fold": "y",
+   "fold_i": "y"
+  },
+  {
+   "text": "\u03f9",
+   "fold": "\u03c3",
+   "fold_i": "\u03c3"
+  },
+  {
+   "text": "\u03f2",
+   "fold": "\u03c3",
+   "fold_i": "\u03c3"
+  },
+  {
+   "text": "\u03f7",
+   "fold": "\u03f8",
+   "fold_i": "\u03f8"
+  },
+  {
+   "text": "\u03f8",
+   "fold": "\u03f8",
+   "fold_i": "\u03f8"
+  },
+  {
+   "text": "\u0474",
+   "fold": "\u0475",
+   "fold_i": "\u0475"
+  },
+  {
+   "text": "\u0475",
+   "fold": "\u0475",
+   "fold_i": "\u0475"
+  },
+  {
+   "text": "Gary",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "gary",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "GARY",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "Gary's own look",
+   "fold": "garysownlook",
+   "fold_i": "garysownlook"
+  },
+  {
+   "text": "Gary Dark",
+   "fold": "garydark",
+   "fold_i": "garydark"
+  },
+  {
+   "text": "Dark Gary",
+   "fold": "darkgary",
+   "fold_i": "darkgary"
+  },
+  {
+   "text": "Gary's",
+   "fold": "garys",
+   "fold_i": "garys"
+  },
+  {
+   "text": "G\u00e4ry",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "G\u00e0r\u00fd",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "\u0120ary",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "G a r y",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "G  A\tR\nY",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "Default",
+   "fold": "default",
+   "fold_i": "default"
+  },
+  {
+   "text": "default",
+   "fold": "default",
+   "fold_i": "default"
+  },
+  {
+   "text": "DEFAULT",
+   "fold": "default",
+   "fold_i": "default"
+  },
+  {
+   "text": "Built-in",
+   "fold": "builtin",
+   "fold_i": "builtin"
+  },
+  {
+   "text": "Builtin",
+   "fold": "builtin",
+   "fold_i": "builtin"
+  },
+  {
+   "text": "Built in",
+   "fold": "builtin",
+   "fold_i": "builtin"
+  },
+  {
+   "text": "Original",
+   "fold": "original",
+   "fold_i": "original"
+  },
+  {
+   "text": "Official",
+   "fold": "official",
+   "fold_i": "official"
+  }
+ ]
+}

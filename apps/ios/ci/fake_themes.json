@@ -1,5 +1,5 @@
 {
- "_about": "Answers of a real gary serve (API 27, this worktree, with tests/fake_themes.py --examples of the website's examples) captured on 2026-12-10, for fake_daemon.py's theme routes. Paper is installed at an older commit than the website lists, so it offers Update. Blueprint is a package (a stylesheet and a background picture, served from fake_theme_files/); Folio carries a stylesheet only.",
+ "_about": "Answers of a real gary serve (API 27, this worktree, with tests/fake_themes.py --examples of the website's examples) captured on 2026-12-10, for fake_daemon.py's theme routes. Paper is installed at an older commit than the website lists, so it offers Update. Blueprint is a package (a stylesheet and a background picture, served from fake_theme_files/); Folio carries a stylesheet only. The last installed theme (file/lookalike, a Cyrillic a in Gary) and the last marketplace theme (Gary's own look) pass for Gary: an older daemon let them through, and the phone refuses them itself (GaryKit ThemeNames.swift).",
  "market": [
   {
    "id": "someone/low-ink",
@@ -511,6 +511,59 @@
    "installs": 0,
    "created_at": "2026-11-01T12:00:00Z",
    "updated_at": "2026-11-01T12:00:00Z"
+  },
+  {
+   "id": "someone/garys-own",
+   "repo": "someone/garys-own",
+   "path": "",
+   "sha": "5d72c1bd80063edcdd8c50c7666678b2531f7d70",
+   "url": "https://github.com/someone/garys-own",
+   "name": "Gary's own look",
+   "author": "someone",
+   "description": "",
+   "version": "1.0",
+   "theme": {
+    "gary_theme": 1,
+    "name": "Gary's own look",
+    "author": "someone",
+    "description": "",
+    "version": "1.0",
+    "scheme": "dark",
+    "colors": {
+     "bg": "#101010",
+     "accent": "#f2902b",
+     "accent2": "#f5ac60",
+     "text": "#eeeeee",
+     "muted": "#959595",
+     "dim": "#6d6d6d",
+     "ok": "#5bd68a",
+     "wait": "#8f78f0",
+     "err": "#ff7a66",
+     "link": "#6cb1ff",
+     "panel": "#262626",
+     "glow": "#ba7024"
+    },
+    "fonts": {
+     "sans": "jakarta",
+     "mono": "geist",
+     "display": "doto"
+    },
+    "glass": {
+     "opacity": 0.55,
+     "blur": 22
+    },
+    "radius": {
+     "control": 10,
+     "card": 14
+    },
+    "pixels": {
+     "glow": 1.0
+    }
+   },
+   "has_css": false,
+   "installs": 0,
+   "created_at": "2026-11-28T12:00:00Z",
+   "updated_at": "2026-11-28T12:00:00Z"
   }
  ],
  "installed": [
@@ -638,6 +691,48 @@
     "gary_theme": 1,
     "name": "Mine",
     "author": "me",
+    "description": "",
+    "version": "1.0",
+    "scheme": "dark",
+    "colors": {
+     "bg": "#101820",
+     "accent": "#4fd1c5",
+     "accent2": "#7bdcd4",
+     "text": "#e8f0f2",
+     "muted": "#929a9e",
+     "dim": "#6b7378",
+     "ok": "#5bd68a",
+     "wait": "#8f78f0",
+     "err": "#ff7a66",
+     "link": "#6cb1ff",
+     "panel": "#262e35",
+     "glow": "#3fa39c"
+    },
+    "fonts": {
+     "sans": "jakarta",
+     "mono": "geist",
+     "display": "doto"
+    },
+    "glass": {
+     "opacity": 0.55,
+     "blur": 22
+    },
+    "radius": {
+     "control": 10,
+     "card": 14
+    },
+    "pixels": {
+     "glow": 1.0
+    }
+   }
+  },
+  {
+   "id": "file/lookalike",
+   "source": "file",
+   "theme": {
+    "gary_theme": 1,
+    "name": "G\u0430ry Dark",
+    "author": "someone",
     "description": "",
     "version": "1.0",
     "scheme": "dark",

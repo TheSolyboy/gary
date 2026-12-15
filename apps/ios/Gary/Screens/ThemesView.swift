@@ -320,16 +320,16 @@ struct ThemesView: View {
             }
             if let theme = t.theme { choices(theme) }
             sourceLine(installsText(t.installs), link: t.link, label: repoLabel(t.repo, t.path))
-            CardProblem(problem: problems[t.id])
+            CardProblem(problem: problems[t.id] ?? t.refusal.map { ThemeProblem($0) })
             if installed == t.id {
                 Text("Installed. Use it from the list above.").font(Typeface.small).foregroundStyle(Palette.ok)
                     .accessibilityIdentifier("theme-installed")
             }
             HStack(spacing: 8) {
-                if !t.installed {
+                if !t.installed, t.refusal == nil {
                     actionButton("Install", id: t.id, main: true, identifier: "theme-install") { await install(t.id, sha: t.sha) }
                 }
-                if t.update {
+                if t.update, t.refusal == nil {
                     actionButton("Update", id: t.id, main: true, identifier: "theme-update") { await install(t.id, sha: t.sha) }
                 }
                 if t.theme != nil, !previewed {

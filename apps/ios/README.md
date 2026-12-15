@@ -59,7 +59,8 @@ on one simulator, then starts `ci/fake_daemon.py` and screenshots every screen.
 ## Launch arguments
 
 The app reads these from the launch arguments (UserDefaults), so CI opens a screen without typing.
-A connection given this way is never saved.
+A connection given this way is never saved. Only a debug build reads them: a build that ships
+ignores every one, so nothing handed to the process can point the app at a server.
 
 | argument | what |
 |---|---|
@@ -70,6 +71,26 @@ A connection given this way is never saved.
 | `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not), `voice-handover` (a subagent works for the voice model), `draft` and `home-draft` (a draft typed in the composer, to show Talk over it), and the chat's sheet scrolled to its Context part: `context` (at rest), `context-drag` (a finger on the meter at 35 %, not let go) and `context-save` (the mark moved to 30 % and saved through the daemon) |
 | `-gary.voice.visualizer columns` | voice mode's visualizer: `ember`, `columns`, `trace` |
 | `-garyMotion reduced` | full, system, reduced |
+| `-garyOpen 'gary://connect?url=...&token=...'` | hand the app a link at start, as if the system had opened it (`AppModel.handle`): what a stranger's link does, in every state |
+
+## Connecting from outside
+
+A connection can reach the phone from outside: a `gary://connect?url=...&token=...` link (a web
+page, a message, the Camera app scanning a QR code), a code scanned in the app, or text pasted into
+it. Anyone can make one, so none of them connects by itself. Each becomes a `PairingOffer`
+(`GaryKit/Pairing.swift`), held in memory in a `PairingGate`, and the app asks first with an alert
+over whatever is on screen (`App/PairingPrompt.swift`): the server's address in plain words, and
+what agreeing does (the token goes to that server, and the connection is kept, replacing the one
+saved now, which it names). Nothing is stored and nothing is sent to that server before the
+person agrees; a no leaves everything as it was; a yes that does not work (the server does not
+answer or the token is wrong) changes nothing either, and says so. An address that is not
+encrypted (`http`, outside the person's own network) and one with letters outside ASCII are
+flagged. Typing the address and token on the Connect screen is the person's own act and needs no
+question. `gary://session/<id>` opens a chat of the Gary the phone is already connected to; the id
+is only letters, digits, `-` and `_`. The desktop app only makes the QR code; it handles no
+`gary://` link. Tests: `GaryTests/PairingTests.swift` (parsing and the gate),
+`GaryTests/PairingAppTests.swift` (the app's states), `GaryUITests/ConnectLinkTests.swift`
+(the alert in every state, against the fake daemon), and the `150-154` shots.
 
 ## Themes
 
@@ -84,6 +105,15 @@ with `Palette` (never a literal colour, never white or black at an opacity: `Pal
 `Palette.lo` are towards the text and towards the ground), `Corners.of(n)` and `Typeface`, and
 read them in `body`, not into a stored constant.
 
+- No theme may pass for Gary's own look. The daemon's rule (`passes_for_gary` in
+  `gary/themes/schema.py`) is in Swift (`GaryKit/ThemeNames.swift`; what Python reads from
+  `unicodedata` is in `ThemeNameTables.swift`, written by `scripts/gen_theme_name_tables.py`) and
+  applied wherever the phone shows a theme: `checkTheme` refuses such a name or author (only Gary's
+  own entry may be named Gary), an installed entry the daemon let through becomes a theme with a
+  problem, shown by its id and never worn, a marketplace theme shows as "A theme with a hidden
+  name" with the reason and no Install or Preview, and the theme kept for the next launch is judged
+  again. The same cases (`tests/data/theme_names.json`) run through the Python, TypeScript and
+  Swift tests.
 - The last theme worn is kept in the shared Keychain group (`ThemeKeep`), put on at launch before
   Gary answers, followed at connect and whenever the app comes to the front, and forgotten on
   disconnect or when another Gary is connected. The share extension wears it too.
