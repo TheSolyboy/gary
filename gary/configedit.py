@@ -27,6 +27,8 @@ from gary.config import (
     CHANNELS,
     DEFAULT_AGENT,
     EFFORTS,
+    THRESHOLD_MAX,
+    THRESHOLD_MIN,
     Config,
     ConfigError,
     parse_config,
@@ -183,6 +185,8 @@ class ConfigEditor:
                 self._titles(doc, value)
             elif key == "suggestions":
                 self._switches(doc, "suggestions", value, ("enabled",))
+            elif key == "compression":
+                self._compression(doc, value)
             elif key == "appearance":
                 self._appearance(doc, value)
             elif key == "themes":
@@ -267,6 +271,23 @@ class ConfigEditor:
                 raise ChangeError("the review model must be written provider/model")
             else:
                 table["model"] = model
+
+    @staticmethod
+    def _compression(doc: Any, value: Any) -> None:
+        """Where compaction starts, as a share of the model's window. The apps set it by
+        pressing on the context meter; the rest of ``[compression]`` is for the file."""
+        if not isinstance(value, dict) or set(value) != {"threshold"}:
+            raise ChangeError("compression takes {threshold}")
+        share = value["threshold"]
+        if (
+            isinstance(share, bool)
+            or not isinstance(share, (int, float))
+            or not THRESHOLD_MIN <= share <= THRESHOLD_MAX
+        ):
+            raise ChangeError(
+                f"compression threshold must be a number from {THRESHOLD_MIN} to {THRESHOLD_MAX}"
+            )
+        _table(doc, "compression")["threshold"] = round(float(share), 4)
 
     @staticmethod
     def _titles(doc: Any, value: Any) -> None:

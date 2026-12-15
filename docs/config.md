@@ -906,6 +906,28 @@ max_attempts = 3           # failed summaries before the turn goes on with pruni
 Gary knows the window of the Claude models (1M for the current ones, 200K for older ones) and
 assumes 128K for everything else, so set `context_window` for local models.
 
+**Setting the threshold from the apps.** In the desktop app, the web UI and the iPhone app the
+context meter has a mark where compaction starts. Press or drag on the meter to move it (the
+arrow keys do the same, 1 point at a time, Shift or Page Up/Down 10); the percentage shows while
+you drag and the new level is saved at once to `[compression] threshold`, for every chat (it is
+the setting, not a per-chat value) and without a restart. The apps hold it between 20 and 90
+percent (`GET /v1/config` says so in `compression.min` and `compression.max`, and `PATCH
+/v1/config {"compression": {"threshold": 0.35}}` refuses a value outside them). Below a fifth
+the system prompt, the tool list and the protected messages leave too little room for a summary
+to bring the session under the mark, so it would be compacted again and again; above nine tenths
+one tool round (up to 30,000 characters a result, several in one round) can fill what is left
+of the window before the next check. The file itself may hold any value above 0 and up to 1.
+Setting the mark below what a chat already uses compacts nothing at once: that chat is compacted
+with its next message, and the meter says so.
+
+**Which chats are being compacted.** A compaction takes as long as the summary does, and the
+daemon says which sessions are in one: `compacting` on a session (`GET /v1/sessions/{id}`), the
+list `compacting` in `GET /v1/status`, and `compaction_started` / `compaction_ended` on
+`/v1/sessions/{id}/watch` (its `hello` says it too). That holds for a compaction the owner asked
+for, one a turn starts before its next request and one the agent starts in the middle of a turn.
+A chat is compacted once at a time: Compact pressed again, or a message sent, while it is
+compacting waits for that compaction and gets its result.
+
 Compaction is the only thing that changes earlier context. It removes thinking blocks from the
 messages it keeps, because the Anthropic API only accepts a thinking block in the exact
 conversation that produced it.

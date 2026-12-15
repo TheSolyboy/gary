@@ -14,6 +14,7 @@ from fnmatch import fnmatchcase
 from typing import Any
 
 from gary.agent.approval import DENY, ApprovalPolicy
+from gary.agent.compacting import CompactionTracker
 from gary.agent.loop import Agent
 from gary.config import DEFAULT_AGENT, AgentConfig, Config
 from gary.learning.store import LIVE, LearningStore
@@ -139,6 +140,8 @@ class Runtime:
         self.on_memory_saved: Any = None
         # In the daemon: told when the titles model named a session, (session id, title)
         self.on_title: Any = None
+        # The compactions running now, whichever agent started them (the apps show them).
+        self.compactions = CompactionTracker()
         self._build_agents()
 
     def _build_agents(self) -> None:
@@ -238,6 +241,7 @@ class Runtime:
             agent.interactive = self.can_ask and id(agent) not in alone
             agent.on_child = self.on_child
             agent.on_title = self._title_named
+            agent.compressor.tracker = self.compactions
 
     def _log_skill(self, ctx: Any, change: dict[str, str], before: str | None, after: str) -> None:
         """A skill created or changed, live or by a dream: one learning log entry."""
@@ -331,6 +335,8 @@ class Runtime:
         for agent in (self.agent, self.unattended):
             agent.config = config
             agent.compressor.config = config
+            # [compression] applies to the next message (the threshold is set from the apps)
+            agent.compressor.settings = config.compression
         # The config's mode, also back from deny (Settings switched to deny, then to ask again);
         # where nobody can approve, asking is refused, as at the start.
         mode = config.approval_mode

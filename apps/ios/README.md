@@ -67,7 +67,7 @@ A connection given this way is never saved.
 | `-garyPage memory` | open over the chat: `sidebar`, `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `themes`, `settings-<page>` (`settings-features`, `settings-voice`, `settings-appearance`, ...) |
 | `-garySpeech nb-NO` | start with this speech language for voice input |
 | `-garySession s-live` | open this session instead of a new chat |
-| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not), `voice-handover` (a subagent works for the voice model), `draft` and `home-draft` (a draft typed in the composer, to show Talk over it) |
+| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not), `voice-handover` (a subagent works for the voice model), `draft` and `home-draft` (a draft typed in the composer, to show Talk over it), and the chat's sheet scrolled to its Context part: `context` (at rest), `context-drag` (a finger on the meter at 35 %, not let go) and `context-save` (the mark moved to 30 % and saved through the daemon) |
 | `-gary.voice.visualizer columns` | voice mode's visualizer: `ember`, `columns`, `trace` |
 | `-garyMotion reduced` | full, system, reduced |
 
@@ -234,6 +234,30 @@ audio back. Everything said is an ordinary message in the open chat, sent with `
   which speaks one short line through gary serve, in the language set) and the speech model from
   the account (API 29), the language, the visualizer (with a live preview), interrupt by talking
   (off by default; it says what the call path costs), and the credits used this period (API 26).
+
+## Compaction (API 32)
+
+The chat's sheet (the chip over the chat) has a Context part: the meter in the desktop's dot matrix
+(24 columns of 6 cells, filled as the chat uses its window, a mark column where compaction
+starts), and Compact now. Press or drag the meter to choose where compaction starts: the level
+snaps to whole percent, is held to what the daemon allows (`compression.min` and `max` in GET
+/v1/config, 20 to 90 percent), is shown big while the finger is down, and is saved when it lifts
+(PATCH /v1/config {compression: {threshold}}, a light tick). It is the config's setting, for
+every chat, not this chat's. Moving it does not compact anything: a chat that is past the new
+mark says "This chat is over the mark. It will be compacted with your next message." (the
+daemon's own `compact_due` when it is not a preview). VoiceOver: one adjustable element
+("Compaction threshold", "50 percent of the context window"), a step is one percent and is saved a
+moment after the last one. An older Gary (no `compression` in its config) shows the meter and its
+mark without a way to move it; with compaction off in the config the sheet says so.
+
+Which chat is being compacted is the daemon's word, kept per session in `AppModel.compactions`
+(GaryKit `CompactionBoard`), not in a chat's screen: the session's `compacting`, and its `/watch`
+stream (`hello`, `compaction_started`, `compaction_ended`) while a chat is open, which also covers
+a compaction the agent started in the middle of a turn or another device started. Only that chat
+shows the spinner (in the sheet's button and a line over the composer). A second press does not
+start another, and the daemon would join it anyway. Logic and tests: GaryKit `Compaction.swift`,
+`GaryTests/CompactionTests.swift`; the real app against the fake daemon:
+`GaryUITests/CompactionMeterTests.swift`.
 
 ## Dictation
 

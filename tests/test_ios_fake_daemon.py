@@ -173,6 +173,7 @@ REAL_CONFIG_KEYS = {
     "review",
     "titles",
     "suggestions",
+    "compression",
     "model",
     "effort",
     "fallback",
@@ -1002,7 +1003,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
 def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
-    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 31
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 32
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (
@@ -1041,3 +1042,106 @@ def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake,
     # the other chats are old ones: no record, the app names the chat's model
     _, old = call(fake, "GET", "/v1/sessions/s-tools?messages=1")
     assert all("meta" not in m for m in old["messages"])
+
+
+def watch_events(base: str, session_id: str, count: int, seen: list) -> None:
+    """The first ``count`` events of a session's /watch, read in a thread."""
+    request = urllib.request.Request(f"{base}/v1/sessions/{session_id}/watch")
+    request.add_header("Authorization", f"Bearer {TOKEN}")
+    with urllib.request.urlopen(request, timeout=20) as answer:
+        for line in answer:
+            if line.startswith(b"data:"):
+                seen.append(json.loads(line[5:]))
+                if len(seen) >= count:
+                    return
+
+
+def test_compaction_is_the_real_daemons_api_32(fake, api):
+    """Compaction in the apps (API 32): `compression` in the config with the daemon's bounds, the
+    refusals of PATCH, `compacting` and `compact_due` on a session and in /v1/status, and the
+    watch stream's hello and events."""
+    real = api.get("/v1/config").json()["compression"]
+    _, shown = call(fake, "GET", "/v1/config")
+    assert (
+        shown["compression"]
+        == real
+        == {
+            "enabled": True,
+            "threshold": 0.5,
+            "min": 0.2,
+            "max": 0.9,
+        }
+    )
+    for bad in (0.19, 0.91, True, "0.5", None, {"a": 1}):
+        body = {"compression": {"threshold": bad}}
+        status, answer = call(fake, "PATCH", "/v1/config", body)
+        real_answer = api.patch("/v1/config", json=body)
+        assert status == real_answer.status_code == 400, bad
+        assert answer == real_answer.json(), bad
+    for body in ({"compression": {"enabled": False}}, {"compression": {}}):
+        status, answer = call(fake, "PATCH", "/v1/config", body)
+        real_answer = api.patch("/v1/config", json=body)
+        assert status == real_answer.status_code == 400 and answer == real_answer.json()
+    status, saved = call(fake, "PATCH", "/v1/config", {"compression": {"threshold": 0.35}})
+    assert (
+        status
+        == 200
+        == api.patch("/v1/config", json={"compression": {"threshold": 0.35}}).status_code
+    )
+    assert saved["compression"]["threshold"] == 0.35
+    _, one = call(fake, "GET", "/v1/sessions/s-tools")
+    assert one["compact_at"] == int(one["context_window"] * 0.35) and one["compacting"] is False
+    # a chat over the mark is due, one under it is not
+    _, long = call(fake, "GET", "/v1/sessions/s-long")
+    assert long["compact_due"] is True and one["compact_due"] is False
+    call(fake, "PATCH", "/v1/config", {"compression": {"threshold": 0.5}})
+    api.patch("/v1/config", json={"compression": {"threshold": 0.5}})
+    real_session = api.get(f"/v1/sessions/{new_session(api)}").json()
+    assert {"compacting", "compact_due", "compact_at", "context_window"} <= set(real_session)
+    assert {"compacting", "compact_due", "compact_at", "context_window"} <= set(one)
+    assert "compacting" in api.get("/v1/status").json()
+    assert call(fake, "GET", "/v1/status")[1]["compacting"] == []
+
+
+def test_a_compaction_is_told_on_the_watch_stream_and_a_second_press_joins_it(fake):
+    import threading
+
+    seen: list[dict] = []
+    watcher = threading.Thread(target=watch_events, args=(fake, "s-tools", 3, seen), daemon=True)
+    watcher.start()
+    deadline = time.time() + 5
+    while not seen and time.time() < deadline:
+        time.sleep(0.02)
+    assert seen[0]["type"] == "hello" and seen[0]["compacting"] is False
+    answers: list[tuple[int, dict]] = []
+    first = threading.Thread(
+        target=lambda: answers.append(call(fake, "POST", "/v1/sessions/s-tools/compact")),
+        daemon=True,
+    )
+    first.start()
+    deadline = time.time() + 5
+    while time.time() < deadline and not call(fake, "GET", "/v1/status")[1]["compacting"]:
+        time.sleep(0.02)
+    assert call(fake, "GET", "/v1/status")[1]["compacting"] == ["s-tools"]
+    assert call(fake, "GET", "/v1/sessions/s-tools")[1]["compacting"] is True
+    assert call(fake, "GET", "/v1/sessions/s-live")[1]["compacting"] is False  # only that chat
+    second = call(fake, "POST", "/v1/sessions/s-tools/compact")  # pressed again: waits, same answer
+    first.join(10)
+    watcher.join(10)
+    assert answers[0] == second and answers[0][1]["result"]["summarized"] is True
+    assert [e["type"] for e in seen] == ["hello", "compaction_started", "compaction_ended"]
+    assert seen[2]["result"]["tokens_after"] == answers[0][1]["result"]["tokens_after"]
+    assert call(fake, "GET", "/v1/sessions/s-tools")[1]["compacting"] is False
+
+
+def test_the_fake_can_say_a_chat_is_compacting_for_a_screenshot(fake):
+    call(fake, "POST", "/v1/_fake", {"compacting": ["s-compacting"]})
+    assert call(fake, "GET", "/v1/sessions/s-compacting")[1]["compacting"] is True
+    assert call(fake, "GET", "/v1/sessions/s-tools")[1]["compacting"] is False
+    call(fake, "POST", "/v1/_fake", {"compacting": []})
+    assert call(fake, "GET", "/v1/status")[1]["compacting"] == []
+    # an older Gary says nothing of it
+    call(fake, "POST", "/v1/_fake", {"api": 31})
+    assert "compression" not in call(fake, "GET", "/v1/config")[1]
+    assert "compacting" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
+    call(fake, "POST", "/v1/_fake", {"api": 32})

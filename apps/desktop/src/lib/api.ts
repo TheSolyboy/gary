@@ -447,6 +447,9 @@ export interface ConfigState {
   titles?: { model: string };
   /** Next steps as buttons (API 20): the suggest tool. */
   suggestions?: { enabled: boolean };
+  /** Compaction (API 32): whether it is on, where it starts (a share of the window), and how low
+   * and high the apps may set that. Older daemons leave it out: the mark cannot be moved. */
+  compression?: { enabled: boolean; threshold: number; min: number; max: number };
   secrets: Record<string, boolean>;
   /** What can run a model now and how it is paid for (older daemons leave it out). */
   providers?: {
@@ -761,6 +764,11 @@ export interface SessionDetail extends SessionSummary {
   compact_at: number;
   usage: UsageTotals;
   running: boolean;
+  /** API 32: the session is being compacted now, by whoever asked (the owner, or the agent in
+   * the middle of a turn). */
+  compacting?: boolean;
+  /** API 32: the next message will compact it (the daemon's own answer). */
+  compact_due?: boolean;
   messages?: StoredMessage[];
   /** The models that answered in the session, first first (API 7): a fallback shows here. */
   models_used?: string[];

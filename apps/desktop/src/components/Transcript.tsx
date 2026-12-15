@@ -27,7 +27,8 @@ import {
   type Transcript,
 } from "../lib/transcript";
 import type { TodoItem } from "../lib/api";
-import { DotMeter } from "./DotChart";
+import { DotMeter, type MeterAdjust } from "./DotChart";
+import { overTheMark, shareOf, type Compression } from "../lib/threshold";
 import { HoldButton } from "./HoldButton";
 import { GuardStub, askGary, useCardInk, type Ask } from "./Guard";
 import { useLook } from "../lib/look";
@@ -1260,6 +1261,8 @@ export function ContextCard({
   compacting,
   onCompact,
   memoryTokens,
+  compression,
+  onThreshold,
 }: {
   session: SessionDetail | null;
   tokens: number | null;
@@ -1269,24 +1272,77 @@ export function ContextCard({
   onCompact?: () => void;
   /** About how many tokens recall put into the session; no row when not known. */
   memoryTokens?: number | null;
+  /** The compaction setting and its bounds (API 32). With `onThreshold` the meter's mark moves. */
+  compression?: Compression | null;
+  /** Keep a new level (a share of the window, 0 to 1) as the default for every chat. */
+  onThreshold?: (share: number) => Promise<void>;
 }) {
   const size = session?.context_window ?? 0;
   const share = size && tokens ? tokens / size : 0;
   const percent = share > 0 ? Math.max(1, Math.round(share * 100)) : 0;
-  const markAt = session && size ? session.compact_at / size : undefined;
+  /** The level a pointer or key is at, until it is kept (whole percent). */
+  const [preview, setPreview] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const kept = session && size ? session.compact_at / size : undefined;
+  const markAt = preview !== null ? preview / 100 : kept;
+  const markPercent = markAt === undefined ? 0 : Math.round(markAt * 100);
+  const off = compression?.enabled === false;
+  const over =
+    !off && !compacting && markAt !== undefined && overTheMark(tokens, size, Math.floor(size * markAt), preview === null ? session?.compact_due : undefined);
+  /** The newest level asked to be kept: an older save that ends later must not clear its preview. */
+  const newest = useRef(0);
+  const keep = async (level: number) => {
+    const mine = ++newest.current;
+    setPreview(level);
+    if (!onThreshold || (kept !== undefined && Math.round(kept * 100) === level)) return setPreview(null);
+    setSaving(true);
+    try {
+      await onThreshold(shareOf(level));
+    } finally {
+      if (newest.current === mine) {
+        setSaving(false);
+        setPreview(null);
+      }
+    }
+  };
+  const adjust: MeterAdjust | undefined =
+    compression && onThreshold && session && size
+      ? {
+          min: compression.min,
+          max: compression.max,
+          label: "Compaction threshold",
+          describe: (level) => `${level} percent of the context window`,
+          onPreview: setPreview,
+          onCommit: (level) => void keep(level),
+          onCancel: () => setPreview(null),
+          busy: saving,
+        }
+      : undefined;
   return (
     <div {...part("card")} className="card glass" data-testid="context-card">
       <div className="ch">
         <b>Context</b>
         <em className="mono">{session ? `${percent}%` : "–"}</em>
       </div>
-      <DotMeter share={share} columns={24} rows={6} markAt={markAt} label={`Context ${percent}% full`} />
+      <DotMeter share={share} columns={24} rows={6} markAt={markAt} label={`Context ${percent}% full`} adjust={adjust} />
       <div className="cx">
         <span>{tokens ? `${compactNumber(tokens)} of ${compactNumber(size)}` : "empty"}</span>
-        <span>
-          {markAt ? `compacts at ${Math.round(markAt * 100)}%` : ""}
+        <span data-testid="compact-at" className={preview !== null ? "o" : undefined}>
+          {markAt ? `compacts at ${markPercent}%` : ""}
         </span>
       </div>
+      {over && (
+        <div className="cx-over" role="status" data-testid="over-the-mark">
+          {preview !== null || !running
+            ? "Over the mark. This chat is compacted with your next message."
+            : "Over the mark. This chat is compacted at its next step."}
+        </div>
+      )}
+      {off && (
+        <div className="cx-over off" data-testid="compaction-off">
+          Compaction is off in the config.
+        </div>
+      )}
       {memoryTokens !== undefined && memoryTokens !== null && (
         <div className="kv cx-mem" data-testid="context-memory">
           <span>Memory in context</span>
@@ -1297,7 +1353,14 @@ export function ContextCard({
       )}
       {onCompact && (
         <div className="acts">
-          <button {...part("button")} className="ab" onClick={onCompact} disabled={!session || running || compacting} data-testid="compact">
+          <button
+            {...part("button")}
+            className="ab"
+            onClick={onCompact}
+            disabled={!session || running || compacting}
+            aria-busy={compacting || undefined}
+            data-testid="compact"
+          >
             {compacting ? <Spinner /> : <Icon name="compress" small />}
             {compacting ? "Compacting…" : "Compact now"}
           </button>

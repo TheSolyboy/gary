@@ -109,6 +109,27 @@ shot 73-settings-voice-no-key 5 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"voice": "on"}'
 shot 74-settings-voice-on 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"voice": "off"}'
+# Compaction (API 32). The chat's sheet has the context meter: press or drag it to choose where
+# compaction starts (saved at once, for every chat). s-long is past the mark (60 % of the window
+# against 50 %), s-tools well under it. -garyDemo context opens the sheet scrolled to the meter,
+# context-drag holds a finger on it at 35 % without letting go, context-save moves the mark to
+# 30 % and saves it through the daemon. One chat is being compacted (the daemon says so), the others are not.
+shot 131-context-sheet 6 "${GARY[@]}" -garySession s-tools -garyDemo context
+shot 132-context-over-the-mark 6 "${GARY[@]}" -garySession s-long -garyDemo context
+shot 133-context-dragging 6 "${GARY[@]}" -garySession s-long -garyDemo context-drag
+shot 134-context-saved 9 "${GARY[@]}" -garySession s-long -garyDemo context-save
+fake PATCH /v1/config '{"compression": {"threshold": 0.5}}'
+fake POST /v1/_fake '{"compacting": ["s-compacting"]}'
+shot 135-compacting-chat 5 "${GARY[@]}" -garySession s-compacting
+shot 136-compacting-sheet 6 "${GARY[@]}" -garySession s-compacting -garyDemo context
+shot 137-other-chat-not-compacting 5 "${GARY[@]}" -garySession s-tools
+fake POST /v1/_fake '{"compacting": []}'
+fake POST /v1/_fake '{"compression": {"enabled": false}}'
+shot 138-context-compaction-off 6 "${GARY[@]}" -garySession s-long -garyDemo context
+fake POST /v1/_fake '{"compression": {"enabled": true}}'
+fake POST /v1/_fake '{"api": 31}'
+shot 139-context-older-daemon 6 "${GARY[@]}" -garySession s-long -garyDemo context
+fake POST /v1/_fake '{"api": 32}'
 fake PUT /v1/themes/active '{"id": "gary-themes/paper"}'
 shot 50-paper-new-chat 6 "${GARY[@]}"
 shot 51-paper-chat-approval 9 "${GARY[@]}" -garySession s-live
@@ -119,6 +140,8 @@ shot 55-paper-settings 5 "${GARY[@]}" -garyPage settings
 shot 56-paper-memory 9 "${GARY[@]}" -garyPage memory
 shot 57-paper-themes 6 "${GARY[@]}" -garyPage themes
 shot 58-paper-artifacts 5 "${GARY[@]}" -garyPage artifacts
+shot 140-paper-context-dragging 6 "${GARY[@]}" -garySession s-long -garyDemo context-drag
+shot 141-paper-context-sheet 6 "${GARY[@]}" -garySession s-tools -garyDemo context
 shot 75-paper-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 shot 76-paper-voice-listening 5 "${GARY[@]}" -garyDemo voice-listening
 fake POST /v1/themes/install '{"id": "gary-themes/terminal"}'
@@ -181,7 +204,7 @@ fake PATCH /v1/config '{"voice": {"model": null}}'
 fake POST /v1/_fake '{"api": 28}'
 shot 120-voice-api-28 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 shot 121-settings-voice-api-28 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 31}'
+fake POST /v1/_fake '{"api": 32}'
 # Voice, fourth round (API 31): while he is heard, Send now sends what was heard (a tap on the
 # light does too); Settings > Voice's "Hearing you" (hearing model, key terms, kept recordings)
 # is below the fold: the UI test VoiceFourTests scrolls to it and keeps a picture (ui-tests/)
@@ -214,7 +237,7 @@ shot 108-talk-too-old-home 6 "${GARY[@]}" -garyPage home
 shot 109-settings-voice-too-old 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 27}'
 shot 110-settings-voice-api-27 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 31}'
+fake POST /v1/_fake '{"api": 32}'
 
 # Dynamic Type at a large accessibility size
 xcrun simctl ui "$UDID" content_size accessibility-extra-large

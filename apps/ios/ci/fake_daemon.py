@@ -67,11 +67,13 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 31
+API = 32
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
-# they are there.
+# they are there. API 32 (compaction): `compacting` and `compact_due` on a session, `compacting` in
+# /v1/status, `compression` in /v1/config (PATCH compression: {threshold}), the session's /watch
+# stream, and a compact that takes a moment.
 SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.
@@ -105,6 +107,7 @@ SESSIONS = [
     session("s-note", "Draft the release note", agent="seneca", ago=3 * 86400,
             model="claude/claude-haiku-5-5"),
     session("s-old", "Jellyfin transcoding settings", ago=9 * 86400),
+    session("s-compacting", "Summarise the quarterly report", ago=1800),
 ]
 SESSIONS[1].update(pinned=True, pinned_at=NOW - 3000)  # the side bar's Pinned group
 
@@ -122,6 +125,10 @@ def tool_result(tid, content, error=False):
 
 
 MESSAGES = {
+    "s-compacting": [
+        {"role": "user", "content": [text("Summarise the quarterly report in five lines.")]},
+        {"role": "assistant", "content": [text("Revenue is up 8 percent, costs are flat, and the margin held.")]},
+    ],
     "s-live": [
         {"role": "user", "content": [text("What uses the most disk on the server?")]},
         {"role": "assistant", "content": [text("The Docker images: 41 GB, most of it old builds.")]},
@@ -261,6 +268,8 @@ CONFIG = {
     "serve": {"web": True, "web_running": True}, "ui": {"mascot": True}, "artifacts": {"enabled": True},
     "review": {"enabled": True, "max_rounds": 2, "model": ""}, "titles": {"model": ""},
     "suggestions": {"enabled": True},
+    # API 32: where compaction starts (the share of the window), and what the apps may set it to
+    "compression": {"enabled": True, "threshold": 0.5, "min": 0.2, "max": 0.9},
     "secrets": {"ANTHROPIC_API_KEY": False, "OPENAI_API_KEY": True, "OPENROUTER_API_KEY": False,
                 "GARY_TELEGRAM_TOKEN": True, "GARY_DISCORD_TOKEN": False, "ELEVENLABS_API_KEY": False},
     "providers": {"list": [{"name": "claude", "type": "anthropic", "access": "subscription"},
@@ -330,6 +339,8 @@ def voice_view():
 def config_view():
     """GET /v1/config as the Gary of SHOWN_API answers it (the real shape at API 29)."""
     view = dict(CONFIG)
+    if SHOWN_API["level"] < 32:
+        view.pop("compression", None)
     if SHOWN_API["level"] < 25:
         view.pop("voice", None)
     else:
@@ -442,6 +453,17 @@ def check_voice(value):
     return None
 
 
+def check_compression(value):
+    """gary/configedit.py _compression: only the threshold, a number from min to max."""
+    if not isinstance(value, dict) or set(value) != {"threshold"}:
+        return "compression takes {threshold}"
+    share = value["threshold"]
+    low, high = CONFIG["compression"]["min"], CONFIG["compression"]["max"]
+    if isinstance(share, bool) or not isinstance(share, (int, float)) or not low <= share <= high:
+        return f"compression threshold must be a number from {low} to {high}"
+    return None
+
+
 def merge(into, changes):
     """PATCH /v1/config the way gary serve applies it, for the parts the app sends."""
     for key, value in changes.items():
@@ -471,6 +493,11 @@ def merge(into, changes):
             if problem:
                 return problem
             into[key].update(value)
+        elif key == "compression":
+            problem = check_compression(value)
+            if problem:
+                return problem
+            into[key]["threshold"] = round(float(value["threshold"]), 4)
         elif key == "voice":
             problem = check_voice(value)
             if problem:
@@ -1018,12 +1045,27 @@ def check_step(data):
     return " ".join(label.split()), words, None
 
 
+# Sessions being compacted now (`POST /v1/_fake {"compacting": [ids]}`, or a compact that is
+# running), and the tokens a chat uses where it is not the usual 18,400: one chat past the usual
+# mark (50 %), one just under it.
+COMPACTING = set()
+CONTEXT = {"s-long": 120_000, "s-compacting": 96_000}
+WINDOW = 200_000
+COMPACT_SECONDS = 2.0
+
+
 def detail(s):
     messages = MESSAGES.get(s["id"], [])
-    return {**s, "message_count": len(messages), "context_tokens": 18400, "context_window": 200000,
-            "compact_at": 150000, "running": s["running"],
-            "usage": {"input_tokens": 1200, "output_tokens": 300, "cache_read_tokens": 18000,
-                      "cache_write_tokens": 0, "requests": 3, "total_tokens": 19500}}
+    tokens = CONTEXT.get(s["id"], 18_400)
+    compact_at = int(WINDOW * CONFIG["compression"]["threshold"])
+    out = {**s, "message_count": len(messages), "context_tokens": tokens, "context_window": WINDOW,
+           "compact_at": compact_at, "running": s["running"],
+           "usage": {"input_tokens": 1200, "output_tokens": 300, "cache_read_tokens": 18000,
+                     "cache_write_tokens": 0, "requests": 3, "total_tokens": 19500}}
+    if SHOWN_API["level"] >= 32:
+        out["compacting"] = s["id"] in COMPACTING
+        out["compact_due"] = CONFIG["compression"]["enabled"] and tokens >= compact_at
+    return out
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1139,6 +1181,44 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(
                         f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
                     self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        self.close_connection = True
+
+    def watch(self, sid):
+        """GET /v1/sessions/{id}/watch: hello (with `compacting`), then compaction_started and
+        compaction_ended as the fake's compactions begin and end, until the client goes."""
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.send_header("cache-control", "no-store")
+        self.end_headers()
+        seq = 1
+        hello = {"type": "hello", "running": False, "source": None, "processes": []}
+        if SHOWN_API["level"] >= 32:
+            hello["compacting"] = sid in COMPACTING
+        was = hello.get("compacting", False)
+        try:
+            self.wfile.write(f"id: 1\nevent: hello\ndata: {json.dumps(hello)}\n\n".encode())
+            self.wfile.flush()
+            idle = 0
+            while True:
+                now = sid in COMPACTING
+                if now != was and SHOWN_API["level"] >= 32:
+                    was = now
+                    seq += 1
+                    event = {"type": "compaction_started"} if now else {
+                        "type": "compaction_ended",
+                        "result": {"tokens_before": 18_400, "tokens_after": 6_100, "summarized": True}}
+                    self.wfile.write(
+                        f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+                    self.wfile.flush()
+                    idle = 0
+                time.sleep(0.05)
+                idle += 1
+                if idle >= 200:
+                    self.wfile.write(b": keep-alive\n\n")
+                    self.wfile.flush()
+                    idle = 0
         except (BrokenPipeError, ConnectionResetError):
             pass
         self.close_connection = True
@@ -1378,6 +1458,11 @@ class Handler(BaseHTTPRequestHandler):
                 THEME_STATE["market_down"] = ask["market"] == "down"
             if "api" in ask:
                 SHOWN_API["level"] = int(ask["api"])
+            if "compression" in ask:  # e.g. {"enabled": false}: compaction switched off in the file
+                CONFIG["compression"].update(ask["compression"])
+            if "compacting" in ask:
+                COMPACTING.clear()
+                COMPACTING.update(ask["compacting"])
             if "voice" in ask:
                 CONFIG["voice"]["enabled"] = ask["voice"] != "off"
                 CONFIG["secrets"]["ELEVENLABS_API_KEY"] = ask["voice"] == "on"
@@ -1390,7 +1475,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "uptime_seconds": 86400 * 2 + 3700, "rss_bytes": 98_000_000,
                                    "model": "claude/claude-opus-5-5", "running_turns": ["s-live"],
                                    "mcp": {"servers": {"codemagic": 98}, "errors": {}},
-                                   "skills": 14, "memory": True, "jobs": 3, "artifacts": len(ARTIFACTS)})
+                                   "skills": 14, "memory": True, "jobs": 3, "artifacts": len(ARTIFACTS),
+                                   **({"compacting": sorted(COMPACTING)} if SHOWN_API["level"] >= 32 else {})})
         if rest == ["agents"]:
             return self.send_json({"agents": AGENTS})
         if rest == ["models"]:
@@ -1499,8 +1585,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if action == ["interrupt"]:
                 return self.send_json({"interrupted": True})
-            if action == ["compact"]:
-                return self.send_json({"result": {"tokens_before": 18400, "tokens_after": 6100, "summarized": True}})
+            if action == ["compact"] and method == "POST":
+                before = CONTEXT.get(found["id"], 18_400)
+                if found["id"] in COMPACTING:
+                    # pressed while it is being compacted: wait for that one, answer with its result
+                    while found["id"] in COMPACTING:
+                        time.sleep(0.05)
+                else:
+                    COMPACTING.add(found["id"])
+                    time.sleep(COMPACT_SECONDS)
+                    CONTEXT[found["id"]] = 6_100
+                    COMPACTING.discard(found["id"])
+                return self.send_json({"result": {"tokens_before": before, "tokens_after": 6_100,
+                                                  "summarized": True, "attempts": 1, "messages_before": 12,
+                                                  "messages_after": 6}})
+            if action == ["watch"] and method == "GET":
+                return self.watch(found["id"])
             if action == ["memory"]:
                 return self.send_json({"enabled": True, "count": 3, "saving": 0, "last": "saved", "age": 4})
             if action == ["model"] and method == "POST":
