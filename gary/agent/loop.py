@@ -25,7 +25,8 @@ from typing import Any
 from gary.agent import project, review, titles
 from gary.agent import voice as voice_rules
 from gary.agent.approval import ALLOW, DENY, ApprovalPolicy, is_payment
-from gary.agent.compression import CompactionResult, Compressor, estimate_tokens
+from gary.agent.compacting import TrackedCompressor
+from gary.agent.compression import CompactionResult, estimate_tokens
 from gary.agent.events import (
     ApprovalNeeded,
     ContextCompacted,
@@ -333,7 +334,7 @@ class Agent:
         self.policy = policy
         # Short indexes (MCP tools, skills) that go into the system prompt of new sessions.
         self.prompt_sections = list(prompt_sections or [])
-        self.compressor = Compressor(config, store, providers, tool_specs=tools.specs)
+        self.compressor = TrackedCompressor(config, store, providers, tool_specs=tools.specs)
         self.trust = TrustChecker(config, store, providers)
         self.memory = memory  # a gary.memory.manager.MemoryManager, or None
         self.uploads = Uploads(config.home)

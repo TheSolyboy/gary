@@ -335,6 +335,16 @@ class LearningConfig:
 DREAM_AT = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
 
 
+# How low and how high the apps may set ``compression.threshold`` (the share of the window at
+# which a session is compacted). Below a fifth the system prompt, the tool list and the protected
+# messages leave too little room for the summary to bring the session under the mark, so it would
+# be compacted again and again. Above nine tenths a single tool round (a result is up to 30,000
+# characters, several can come in one round) can fill what is left of the window before the
+# next check. The config file may hold any value from 0 to 1; only the apps are held to these.
+THRESHOLD_MIN = 0.2
+THRESHOLD_MAX = 0.9
+
+
 @dataclass(frozen=True)
 class CompressionConfig:
     """When and how long sessions are compacted (docs/config.md, "Compaction of long sessions")."""

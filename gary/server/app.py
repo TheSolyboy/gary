@@ -57,12 +57,16 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     GET  /v1/sessions/{id}/watch                  the session's own events (SSE): hello,
                                                   turn_started {source}, turn_ended, processes,
                                                   memory_saved {bank, outcome, saves, memories}
-                                                  session_title {title} (the titles model)
+                                                  session_title {title} (the titles model),
+                                                  compaction_started, compaction_ended {result}
+                                                  (hello says `compacting`)
     GET  /v1/sessions/{id}/processes              its background processes
     GET  /v1/sessions/{id}/processes/{pid}?tail=N one, with the last N bytes of output
     POST /v1/sessions/{id}/processes/{pid}/kill
     POST /v1/sessions/{id}/interrupt
-    POST /v1/sessions/{id}/compact
+    POST /v1/sessions/{id}/compact                compact it now (409 while a turn runs); while the
+                                                  session is already being compacted it waits for
+                                                  that one and answers with its result
     POST /v1/sessions/{id}/discard                deletes it, only if it has no messages
     GET  /v1/sessions/{id}/memory                 memories made from it, and whether it is saving
                                                   (with what the last save made: saves, saved)
@@ -121,7 +125,8 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   ui: {mascot}, artifacts: {enabled},
                                                   appearance: {theme}, themes: {market}, voice:
                                                   {enabled, voice, tts_model, stt_model,
-                                                  language, model, effort, read_only}}; written
+                                                  language, model, effort, read_only},
+                                                  compression: {threshold}}; written
                                                   to config.toml with
                                                   comments kept
     PUT    /v1/config/secrets/{NAME}              {value}: set a secret in .env (mode 600)
@@ -264,7 +269,7 @@ from gary.agent.events import (
 from gary.agent.loop import INTERRUPTED
 from gary.artifacts import ArtifactStore
 from gary.artifacts import excerpt as artifact_excerpt
-from gary.config import DEFAULT_AGENT, EFFORTS, ConfigError
+from gary.config import DEFAULT_AGENT, EFFORTS, THRESHOLD_MAX, THRESHOLD_MIN, ConfigError
 from gary.configedit import ChangeError, ConfigEditor
 from gary.jobs.runner import Job, JobContext, JobError, JobRun, JobStore, Scheduler
 from gary.learning.dream import DreamScheduler, agent_ids
@@ -459,7 +464,11 @@ USAGE_DAYS_MAX = 366
 #     names, always sent after them), `stt_models` (what can be chosen) and `keep_clips` (kept
 #     recordings in cache/voice-clips/, GET /v1/voice/clips) in GET /v1/voice and PATCH voice;
 #     POST /v1/voice/transcribe?trace=<id> names the trace a kept clip belongs to.
-API_LEVEL = 31
+# 32: compaction in the apps: `compacting` on a session (and in /v1/status, as the list of
+#     sessions being compacted), compaction_started and compaction_ended on /watch (hello says
+#     `compacting`), and `compression` {enabled, threshold, min, max} in /v1/config with PATCH
+#     compression: {threshold}, which sets the share of the window where compaction starts.
+API_LEVEL = 32
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -617,6 +626,19 @@ class TurnHub:
         turn = self.running(session_id)
         if turn is not None:
             turn.put(event)
+        self.tell(session_id, event)
+
+    def compaction(self, session_id: str, started: bool, result: Any) -> None:
+        """A compaction of a session began or ended, whoever asked for it (the owner's button, a
+        turn before its next request, or the agent in the middle of a turn): the clients that
+        watch the session know at once."""
+        if started:
+            event: dict[str, Any] = {"type": "compaction_started"}
+        else:
+            event = {
+                "type": "compaction_ended",
+                "result": asdict(result) if result is not None else None,
+            }
         self.tell(session_id, event)
 
     def _register(self, turn: ActiveTurn) -> None:
@@ -787,6 +809,7 @@ class App:
             session_id, {"type": "memory_saved", **event}
         )
         runtime.on_title = self.hub.titled
+        runtime.compactions.listener = self.hub.compaction
         runtime.processes.on_notice = lambda notice: self.hub._soon(
             self.hub.notify(notice.session_id)
         )
@@ -1555,6 +1578,7 @@ class App:
             "rss_bytes": _rss_bytes(),
             "model": self.runtime.config.model,
             "running_turns": sorted(s for s in self.hub.turns if self.hub.running(s)),
+            "compacting": self.runtime.compactions.sessions(),
             "mcp": {
                 "servers": {name: len(tools) for name, tools in mcp.tools.items()} if mcp else {},
                 "errors": dict(mcp.errors) if mcp else {},
@@ -1661,6 +1685,7 @@ class App:
             usage=usage_json(self.store.usage_for_session(session.id)),
             models_used=self.store.models_used(session.id),
             running=self.hub.running(session.id) is not None,
+            compacting=self.runtime.compactions.active(session.id),
             children=[
                 {
                     "id": child.id,
@@ -1924,6 +1949,7 @@ class App:
                 "type": "hello",
                 "running": turn is not None,
                 "source": turn.source if turn else None,
+                "compacting": self.runtime.compactions.active(session_id),
                 "processes": [p.info() for p in self.runtime.processes.of_session(session_id)],
             }
             index = 1
@@ -2139,6 +2165,12 @@ class App:
             },
             "titles": {"model": config.titles.model},
             "suggestions": {"enabled": config.suggestions.enabled},
+            "compression": {
+                "enabled": config.compression.enabled,
+                "threshold": config.compression.threshold,
+                "min": THRESHOLD_MIN,
+                "max": THRESHOLD_MAX,
+            },
             "appearance": {"theme": config.appearance.theme},
             "themes": {"market": config.themes.market},
             "voice": self._voice_json(),

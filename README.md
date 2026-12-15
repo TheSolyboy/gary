@@ -191,7 +191,8 @@ tap the wave button beside the message box and talk.
 
 And the boring parts that matter: Anthropic, OpenAI, OpenRouter and any OpenAI-compatible server
 (local models too), switchable per session; token usage per day and per model; long sessions
-compacted without losing the thread; one daemon that stays small and doesn't need a restart.
+compacted without losing the thread, with the point where that starts set by pressing on the
+context meter; one daemon that stays small and doesn't need a restart.
 
 <p align="center"><img src="docs/readme/divider.webp" alt="" width="100%"></p>
 
