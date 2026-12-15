@@ -725,7 +725,11 @@ EN: dict[str, str] = {
         "[Voice turn: the user is speaking to you and your answer will be read aloud. Answer in "
         "short spoken sentences, in the language the user spoke. Use no markdown, lists, code "
         "blocks, links or emoji unless the user asks for them. Do not offer next steps with "
-        "suggest: nobody taps buttons while talking.]"
+        "suggest: nobody taps buttons while talking. Before you look something up or use a "
+        "tool, first say in a few words what you are about to do, in the same message as the "
+        "call, so the user is not left in silence: for example that you are checking the "
+        "weather on Yr. Once per thing you do, not for every call, and not when you can answer "
+        "straight away.]"
     ),
     "voice.language_note": "[The user spoke {name}. Answer in {name}.]",
     "voice.language_unsure": (
