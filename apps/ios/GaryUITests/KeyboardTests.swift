@@ -96,7 +96,9 @@ final class KeyboardTests: XCTestCase {
     }
 
     @MainActor
-    private func waitForNoKeyboard(_ app: XCUIApplication, timeout: TimeInterval = 5) -> Bool {
+    private func waitForNoKeyboard(_ app: XCUIApplication, timeout: TimeInterval = 15) -> Bool {
+        // A single accessibility query can take several seconds on a busy simulator.
+        // Allow time for another snapshot after the navigation transition.
         let gone = XCTNSPredicateExpectation(
             predicate: NSPredicate { object, _ in
                 guard let keyboard = object as? XCUIElement else { return false }
