@@ -845,10 +845,21 @@ be loaded by name, and new sessions see it in their list.
 
 When a session passes `threshold` of the model's context window, Gary compacts it before the
 next request. The first `protect_first_n` and the last `protect_last_n` messages are left as
-they are. Large tool results in between are shortened first. If that is not enough, a helper
-model summarizes the middle, and the next compaction updates that summary instead of starting
-over. The session keeps its id, and the original messages stay in the database: `gary sessions
-search` and `gary sessions show` still see all of them. `/compress` in the chat does it at once.
+they are, apart from large tool results among them, which are shortened. A helper model
+summarizes everything in between, and the next compaction updates that summary instead of
+starting over. The session keeps its id, and the original messages stay in the database: `gary
+sessions search` and `gary sessions show` still see all of them. `/compress` in the chat does it
+at once.
+
+A compaction always writes a summary, down towards `target_ratio`, even when shortening the old
+tool results alone would get under the threshold. Shortening alone gets under it for a few turns
+only, and every time it changes turns that were already sent, so the provider's prompt cache has
+to be written again from that point. After a summary, nothing sent before changes until the next
+compaction, and every request in between can be read from the cache. Shortening alone is only the
+fallback: when the helper model fails `max_attempts` times, when its summary would not make the
+session smaller, or when there is too little between head and tail to be worth a summary. Such a
+compaction is recorded as `summary_failed`, `no_gain` or `prune`. An older Gary also recorded
+`prune` when shortening was enough; those records are still read as they are.
 
 ```toml
 [compression]
@@ -865,9 +876,12 @@ max_attempts = 3           # failed summaries before the turn goes on with pruni
 Gary knows the window of the Claude models (1M for the current ones, 200K for older ones) and
 assumes 128K for everything else, so set `context_window` for local models.
 
-Compaction is the only thing that changes earlier context. It removes thinking blocks from the
-messages it keeps, because the Anthropic API only accepts a thinking block in the exact
-conversation that produced it.
+Compaction is what changes earlier context. It removes thinking blocks from the messages it
+keeps, because the Anthropic API only accepts a thinking block in the exact conversation that
+produced it. Three other things change it between compactions: a screenshot in a tool result
+becomes the line "[an earlier screenshot]" once three newer ones follow it; thinking blocks are
+removed from the whole session when the API rejects them; and after a spoken turn on another
+model than the chat's, its thinking is removed from that turn's messages.
 
 ## Review after build
 
