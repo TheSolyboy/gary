@@ -222,6 +222,10 @@ EN: dict[str, str] = {
     ),
     "error.no_completion": "The model stopped without giving an answer.",
     "error.max_steps": 'Stopped after {steps} steps without finishing. Say "continue" to go on.',
+    "error.no_progress": (
+        "Stopped: no progress. The last tool calls only brought back what had already been "
+        'seen in this turn, even after the model was told. Say "continue" to go on.'
+    ),
     "error.restarted": (
         'Gary restarted while this was running, so it stopped here. Say "continue" to go on.'
     ),
@@ -230,6 +234,20 @@ EN: dict[str, str] = {
         "[Gary: no answer] Your turn ended without a written answer to the user: they saw only "
         "tool rows (a reply written in thinking is never shown). Write your answer now as plain "
         "text: what was done, what is left and why you stopped. Do not call tools."
+    ),
+    # sent to the model (never shown) when its tool calls stop bringing anything new
+    # (gary/agent/progress.py)
+    "nudge.no_progress": (
+        "[Gary: no progress] {count} of your recent tool calls returned nothing you had not "
+        "already seen in this turn; only timestamps, IDs or spacing differed. Running them "
+        "again, or another variation of them, will not tell you more. Do something different "
+        "that moves the task on, or stop and tell the user what you found and what is still "
+        "open. If you are waiting for something on purpose, wait with process wait or a sleep."
+    ),
+    "nudge.stop_now": (
+        "[Gary: stopped] Your tool calls kept returning what you had already seen after you "
+        "were told, so this turn ends now and no more tools will run. Write your answer to the "
+        "user as plain text: what you found, what you tried, and what is still open."
     ),
     "delegate.was_doing": "Last thing it was doing: {doing}",
     # review after build (gary/agent/review.py) and next steps as buttons

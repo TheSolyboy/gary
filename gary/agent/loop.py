@@ -48,6 +48,7 @@ from gary.agent.events import (
     TurnDone,
     TurnError,
 )
+from gary.agent.progress import NUDGE, STOP, ProgressWatch
 from gary.agent.prompt import build_system_prompt
 from gary.attachments import Uploads, describe
 from gary.config import Config, ConfigError
@@ -88,6 +89,9 @@ INTERRUPTED = "Interrupted by the user before this call finished."
 QUIET_TOOLS = (SUGGEST_TOOL, TODO_TOOL)
 # `meta.auto` of the message that asks a turn for the answer it left out (hidden by clients)
 NO_ANSWER = "answer"
+# `meta.auto` of a tool round whose results carry the note that the turn makes no progress
+# (gary/agent/progress.py): the results show as always, the note is hidden by clients
+NO_PROGRESS = "progress"
 CUT_OFF = (
     "The tool input was cut off because the response hit the output limit. It was not run. "
     "Try again with a smaller input, for example by writing a large file in several parts."
@@ -873,6 +877,13 @@ class Agent:
         # asked once for its answer, so it never just stops.
         answered = False
         nudged = False
+        # A turn that goes in circles is told, and then ended (gary/agent/progress.py). When it
+        # is ended, one more request asks for its answer, with no tool run after it.
+        progress = self.config.progress
+        watch = (
+            ProgressWatch(progress.nudge_after, progress.stop_after) if progress.enabled else None
+        )
+        stopping = False
 
         try:
             for _ in range(self.config.max_steps):
@@ -977,11 +988,18 @@ class Agent:
                 first_ms = None if first_token is None else int((first_token - started) * 1000)
                 # A spoken turn ends with its answer: next steps after it are buttons nobody taps
                 # while talking, and the model would be asked again only for them.
-                ends_spoken = voice and _answer_then_steps(final)
-                if final.content:
+                ends_spoken = voice and not stopping and _answer_then_steps(final)
+                kept = _without_steps(final.content) if ends_spoken else final.content
+                if stopping:
+                    # The last step of a turn that made no progress: what it found, then why it
+                    # ended. Its calls never run, so they are not kept (nothing answers them).
+                    notice = t("error.no_progress")
+                    kept = [b for b in final.content if b.get("type") != "tool_use"]
+                    kept.append({"type": "text", "text": notice})
+                if kept:
                     append(
                         "assistant",
-                        _without_steps(final.content) if ends_spoken else final.content,
+                        kept,
                         meta={"model": spec},  # what wrote it: a client names it over the answer
                     )
                 store.record_usage(
@@ -995,6 +1013,12 @@ class Agent:
                     total_ms=total_ms,
                 )
                 yield StepUsage(final.usage, final.model, first_ms, total_ms)
+
+                if stopping:
+                    # as visible as the step limit: the same error everywhere, the same notice
+                    # in the history, and "continue" goes on from a valid history
+                    yield TurnError(notice)
+                    return
 
                 if final.stop_reason == wire.PAUSE_TURN:
                     continue
@@ -1056,13 +1080,16 @@ class Agent:
 
                 cut_off = final.stop_reason == wire.MAX_TOKENS
                 results: dict[str, dict[str, Any]] = {}
+                outputs: dict[str, ToolResult] = {}
                 try:
                     for batch in self._batches(calls, cut_off):
                         if len(batch) == 1:
-                            async for event in self._run_call(batch[0], context, results, cut_off):
+                            async for event in self._run_call(
+                                batch[0], context, results, cut_off, outputs
+                            ):
                                 yield event
                         else:
-                            async for event in self._run_together(batch, context, results):
+                            async for event in self._run_together(batch, context, results, outputs):
                                 yield event
                 except BaseException:
                     append("user", self._in_order(calls, results))
@@ -1077,7 +1104,20 @@ class Agent:
                         yield event
                     if block:
                         extra.append({"type": "text", "text": block})
-                append("user", self._in_order(calls, results) + extra)
+                round_meta: dict[str, Any] | None = None
+                verdict = self._progress(watch, calls, outputs)
+                if verdict:
+                    # with the results, where the model reads them (``fold_notes``); hidden by
+                    # the clients, which still show the results themselves
+                    note = (
+                        t("nudge.stop_now")
+                        if verdict == STOP
+                        else t("nudge.no_progress", count=watch.repeats if watch else 0)
+                    )
+                    extra.append({"type": "text", "text": note})
+                    round_meta = {"auto": NO_PROGRESS}
+                    stopping = verdict == STOP
+                append("user", self._in_order(calls, results) + extra, meta=round_meta)
 
                 if self.compressor.should_compact(session):
                     compacted = await self.compressor.compact(session)
@@ -1087,6 +1127,8 @@ class Agent:
                         )
                         fresh, marked = self._context(session_id, voice)
                         messages[:] = fresh
+                        if watch is not None:
+                            watch.forget()  # what it read before may be gone from the context
 
             # Kept in the history, so a reopened chat says why the turn ended, and "continue" goes
             # on from a valid history: the last thing stored is the answer to every tool call.
@@ -1096,6 +1138,24 @@ class Agent:
         finally:
             if late is not None:
                 self._keep_late(session_id, said, late)
+
+    @staticmethod
+    def _progress(
+        watch: ProgressWatch | None,
+        calls: list[dict[str, Any]],
+        outputs: dict[str, ToolResult],
+    ) -> str:
+        """The round's results, in the model's order, to the progress watch: "" (go on),
+        NUDGE or STOP. A call that never ran (interrupted, cut off) is not counted."""
+        if watch is None:
+            return ""
+        for call in calls:
+            result = outputs.get(call["id"])
+            if result is not None:
+                name, args = call.get("name", ""), call.get("input")
+                watch.observe(name, args, result.output, result.is_error)
+        verdict = watch.verdict()
+        return verdict if verdict in (NUDGE, STOP) else ""
 
     def _recalled(self, session_id: str, said: str, recalled: Any) -> tuple[str | None, Event]:
         """A finished recall, noted in the store: the block for the message, and its event."""
@@ -1227,6 +1287,7 @@ class Agent:
         calls: list[dict[str, Any]],
         context: ToolContext,
         results: dict[str, dict[str, Any]],
+        outputs: dict[str, ToolResult] | None = None,
     ) -> AsyncIterator[Event]:
         """Run calls that only read at the same time (MAX_PARALLEL at once). Their events come
         as they happen, so a call can finish before one that started earlier."""
@@ -1236,7 +1297,7 @@ class Agent:
         async def one(call: dict[str, Any]) -> None:
             try:
                 async with gate:
-                    async for event in self._run_call(call, context, results, False):
+                    async for event in self._run_call(call, context, results, False, outputs):
                         queue.put_nowait(event)
             finally:
                 queue.put_nowait(None)
@@ -1261,9 +1322,10 @@ class Agent:
         context: ToolContext,
         results: dict[str, dict[str, Any]],
         cut_off: bool,
+        outputs: dict[str, ToolResult] | None = None,
     ) -> AsyncIterator[Event]:
         """Run one tool call. Its result is put in ``results`` (by call id) before the final
-        event."""
+        event, and the tool's own result in ``outputs`` (for the progress watch)."""
         name, args = call["name"], call.get("input")
         tool = self.tools.get(name)
         started = time.monotonic()
@@ -1369,6 +1431,8 @@ class Agent:
             # a command that read another machine printed someone else's words
             result = replace(result, source=f"terminal: {str(args.get('command'))[:120]}")
         results[call["id"]] = _result_block(call, result)
+        if outputs is not None:
+            outputs[call["id"]] = result
         if result.source:
             context.state["tainted"] = True  # outside content is in the turn from now on
         if name == TODO_TOOL and not result.is_error and context.store is not None:

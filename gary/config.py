@@ -302,6 +302,19 @@ class ReviewConfig:
 
 
 @dataclass(frozen=True)
+class ProgressConfig:
+    """Noticing a turn that goes in circles (gary/agent/progress.py). Each tool call that brings
+    nothing the turn had not already seen adds one, each one that brings something new takes one
+    off. At ``nudge_after`` the model is told and the score starts again from there; at
+    ``stop_after`` (so ``stop_after - nudge_after`` calls after the note) the turn ends with what
+    it found so far. Waiting on a process is never counted."""
+
+    enabled: bool = True
+    nudge_after: int = 3
+    stop_after: int = 8  # 0: tell the model, never end the turn
+
+
+@dataclass(frozen=True)
 class TitlesConfig:
     """Session titles (gary/agent/titles.py): a small model names a new chat from its first
     message, in the background. Empty: the first line of the message stays the title."""
@@ -478,6 +491,7 @@ class Config:
     computer: ComputerConfig = field(default_factory=ComputerConfig)
     artifacts: ArtifactsConfig = field(default_factory=ArtifactsConfig)
     review: ReviewConfig = field(default_factory=ReviewConfig)
+    progress: ProgressConfig = field(default_factory=ProgressConfig)
     titles: TitlesConfig = field(default_factory=TitlesConfig)
     suggestions: SuggestionsConfig = field(default_factory=SuggestionsConfig)
     appearance: AppearanceConfig = field(default_factory=AppearanceConfig)
@@ -709,6 +723,26 @@ def _review(raw: Any) -> ReviewConfig:
     if not isinstance(model, str) or (model.strip() and "/" not in model):
         raise ConfigError("[review] model must be written provider/model, or empty")
     return ReviewConfig(enabled=enabled, max_rounds=rounds, model=model.strip())
+
+
+def _progress(raw: Any) -> ProgressConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("[progress] must be a table")
+    unknown = set(raw) - set(ProgressConfig.__dataclass_fields__)
+    if unknown:
+        raise ConfigError(f"[progress] has unknown keys: {', '.join(sorted(unknown))}")
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ConfigError("[progress] enabled must be true or false")
+    nudge = raw.get("nudge_after", ProgressConfig.nudge_after)
+    if isinstance(nudge, bool) or not isinstance(nudge, int) or not 1 <= nudge <= 100:
+        raise ConfigError("[progress] nudge_after must be a whole number from 1 to 100")
+    stop = raw.get("stop_after", ProgressConfig.stop_after)
+    if isinstance(stop, bool) or not isinstance(stop, int) or not 0 <= stop <= 500:
+        raise ConfigError("[progress] stop_after must be a whole number from 0 to 500")
+    if stop and stop <= nudge:
+        raise ConfigError("[progress] stop_after must be larger than nudge_after, or 0")
+    return ProgressConfig(enabled=enabled, nudge_after=nudge, stop_after=stop)
 
 
 def _titles(raw: Any) -> TitlesConfig:
@@ -1320,6 +1354,7 @@ def parse_config(home: Path, text: str, *, where: str = "config.toml") -> Config
         computer=_computer(data.get("computer", {})),
         artifacts=_artifacts(data.get("artifacts", {})),
         review=_review(data.get("review", {})),
+        progress=_progress(data.get("progress", {})),
         titles=_titles(data.get("titles", {})),
         suggestions=_suggestions(data.get("suggestions", {})),
         appearance=_appearance(data.get("appearance", {})),

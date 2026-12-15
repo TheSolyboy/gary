@@ -83,14 +83,17 @@ def _brief(child: _Child) -> str:
 
 
 def _last_answer(messages: list[dict[str, Any]], skip: str = "") -> str:
-    """The child's last text, past ``skip`` (the stop notice the loop stores at the step limit)."""
+    """The child's last text, past ``skip`` (the stop notice the loop stores at the step limit,
+    or after the answer of a turn that made no progress)."""
     for message in reversed(messages):
         if message["role"] != "assistant":
             continue
         text = "\n".join(
             b.get("text", "") for b in message["content"] if b.get("type") == "text"
         ).strip()
-        if text and text != skip:
+        if skip and text.endswith(skip):
+            text = text[: -len(skip)].strip()
+        if text:
             return text
     return ""
 
