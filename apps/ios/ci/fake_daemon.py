@@ -1589,7 +1589,9 @@ class Handler(BaseHTTPRequestHandler):
             if q:
                 nodes = [n for n in nodes if q in n["text"].lower()]
                 edges = []
-            nodes = nodes[: int(query.get("limit", 200))]
+            limit = query.get("limit", "200")
+            if limit != "all":
+                nodes = nodes[: int(limit)]
             if query.get("links") == "0":
                 edges = []
             return self.send_json({"bank": bank, "total": len(nodes), "nodes": nodes, "edges": edges})

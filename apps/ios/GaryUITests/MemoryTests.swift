@@ -11,11 +11,11 @@ final class MemoryTests: XCTestCase {
         app.launchArguments = ["-garyURL", server, "-garyToken", "ci-fake-token", "-garyPage", "memory"]
         app.launch()
         let count = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label MATCHES %@", ".*[1-9][0-9]* memories"))
+            .matching(NSPredicate(format: "label CONTAINS %@", "90 memories"))
             .firstMatch
         XCTAssertTrue(count.waitForExistence(timeout: 15))
-        let mode = app.descendants(matching: .any).matching(identifier: "memory-mode").firstMatch
-        mode.tap()
-        XCTAssertTrue(app.textFields["memory-search"].waitForExistence(timeout: 5))
+        app.segmentedControls["memory-mode"].buttons["List"].tap()
+        let memory = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Jellyfin")).firstMatch
+        XCTAssertTrue(memory.waitForExistence(timeout: 10))
     }
 }
