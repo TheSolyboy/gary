@@ -780,10 +780,11 @@ class Store:
 
     def context_tokens(self, session_id: str) -> int:
         """How full the context was at the last count: the provider's own numbers from the
-        latest request, or the estimate made by a compaction if that is newer."""
+        latest request of the conversation itself (not a trust check's or a summary's), or the
+        estimate made by a compaction if that is newer."""
         usage = self.conn.execute(
             "SELECT ts, input_tokens + output_tokens + cache_read_tokens + cache_write_tokens"
-            " FROM usage WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+            " FROM usage WHERE session_id = ? AND side = 0 ORDER BY id DESC LIMIT 1",
             (session_id,),
         ).fetchone()
         compaction = self.latest_compaction(session_id)
@@ -969,11 +970,14 @@ class Store:
         cache_write_tokens: int = 0,
         first_token_ms: int | None = None,
         total_ms: int | None = None,
+        side: bool = False,
     ) -> None:
+        """``side``: a request beside the conversation (the trust check, a summary). It counts
+        in what the session cost, not in how full its context is (``context_tokens``)."""
         self.conn.execute(
             "INSERT INTO usage (session_id, ts, model, input_tokens, output_tokens,"
-            " cache_read_tokens, cache_write_tokens, first_token_ms, total_ms)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " cache_read_tokens, cache_write_tokens, first_token_ms, total_ms, side)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 session_id,
                 time.time(),
@@ -984,6 +988,7 @@ class Store:
                 cache_write_tokens,
                 first_token_ms,
                 total_ms,
+                int(side),
             ),
         )
 

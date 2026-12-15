@@ -361,6 +361,11 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE messages ADD COLUMN meta TEXT;
     """,
+    # 19: a usage row of a request beside the conversation (the trust check, a summary) is
+    # marked `side`, so the session's context size is read from its own requests only.
+    """
+    ALTER TABLE usage ADD COLUMN side INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

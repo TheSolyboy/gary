@@ -277,3 +277,18 @@ def test_a_database_from_before_pins_gets_the_column(tmp_path):
         assert store.get_session("s1").pinned_at is not None
     finally:
         store.close()
+
+
+def test_the_context_size_is_the_conversations_own_not_a_trust_checks(store):
+    # A trust check after every tool call left its own small request as the session's newest
+    # usage, so a long turn that was checked never looked full and was never compacted.
+    session = store.create_session(model="fake/fake-1")
+    store.record_usage(
+        session_id=session.id, model="fake/fake-1", input_tokens=60_000, output_tokens=5
+    )
+    store.record_usage(
+        session_id=session.id, model="fake/fake-1", input_tokens=400, output_tokens=10, side=True
+    )
+    assert store.context_tokens(session.id) == 60_005
+    # what the session cost still counts both
+    assert store.usage_for_session(session.id).input_tokens == 60_400
