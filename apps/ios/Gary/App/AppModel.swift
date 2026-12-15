@@ -175,7 +175,7 @@ final class AppModel {
         connectProblem = nil
         phase = .ready
         await refreshAgents()
-        Task { await self.loadModels() }
+        Task { await self.loadModels(force: true) }  // a reconnect may be to a restarted daemon
         Task { await self.refreshPlan() }
         Task { await self.push?.sync() }
         Task { await self.refreshThemes() }

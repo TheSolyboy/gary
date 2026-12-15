@@ -447,7 +447,9 @@ struct ChoiceSheet: View {
                 }
             }
         }
-        .task { await app.loadModels() }
+        // asked again every time the sheet opens: the list on the daemon changes (a provider set
+        // up, a model added in config.toml) while the app stays open for days
+        .task { await app.loadModels(force: true) }
     }
 
     private var agents: some View {

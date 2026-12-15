@@ -554,6 +554,9 @@ def _providers(raw: dict[str, Any]) -> dict[str, ProviderConfig]:
         models = entry.pop("models", [])
         if not isinstance(models, list) or not all(isinstance(m, str) and m for m in models):
             raise ConfigError(f"[providers.{name}] models must be a list of model names")
+        extra = entry.get("extra_models", [])
+        if not isinstance(extra, list) or not all(isinstance(m, str) and m for m in extra):
+            raise ConfigError(f"[providers.{name}] extra_models must be a list of model names")
         out[name] = ProviderConfig(
             name=name,
             type=kind,

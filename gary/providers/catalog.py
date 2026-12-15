@@ -263,6 +263,10 @@ def model_groups(
             # answer, a proxy at another address gets the built-in names.
             borrowed = claude if how == SUBSCRIPTION and not entry.base_url else None
             models = list(borrowed or ANTHROPIC_MODELS)
+        # extra_models come first and stay whatever the provider answers: models only this
+        # account may use (Claude Mythos with the Cyber Verification Program), which the shared
+        # list never names.
+        models = list(entry.options.get("extra_models", ())) + models
         models += [model for model in extra.get(name, []) if model not in models]
         if models:
             groups.append(ModelGroup(name, how, tuple(dict.fromkeys(models))))
