@@ -106,6 +106,12 @@ final class AppModel {
 
     /// At launch: the connection from the launch arguments (CI) or the Keychain, checked once.
     func start() async {
+        await connectSaved()
+        // CI hands the app a link as if the system had opened it (-garyOpen): the same way in
+        if let link = launch.open { handle(url: link) }
+    }
+
+    private func connectSaved() async {
         guard let saved = launch.connection ?? store.load() else {
             phase = .connect
             return
@@ -160,9 +166,22 @@ final class AppModel {
         if save, launch.connection == nil { try store.save(client.connection) }
         // another Gary than the one kept: nothing of the last one may show, its theme neither
         if let current = self.client?.connection, current != client.connection {
+            // another Gary than the one kept: nothing of the last one may show, its chats neither
             forgetKept()
             themeList = nil
             Look.shared.reset()
+            voice.close()
+            voice.settings = nil
+            models = nil
+            config = nil
+            compactions = CompactionBoard()
+            plan = []
+            previewSha = nil
+            previewTried = nil
+            path = NavigationPath()
+            sidebarOpen = false
+            route = .new(agent: nil)
+            chatKey = UUID()
         }
         use(client.connection)
         self.health = health
@@ -567,21 +586,67 @@ final class AppModel {
     /// The page show() last pushed (the side bar marks it while it is still open).
     private(set) var shownPage: AppPage? = nil
 
-    /// gary://connect?... (a pairing code scanned by the Camera app) and gary://session/<id>.
+    /// A gary:// link opened the app. A connect link (a pairing code scanned by the Camera app,
+    /// or anyone's link) is only offered: see `PairingGate`. gary://session/<id> opens a chat of
+    /// the Gary this phone is connected to; it names no server.
     func handle(url: URL) {
-        if let connection = parsePairing(url.absoluteString) {
-            phase = .connect
-            pendingPairing = connection
-            return
-        }
-        if url.scheme == "gary", url.host == "session" {
-            let id = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            if !id.isEmpty { open(session: id) }
+        switch parseGaryLink(url) {
+        case .connect(let connection):
+            offerPairing(connection, from: .link)
+        case .session(let id):
+            if phase == .ready {
+                open(session: id)
+            } else if phase == .starting {
+                Router.pendingSession = id  // taken once the saved connection has answered
+            }
+        case .unknown:
+            break
         }
     }
 
-    /// A pairing link that arrived from outside, for the Connect screen to fill in.
-    var pendingPairing: Connection? = nil
+    // --- a connection that arrived from outside ---------------------------------------------------
+
+    /// The one offer waiting for an answer (a link, a scanned code, pasted text). The root view
+    /// asks the person whenever it changes, whatever is on screen.
+    private(set) var gate = PairingGate()
+    /// An agreed connection is being checked.
+    private(set) var pairingChecking = false
+    /// Why an agreed connection could not be made, to tell the person when no Connect screen shows.
+    var pairingFailure: String? = nil
+
+    /// What this phone is connected to, or has kept: what an offer would replace.
+    var keptConnection: Connection? { client?.connection ?? launch.connection ?? store.load() }
+
+    /// Offer a connection that came from outside. Nothing is stored and nothing is sent to its
+    /// server until the person agrees. Answers whether it names a server the phone could use.
+    @discardableResult
+    func offerPairing(_ connection: Connection, from source: PairingSource) -> Bool {
+        gate.receive(connection, from: source, current: keptConnection) != nil
+    }
+
+    func declinePairing(_ id: UUID) {
+        gate.decline(id)
+    }
+
+    /// The person agreed to the offer `id`: now, and only now, the server is asked. The connection
+    /// is kept only when it answers; when it does not, what was connected before stays.
+    func agreePairing(_ id: UUID) async {
+        guard let connection = gate.agree(id) else { return }
+        // the saved connection is still being checked: let it finish, so it cannot land after this
+        while phase == .starting { try? await Task.sleep(for: .milliseconds(100)) }
+        pairingChecking = true
+        defer { pairingChecking = false }
+        do {
+            try await self.connect(connection)
+        } catch {
+            let why = (error as? ApiError)?.message ?? error.localizedDescription
+            if phase == .connect {
+                connectProblem = why
+            } else {
+                pairingFailure = "Could not connect to \(connection.url). \(why)\n\nYour connection is unchanged."
+            }
+        }
+    }
 
     // --- motion --------------------------------------------------------------------------------
 
@@ -623,18 +688,29 @@ struct LaunchOptions {
     let motion: MotionSetting?
     /// A speech language to start with (`-garySpeech nb-NO`), for the Voice screenshot.
     let speech: String?
+    /// A link the app is handed at start as if the system had opened it (`-garyOpen gary://...`),
+    /// to show and test what a stranger's link does.
+    let open: URL?
 
+    /// Only a debug build (CI, Xcode) reads the launch arguments: a build that ships ignores
+    /// them, so nothing handed to the process can point it at a server.
     init(defaults: UserDefaults = .standard) {
-        if let url = defaults.string(forKey: "garyURL"), let token = defaults.string(forKey: "garyToken") {
+        #if DEBUG
+        let read = { (key: String) -> String? in defaults.string(forKey: key) }
+        #else
+        let read = { (_: String) -> String? in nil }
+        #endif
+        if let url = read("garyURL"), let token = read("garyToken") {
             connection = Connection(url: url, token: token)
         } else {
             connection = nil
         }
-        page = defaults.string(forKey: "garyPage")
-        session = defaults.string(forKey: "garySession")
-        demo = defaults.string(forKey: "garyDemo")
-        motion = defaults.string(forKey: "garyMotion").flatMap(MotionSetting.init(rawValue:))
-        speech = defaults.string(forKey: "garySpeech")
+        page = read("garyPage")
+        session = read("garySession")
+        demo = read("garyDemo")
+        motion = read("garyMotion").flatMap(MotionSetting.init(rawValue:))
+        speech = read("garySpeech")
+        open = read("garyOpen").flatMap(URL.init(string:))
     }
 }
 

@@ -130,6 +130,16 @@ fake POST /v1/_fake '{"compression": {"enabled": true}}'
 fake POST /v1/_fake '{"api": 31}'
 shot 139-context-older-daemon 6 "${GARY[@]}" -garySession s-long -garyDemo context
 fake POST /v1/_fake '{"api": 32}'
+# A gary:// link that names a server asks first (the app is handed the link at start, -garyOpen,
+# which goes the way a link from the system does): not connected yet, connected (the question says
+# what it replaces), in the middle of a turn, an address that is not encrypted, and one with a
+# Cyrillic a in it. The server in the link is not reached by any of these.
+LINK='gary://connect?url=https%3A%2F%2Fgary.example.org&token=demo'
+shot 150-connect-link-first 5 -garyOpen "$LINK"
+shot 151-connect-link-connected 6 "${GARY[@]}" -garyOpen "$LINK"
+shot 152-connect-link-mid-turn 6 "${GARY[@]}" -garySession s-live -garyOpen "$LINK"
+shot 153-connect-link-unencrypted 5 -garyOpen 'gary://connect?url=http%3A%2F%2F203.0.113.9%3A7317&token=demo'
+shot 154-connect-link-look-alike 5 -garyOpen 'gary://connect?url=https%3A%2F%2Fg%D0%B0ry.example.org&token=demo'
 fake PUT /v1/themes/active '{"id": "gary-themes/paper"}'
 shot 50-paper-new-chat 6 "${GARY[@]}"
 shot 51-paper-chat-approval 9 "${GARY[@]}" -garySession s-live

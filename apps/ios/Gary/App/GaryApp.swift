@@ -38,6 +38,13 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.phase)
+        // a connection that came from outside is asked about in every state, over whatever shows
+        .task(id: model.gate.offer?.id) {
+            if let offer = model.gate.offer { await PairingPrompt.ask(offer, model: model) }
+        }
+        .task(id: model.pairingFailure) {
+            if let why = model.pairingFailure, model.phase != .connect { await PairingPrompt.tell(why, model: model) }
+        }
         // the theme's light or dark, so the status bar, the keyboard and sheets follow it
         .preferredColorScheme(Look.shared.paint.scheme)
         .environment(\.garyMotion, model.motion.allows(systemReduced: reduceMotion))

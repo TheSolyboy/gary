@@ -172,7 +172,8 @@ public func pairingLink(_ connection: Connection) -> String {
 public func parsePairing(_ text: String) -> Connection? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if let parts = URLComponents(string: trimmed), parts.scheme?.lowercased() == "gary",
-        parts.host?.lowercased() == "connect" || parts.path.lowercased().contains("connect")
+        parts.host?.lowercased() == "connect"
+            || ((parts.host ?? "").isEmpty && ["connect", "/connect"].contains(parts.path.lowercased()))
     {
         let items = parts.queryItems ?? []
         let url = items.first { $0.name == "url" }?.value ?? ""

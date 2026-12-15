@@ -2,8 +2,10 @@ import GaryKit
 import SwiftUI
 import UIKit
 
-/// Where the app learns which Gary to talk to: type or paste the address and token, or scan the
-/// pairing code the desktop app shows (Settings > Connection > Show pairing code).
+/// Where the app learns which Gary to talk to: type the address and token, or scan or paste the
+/// pairing code the desktop app shows (Settings > Connection > Show pairing code). What is typed is
+/// the person's own act; a scanned code or a pasted link may be anyone's, so it is only offered:
+/// the app asks first, naming the address (PairingPrompt).
 struct ConnectView: View {
     @Environment(AppModel.self) private var model
     @State private var address = ""
@@ -23,7 +25,7 @@ struct ConnectView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(alignment: .bottom, spacing: 14) {
-                    QuiffView(state: checking ? .thinking : (problem == nil ? .idle : .error), scale: 3)
+                    QuiffView(state: checking || model.pairingChecking ? .thinking : (problem == nil ? .idle : .error), scale: 3)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Gary")
                             .font(Typeface.sans(34, .regular, relativeTo: .largeTitle))
@@ -89,13 +91,13 @@ struct ConnectView: View {
                         Task { await connect() }
                     } label: {
                         HStack {
-                            if checking { ProgressView().tint(Palette.onButton) }
-                            Text(checking ? "Checking" : "Connect")
+                            if checking || model.pairingChecking { ProgressView().tint(Palette.onButton) }
+                            Text(checking || model.pairingChecking ? "Checking" : "Connect")
                         }
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(GaryButtonStyle(kind: .orange))
-                    .disabled(checking || address.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(checking || model.pairingChecking || address.trimmingCharacters(in: .whitespaces).isEmpty)
                     .accessibilityIdentifier("connect.go")
                 }
                 .padding(18)
@@ -136,30 +138,21 @@ struct ConnectView: View {
         .sheet(isPresented: $scanning) {
             ScannerSheet { text in
                 scanning = false
-                if let connection = parsePairing(text) {
-                    fill(connection)
-                    Task { await connect() }
+                if let connection = parsePairing(text), model.offerPairing(connection, from: .scan) {
+                    problem = nil
                 } else {
                     problem = "That code is not a Gary pairing code."
                 }
             }
         }
         .onAppear {
-            if let pending = model.pendingPairing {
-                model.pendingPairing = nil
-                fill(pending)
-                Task { await connect() }
-            } else if let current = model.connection ?? model.launch.connection {
+            if let current = model.connection ?? model.launch.connection {
                 fill(current)
             }
             problem = model.connectProblem
         }
-        .onChange(of: model.pendingPairing) { _, pending in
-            guard let pending else { return }
-            model.pendingPairing = nil
-            fill(pending)
-            Task { await connect() }
-        }
+        // an agreed pairing that did not work says why here
+        .onChange(of: model.connectProblem) { _, why in problem = why }
     }
 
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -181,12 +174,13 @@ struct ConnectView: View {
     }
 
     private func pasteLink() {
-        guard let text = UIPasteboard.general.string, let connection = parsePairing(text) else {
+        guard let text = UIPasteboard.general.string, let connection = parsePairing(text),
+            model.offerPairing(connection, from: .paste)
+        else {
             problem = "The clipboard has no Gary pairing link."
             return
         }
-        fill(connection)
-        Task { await connect() }
+        problem = nil
     }
 
     private func connect() async {
