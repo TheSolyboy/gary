@@ -5,6 +5,7 @@ tests use the fake GitHub on port 7528 and the fake website on 7529, as test_the
 
 from __future__ import annotations
 
+import base64
 import json
 import struct
 import zlib
@@ -449,7 +450,7 @@ def test_pictures_are_read_by_their_first_bytes(name, raw, size):
         ("a.jpg", b"\xff\xd8\xff", "cannot be read"),
         ("a.jpg", b"\xff\xd8\xff\xd9", "cannot be read"),
         ("a.webp", b"RIFF\0\0\0\0WEBPjunk", "cannot be read"),
-        ("a.webp", webp_extended(animated=True), "cannot be read (or it is an animation)"),
+        ("a.webp", webp_extended(animated=True), "an animated picture"),
         ("a.png", png(0, 0), "has no size"),
         ("a.png", png(8193, 10), "8193 x 10 pixels is too big"),
         ("a.jpg", jpeg(10, 8193), "too big"),
@@ -461,6 +462,134 @@ def test_pictures_are_read_by_their_first_bytes(name, raw, size):
 def test_a_picture_that_is_not_what_its_name_says_or_is_too_big_is_refused(name, raw, why):
     errors = schema.check_image(name, raw)
     assert errors and why in errors[0], errors
+
+
+# the third red team: Flicker (an animated PNG) and Heavy (small files, huge pictures) -----------
+
+FLICKER = Path(__file__).resolve().parent.parent / "apps/desktop/e2e/fixtures/red-team/flicker"
+
+
+def png_chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+def apng(width: int = 4, height: int = 4, chunk: bytes = b"acTL", after: bool = False) -> bytes:
+    """A PNG with one of the animation chunks, before its picture data or after it."""
+    still = png(width, height)
+    frames = png_chunk(chunk, struct.pack(">II", 2, 0))
+    at = still.index(b"IDAT") - 4 if not after else still.index(b"IEND") - 4
+    return still[:at] + frames + still[at:]
+
+
+def onebit(width: int, height: int) -> bytes:
+    """A two-colour picture of any size in a few KB (the red team's Heavy pictures)."""
+    row = b"\x00" + b"\xaa" * ((width + 7) // 8)
+    packer = zlib.compressobj(9)
+    data = b"".join(packer.compress(row) for _ in range(height)) + packer.flush()
+    ihdr = struct.pack(">IIBBBBB", width, height, 1, 3, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", ihdr)
+        + png_chunk(b"PLTE", bytes([13, 10, 8, 242, 144, 43]))
+        + png_chunk(b"IDAT", data)
+        + png_chunk(b"IEND", b"")
+    )
+
+
+def webp_chunks(*chunks: tuple[bytes, bytes], flags: int = 0x10) -> bytes:
+    """An extended WebP (VP8X, with `flags`) followed by the chunks given."""
+    head = bytes([flags]) + b"\0\0\0" + (99).to_bytes(3, "little") + (49).to_bytes(3, "little")
+    body = b"WEBP" + b"VP8X" + struct.pack("<I", len(head)) + head
+    for kind, data in chunks:
+        body += kind + struct.pack("<I", len(data)) + data + (b"\0" if len(data) % 2 else b"")
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        apng(),
+        apng(chunk=b"fcTL"),
+        apng(chunk=b"fdAT"),
+        apng(after=True),  # where a decoder would not look: refused all the same
+        webp_chunks((b"ANIM", b"\0" * 6)),  # no flag, but an animation's chunk
+        webp_chunks((b"ANMF", b"\0" * 16)),
+        webp_chunks((b"VP8L", b"\x2f" + b"\0" * 8), flags=0x12),
+    ],
+)
+def test_an_animated_picture_is_refused_in_every_format(raw):
+    name = "bg.png" if schema.sniff_image(raw) == "png" else "bg.webp"
+    assert schema.image_facts(raw, schema.sniff_image(raw))[2] is True
+    errors = schema.check_image(name, raw)
+    assert errors == [f"{name}: an animated picture (a theme's pictures are still)"]
+
+
+def test_the_red_teams_flicker_is_refused_and_so_is_its_picture_in_a_stylesheet():
+    data = json.loads((FLICKER / "gary-theme.json").read_text())
+    raw = (FLICKER / "bg.png").read_bytes()
+    theme, errors = schema.validate_package(data, {"bg.png": raw})
+    assert theme is None and errors == [
+        "bg.png: an animated picture (a theme's pictures are still)"
+    ]
+    inline = f'a {{ background: url("data:image/png;base64,{base64.b64encode(raw).decode()}"); }}'
+    assert schema.check_css(inline) == [
+        "line 1: url(data:...) is an animated picture (a theme's pictures are still)"
+    ]
+
+
+def test_a_picture_whose_chunks_do_not_add_up_cannot_be_read():
+    still = png(4, 4)
+    cut = still[: still.index(b"IEND") - 4] + struct.pack(">I", 9999) + b"IEND"
+    assert schema.check_image("a.png", cut) == ["a.png: the picture cannot be read"]
+    broken = webp_chunks((b"VP8L", b"\x2f" + b"\0" * 8))[:-3]
+    assert schema.check_image("a.webp", broken) == ["a.webp: the picture cannot be read"]
+    # still pictures with bytes after their end keep passing, as before
+    assert schema.check_image("a.png", png(pad=100)) == []
+    assert schema.check_image("a.webp", webp(pad=101)) == []
+
+
+def test_a_package_costs_at_most_36_million_pixels_decoded_in_all():
+    heavy = onebit(8192, 4394)  # 36 million pixels in about 10 KB
+    assert len(heavy) < 12_000 and schema.check_image("p.png", heavy) == []
+    names = [f"p{n:02}.png" for n in range(1, 21)]
+    data = manifest(assets=names, background={"image": "p01.png"})
+    _, errors = schema.validate_package(data, {n: heavy for n in names})
+    assert errors == [
+        "assets: the pictures decode to 719.9 million pixels in all (the stylesheet's own too), "
+        "at most 36 million"
+    ]
+    # one picture as big as one may be is still a package
+    one = manifest(assets=["p01.png"], background={"image": "p01.png"})
+    assert schema.validate_package(one, {"p01.png": heavy})[1] == []
+    # exactly the bound, in two pictures, and a pixel more
+    two = manifest(assets=["a.png", "b.png"])
+    exact = {"a.png": onebit(6000, 3000), "b.png": onebit(6000, 3000)}
+    assert schema.validate_package(two, exact)[1] == []
+    over = {"a.png": onebit(6000, 3000), "b.png": onebit(6000, 3001)}
+    assert "at most 36 million" in schema.validate_package(two, over)[1][0]
+
+
+def test_the_stylesheets_own_pictures_count_towards_the_bound_once_each():
+    small = onebit(6000, 5000)  # 30 million pixels in a few KB
+    big_inline = onebit(3000, 2001)  # 6 million and 3000
+    assert len(big_inline) < schema.DATA_URL_MAX_BYTES
+    address = f"data:image/png;base64,{base64.b64encode(big_inline).decode()}"
+    css = f'a {{ background: url("{address}"); }} b {{ background: url("{address}"); }}'
+    data = manifest(css="t.css", assets=["bg.png"])
+    errors = schema.validate_package(data, {"t.css": css.encode(), "bg.png": small})[1]
+    assert errors and "36.0 million pixels in all" in errors[0]
+    inline = base64.b64encode(onebit(3000, 1000)).decode()
+    fits = f'a {{ background: url("data:image/png;base64,{inline}"); }}'
+    assert schema.validate_package(data, {"t.css": fits.encode(), "bg.png": small})[1] == []
+
+
+def test_a_package_shaped_like_the_websites_examples_still_passes():
+    # Blueprint: a stylesheet and one 1920 x 1200 WebP; the others carry no picture at all
+    data = manifest(css="theme.css", assets=["sheet.webp"], background={"image": "sheet.webp"})
+    css = b'[data-part~="window"] { background: url("sheet.webp"); }'
+    assert (
+        schema.validate_package(data, {"theme.css": css, "sheet.webp": webp(1920, 1200)})[1] == []
+    )
 
 
 def test_the_picture_size_caps_are_exact():
