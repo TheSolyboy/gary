@@ -17,7 +17,7 @@ import { tookList, useThemeList, useThemeSync } from "../lib/themes";
 import { leavePlain, lookClient, lookPage, lookShell, useLook } from "../lib/look";
 import { DEFAULT_ID, usable } from "../lib/theme";
 import { OWN_LOOK, themeName } from "../lib/themeLabel";
-import { GaryAsks, GuardButton, Protected } from "./Guard";
+import { GaryAsks, GuardButton, Protected, VoiceOnAir } from "./Guard";
 import { isJobSession, sessionTitle } from "../lib/strings";
 import { DitherGlow } from "./Dither";
 import { Icon } from "./Icons";
@@ -576,6 +576,7 @@ export function Shell({
       <TabBar route={route} go={go} />
       {palette && <Palette go={go} onClose={close} />}
       <WayBackBar />
+      <VoiceOnAir />
       <GaryAsks />
     </div>
   );

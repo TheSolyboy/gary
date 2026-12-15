@@ -1,5 +1,5 @@
 {
- "_about": "Shared by tests/test_theme_names.py, apps/desktop/src/lib/themeNames.test.ts and apps/ios/GaryTests/ThemeNamesTests.swift. gary, built_in: refused as a name and as an author. fine: allowed. judged: [text, refused]. folds: what gary/themes/schema.py _fold makes of a text (a 1 read as l, and as i). The Python rule is the oracle; its test fails when this file says otherwise.",
+ "_about": "Shared by tests/test_theme_names.py, apps/desktop/src/lib/themeNames.test.ts and apps/ios/GaryTests/ThemeNamesTests.swift. gary, built_in: refused as a name and as an author. fine: allowed. judged: [text, refused] (a name that mixes alphabets is refused without saying Gary). folds: what gary/themes/schema.py _fold makes of a text (a 1 read as l, and as i). The Python rule is the oracle; its test fails when this file says otherwise.",
  "gary": [
   "Gary",
   "gary",
@@ -52,7 +52,16 @@
   "gary-agent",
   "GaryAgent",
   "Garyz",
-  "Gar y"
+  "Gar y",
+  "\ua4d6\ua4ee\ua4e3\ua4ec",
+  "\ua4d6\ua4ee\ua4e3\ua4ec's own look",
+  "G\u1e9ary",
+  "\u13c0\u13aa\u13a1\u13bd",
+  "\u050cary",
+  "G\u237ary",
+  "\u13c0\u13aa\u13a1\u13a9",
+  "\ua4d6\u15c5\u1587\u13bd",
+  "Ga\u02b9ry"
  ],
  "built_in": [
   "Default",
@@ -134,7 +143,23 @@
   "red",
   "e2e",
   "G Ray",
-  "Garbage"
+  "Garbage",
+  "Tokyo \u6771\u4eac",
+  "\u6771\u4eac\u306e\u591c",
+  "\uc11c\uc6b8\uc758 \ubc24",
+  "\u041c\u043e\u0441\u043a\u0432\u0430",
+  "\u039d\u03cd\u03c7\u03c4\u03b1",
+  "\u0644\u064a\u0644",
+  "\u05e8\u05d5\u05d7 \u05d4\u05dc\u05d9\u05dc\u05d4",
+  "\u0930\u093e\u0924",
+  "\u0e01\u0e25\u0e32\u0e07\u0e04\u0e37\u0e19",
+  "\u13e3\u13b3\u13a9",
+  "\ua4e1\ua4f2 \ua4e2\ua4f4",
+  "\u00d8lstue",
+  "Nuit d'\u00e9t\u00e9",
+  "Dusk \u30c0\u30b9\u30af",
+  "\u10e6\u10d0\u10db\u10d4",
+  "\u0533\u056b\u0577\u0565\u0580"
  ],
  "judged": [
   [
@@ -236,6 +261,30 @@
   [
    "\u13b6\u13aa\u13a1\u13a9",
    false
+  ],
+  [
+   "Moscow \u041c\u043e\u0441\u043a\u0432\u0430",
+   true
+  ],
+  [
+   "\u00b5Dark",
+   true
+  ],
+  [
+   "\u1618\u15e9\u1587\u13a9",
+   true
+  ],
+  [
+   "Dusk \u0414\u043e\u043c",
+   true
+  ],
+  [
+   "Tokyo \u6771\u4eac",
+   false
+  ],
+  [
+   "\u0414\u043e\u043c \u4e0a",
+   true
   ]
  ],
  "folds": [
@@ -266,8 +315,8 @@
   },
   {
    "text": "\uab70\uab71",
-   "fold": "\uab70\uab71",
-   "fold_i": "\uab70\uab71"
+   "fold": "\uab70r",
+   "fold_i": "\uab70r"
   },
   {
    "text": "\u1c80\u1c81",
@@ -396,8 +445,8 @@
   },
   {
    "text": "\u0149",
-   "fold": "\u02bcn",
-   "fold_i": "\u02bcn"
+   "fold": "n",
+   "fold_i": "n"
   },
   {
    "text": "\u01f0",
@@ -521,8 +570,8 @@
   },
   {
    "text": "\u3300",
-   "fold": "\u30a2\u30cf\u30fc\u30c8",
-   "fold_i": "\u30a2\u30cf\u30fc\u30c8"
+   "fold": "\u30a2\u30cf\u30c8",
+   "fold_i": "\u30a2\u30cf\u30c8"
   },
   {
    "text": "\u0393\u0391\u03a1\u03a5",
@@ -551,8 +600,8 @@
   },
   {
    "text": "\u018d",
-   "fold": "\u018d",
-   "fold_i": "\u018d"
+   "fold": "g",
+   "fold_i": "g"
   },
   {
    "text": "\u0192",
@@ -883,6 +932,26 @@
    "text": "Official",
    "fold": "official",
    "fold_i": "official"
+  },
+  {
+   "text": "G\u1e9ary",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "\ua4d6\ua4ee\ua4e3\ua4ec",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "\u13c0\u13aa\u13a1\u13bd",
+   "fold": "gary",
+   "fold_i": "gary"
+  },
+  {
+   "text": "G\u237ary",
+   "fold": "gary",
+   "fold_i": "gary"
   }
  ]
 }

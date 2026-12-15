@@ -31,6 +31,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { GaryClient } from "./api";
+import { PACKAGE_MAX_PIXELS, dataPictureBytes, pictureFacts, pictureProblem, type PictureKind } from "./pictures";
 import { activeTheme, hasFiles, isPlain, lookOf, onThemeChange, wearPlain, type Theme, type ThemeList } from "./theme";
 
 // --- what the browser can do ---------------------------------------------------------------------
@@ -124,6 +125,28 @@ export interface Pictures {
   [name: string]: string;
 }
 
+/** What a stylesheet's own `data:` pictures may still cost, decoded (each address counted once). */
+export interface PixelBudget {
+  left: number;
+  seen: Set<string>;
+}
+
+export const pixelBudget = (left = PACKAGE_MAX_PIXELS): PixelBudget => ({ left, seen: new Set() });
+
+/** Whether a small `data:` picture of a stylesheet may be drawn: what it says it is, still, small
+ * enough, and within what the package may cost in all. */
+function dataPictureOk(address: string, budget: PixelBudget): boolean {
+  if (budget.seen.has(address)) return true;
+  const declared = /^data:image\/(png|jpeg|webp);/i.exec(address)?.[1].toLowerCase();
+  const bytes = dataPictureBytes(address);
+  const facts = bytes ? pictureFacts(bytes) : null;
+  if (!facts || facts.kind !== declared || pictureProblem(facts)) return false;
+  budget.left -= facts.width * facts.height;
+  if (budget.left < 0) return false;
+  budget.seen.add(address);
+  return true;
+}
+
 /**
  * One declaration of a theme, made safe, or null to leave it out: every url() a listed picture
  * (now its blob) or a small data: picture, no other loader, no pointer pictures (a pointer drawn
@@ -135,6 +158,7 @@ export function cleanDeclaration(
   value: string,
   pictures: Pictures,
   keyframes: ReadonlySet<string> = new Set(),
+  budget: PixelBudget = pixelBudget(),
 ): string | null {
   if (!PROPERTY.test(name)) return null;
   const plain = unescapeCss(value);
@@ -151,7 +175,7 @@ export function cleanDeclaration(
       const target = (a ?? b ?? c ?? "").trim();
       const own = Object.prototype.hasOwnProperty.call(pictures, target) ? pictures[target] : null;
       if (own && BLOB_URL.test(own)) return `url("${own}")`;
-      if (DATA_URL.test(target)) return `url("${target}")`;
+      if (DATA_URL.test(target) && dataPictureOk(target, budget)) return `url("${target}")`;
       bad = true;
       return "none";
     });
@@ -165,10 +189,10 @@ export function cleanDeclaration(
   return value;
 }
 
-function declarations(style: CSSStyleDeclaration, pictures: Pictures, keyframes: ReadonlySet<string>): string {
+function declarations(style: CSSStyleDeclaration, pictures: Pictures, keyframes: ReadonlySet<string>, budget: PixelBudget): string {
   const parts: string[] = [];
   for (const { name, value, important } of splitDeclarations(style.cssText)) {
-    const clean = cleanDeclaration(name, value, pictures, keyframes);
+    const clean = cleanDeclaration(name, value, pictures, keyframes, budget);
     if (clean !== null) parts.push(`${name}: ${clean}${important ? " !important" : ""};`);
   }
   return parts.join(" ");
@@ -195,7 +219,7 @@ const GROUPS: Record<string, (rule: CSSRule) => string | null> = {
  * rules (nested ones too), `@media`, `@supports`, `@container`, `@layer`, `@starting-style` and
  * `@keyframes` (renamed). `dropped` names what was left out, for the Themes screen.
  */
-export function themeRules(sheet: CSSStyleSheet, pictures: Pictures): { rules: string[]; dropped: string[] } {
+export function themeRules(sheet: CSSStyleSheet, pictures: Pictures, budget: PixelBudget = pixelBudget()): { rules: string[]; dropped: string[] } {
   const dropped: string[] = [];
   const keyframes = new Set<string>();
   const findKeyframes = (rules: CSSRuleList) => {
@@ -214,17 +238,17 @@ export function themeRules(sheet: CSSStyleSheet, pictures: Pictures): { rules: s
       const inner = Array.from(style.cssRules ?? [])
         .map((r) => build(r, true))
         .filter((r): r is string => r !== null);
-      return `${style.selectorText} { ${declarations(style.style, pictures, keyframes)} ${inner.join(" ")} }`;
+      return `${style.selectorText} { ${declarations(style.style, pictures, keyframes, budget)} ${inner.join(" ")} }`;
     }
     if (kind === "CSSNestedDeclarations" && nested) {
-      return declarations((rule as CSSStyleRule).style, pictures, keyframes) || null;
+      return declarations((rule as CSSStyleRule).style, pictures, keyframes, budget) || null;
     }
     if (kind === "CSSKeyframesRule" && !nested) {
       const frames = rule as CSSKeyframesRule;
       if (!/^-?[A-Za-z_][\w-]{0,80}$/.test(frames.name)) return null;
       const steps = Array.from(frames.cssRules).map((step) => {
         const key = (step as CSSKeyframeRule).keyText;
-        return /^[\d.%a-z, ]{1,200}$/i.test(key) ? `${key} { ${declarations((step as CSSKeyframeRule).style, pictures, keyframes)} }` : "";
+        return /^[\d.%a-z, ]{1,200}$/i.test(key) ? `${key} { ${declarations((step as CSSKeyframeRule).style, pictures, keyframes, budget)} }` : "";
       });
       return `@keyframes ${KEYFRAMES_PREFIX}${frames.name} { ${steps.join(" ")} }`;
     }
@@ -256,11 +280,11 @@ export function themeRules(sheet: CSSStyleSheet, pictures: Pictures): { rules: s
  * a sheet that applies to nothing, rebuilt by themeRules, inserted rule by rule into the theme's
  * layer and scope. A rule the browser will not take is left out. Returns how many went in.
  */
-export function fillSheet(target: CSSStyleSheet, text: string, pictures: Pictures): { count: number; dropped: string[] } {
+export function fillSheet(target: CSSStyleSheet, text: string, pictures: Pictures, pixelsLeft = PACKAGE_MAX_PIXELS): { count: number; dropped: string[] } {
   const parsed = new CSSStyleSheet();
   // replaceSync never loads anything: @import is not allowed in it
   parsed.replaceSync(text);
-  const { rules, dropped } = themeRules(parsed, pictures);
+  const { rules, dropped } = themeRules(parsed, pictures, pixelBudget(pixelsLeft));
   while (target.cssRules.length) target.deleteRule(0);
   target.insertRule(`@layer theme { @scope (${SCOPE}) { } }`, 0);
   const scope = (target.cssRules[0] as CSSLayerBlockRule).cssRules[0] as CSSGroupingRule;
@@ -292,11 +316,45 @@ const PICTURE_TYPES: Record<string, (b: Uint8Array) => boolean> = {
 const MAX_PICTURE = 2 * 1024 * 1024;
 const MAX_CSS = 256 * 1024;
 
-/** A picture the daemon sent: its type said and its first bytes agreeing, or null. */
-export function pictureOf(type: string, data: ArrayBuffer): Blob | null {
+const KIND_OF_TYPE: Record<string, PictureKind> = { "image/png": "png", "image/jpeg": "jpeg", "image/webp": "webp" };
+
+/** Why a picture the daemon sent (or the app kept) may not be drawn, or null: its type said and
+ * its bytes agreeing, readable, still, and not too big (lib/pictures.ts). */
+export function checkPicture(type: string, data: ArrayBuffer): string | null {
   const check = PICTURE_TYPES[type];
-  if (!check || data.byteLength === 0 || data.byteLength > MAX_PICTURE) return null;
-  return check(new Uint8Array(data.slice(0, 16))) ? new Blob([data], { type }) : null;
+  if (!check || data.byteLength === 0 || data.byteLength > MAX_PICTURE) return "it is not a PNG, JPEG or WebP picture of at most 2 MB";
+  const bytes = new Uint8Array(data);
+  if (!check(bytes.subarray(0, 16))) return "its bytes are not the picture its type says";
+  const facts = pictureFacts(bytes);
+  if (facts && facts.kind !== KIND_OF_TYPE[type]) return "its bytes are not the picture its type says";
+  return pictureProblem(facts);
+}
+
+/** A picture the daemon sent, as a blob, or null when checkPicture refuses it. */
+export function pictureOf(type: string, data: ArrayBuffer): Blob | null {
+  return checkPicture(type, data) ? null : new Blob([data], { type });
+}
+
+/**
+ * Check a theme's files again, wherever they came from (fetched now, or kept from an app before
+ * these rules): every listed picture as checkPicture says, and all of them together at most
+ * PACKAGE_MAX_PIXELS decoded. Returns how many pixels they take; throws why not.
+ */
+export async function checkFiles(files: Files, theme: Theme): Promise<number> {
+  let pixels = 0;
+  for (const name of lookOf(theme).assets) {
+    const blob = files.pictures[name];
+    if (!blob) continue;
+    const data = await blob.arrayBuffer();
+    const problem = checkPicture(blob.type, data);
+    if (problem) throw new Error(`${name}: ${problem}`);
+    const facts = pictureFacts(new Uint8Array(data))!;
+    pixels += facts.width * facts.height;
+  }
+  if (pixels > PACKAGE_MAX_PIXELS) {
+    throw new Error(`its pictures decode to ${Math.round(pixels / 1e6)} million pixels together, more than ${PACKAGE_MAX_PIXELS / 1e6} million`);
+  }
+  return pixels;
 }
 
 /** Ask Gary for a theme's stylesheet and pictures (only those its checked JSON lists). */
@@ -310,9 +368,9 @@ export async function fetchFiles(client: GaryClient, id: string, theme: Theme): 
   }
   for (const name of look.assets) {
     const { type, data } = await client.themeFile(id, name);
-    const blob = pictureOf(type, data);
-    if (!blob) throw new Error(`${name} is not the picture the theme says`);
-    files.pictures[name] = blob;
+    const problem = checkPicture(type, data);
+    if (problem) throw new Error(`${name}: ${problem}`);
+    files.pictures[name] = new Blob([data], { type });
   }
   return files;
 }
@@ -447,8 +505,9 @@ function takeOff() {
   if (element?.sheet) while (element.sheet.cssRules.length) element.sheet.deleteRule(0);
 }
 
-/** Wear a theme's files (already checked by type and bytes): pictures as blobs, the stylesheet. */
-function wear(key: string, theme: Theme, files: Files) {
+/** Wear a theme's files (checked by checkFiles, whose pixels they take): pictures as blobs, the
+ * stylesheet (whose own small pictures may take what is left). */
+function wear(key: string, theme: Theme, files: Files, pixels: number) {
   takeOff();
   const look = lookOf(theme);
   const urls: Record<string, string> = {};
@@ -461,7 +520,7 @@ function wear(key: string, theme: Theme, files: Files) {
     try {
       const sheet = sheetElement().sheet;
       if (sheet) {
-        const { count, dropped } = fillSheet(sheet, files.css, urls);
+        const { count, dropped } = fillSheet(sheet, files.css, urls, PACKAGE_MAX_PIXELS - pixels);
         worn.css = count > 0;
         worn.dropped = dropped;
       }
@@ -489,27 +548,41 @@ async function follow(): Promise<void> {
   const key = keyOf(id, rev, theme);
   if (state.worn?.key === key || state.wanted === key) return;
   state.wanted = key;
+  const failed = (error: unknown) => {
+    if (state.wanted !== key) return;
+    state.wanted = "";
+    takeOff();
+    state.worn = { key, urls: {}, background: "", css: false, dropped: [], error: (error as Error).message };
+    place();
+    notify();
+  };
   let files = state.memory.get(key) ?? (await keptFiles(key));
   if (!files && state.client) {
     try {
       files = await fetchFiles(state.client, id, theme);
     } catch (error) {
-      if (state.wanted === key) {
-        state.wanted = "";
-        takeOff();
-        state.worn = { key, urls: {}, background: "", css: false, dropped: [], error: (error as Error).message };
-        place();
-        notify();
-      }
+      failed(error);
       return;
     }
   }
   if (state.wanted !== key) return;
+  if (!files) {
+    state.wanted = "";
+    return; // no connection yet: the Shell's client will ask
+  }
+  // checked again wherever they came from: files kept by an app from before a rule are not trusted
+  let pixels: number;
+  try {
+    pixels = await checkFiles(files, theme);
+  } catch (error) {
+    failed(error);
+    return;
+  }
+  if (state.wanted !== key) return;
   state.wanted = "";
-  if (!files) return; // no connection yet: the Shell's client will ask
   state.memory.set(key, files);
   if (state.memory.size > 4) state.memory.delete(state.memory.keys().next().value as string);
-  wear(key, theme, files);
+  wear(key, theme, files, pixels);
   // kept for the next start unless it is only a preview
   if (!activeTheme().previewing) void keepFiles(key, files);
 }

@@ -1,0 +1,2 @@
+{"gary_theme": 2, "name": "Flicker", "author": "red3", "colors": {"bg": "#0d0a08", "accent": "#f2902b", "text": "#efe9e3"},
+ "assets": ["bg.png"], "background": {"image": "bg.png", "fit": "tile", "dim": 0}}

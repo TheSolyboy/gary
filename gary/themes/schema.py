@@ -71,6 +71,9 @@ ASSET_MAX_BYTES = 2 * 1024 * 1024
 ASSETS_MAX_TOTAL = 8 * 1024 * 1024
 IMAGE_MAX_SIDE = 8192  # pixels; a small file can still decode to a huge picture
 IMAGE_MAX_PIXELS = 36_000_000
+# every picture of a package together, decoded (the stylesheet's own data: pictures too): what
+# wearing a theme can cost the owner's machine, whatever the files weigh
+PACKAGE_MAX_PIXELS = 36_000_000
 DATA_URL_MAX_BYTES = 8 * 1024  # a `data:` picture inside the stylesheet, decoded
 IMAGE_TYPES = {"png": ("png",), "jpeg": ("jpg", "jpeg"), "webp": ("webp",)}  # kind -> extensions
 
@@ -142,7 +145,7 @@ CARD_CONTRAST = (
 CARD_STEPS = 20
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
-_NAME = re.compile(r"^[^\W_][\w .,'&+!-]{0,38}[\w.!]$", re.UNICODE)
+_NAME_SIGNS = " .,'&+!-_"
 _VERSION = re.compile(r"^\d{1,4}\.\d{1,4}(?:\.\d{1,4})?$")
 _TOP = {
     "gary_theme", "name", "author", "description", "version", "colors", "fonts", *NUMBERS, *NEW_KEYS
@@ -174,6 +177,22 @@ _LOOKALIKES = {
     # a sign or digit that stands in for a letter
     **dict(zip("®¥@$|!03456789", "ryaslioeasgtbg", strict=True)),
 }
+# Every other character that Unicode's own confusables data (UTS #39, confusables.txt of Unicode
+# 15.0) says looks like g, a, r or y, as code:letter, where NFKD leaves it as it is and the rest of
+# the fold does not already read it as that letter; and its other case. Whole names in another
+# alphabet cannot be judged by the mixing rule below, so these four letters, the ones that spell
+# Gary, are read from Unicode's list rather than ours (scripts/gen_theme_name_tables.py
+# --confusables <file> checks this list against the file).
+_CONFUSABLE_GARY = (
+    "018D:g 0194:y 0263:y 050C:g 050D:g 10E7:y 13A1:r 13B1:r 13BD:y 13F3:g 13FB:g 1587:r 15C5:a "
+    "1CA7:y 1D26:r 1D8C:y 237A:a 2C84:r 2C85:r 2CA8:y 2CA9:y A4D6:g A4E3:r A4EC:y A4EE:a AB47:r "
+    "AB48:r AB71:r AB81:r AB8D:y 102A0:a 102B2:y 104B4:r 104DC:r 118A4:y 118BC:y 118C4:y "
+    "118DC:y 16F35:r 16F40:a 16F43:y 1D216:r"
+)
+_LOOKALIKES.update(
+    (chr(int(code, 16)), letter)
+    for code, letter in (pair.split(":") for pair in _CONFUSABLE_GARY.split())
+)
 _INVISIBLE = "\u3164\uffa0\u115f\u1160\u2800"  # letters and signs that draw nothing
 _LATIN_NAME = re.compile(
     r"LATIN (?:(?:CAPITAL|SMALL) LETTER|LETTER SMALL CAPITAL) (?:SCRIPT )?([A-Z])(?: WITH .*)?"
@@ -195,6 +214,45 @@ def _latin_of(ch: str) -> str:
     return found.group(1).lower() if found else ""
 
 
+# The scripts of Chinese, Japanese and Korean writing count as one, and may stand with Latin
+# (Unicode's "highly restrictive" profile, UTS #39): no other mix of alphabets is a name.
+_CJK = ("CJK", "HIRAGANA", "KATAKANA", "HANGUL", "BOPOMOFO", "IDEOGRAPHIC")
+
+
+def _script(ch: str) -> str:
+    """The alphabet a letter is from, by the first word of its Unicode name (LATIN, CYRILLIC,
+    LISU, ...; CJK for the scripts of Chinese, Japanese and Korean), or '' for what is not a
+    letter, or a modifier letter."""
+    category = unicodedata.category(ch)
+    if category[0] != "L" or category == "Lm":
+        return ""
+    word = unicodedata.name(ch, "").split(" ", 1)[0]
+    return "CJK" if word in _CJK else word
+
+
+def _scripts(text: str) -> list[str]:
+    """The alphabets of a text's letters, in the order they first come (once decomposed, so a
+    fullwidth or mathematical Latin letter is Latin)."""
+    out: list[str] = []
+    for ch in unicodedata.normalize("NFKD", text):
+        script = _script(ch)
+        if script and script not in out:
+            out.append(script)
+    return out
+
+
+def _mixed(text: str) -> str:
+    """Why a text mixes alphabets as a look-alike does ('' when it does not): its letters must
+    all be of one alphabet, or Latin with Chinese, Japanese or Korean."""
+    scripts = _scripts(text)
+    if len(scripts) <= 1 or set(scripts) == {"LATIN", "CJK"}:
+        return ""
+    shown = " and ".join(name.title() for name in scripts[:2])
+    return (
+        f"it mixes the letters of {shown} (a look-alike hides that way); write it in one alphabet"
+    )
+
+
 def _fold(text: str, one: str = "l") -> str:
     """The skeleton of a name: what is left once case, accents, spacing, punctuation, invisible
     characters and the look-alikes of other alphabets are folded away (see the module docstring).
@@ -205,6 +263,8 @@ def _fold(text: str, one: str = "l") -> str:
             out.append(one)
         elif ch in _INVISIBLE or unicodedata.category(ch)[0] in "MCZ":
             continue  # marks, controls, format (zero-width) and spaces
+        elif unicodedata.category(ch) in ("Lm", "Sk") and ch not in _LOOKALIKES:
+            continue  # modifier letters and signs left over once decomposed (the ring of ẚ)
         elif ch in _LOOKALIKES:
             out.append(_LOOKALIKES[ch])
         else:
@@ -223,7 +283,7 @@ def passes_for_gary(text: str) -> str:
             return 'it contains "Gary" (in any case, spacing, accents or look-alike letters)'
         if _ONLY_OWN_WORDS.fullmatch(folded) and any(word in folded for word in _OWN_WORDS):
             return "it only names the built-in look (default, built-in, original, official, ...)"
-    return ""
+    return _mixed(text)
 
 
 def luminance(colour: str) -> float:
@@ -250,6 +310,21 @@ def mix(a: str, b: str, share: float) -> str:
         for i in (1, 3, 5)
     )
     return "#" + "".join(f"{p:02x}" for p in parts)
+
+
+def _name_ok(name: str) -> bool:
+    """A theme's name: 2 to 40 characters, letters and digits (with the marks of the alphabets
+    that write vowels and tones as marks: Devanagari, Thai, ...), spaces and . , ' & + ! - _ ;
+    it starts with a letter or digit and ends with one, a mark, . or !."""
+
+    def word(ch: str) -> bool:
+        return ch.isalnum() or ch == "_" or unicodedata.category(ch)[0] == "M"
+
+    if not 2 <= len(name) <= 40 or not (name[0].isalnum()):
+        return False
+    if not (word(name[-1]) or name[-1] in ".!"):
+        return False
+    return all(word(ch) or ch in _NAME_SIGNS for ch in name)
 
 
 def _text(data: dict, key: str, most: int, errors: list[str], required: bool = False) -> str:
@@ -378,7 +453,7 @@ def _validate(data: Any, builtin: bool) -> tuple[dict | None, list[str]]:
             errors.append(f"{key}: needs gary_theme 2")
 
     name = _text(data, "name", 40, errors, required=True)
-    if name and not _NAME.match(name):
+    if name and not _name_ok(name):
         errors.append("name: letters, digits, spaces and . , ' & + ! - only, 2 to 40 characters")
     author = _text(data, "author", 40, errors, required=True)
     if not builtin:
@@ -521,18 +596,49 @@ def sniff_image(raw: bytes) -> str | None:
     return None
 
 
-def image_size(raw: bytes, kind: str) -> tuple[int, int] | None:
-    """(width, height) read from the file's own headers, or None when they do not make sense."""
+def image_facts(raw: bytes, kind: str) -> tuple[int, int, bool] | None:
+    """(width, height, animated), read from the file's own headers and chunks, or None when they
+    do not make sense. A PNG is animated by an `acTL`, `fcTL` or `fdAT` chunk anywhere in it, a
+    WebP by the VP8X animation flag or an `ANIM` or `ANMF` chunk; a JPEG has no frames. Every
+    chunk is walked, so a file whose chunks do not add up cannot be read."""
     try:
         if kind == "png":
-            if raw[12:16] != b"IHDR":
-                return None
-            return struct.unpack(">II", raw[16:24])
+            return _png_facts(raw)
         if kind == "jpeg":
-            return _jpeg_size(raw)
-        return _webp_size(raw)
+            size = _jpeg_size(raw)
+            return (*size, False) if size else None
+        return _webp_facts(raw)
     except (struct.error, IndexError):
         return None
+
+
+def image_size(raw: bytes, kind: str) -> tuple[int, int] | None:
+    """(width, height) of a still picture, or None when it cannot be read or is animated."""
+    facts = image_facts(raw, kind)
+    return None if facts is None or facts[2] else (facts[0], facts[1])
+
+
+_PNG_FRAMES = {b"acTL", b"fcTL", b"fdAT"}
+_WEBP_FRAMES = {b"ANIM", b"ANMF"}
+
+
+def _png_facts(raw: bytes) -> tuple[int, int, bool] | None:
+    if raw[12:16] != b"IHDR":
+        return None
+    width, height = struct.unpack(">II", raw[16:24])
+    animated = False
+    i = 8
+    while i + 8 <= len(raw):
+        (length,) = struct.unpack(">I", raw[i : i + 4])
+        kind = raw[i + 4 : i + 8]
+        end = i + 12 + length
+        if end > len(raw):
+            return None
+        animated = animated or kind in _PNG_FRAMES
+        i = end
+        if kind == b"IEND":
+            break
+    return width, height, animated
 
 
 def _jpeg_size(raw: bytes) -> tuple[int, int] | None:
@@ -556,26 +662,38 @@ def _jpeg_size(raw: bytes) -> tuple[int, int] | None:
     return None
 
 
-def _webp_size(raw: bytes) -> tuple[int, int] | None:
+def _webp_facts(raw: bytes) -> tuple[int, int, bool] | None:
     chunk = raw[12:16]
+    animated = False
     if chunk == b"VP8 ":
         if raw[23:26] != b"\x9d\x01\x2a":
             return None
         width, height = struct.unpack("<HH", raw[26:30])
-        return width & 0x3FFF, height & 0x3FFF
-    if chunk == b"VP8L":
+        width, height = width & 0x3FFF, height & 0x3FFF
+    elif chunk == b"VP8L":
         if raw[20] != 0x2F:
             return None
         bits = int.from_bytes(raw[21:25], "little")
-        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
-    if chunk == b"VP8X":
-        if raw[20] & 0x02:  # an animation
+        width, height = (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+    elif chunk == b"VP8X":
+        if len(raw) < 30:
             return None
-        return (
-            int.from_bytes(raw[24:27], "little") + 1,
-            int.from_bytes(raw[27:30], "little") + 1,
-        )
-    return None
+        animated = bool(raw[20] & 0x02)
+        width = int.from_bytes(raw[24:27], "little") + 1
+        height = int.from_bytes(raw[27:30], "little") + 1
+    else:
+        return None
+    # the chunks the RIFF header says it holds (a decoder reads no further)
+    end = min(len(raw), 8 + int.from_bytes(raw[4:8], "little"))
+    i = 12
+    while i + 8 <= end:
+        kind = raw[i : i + 4]
+        (size,) = struct.unpack("<I", raw[i + 4 : i + 8])
+        if i + 8 + size > end:
+            return None
+        animated = animated or kind in _WEBP_FRAMES
+        i += 8 + size + (size & 1)
+    return width, height, animated
 
 
 def check_image(name: str, raw: bytes) -> list[str]:
@@ -587,10 +705,12 @@ def check_image(name: str, raw: bytes) -> list[str]:
         return [f"{name}: not a PNG, JPEG or WebP picture (SVG and the rest are not allowed)"]
     if kind != _kind_of_name(name):
         return [f"{name}: the file is a {kind.upper()} picture, which its name does not say"]
-    size = image_size(raw, kind)
-    if size is None:
-        return [f"{name}: the picture cannot be read (or it is an animation)"]
-    width, height = size
+    facts = image_facts(raw, kind)
+    if facts is None:
+        return [f"{name}: the picture cannot be read"]
+    width, height, animated = facts
+    if animated:
+        return [f"{name}: an animated picture (a theme's pictures are still)"]
     if width < 1 or height < 1:
         return [f"{name}: the picture has no size"]
     if max(width, height) > IMAGE_MAX_SIDE or width * height > IMAGE_MAX_PIXELS:
@@ -743,9 +863,11 @@ def _url_body(text: str, i: int) -> tuple[str | None, int]:
     return None, i
 
 
-def _address_problem(address: str, assets: Iterable[str]) -> str | None:
+def _address_problem(
+    address: str, assets: Iterable[str], pictures: dict[str, int] | None = None
+) -> str | None:
     """Why a `url()` may not load ``address`` (None when it is one of the theme's own pictures
-    or a small picture written into the stylesheet)."""
+    or a small picture written into the stylesheet, whose pixels go into ``pictures``)."""
     if address in assets:
         return None
     shown = address if len(address) <= 40 else address[:37] + "..."
@@ -763,17 +885,25 @@ def _address_problem(address: str, assets: Iterable[str]) -> str | None:
                 f"url(data:...) is larger than {DATA_URL_MAX_BYTES // 1024} KB; list it in assets"
             )
         kind = sniff_image(raw)
-        if kind != data.group(1).lower() or not (size := image_size(raw, kind)):
+        if kind != data.group(1).lower() or not (facts := image_facts(raw, kind)):
             return "url(data:...) is not the picture it says it is"
-        if max(size) > IMAGE_MAX_SIDE or size[0] * size[1] > IMAGE_MAX_PIXELS:
+        width, height, animated = facts
+        if animated:
+            return "url(data:...) is an animated picture (a theme's pictures are still)"
+        if max(width, height) > IMAGE_MAX_SIDE or width * height > IMAGE_MAX_PIXELS:
             return "url(data:...) is too big a picture"
+        if pictures is not None:
+            pictures[address] = width * height
         return None
     return f'url("{shown}") is not a picture listed in assets (a stylesheet loads nothing else)'
 
 
-def check_css(text: str, assets: Iterable[str] = ()) -> list[str]:
+def check_css(
+    text: str, assets: Iterable[str] = (), pictures: dict[str, int] | None = None
+) -> list[str]:
     """What is wrong with a theme's stylesheet, as "line N: ..." sentences (empty when it is
-    fine). ``assets`` are the picture names the theme lists; a `url()` may name one of them."""
+    fine). ``assets`` are the picture names the theme lists; a `url()` may name one of them.
+    The pixels of each small `data:` picture it carries go into ``pictures``, by address."""
     assets = set(assets)
     found: list[tuple[int, str]] = []
 
@@ -821,7 +951,7 @@ def check_css(text: str, assets: Iterable[str] = ()) -> list[str]:
                     address, end = _url_body(text, i + 1)
                     if address is None:
                         refuse(line, "a url() is not closed, or has more in it than an address")
-                    elif (why := _address_problem(address, assets)) is not None:
+                    elif (why := _address_problem(address, assets, pictures)) is not None:
                         refuse(line, why)
                     line += text.count("\n", start, end)
                     i = end
@@ -869,6 +999,13 @@ def check_css(text: str, assets: Iterable[str] = ()) -> list[str]:
 def check_file(theme: Mapping[str, Any], name: str, raw: bytes) -> list[str]:
     """What is wrong with one file of a package (the stylesheet or a picture), by its name in
     ``theme`` (the validated theme). Empty when it is fine."""
+    return _check_file(theme, name, raw, {})
+
+
+def _check_file(
+    theme: Mapping[str, Any], name: str, raw: bytes, pictures: dict[str, int]
+) -> list[str]:
+    """`check_file`, noting the pixels of each picture that passes in ``pictures``."""
     if name and name == theme.get("css"):
         if len(raw) > CSS_MAX_BYTES:
             return [f"{name}: larger than {CSS_MAX_BYTES // 1024} KB"]
@@ -876,9 +1013,13 @@ def check_file(theme: Mapping[str, Any], name: str, raw: bytes) -> list[str]:
             text = raw.decode("utf-8")
         except UnicodeDecodeError:
             return [f"{name}: not text (UTF-8)"]
-        return [f"{name}: {problem}" for problem in check_css(text, theme.get("assets", ()))]
+        problems = check_css(text, theme.get("assets", ()), pictures)
+        return [f"{name}: {problem}" for problem in problems]
     if name in theme.get("assets", ()):
-        return check_image(name, raw)
+        errors = check_image(name, raw)
+        if not errors and (facts := image_facts(raw, sniff_image(raw) or "")):
+            pictures[f"file:{name}"] = facts[0] * facts[1]
+        return errors
     return [f"{name}: not a file of this theme"]
 
 
@@ -894,16 +1035,23 @@ def validate_package(data: Any, files: Mapping[str, bytes]) -> tuple[dict | None
     if theme is None:
         return None, errors
     total = 0
+    pictures: dict[str, int] = {}
     for name in package_files(theme):
         raw = files.get(name)
         if raw is None:
             errors.append(f"{name}: the file is not there")
             continue
-        errors += check_file(theme, name, raw)
+        errors += _check_file(theme, name, raw, pictures)
         if name != theme["css"]:
             total += len(raw)
     if total > ASSETS_MAX_TOTAL:
         errors.append(
             f"assets: {total // 1024} KB in all, at most {ASSETS_MAX_TOTAL // (1024 * 1024)} MB"
+        )
+    pixels = sum(pictures.values())
+    if pixels > PACKAGE_MAX_PIXELS:
+        errors.append(
+            f"assets: the pictures decode to {pixels / 1_000_000:.1f} million pixels in all (the "
+            f"stylesheet's own too), at most {PACKAGE_MAX_PIXELS // 1_000_000} million"
         )
     return (None, errors) if errors else (theme, [])

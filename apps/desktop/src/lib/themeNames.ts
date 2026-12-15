@@ -2,12 +2,13 @@
  * Names that pass for Gary: gary/themes/schema.py `passes_for_gary` in TypeScript. A theme's name
  * or author that, once case, accents, spacing, punctuation, invisible characters and the
  * look-alike letters of other alphabets are folded away, contains "gary" or is only the words of
- * the built-in look ("default", "original", "official", ...) is refused. The rule is the daemon's;
+ * the built-in look ("default", "original", "official", ...) is refused, and so is one whose
+ * letters mix alphabets (Latin with Chinese, Japanese or Korean is the one mix allowed). The rule is the daemon's;
  * this copy keeps a theme the daemon was never asked about (or an older daemon let through) from
  * showing under such a name. Both are run through the same cases (tests/data/theme_names.json).
  * What Python reads from `unicodedata` is in themeNameTables.ts (scripts/gen_theme_name_tables.py).
  */
-import { FOLDS, LATIN, LOOKALIKES } from "./themeNameTables";
+import { FOLDS, LATIN, LOOKALIKES, SCRIPTS, SCRIPT_NAMES } from "./themeNameTables";
 
 const parse = (text: string) => {
   const table = new Map<number, string>();
@@ -24,6 +25,43 @@ const parse = (text: string) => {
   return table;
 };
 
+/** The alphabet of each letter (schema.py `_script`): sorted ranges, found by halving. */
+const scriptNames = SCRIPT_NAMES.split(",");
+const scriptRanges = SCRIPTS.replace(/\s+/g, "")
+  .split(",")
+  .map((item) => {
+    const [span, index] = item.split(":");
+    const [start, end = start] = span.split("-");
+    return [parseInt(start, 16), parseInt(end, 16), Number(index)] as const;
+  });
+
+/** The alphabet a letter is from (LATIN, CYRILLIC, CJK for Chinese, Japanese and Korean, ...),
+ * or "" for what is not a letter. */
+export function scriptOf(code: number): string {
+  let low = 0;
+  let high = scriptRanges.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const [start, end, index] = scriptRanges[mid];
+    if (code < start) high = mid - 1;
+    else if (code > end) low = mid + 1;
+    else return scriptNames[index];
+  }
+  return "";
+}
+
+/** Why a text mixes alphabets as a look-alike does, or "" (schema.py `_mixed`). */
+function mixed(text: string): string {
+  const scripts: string[] = [];
+  for (const ch of text.normalize("NFKD")) {
+    const script = scriptOf(ch.codePointAt(0) as number);
+    if (script && !scripts.includes(script)) scripts.push(script);
+  }
+  if (scripts.length <= 1 || (scripts.length === 2 && scripts.includes("LATIN") && scripts.includes("CJK"))) return "";
+  const title = (name: string) => name.charAt(0) + name.slice(1).toLowerCase();
+  return `it mixes the letters of ${scripts.slice(0, 2).map(title).join(" and ")} (a look-alike hides that way); write it in one alphabet`;
+}
+
 const lookalikes = parse(LOOKALIKES);
 const latin = parse(LATIN);
 const folds = parse(FOLDS);
@@ -35,6 +73,8 @@ const FILLER_WORDS = ["look", "theme", "the", "a", "of", "in"];
 const ALL_WORDS = [...OWN_WORDS, ...FILLER_WORDS];
 
 const dropped = /^[\p{M}\p{C}\p{Z}]$/u;
+/** Modifier letters and signs left over once decomposed (the ring of ẚ). */
+const modifier = /^[\p{Lm}\p{Sk}]$/u;
 const alnum = /^[\p{L}\p{N}]$/u;
 
 /** The skeleton of a name (schema.py `_fold`). `one` is the letter a "1" stands for. */
@@ -48,6 +88,8 @@ export function foldName(text: string, one = "l"): string {
       continue;
     } else if (lookalikes.has(code)) {
       out += lookalikes.get(code);
+    } else if (modifier.test(ch)) {
+      continue;
     } else {
       for (const part of folds.get(code) ?? ch.toLowerCase()) {
         const letter = lookalikes.get(part.codePointAt(0) as number) || latin.get(code) || latin.get(part.codePointAt(0) as number);
@@ -76,5 +118,5 @@ export function passesForGary(text: string): string {
       return "it only names the built-in look (default, built-in, original, official, ...)";
     }
   }
-  return "";
+  return mixed(text);
 }

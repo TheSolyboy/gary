@@ -31,6 +31,7 @@ import { cardVariables, checkInk } from "../lib/ink";
 import { lookState, useLook } from "../lib/look";
 import { activeTheme, isDefaultLook, onThemeChange, themeStamp } from "../lib/theme";
 import type { ChildRow, ToolRow, Transcript as TranscriptState } from "../lib/transcript";
+import { listenGate, useVoice, voice } from "../lib/voice";
 import { HoldButton } from "./HoldButton";
 import { Icon } from "./Icons";
 import { QuestionCard, SecretCard, approvalWhy } from "./Transcript";
@@ -223,6 +224,45 @@ export function watchPlace(el: Element | null): void {
   }, 100);
 }
 
+/**
+ * What can be drawn over the zone: the browser's top layer, where anything opened after the zone
+ * sits above it whatever its z-index, and where a box that lets the pointer through is invisible to
+ * `elementFromPoint`. A stylesheet cannot open anything, but it can dress what the app opens (a
+ * customizable select's picker, a popover, a dialog) and lay it over the card. So nothing else may
+ * be in the top layer at all while a card answers: no list of elements a page happens not to have.
+ * Each selector on its own, so a browser that does not know one (`:open`) skips only that one.
+ */
+const TOP_LAYER = [":popover-open", ":modal", ":fullscreen", "select:open", "input:open", ":active-view-transition"];
+
+/** Something other than the zone in the top layer (or a view transition drawn over the page). */
+export function drawnOver(host: Element | null = zone?.host ?? null): boolean {
+  if (typeof document === "undefined") return false;
+  if ((document as Document & { activeViewTransition?: unknown }).activeViewTransition) return true;
+  if (document.fullscreenElement && document.fullscreenElement !== host) return true;
+  for (const selector of TOP_LAYER) {
+    let found: Element[] = [];
+    try {
+      found = Array.from(document.querySelectorAll(selector));
+    } catch {
+      continue; // not known to this browser
+    }
+    if (found.some((el) => el !== host)) return true;
+  }
+  return false;
+}
+
+/** The last press (a pointer or a key going down) and whether something was drawn over the zone
+ * then: a picker can close on the press itself, before the click it leads to is handled. */
+let press = { at: -Infinity, over: false };
+const PRESS_MS = 1500;
+function notePress() {
+  press = { at: performance.now(), over: drawnOver() };
+}
+if (typeof window !== "undefined") {
+  // capture, on the window: before anything on the page, and before a picker closes on the press
+  for (const type of ["pointerdown", "mousedown", "keydown"]) window.addEventListener(type, notePress, true);
+}
+
 /** Note where a control is now (it is checked against this when it is answered). */
 export function notePlace(el: Element | null): void {
   if (!el) return;
@@ -235,8 +275,9 @@ export function notePlace(el: Element | null): void {
  * Whether a protected control may take an answer now: null if so, else why not, in words. It
  * must be inside the zone, the zone shown, the window in front, the control at least a small
  * button's size, wholly in the window, the topmost thing at its centre and four inner corners,
- * not faded or hidden along the way up, where it was for 0.4 s already, and every word on its
- * card readable as drawn (lib/ink.ts checkInk).
+ * not faded or hidden along the way up, nothing else in the browser's top layer (now or when the
+ * press began), where it was for 0.4 s already, and every word on its card readable as drawn
+ * (lib/ink.ts checkInk).
  */
 export function checkPlace(el: Element | null): string | null {
   const z = zone;
@@ -267,6 +308,11 @@ export function checkPlace(el: Element | null): string | null {
   }
   const host = getComputedStyle(z.host);
   if (Number(host.opacity) < 1 || host.visibility !== "visible") return "the card is faded";
+  // anything else in the top layer can be drawn over the card and let the pointer through to it,
+  // which elementFromPoint above does not see: now, or when the press that led here began
+  if (drawnOver() || (press.over && performance.now() - press.at < PRESS_MS)) {
+    return "something open covers Gary's card; close it and try again";
+  }
   const ink = checkInk(card);
   if (ink) return ink;
   // still: the card's slot (a control itself may press in under the finger)
@@ -552,6 +598,45 @@ export function GaryAsks() {
           <span>Gary's own card: no theme can change or cover it.</span>
           {all.length > 1 && <span className="mono">1 of {all.length}</span>}
         </p>
+      </div>
+    </Protected>
+  );
+}
+
+// --- the microphone ------------------------------------------------------------------------------
+
+/**
+ * While a theme's stylesheet is worn, a tap may not be what the person meant: the stylesheet can
+ * stretch "Talk with Gary" over the window, invisibly. So voice mode opens only from Gary's own
+ * card then (the browser asks for the microphone only once, so its prompt is no protection), and
+ * while it listens Gary's own bar says so (`VoiceOnAir`), however the page draws voice mode.
+ */
+listenGate({
+  needed: () => lookState().sheetOn,
+  ask: () =>
+    askGary({
+      title: "Turn the microphone on?",
+      lines: [
+        "Voice mode in this chat, until you end it",
+        "Gary listens, and what you say is sent in this chat as your messages, which he acts on.",
+      ],
+      yes: "Turn it on",
+    }),
+});
+
+/** Gary is listening: a bar in the protected zone, at the top, while a stylesheet is worn. */
+export function VoiceOnAir() {
+  const { phase } = useVoice();
+  const { sheetOn } = useLook();
+  if (!sheetOn || phase === "off") return null;
+  return (
+    <Protected place="top">
+      <div className="thm-bar glass" role="status" data-testid="voice-on-air" data-ink-card>
+        <Icon name="mic" small />
+        <span>Gary is listening: the microphone is on, and what you say goes to this chat as your messages.</span>
+        <button type="button" className="ab sm danger" onClick={() => voice.close()} data-testid="voice-on-air-end">
+          End
+        </button>
       </div>
     </Protected>
   );

@@ -1,6 +1,7 @@
 import XCTest
 
-/// A theme that passes for Gary never shows under its own name on the Themes page. The fake gary
+/// A theme that passes for Gary never shows under its own name on the Themes page, and every theme
+/// shows as a theme (in quotes, with its id; Gary's own look by the app's words). The fake gary
 /// serve (apps/ios/ci/fake_daemon.py on 127.0.0.1:7517) lists one installed theme named with a
 /// Cyrillic a in Gary and one marketplace theme named "Gary's own look", as an older daemon would
 /// let them through; without the fake the test skips.
@@ -25,7 +26,9 @@ final class ThemeNamesUITests: XCTestCase {
         keep(app, "themes-name-hidden-market")
         let labels = app.staticTexts.allElementsBoundByIndex.map(\.label)
         for label in labels {
-            XCTAssertFalse(label.contains("Gary's own look"), label)
+            // the app's own words for Gary's own card stand alone; no theme's name says them
+            XCTAssertTrue(!label.contains("Gary's own look") || label == "Gary's own look" || label.hasPrefix("A preview of "), label)
+            XCTAssertFalse(label.contains("\u{201C}Gary's own look"), label)
             XCTAssertFalse(label.contains("G\u{430}ry"), label)
         }
         // the card says why, and offers no Install
@@ -39,6 +42,20 @@ final class ThemeNamesUITests: XCTestCase {
         }
         XCTAssertTrue(lookalike.exists, "the installed theme that passes for Gary is not shown by its id")
         keep(app, "themes-name-hidden-installed")
+        // a theme is always shown as a theme: its name in quotes, its id beside it, its author in
+        // quotes; Gary's own look by the app's words (its card is first: up to the top)
+        let own = app.staticTexts["Gary's own look"]
+        var up = 0
+        while !own.exists && up < 14 {
+            app.swipeDown()
+            up += 1
+        }
+        XCTAssertTrue(own.exists, "Gary's own card is not called Gary's own look")
+        keep(app, "themes-shown-as-themes")
+        let shown = app.staticTexts.allElementsBoundByIndex.map(\.label)
+        XCTAssertTrue(shown.contains { $0.hasPrefix("\u{201C}") && $0.hasSuffix("\u{201D}") }, "\(shown)")
+        XCTAssertTrue(shown.contains { $0.hasPrefix("by \u{201C}") }, "\(shown)")
+        XCTAssertFalse(shown.contains("Gary"), "Gary's own card is not called Gary: \(shown)")
     }
 
     @MainActor

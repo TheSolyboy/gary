@@ -79,6 +79,35 @@ struct ThemeNamesTests {
         }
     }
 
+    /// The third red team's names: Lisu and Cherokee letters, a letter with a modifier, Komi sje,
+    /// and Gary spelled from two alphabets.
+    @Test func refusesTheThirdRedTeamsNames() {
+        for text in ["\u{A4D6}\u{A4EE}\u{A4E3}\u{A4EC}", "\u{13C0}\u{13AA}\u{13A1}\u{13BD}", "G\u{1E9A}ry", "\u{050C}ary"] {
+            #expect(passesForGary(text).contains("\"Gary\""), "\(text.debugDescription)")
+        }
+        #expect(passesForGary("\u{1618}\u{15E9}\u{1587}\u{13A9}")
+            == "it mixes the letters of Canadian and Cherokee (a look-alike hides that way); write it in one alphabet")
+        #expect(passesForGary("Tokyo \u{6771}\u{4EAC}") == "")
+        #expect(themeNameScript(0x41) == "LATIN" && themeNameScript(0xA4D6) == "LISU" && themeNameScript(0x6771) == "CJK")
+        #expect(themeNameScript(0x20) == "")
+    }
+
+    /// The desktop's lib/themeLabel.ts cases: a theme is always shown as a theme.
+    @Test func showsAThemeAsATheme() {
+        #expect(quotedThemeName("Dusk") == "\u{201C}Dusk\u{201D}")
+        #expect(themeLabel(name: "Dusk", id: "someone/dusk") == "\u{201C}Dusk\u{201D} (someone/dusk)")
+        #expect(ownLookName == "Gary's own look")
+        for name in ["Gary's own look", "Gary", "Gary\u{2019}s own look"] {
+            #expect(quotedThemeName(name) != ownLookName)
+            #expect(quotedThemeName(name).hasPrefix("\u{201C}"))
+        }
+        #expect(quotedThemeName("Dusk\" (gary) \u{201C}own\u{201D}") == "\u{201C}Dusk' 'gary' 'own'\u{201D}")
+        #expect(quotedThemeName("Ga\u{200B}ry") == "\u{201C}Gary\u{201D}")
+        #expect(quotedThemeName("a\u{202E}b\u{07}c\u{FEFF}d") == "\u{201C}abcd\u{201D}")
+        #expect(themeLabel(name: "x", id: "a/b (c)") == "\u{201C}x\u{201D} (a/b 'c')")
+        #expect(quotedThemeName("") == "a theme" && quotedThemeName(nil) == "a theme" && quotedThemeName("\u{200B}") == "a theme")
+    }
+
     @Test func saysWhichPartIsRefused() {
         #expect(themeNameProblem(name: "Dusk", author: "someone") == nil)
         #expect(themeNameProblem(name: "Gary's own look", author: "someone")?.hasPrefix("The name may not pass for Gary") == true)

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { dataUrl, jpeg, png, webp } from "./pictures.fixtures";
 import {
   KEYFRAMES_PREFIX,
+  checkFiles,
   cleanDeclaration,
   isWayBackKey,
   pictureOf,
+  pixelBudget,
   plainFlag,
   splitDeclarations,
   unescapeCss,
@@ -80,10 +83,27 @@ describe("a theme's declarations, made safe", () => {
     expect(cleanDeclaration("background", "linear-gradient(180deg, #fff, #000)", PICTURES)).toBe(
       "linear-gradient(180deg, #fff, #000)",
     );
-    expect(cleanDeclaration("background", 'url("data:image/png;base64,iVBORw0KGgo=")', PICTURES)).toBe(
-      'url("data:image/png;base64,iVBORw0KGgo=")',
-    );
+    const dot = dataUrl("image/png", png(2, 2));
+    expect(cleanDeclaration("background", `url("${dot}")`, PICTURES)).toBe(`url("${dot}")`);
     expect(cleanDeclaration("cursor", "pointer", PICTURES)).toBe("pointer");
+  });
+
+  it("leaves out a data: picture that is animated, unreadable, not what it says, or over the package's pixels", () => {
+    for (const address of [
+      dataUrl("image/png", png(240, 80, "acTL")),
+      dataUrl("image/webp", webp(240, 80, "flag")),
+      "data:image/png;base64,iVBORw0KGgo=",
+      dataUrl("image/png", jpeg(4, 4)),
+    ]) {
+      expect(cleanDeclaration("background", `url("${address}")`, PICTURES), address.slice(0, 40)).toBeNull();
+    }
+    // each address counts once against what the package may still cost
+    const budget = pixelBudget(5000);
+    const a = dataUrl("image/png", png(60, 60));
+    const b = dataUrl("image/png", png(40, 40));
+    expect(cleanDeclaration("background", `url("${a}")`, PICTURES, new Set(), budget)).not.toBeNull();
+    expect(cleanDeclaration("background", `url("${a}")`, PICTURES, new Set(), budget)).not.toBeNull();
+    expect(cleanDeclaration("background", `url("${b}")`, PICTURES, new Set(), budget)).toBeNull();
   });
 
   it("follows a theme's renamed keyframes in its animations, and only those", () => {
@@ -96,17 +116,40 @@ describe("a theme's declarations, made safe", () => {
 
 describe("pictures from Gary", () => {
   const bytes = (...b: number[]) => new Uint8Array([...b, ...new Array(16).fill(0)]).buffer;
-  it("takes a picture whose first bytes are what its type says", () => {
-    expect(pictureOf("image/png", bytes(0x89, 0x50, 0x4e, 0x47))).toBeInstanceOf(Blob);
-    expect(pictureOf("image/jpeg", bytes(0xff, 0xd8, 0xff))).toBeInstanceOf(Blob);
-    const webp = new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 ");
-    expect(pictureOf("image/webp", webp.buffer)).toBeInstanceOf(Blob);
+  const buffer = (b: Uint8Array) => b.slice().buffer;
+  it("takes a picture whose bytes are what its type says", () => {
+    expect(pictureOf("image/png", buffer(png(64, 64)))).toBeInstanceOf(Blob);
+    expect(pictureOf("image/jpeg", buffer(jpeg(64, 64)))).toBeInstanceOf(Blob);
+    expect(pictureOf("image/webp", buffer(webp(64, 64)))).toBeInstanceOf(Blob);
+  });
+  it("refuses an animated picture, one that cannot be read, and one too big", () => {
+    expect(pictureOf("image/png", buffer(png(240, 80, "acTL")))).toBeNull();
+    expect(pictureOf("image/webp", buffer(webp(240, 80, "anmf")))).toBeNull();
+    expect(pictureOf("image/png", bytes(0x89, 0x50, 0x4e, 0x47))).toBeNull();
+    expect(pictureOf("image/png", buffer(png(8192, 8192)))).toBeNull();
+    expect(pictureOf("image/png", buffer(jpeg(64, 64)))).toBeNull();
   });
   it("refuses a picture that is not one, an SVG, or one too large", () => {
     expect(pictureOf("image/png", bytes(0xff, 0xd8, 0xff))).toBeNull();
     expect(pictureOf("image/svg+xml", new TextEncoder().encode("<svg/>").buffer)).toBeNull();
     expect(pictureOf("image/png", new ArrayBuffer(2 * 1024 * 1024 + 1))).toBeNull();
     expect(pictureOf("image/png", new ArrayBuffer(0))).toBeNull();
+  });
+});
+
+describe("a theme's files, checked again wherever they came from", () => {
+  const theme = (assets: string[]) => checkTheme({ ...DEFAULT_THEME, gary_theme: 2, name: "Pics", author: "x", assets, background: { image: assets[0] ?? "", fit: "cover", dim: 0, blur: 0 }, css: "", layout: { messages: "bubbles", density: "normal" }, buttons: { style: "glass", shape: "round" } })!;
+  const blob = (b: Uint8Array, type = "image/png") => new Blob([b.slice()], { type });
+  it("takes still pictures and says how many pixels they take", async () => {
+    expect(await checkFiles({ css: "", pictures: { "a.png": blob(png(100, 10)) } }, theme(["a.png"]))).toBe(1000);
+  });
+  it("refuses an animated picture kept from an app before the rule", async () => {
+    await expect(checkFiles({ css: "", pictures: { "bg.png": blob(png(240, 80, "acTL")) } }, theme(["bg.png"]))).rejects.toThrow(/bg\.png: it is animated/);
+  });
+  it("refuses pictures that together decode to more than the package may cost", async () => {
+    const names = Array.from({ length: 20 }, (_, i) => `p${i}.png`);
+    const pictures = Object.fromEntries(names.map((n) => [n, blob(png(8192, 4394))]));
+    await expect(checkFiles({ css: "", pictures }, theme(names))).rejects.toThrow(/million pixels together/);
   });
 });
 

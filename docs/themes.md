@@ -59,13 +59,28 @@ author that, once *folded*, either
   "Look" and "Theme" are not, because each has a word of its own.
 
 Folding means: compatibility forms are decomposed (fullwidth and mathematical letters, ligatures,
-superscripts); accents and every other combining mark go; so do spaces, control and format
-characters (zero-width ones, bidirectional marks, soft hyphens, filler letters that draw nothing)
-and punctuation; case is folded; the look-alike letters of other alphabets become the Latin
-letter they imitate (Latin letters with a stroke, a hook or a small capital by their Unicode
-names, and a table for Cyrillic, Greek, Armenian and Cherokee); and a digit or sign standing in
-for a letter is read as the letter (4 and @ for a, 3 e, 0 o, 5 and $ for s, 7 t, 8 b, 6 and 9 g,
-1 as l or i). Judged on purpose: "Garden" (g-a-r-d), "Gray Day" (g-r-a-y), "Gravy" and "Garrison"
+superscripts); accents and every other combining mark go; so do the modifier letters and signs
+that decomposing leaves behind (the ring of "Gẚry"), spaces, control and format characters
+(zero-width ones, bidirectional marks, soft hyphens, filler letters that draw nothing) and
+punctuation; case is folded; the look-alike letters of other alphabets become the Latin letter
+they imitate (Latin letters with a stroke, a hook or a small capital by their Unicode names, a
+table for Cyrillic, Greek, Armenian and Cherokee, and every character that Unicode's own
+confusables data, UTS #39, says looks like g, a, r or y, in any alphabet: Lisu "ꓖꓮꓣꓬ", Cherokee
+"ᏀᎪᎡᎽ", Komi "Ԍary", the APL alpha); and a digit or sign standing in for a letter is read as the
+letter (4 and @ for a, 3 e, 0 o, 5 and $ for s, 7 t, 8 b, 6 and 9 g, 1 as l or i).
+
+**One alphabet per name.** A look-alike table is never complete, so the rule does not rest on
+one: a name or an author whose letters come from more than one alphabet is refused as well, by
+the alphabet Unicode gives each letter (the first word of its name: LATIN, CYRILLIC, LISU ...),
+so "Gаry" with one Cyrillic letter, "ᘜᗩᖇᎩ" from two alphabets, and any mix of a Latin word with a
+look-alike from an alphabet nobody has listed yet are refused without a table. A name in one
+alphabet is a name in someone's language and is taken ("Москва", "Αθήνα", "서울의 밤", "ليل",
+"रात", "ᏣᎳᎩ"); Latin with Chinese, Japanese or Korean is the one mix allowed ("Tokyo 東京", "Dusk
+ダスク"), as in Unicode's highly restrictive profile. What the rule cannot see is a whole name in
+another alphabet whose letters happen to look like Latin ones; for the letters of Gary that is
+what Unicode's confusables data above is for, and beyond them the apps show every name as a
+theme's (below). A name may carry the marks of the alphabets that write vowels as marks (Hindi,
+Thai), which the first schema refused. Judged on purpose: "Garden" (g-a-r-d), "Gray Day" (g-r-a-y), "Gravy" and "Garrison"
 are allowed; "Margaryta" and "Mega Ryan" are refused, because folding spacing and the rest makes
 them contain `gary`, and a rule that let them through would let "Gary" hide in any longer word. A
 real name that is caught can be spelled another way. Typo-squats that are not the word ("Garry",
@@ -96,7 +111,13 @@ folders, nothing hidden. `css` ends in `.css`, is at most 256 KB, UTF-8. `assets
 at most 20 pictures: PNG, JPEG or WebP (`.png`, `.jpg`, `.jpeg`, `.webp`), decided by their first
 bytes, not their name (so a JPEG called `.png` is refused, and SVG is not allowed), each at most
 2 MB, 8 MB together, at most 8192 pixels on a side and 36 million pixels (a small file can
-unpack to a huge picture), not animated. In the stylesheet a picture is written `url("bg.webp")`:
+unpack to a huge picture), and **all of a package's pictures together, the stylesheet's own
+`data:` pictures included (each address once), at most 36 million pixels decoded**: what wearing a
+theme can cost the machine, whatever the files weigh (twenty 10 KB files of 36 million pixels
+each are refused). And still: every chunk of a PNG and a WebP is read, and an animation's chunk
+anywhere (`acTL`, `fcTL` or `fdAT` in a PNG; the animation flag, `ANIM` or `ANMF` in a WebP)
+refuses it, as does a file whose chunks run past its end; a JPEG has no frames. The apps check the
+same before they draw a picture, also one kept from before these rules. In the stylesheet a picture is written `url("bg.webp")`:
 a listed name and nothing else.
 
 ## What the stylesheet may not do, and why
@@ -129,7 +150,8 @@ CSS as a browser does (comments gone, escapes undone: `u\72l(` is `url(`), and r
 
 - `@import`, `@font-face` (no downloaded fonts in this round), `@namespace`, `@document`;
 - a `url()` that is not one of the theme's own listed pictures, or a `data:` PNG, JPEG or WebP of
-  at most 8 KB that really is that picture (an unquoted or quoted name, in any case of `url`);
+  at most 8 KB that really is that picture and is still (an unquoted or quoted name, in any case
+  of `url`);
 - `image-set()`, `src()`, `image()`, `cross-fade()`, `element()`, `paint()` and `attr()` with a
   url in it, which can load without `url()`;
 - the old script hooks: `expression()`, `behavior`, `-moz-binding`, `progid`;
@@ -333,9 +355,16 @@ theme can change and what stays fixed.
   the browser's top layer (above anything the page can stack), inside a shadow root (no page rule
   reaches in), styled by a copy of the app's own stylesheet. Before it takes an answer, a
   protected control checks that it is really there: the zone shown, the window in front, the
-  control wholly in view, the topmost thing at its centre and corners, not faded, where it was
-  for 0.4 seconds, and every word on its card readable as drawn (below); otherwise it refuses and
-  says why on the button. Hold to approve is a 1.2 second hold on top of that. The window gives
+  control wholly in view, the topmost thing at its centre and corners, not faded, **nothing else
+  in the browser's top layer** (an open popover, a modal dialog, a fullscreen element, a select's
+  or an input's picker, a view transition: anything opened after the zone is drawn above it, and
+  one that lets the pointer through is invisible to the topmost-thing check), neither now nor when
+  the press that led to the answer began (a picker closes on the press itself), where it was for
+  0.4 seconds, and every word on its card readable as drawn (below); otherwise it refuses and
+  says why on the button. A stylesheet cannot open anything, but it can dress what the app opens;
+  so this holds whatever elements a page has (`e2e/protect.spec.ts` lists every element that can
+  open into the top layer on each page that shows Gary's card, and opens a select over an approval
+  in a chat to prove it). Hold to approve is a 1.2 second hold on top of that. The window gives
   way to the card (it is made shorter by the card's height), so the card covers nothing.
 - **Gary's own cards: the ink** (`lib/ink.ts`). What the cards say must not depend on the theme
   for being readable, so their colours are chosen, not inherited: every variable the cards use
@@ -376,6 +405,18 @@ theme can change and what stays fixed.
   Cancel and the answer, which is checked like an approval (a click for a delete, a hold for what
   lets Gary do more). With no stylesheet the page is the app's own, and the control's own
   confirmation (if it has one) is all.
+- **The microphone and the clipboard.** The browser asks for the microphone (and the clipboard)
+  once, and remembers the answer for the site, so its prompt protects nobody who has used voice
+  mode before, and a stylesheet can stretch a button over the window. So while a stylesheet is
+  worn, voice mode opens only from Gary's own card ("Turn the microphone on?", a click checked like
+  an approval), whatever asked for it (the mic button, Home's, the palette, Ctrl Shift Space),
+  and while it listens a bar of the zone at the top says "Gary is listening", with End, however the
+  page draws voice mode. The paste button (a phone's) asks the same way before it reads the
+  clipboard. Without a stylesheet a tap opens voice mode at once, as it always did.
+- **Which look this is.** The Themes screen wears the stylesheet (a preview must show it), so its
+  list can be dressed up. While a stylesheet is worn, a bar of the zone at the top of the screen
+  says which theme the window wears, in quotes, with its id and its author, and has "Gary's own
+  look" (the way back).
 - **Previews.** Use on a theme with a stylesheet starts a preview (the bar: Keep or Back), and so
   does Install. Preview on a marketplace theme with files installs it first (Gary fetches the
   files at the pinned commit); Back removes it again.
@@ -407,7 +448,9 @@ that nothing reaches the daemon before the answer or after Cancel.
 | Chat | Send, Home's quick actions | words to the model | none needed: the owner types the words, or the action is fixed and harmless. Only commands on the dangerous list (`gary/agent/approval.py`) ask for approval afterwards; a plain `git push`, a message or a file write does not, which is why the two rows above are protected |
 | Chat, Home | agent and model pickers | which agent and model answer | none needed: agents differ in tools and steps, never in approvals or the sandbox (global, in Settings); every model is one configured in Settings |
 | Chat | Compact now, `/compress` | summarises the model's working context | none needed: the messages stay in the database |
-| Chat, Home | attach, the mic | a file, the microphone | the browser's own picker and permission prompt |
+| Chat, Home, the palette, Ctrl Shift Space | Talk with Gary (voice mode) | turns the microphone on; what is said goes as the owner's messages | asks (click): the browser's permission prompt comes only once, so it protects nothing after a first use; while it listens, a bar of the zone says so, with End |
+| Chat, Home | the paste button (a phone) | reads a picture off the clipboard into the message | asks (click): the clipboard's permission is also asked once; nothing goes to the model before Send |
+| Chat, Home | attach | a file into the message | none needed: the browser's own file picker, drawn by the system, every time; nothing goes to the model before Send |
 | Jobs | Save with "Trusted (no sandbox)" on (a new script, or another script), of a script, gate or watch job | runs a script outside the sandbox | asks (hold) |
 | Jobs | Run now, Resume, of a trusted job that runs a script (script, gate, watch) | runs it outside the sandbox now, or on its schedule again | asks (hold) |
 | Jobs | Delete | deletes the job and its schedule | asks (click) |
@@ -426,6 +469,7 @@ that nothing reaches the daemon before the answer or after Cancel.
 | Learning | Dream now, a lesson's Edit, Retire, Bring back | lessons are words in the prompt | none needed: they cannot change approvals or the sandbox; every change is logged and can be undone |
 | Themes | Use, Install, Update, Preview of a theme with a stylesheet | wears it | starts as a preview; Keep is in the zone, checked; the bar names the theme as a theme |
 | Themes | Remove | deletes the theme (a file theme's files for good) | asks (click) |
+| Themes | which look the window wears | what the owner checks | zone: a bar says the theme worn, in quotes, with its id and author, and has Gary's own look |
 | Shell | the way back, Wear the theme again | Gary's own look, the theme again | zone (Wear again checked); the theme is named as a theme |
 | Shell | Update now (the update banner) | installs a release | none needed: signed with Gary's release key |
 | Settings, Vault, Connect, sign-in | every control (sandbox, who may reach Gary, approvals, keys, secrets) | | guarded |
@@ -436,6 +480,10 @@ Which jobs ask is decided by whether the kind runs a script, as the daemon does 
 watch job run theirs the same way, outside the sandbox when the job is trusted. A kind the app
 does not know yet counts as one that runs a script, so a new kind asks once too often, never too
 rarely, and `tests/test_jobs.py` fails when the daemon's kinds and that rule part.
+
+Also not covered: a stylesheet can tell when Gary's card is shown (the window gives way to it,
+and the root says so); what it can do with that ends at the top-layer check above. And outside the
+bars, the Themes list itself can still be dressed up; the bar is the place that says the truth.
 
 Not covered, on purpose: text outside Gary's cards can still be restyled to say something
 untrue (Flipside relabels a job's "trusted" as "sandboxed" in the list); what protects the owner
@@ -495,6 +543,12 @@ Gary?" and the preview bar (Keep and Back) are Gary's own cards, as on the deskt
   colour checks word for word, and a theme's light or dark must follow its ground). A theme the
   daemon would refuse never dresses the phone, whether it comes from an older Gary or from the
   copy kept on the phone.
+- **A theme is shown as a theme**, as on the desktop: Gary's own look by the app's words, every
+  theme by its name in quotes with its id beside it and its author in quotes (the Themes page, its
+  Remove, the marketplace, the preview bar's "Previewing the theme “X” (id)", Settings >
+  Appearance and its row), and the names rule (GaryKit `ThemeNames.swift`, the same shared cases).
+- **Its picture is still.** The phone draws a picture's first frame only, made at most 2400 px on
+  its longest side; one that is animated (or whose chunks do not add up) is not drawn at all.
 
 ### What protects each risky control, on the iPhone
 
