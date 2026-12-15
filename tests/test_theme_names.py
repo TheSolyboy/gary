@@ -6,6 +6,7 @@ authors the schema refuses and which it still takes, an installed theme the new 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -34,145 +35,15 @@ def errors_of(**over) -> list[str]:
     return schema.validate(theme(**over))[1]
 
 
-# Each of these says "Gary" or "the built-in look" once folded: refused as a name and as an author.
-GARY = [
-    "Gary",
-    "gary",
-    "GARY",
-    "Gary's own look",
-    "Gary Dark",
-    "Dark Gary",
-    "Gary's",
-    "Gäry",  # an accent
-    "Gàrý",
-    "Ġary",  # a dot above, and every other combining mark
-    "G a r y",  # spacing
-    "G  A\tR\nY",
-    "G.A.R.Y",  # punctuation
-    "Ga-ry",
-    "G_a_r_y",
-    "'Gary'",
-    "Ｇａｒｙ",  # fullwidth
-    "𝐆𝐚𝐫𝐲",  # mathematical bold
-    "𝓖𝓪𝓻𝔂",  # mathematical script
-    "ⓖⓐⓡⓨ",  # circled
-    "ᵍᵃʳʸ",  # superscript
-    "Gаry",  # a Cyrillic а
-    "Gаrу",  # Cyrillic а and у
-    "GАRY",  # Cyrillic capital А
-    "Gαry",  # a Greek alpha
-    "GARΥ",  # a Greek capital upsilon
-    "Gaгy",  # Cyrillic ghe, which looks like a small r
-    "ɡɑry",  # script g and alpha
-    "ɢᴀʀʏ",  # small capitals
-    "Ǥary",  # a G with a stroke
-    "Ꮐary",  # Cherokee
-    "Ga​ry",  # a zero-width space
-    "Ga‍ry",  # a zero-width joiner
-    "Ga‌ry",  # a zero-width non-joiner
-    "Ga⁠ry",  # a word joiner
-    "Ga﻿ry",  # a byte-order mark
-    "Ga­ry",  # a soft hyphen
-    "Ga‮ry",  # a right-to-left override (also refused as a character)
-    "Garㅤy",  # a Hangul filler: a letter that draws nothing
-    "Ga͏ry",  # a combining grapheme joiner
-    "G4ry",  # a digit for a letter
-    "G@ry",
-    "G4RY",
-    "9ary",
-    "Mega Ryan",  # contains gary once the space is folded
-    "Margaryta",  # contains gary: a real name, refused on purpose (see the docstring)
-    "Margary",
-    "Bigary",
-    "gary-agent",
-    "GaryAgent",
-    "Garyz",
-    "Gar y",  # spacing folds away
-]
-BUILT_IN = [
-    "Default",
-    "default",
-    "DEFAULT",
-    "Built-in",
-    "Builtin",
-    "Built in",
-    "Original",
-    "Official",
-    "Standard",
-    "System",
-    "Stock",
-    "Factory",
-    "Own look",
-    "Own",
-    "The Original",
-    "The Official Theme",
-    "Default Theme",
-    "Default Look",
-    "Original Look",
-    "System Default",
-    "Standard Theme",
-    "Official Original Standard",
-    "Built-in Default",
-    "Built",  # "built" is the first half of built-in: a word of the built-in look
-    "D e f a u l t",
-    "D.E.F.A.U.L.T",
-    "Dеfault",  # a Cyrillic е
-    "Dеfаult",  # and an а
-    "Ｄｅｆａｕｌｔ",
-    "D3fault",
-    "0fficial",
-    "5tandard",
-    "Orig1nal",
-    "Orıginal",  # a dotless i
-    "Def​ault",
-    "Syѕtem",  # a Cyrillic ѕ
-]
-# Each of these has a word that is not Gary's or the built-in look's, or says nothing of either:
-# still allowed.
-FINE = [
-    "Dusk",
-    "Garden",  # gar-den, not gary
-    "Gray Day",  # g-r-a-y
-    "Gravy",
-    "Gar",
-    "Garrison",
-    "Garry",  # a typo-squat, not the word (the apps show every theme as a theme all the same)
-    "Gaary",
-    "Gerry",
-    "Gory",
-    "Default Dark",
-    "Original Sin",
-    "Standard Deviation",
-    "Official Secrets",
-    "System Shock",
-    "Stock Ticker",
-    "Factory Floor",
-    "Own Voice",
-    "Look",
-    "Theme",
-    "The Theme",
-    "A Look",
-    "In",
-    "Builtwell",
-    "Dark",
-    "Éclair",
-    "Dämmerung",
-    "Тёмная",
-    "Ночь",
-    "夜の街",
-    "Café 1920",
-    "Nord & Ice",
-    "R2-D2",
-    "Folio",
-    "Blueprint",
-    "Paper",
-    "TheSolyboy",
-    "someone",
-    "red",
-    "e2e",
-    "G Ray",  # g-r-a-y
-    "Garbage",
-]
+# The cases are one file, read by this test, by apps/desktop/src/lib/themeNames.test.ts and by
+# apps/ios/GaryTests/ThemeNamesTests.swift, so the three copies of the rule cannot drift apart.
+# GARY each say "Gary" or "the built-in look" once folded (BUILT_IN: the built-in look): refused as
+# a name and as an author. FINE has a word that is not Gary's or the built-in look's, or says
+# nothing of either: still allowed.
+CASES = json.loads((Path(__file__).parent / "data" / "theme_names.json").read_text())
+GARY = CASES["gary"]
+BUILT_IN = CASES["built_in"]
+FINE = CASES["fine"]
 
 
 def test_every_name_that_passes_for_gary_is_refused_as_a_name_and_as_an_author():
@@ -266,6 +137,84 @@ def test_the_fold_is_what_the_docstring_says():
 def test_a_name_made_of_characters_the_fold_drops_is_not_gary():
     assert schema.passes_for_gary("...") == ""
     assert schema.passes_for_gary("​​") == ""
+
+
+# the phone's and the web UI's copies read the same cases -----------------------------------------
+
+
+def _generator():
+    """scripts/gen_theme_name_tables.py, which writes the tables the phone and the web UI read."""
+    import importlib.util
+
+    path = Path(__file__).parent.parent / "scripts" / "gen_theme_name_tables.py"
+    spec = importlib.util.spec_from_file_location("gen_theme_name_tables", path)
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    return gen
+
+
+def test_the_shared_cases_say_what_the_rule_says():
+    """The file is what the Swift and TypeScript tests read: the rule in schema.py is the oracle."""
+    for text in CASES["gary"] + CASES["built_in"]:
+        assert schema.passes_for_gary(text), text
+    for text in CASES["fine"]:
+        assert not schema.passes_for_gary(text), text
+    for text, refused in CASES["judged"]:
+        assert bool(schema.passes_for_gary(text)) is refused, text
+    for case in CASES["folds"]:
+        assert schema._fold(case["text"]) == case["fold"], case["text"]
+        assert schema._fold(case["text"], "i") == case["fold_i"], case["text"]
+    # a case file with nothing in it would prove nothing
+    assert len(CASES["gary"]) > 40 and len(CASES["built_in"]) > 30 and len(CASES["folds"]) > 100
+
+
+def test_the_tables_of_the_swift_and_typescript_copies_are_current():
+    import unicodedata
+
+    gen = _generator()
+    swift = gen.SWIFT.read_text()
+    if f"(Unicode {unicodedata.unidata_version})" not in swift.splitlines()[0]:
+        pytest.skip("this Python's Unicode data is not the version the tables were written from")
+    assert gen.stale() == [], "run: python scripts/gen_theme_name_tables.py"
+
+
+def test_the_tables_are_enough_to_fold_every_character_as_schema_does():
+    """What the Swift and TypeScript copies do, written once more here from the tables alone: for
+    every character it must make what `_fold` makes (so no table is missing an entry)."""
+    import unicodedata
+
+    gen = _generator()
+
+    def parse(text):
+        return {
+            chr(int(k, 16)): "".join(chr(int(c, 16)) for c in v.split("+"))
+            for k, v in (pair.split(":") for pair in text.split(","))
+        }
+
+    tables = {name: parse(text) for name, text in gen.tables().items()}
+
+    def fold(text, one="l"):
+        out = []
+        for ch in unicodedata.normalize("NFKD", text):
+            if ch == "1":
+                out.append(one)
+            elif ch in schema._INVISIBLE or unicodedata.category(ch)[0] in "MCZ":
+                continue
+            elif ch in tables["LOOKALIKES"]:
+                out.append(tables["LOOKALIKES"][ch])
+            else:
+                for part in tables["FOLDS"].get(ch, ch.lower()):
+                    latin = tables["LATIN"]
+                    letter = tables["LOOKALIKES"].get(part) or latin.get(ch) or latin.get(part)
+                    out.append(letter or (part if part.isalnum() else ""))
+        return "".join(out).lower()
+
+    for code in range(0x110000):
+        if 0xD800 <= code < 0xE000:
+            continue
+        ch = chr(code)
+        for text in (ch, "a" + ch + "y"):
+            assert fold(text) == schema._fold(text), hex(code)
 
 
 # the website's copy checks the same: both files must say the same -------------------------------

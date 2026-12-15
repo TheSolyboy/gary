@@ -12,6 +12,7 @@ private func theme(_ name: String, _ scheme: String, _ colors: Theme.Colors) -> 
     var out = Theme.gary
     out.schema = 2
     out.name = name
+    out.author = "someone"  // only Gary's own theme may be by Gary
     out.scheme = scheme
     out.colors = colors
     return out
@@ -218,12 +219,14 @@ struct ThemeColourCheckTests {
     @Test func checkThemeRefusesWhatTheDaemonWouldRefuse() {
         for (name, colors, errors) in Self.cases {
             var t = Theme.gary
+            t.name = "Probe"
+            t.author = "someone"
             t.colors = colors
             t.scheme = RGB(hex: colors.bg).luminance > 0.4 ? "light" : "dark"
             #expect((checkTheme(t.json) == nil) == !errors.isEmpty, "\(name)")
         }
         for example in examples { #expect(checkTheme(example.json) == example, "\(example.name)") }
-        #expect(checkTheme(Theme.gary.json) == .gary)
+        #expect(checkTheme(Theme.gary.json, builtin: true) == .gary)
     }
 
     @Test func aSchemeTheGroundDoesNotGiveIsRefused() {

@@ -13,7 +13,14 @@ private func json(_ text: String) -> JSONValue {
 }
 
 /// Gary's own theme as a round-one file (the desktop's DEFAULT_THEME).
-private var garyObject: [String: JSONValue] { Theme.gary.json.objectValue! }
+/// Gary's own theme's JSON under another name and author: only Gary's own entry may be named Gary
+/// (checkTheme refuses the name from anyone else, as the daemon does).
+private var garyObject: [String: JSONValue] {
+    var object = Theme.gary.json.objectValue!
+    object["name"] = "Probe"
+    object["author"] = "someone"
+    return object
+}
 
 /// look.test.ts's PACKAGE: Gary's own theme as schema 2 with every choice made.
 private var package: [String: JSONValue] {
@@ -49,7 +56,7 @@ private var garyAsPackage: JSONValue {
 
 /// Blueprint as a real gary serve (API 27) lists it, captured on 2026-12-10.
 private let blueprintEntry = """
-    {"id": "gary-themes/blueprint", "source": "market", "theme": {"gary_theme": 2, "name": "Blueprint", "author": "Gary", "description": "Cobalt drafting paper, white line, a red pencil. Square, monospace and compact.", "version": "1.0", "scheme": "dark", "colors": {"bg": "#0c2a5b", "accent": "#ff6b6b", "accent2": "#ffb0a8", "text": "#eef5ff", "muted": "#a9bfe3", "dim": "#7590bf", "ok": "#7ef0b0", "wait": "#c9b2ff", "err": "#ffb36b", "link": "#9fe6ff", "panel": "#0f3672", "glow": "#3f6fb8"}, "fonts": {"sans": "mono", "mono": "system", "display": "mono"}, "glass": {"opacity": 0.55, "blur": 0.0}, "radius": {"control": 0.0, "card": 0.0}, "pixels": {"glow": 0.0}, "background": {"image": "sheet.webp", "fit": "cover", "dim": 0.15, "blur": 0.0}, "layout": {"messages": "plain", "density": "compact"}, "buttons": {"style": "outline", "shape": "square"}, "css": "theme.css", "assets": ["sheet.webp"]}, "repo": "gary-themes/blueprint", "path": "", "sha": "342fd57dbfa11167f30a92dae87cf7e317d06359", "installed_at": "2026-12-10T11:52:14Z", "rev": "c9d73bc301173b05"}
+    {"id": "gary-themes/blueprint", "source": "market", "theme": {"gary_theme": 2, "name": "Blueprint", "author": "someone", "description": "Cobalt drafting paper, white line, a red pencil. Square, monospace and compact.", "version": "1.0", "scheme": "dark", "colors": {"bg": "#0c2a5b", "accent": "#ff6b6b", "accent2": "#ffb0a8", "text": "#eef5ff", "muted": "#a9bfe3", "dim": "#7590bf", "ok": "#7ef0b0", "wait": "#c9b2ff", "err": "#ffb36b", "link": "#9fe6ff", "panel": "#0f3672", "glow": "#3f6fb8"}, "fonts": {"sans": "mono", "mono": "system", "display": "mono"}, "glass": {"opacity": 0.55, "blur": 0.0}, "radius": {"control": 0.0, "card": 0.0}, "pixels": {"glow": 0.0}, "background": {"image": "sheet.webp", "fit": "cover", "dim": 0.15, "blur": 0.0}, "layout": {"messages": "plain", "density": "compact"}, "buttons": {"style": "outline", "shape": "square"}, "css": "theme.css", "assets": ["sheet.webp"]}, "repo": "gary-themes/blueprint", "path": "", "sha": "342fd57dbfa11167f30a92dae87cf7e317d06359", "installed_at": "2026-12-10T11:52:14Z", "rev": "c9d73bc301173b05"}
     """
 
 /// The first bytes of each kind of picture, then zeros (look.test.ts's `bytes`).
@@ -336,7 +343,7 @@ struct ThemePackageRouteTests {
 
     @Test func previewsAPackageTheWayItsPictureCanReachThePhone() throws {
         // no picture (a stylesheet only, like Folio): worn from the marketplace's JSON
-        let folio = try market(item(String(decoding: try JSONEncoder().encode(Theme.gary.json), as: UTF8.self), installed: false, update: false, hasCss: true))
+        let folio = try market(item(String(decoding: try JSONEncoder().encode(JSONValue.object(garyObject)), as: UTF8.self), installed: false, update: false, hasCss: true))
         #expect(folio.hasCss && folio.restylesLayout)
         #expect(marketPreview(folio) == .wear)
         // a picture: Gary fetches it at install, so it is installed first and removed on Back
