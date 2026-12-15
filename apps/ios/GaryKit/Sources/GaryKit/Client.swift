@@ -732,6 +732,18 @@ public final class GaryClient: Sendable {
         }
     }
 
+    /// A session's own events for as long as the stream is open (API 8): `hello` (with `compacting`
+    /// from API 32), turns that start and end, `compaction_started` and `compaction_ended`.
+    public func watch(_ session: String) -> AsyncThrowingStream<WireEvent, any Error> {
+        let path = "/v1/sessions/\(percentEncode(session))/watch"
+        do {
+            let request = try makeRequest("GET", path, headers: ["Accept": "text/event-stream"])
+            return events(request, method: "GET", path: path)
+        } catch {
+            return AsyncThrowingStream { $0.finish(throwing: ApiError.wrap(error)) }
+        }
+    }
+
     func events(_ request: URLRequest, method: String, path: String)
         -> AsyncThrowingStream<WireEvent, any Error>
     {

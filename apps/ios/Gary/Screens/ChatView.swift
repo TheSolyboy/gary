@@ -264,7 +264,7 @@ struct ChatScreen: View {
         }
         .sheet(isPresented: $choosing) {
             ChoiceSheet(chat: chat)
-                .presentationDetents([.medium, .large])
+                .presentationDetents(app.launch.demo?.hasPrefix("context") == true ? [.large] : [.medium, .large])
                 .presentationDragIndicator(.visible)
         }
         .sensoryFeedback(.warning, trigger: chat.approvalsAsked)
@@ -277,7 +277,7 @@ struct ChatScreen: View {
         .onAppear {
             if appeared { chat.resume() }
             appeared = true
-            if app.launch.demo == "picker" { choosing = true }
+            if app.launch.demo == "picker" || app.launch.demo?.hasPrefix("context") == true { choosing = true }
             // back from Settings > Voice: the line that sent the owner there is out of date
             chat.voiceBlocked = nil
             // a screenshot: Talk with Gary over a draft
@@ -426,16 +426,24 @@ struct ChoiceSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if let problem {
-                    NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
-                        .listRowBackground(Palette.error.opacity(0.08))
-                        .accessibilityIdentifier("choice-problem")
+            ScrollViewReader { proxy in
+                List {
+                    if let problem {
+                        NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
+                            .listRowBackground(Palette.error.opacity(0.08))
+                            .accessibilityIdentifier("choice-problem")
+                    }
+                    agents
+                    models
+                    efforts
+                    if !chat.isNew { ContextSection(chat: chat) }
                 }
-                agents
-                models
-                efforts
-                if !chat.isNew { context }
+                // a screenshot of the context part opens the sheet scrolled to it
+                .task {
+                    guard app.launch.demo?.hasPrefix("context") == true else { return }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    proxy.scrollTo("context", anchor: .center)
+                }
             }
             .listStyle(.insetGrouped)
             .garyScreen()
@@ -450,6 +458,9 @@ struct ChoiceSheet: View {
         // asked again every time the sheet opens: the list on the daemon changes (a provider set
         // up, a model added in config.toml) while the app stays open for days
         .task { await app.loadModels(force: true) }
+        // the context part sets the compaction threshold: the config's `compression` says where
+        // it may go
+        .task { await app.loadConfig() }
     }
 
     private var agents: some View {
@@ -578,27 +589,6 @@ struct ChoiceSheet: View {
         .accessibilityIdentifier("effort-\(effort ?? "default")")
     }
 
-    private var context: some View {
-        Section("Context") {
-            if let tokens = chat.transcript.contextTokens ?? chat.session?.contextTokens {
-                HStack {
-                    Text("In use").font(Typeface.callout)
-                    Spacer()
-                    Text("\(compactNumber(tokens)) tokens")
-                        .font(Typeface.mono(13, relativeTo: .footnote))
-                        .foregroundStyle(Palette.muted)
-                }
-            }
-            Button {
-                Task { await chat.compact() }
-            } label: {
-                Label("Compact now", systemImage: "arrow.down.right.and.arrow.up.left")
-            }
-            .disabled(chat.transcript.running || chat.compacting)
-        }
-        .listRowBackground(Palette.hi.opacity(0.05))
-    }
-
     private var check: some View {
         Image(systemName: "checkmark")
             .font(.system(size: 14, weight: .semibold))
@@ -725,6 +715,15 @@ struct Composer: View {
                 }
             }
             ProcessStrip(chat: chat)
+            if chat.compacting {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(Palette.orange)
+                    Text("Compacting this chat…").font(Typeface.small).foregroundStyle(Palette.muted)
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("chat-compacting")
+            }
             if !chat.files.isEmpty {
                 PendingFilesRow(tray: chat)
             }

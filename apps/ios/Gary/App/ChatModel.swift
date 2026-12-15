@@ -135,7 +135,13 @@ final class ChatModel: FileTray {
     @ObservationIgnored private var processWatch: Task<Void, Never>?
     var text = ""
     var files: [PendingFile] = []
-    var compacting = false
+    /// This chat is being compacted: this phone asked, another device did, or the agent did in the
+    /// middle of a turn. The app keeps it per session (CompactionBoard), so another chat is not
+    /// shown as compacting and this one is right when it is opened again.
+    var compacting: Bool {
+        guard let id else { return false }
+        return app?.compactions.isCompacting(id) ?? false
+    }
     var loading = false
     /// Goes up each time the session's messages were read in full (opened, read again), so the
     /// transcript shows the newest after each.
@@ -190,6 +196,7 @@ final class ChatModel: FileTray {
     @ObservationIgnored private weak var app: AppModel?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var memoryWatch: Task<Void, Never>?
+    @ObservationIgnored private var compactionWatch: Task<Void, Never>?
     @ObservationIgnored private var endingClear: Task<Void, Never>?
 
     init(app: AppModel, route: ChatRoute) {
@@ -270,7 +277,9 @@ final class ChatModel: FileTray {
             let detail = try await client.session(id, messages: true)
             session = detail
             problem = nil
+            app?.compactions.seed(id, compacting: detail.compacting)
             watchProcesses()
+            if compactionWatch == nil { watchCompaction() }
             if detail.running {
                 var t = Transcript.from(messages: Transcript.beforeRunningTurn(detail.messages))
                 t.running = true
@@ -297,6 +306,7 @@ final class ChatModel: FileTray {
     /// event seen, so nothing is drawn twice and nothing is missed.
     func resume() {
         guard let id, let client else { return }
+        watchCompaction()
         if transcript.running {
             follow(client.attach(id, after: transcript.seq), after: transcript.seq)
         } else if session?.running == true || link == .lost {
@@ -314,6 +324,8 @@ final class ChatModel: FileTray {
         processWatch?.cancel()
         following?.cancel()
         memoryWatch?.cancel()
+        compactionWatch?.cancel()
+        compactionWatch = nil
         endingClear?.cancel()
     }
 
@@ -466,6 +478,7 @@ final class ChatModel: FileTray {
         following?.cancel()
         guard let id, let client else { return }
         if processWatch == nil { watchProcesses() }  // a new chat has its id from now on
+        if compactionWatch == nil { watchCompaction() }
         link = .ok
         following = Task { [weak self] in
             do {
@@ -542,7 +555,50 @@ final class ChatModel: FileTray {
 
     func refreshSession() async {
         guard let id, let client else { return }
-        if let detail = try? await client.session(id) { session = detail }
+        if let detail = try? await client.session(id) {
+            session = detail
+            app?.compactions.seed(id, compacting: detail.compacting)
+        }
+    }
+
+    /// Follow this session's own events (API 32) for as long as the chat is open: they say when
+    /// a compaction starts and ends, whoever started it. The stream's first event says whether
+    /// one is going now, so a chat opened mid-compaction is right at once. Starts again with a
+    /// pause when the stream drops.
+    func watchCompaction() {
+        compactionWatch?.cancel()
+        compactionWatch = nil
+        guard let id, let client else { return }
+        // a daemon that is known to be older says nothing of compaction
+        if let api = app?.health?.api, !hasCompaction(api) { return }
+        compactionWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    for try await event in client.watch(id) {
+                        guard let self, !Task.isCancelled else { return }
+                        self.compactionEvent(event, session: id)
+                    }
+                } catch {
+                    // dropped: try again below
+                }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    private func compactionEvent(_ event: WireEvent, session watched: String) {
+        guard watched == id else { return }  // not this chat's: never touches it
+        let own = app?.compactions.isAsked(watched) ?? false
+        app?.compactions.apply(event, session: watched)
+        guard event.type == "compaction_ended" else { return }
+        // the size changed: the meter reads it again, and a compaction that was not this phone's
+        // (another device, the agent between two steps) shows in the transcript when no turn
+        // runs here to draw it
+        Task { [weak self] in
+            await self?.refreshSession()
+            guard let self, !own, !self.transcript.running, event["result"]?.objectValue != nil else { return }
+            await self.open()
+        }
     }
 
     /// Keep the background processes fresh while the chat is open: often while a turn or a
@@ -638,12 +694,13 @@ final class ChatModel: FileTray {
     }
 
     func compact() async {
-        guard let id, let client, !compacting else { return }
-        compacting = true
+        guard let id, let client, let app, app.compactions.ask(id) else { return }
         problem = nil
-        defer { compacting = false }
+        defer { app.compactions.answered(id) }
         do {
             let answer = try await client.compact(id)
+            // the answer can come after the owner went to another chat: it is for this one only
+            guard self.id == id else { return }
             if let result = answer.result {
                 transcript.apply(
                     WireEvent(
@@ -659,6 +716,7 @@ final class ChatModel: FileTray {
             }
             await refreshSession()
         } catch {
+            guard self.id == id else { return }
             problem = message(error)
         }
     }

@@ -228,6 +228,7 @@ final class AppModel {
         agents = []
         models = nil
         config = nil
+        compactions = CompactionBoard()
         plan = []
         // signed out: back to Gary's own look, and nothing of this Gary's theme is kept
         themeList = nil
@@ -357,6 +358,9 @@ final class AppModel {
 
     /// GET /v1/config as last read or changed; nil until the first answer (or a kept one).
     var config: ConfigState? = nil
+    /// Which chats are being compacted: kept here, not per chat screen, so a chat opened again
+    /// (or another one) shows what is true for that chat.
+    var compactions = CompactionBoard()
     /// Why the settings could not be read or a change was refused, for the page on screen.
     var configProblem: String? = nil
     var savingConfig = false

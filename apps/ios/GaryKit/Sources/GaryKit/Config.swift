@@ -244,6 +244,8 @@ public struct ConfigState: Decodable, Sendable, Equatable {
     public var review: Review?
     public var titles: Titles?
     public var suggestions: Suggestions?
+    /// `[compression]` (API 32): where compaction starts. Nil from a daemon without it.
+    public var compression: CompressionSettings?
     public var appearance: Appearance?
     public var themes: Themes?
     /// `[voice]` (API 25): the same object as GET /v1/voice. The key is `secrets.ELEVENLABS_API_KEY`.
@@ -256,7 +258,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case model, effort, fallback, efforts, approval, memory, learning, agents, channels, serve, ui
-        case artifacts, review, titles, suggestions, appearance, themes, voice
+        case artifacts, review, titles, suggestions, appearance, themes, voice, compression
         case secrets, providers, restart, path
         case mcpServers = "mcp_servers"
     }
@@ -279,6 +281,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         review = try? c.decodeIfPresent(Review.self, forKey: .review)
         titles = try? c.decodeIfPresent(Titles.self, forKey: .titles)
         suggestions = try? c.decodeIfPresent(Suggestions.self, forKey: .suggestions)
+        compression = try? c.decodeIfPresent(CompressionSettings.self, forKey: .compression)
         appearance = try? c.decodeIfPresent(Appearance.self, forKey: .appearance)
         themes = try? c.decodeIfPresent(Themes.self, forKey: .themes)
         voice = try? c.decodeIfPresent(VoiceSettings.self, forKey: .voice)

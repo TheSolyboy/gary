@@ -354,6 +354,11 @@ public struct SessionDetail: Decodable, Sendable, Equatable {
     public var contextWindow: Int?
     public var compactAt: Int?
     public var running: Bool
+    /// The session is being compacted now (API 32), whoever asked for it.
+    public var compacting: Bool
+    /// The daemon's own answer to "will the next message compact this chat" (API 32); nil from
+    /// a daemon that does not say.
+    public var compactDue: Bool?
     public var messages: [StoredMessage]
 
     public var id: String { summary.id }
@@ -364,6 +369,8 @@ public struct SessionDetail: Decodable, Sendable, Equatable {
         case contextTokens = "context_tokens"
         case contextWindow = "context_window"
         case compactAt = "compact_at"
+        case compacting
+        case compactDue = "compact_due"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -374,6 +381,8 @@ public struct SessionDetail: Decodable, Sendable, Equatable {
         contextWindow = try c.decodeIfPresent(Int.self, forKey: .contextWindow)
         compactAt = try c.decodeIfPresent(Int.self, forKey: .compactAt)
         running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
+        compacting = try c.decodeIfPresent(Bool.self, forKey: .compacting) ?? false
+        compactDue = try c.decodeIfPresent(Bool.self, forKey: .compactDue)
         messages = try c.decodeIfPresent([StoredMessage].self, forKey: .messages) ?? []
     }
 }
