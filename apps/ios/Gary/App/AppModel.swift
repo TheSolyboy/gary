@@ -108,7 +108,7 @@ final class AppModel {
     func start() async {
         await connectSaved()
         // CI hands the app a link as if the system had opened it (-garyOpen): the same way in
-        if let link = launch.open { handle(url: link) }
+        if let link = launch.link { handle(url: link) }
     }
 
     private func connectSaved() async {
@@ -690,7 +690,7 @@ struct LaunchOptions {
     let speech: String?
     /// A link the app is handed at start as if the system had opened it (`-garyOpen gary://...`),
     /// to show and test what a stranger's link does.
-    let open: URL?
+    let link: URL?
 
     /// Only a debug build (CI, Xcode) reads the launch arguments: a build that ships ignores
     /// them, so nothing handed to the process can point it at a server.
@@ -710,7 +710,7 @@ struct LaunchOptions {
         demo = read("garyDemo")
         motion = read("garyMotion").flatMap(MotionSetting.init(rawValue:))
         speech = read("garySpeech")
-        open = read("garyOpen").flatMap(URL.init(string:))
+        link = read("garyOpen").flatMap(URL.init(string:))
     }
 }
 
