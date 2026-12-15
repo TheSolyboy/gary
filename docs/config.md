@@ -890,7 +890,7 @@ conversation, between two tool rounds, and goes on:
   `target_ratio` aim: down to the last two rounds, the most room a compaction can make.
 
 A compaction has made enough room when it leaves at least a quarter of the trigger free below
-it. When the system prompt and the tools are so large that it cannot, the chat says so once, and
+it. When the system prompt and the tools are so large that it cannot, the chat says so, and
 the next compaction waits until the session has grown by a quarter of the trigger again (never
 past 90% of the window) instead of coming back a few tool calls later. Raise `threshold`, or give
 the agent fewer tools, to get more room.
