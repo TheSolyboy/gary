@@ -26,7 +26,7 @@ from typing import Any
 
 from gary.config import CompressionConfig, Config, ConfigError
 from gary.providers import base as wire
-from gary.store import ContextRow, Session, Store, summary_message
+from gary.store import THINKING_BLOCKS, ContextRow, Session, Store, summary_message
 
 CHARS_PER_TOKEN = 4
 DEFAULT_WINDOW = 128_000
@@ -50,7 +50,6 @@ MIN_MIDDLE_TOKENS = 1_000
 # What the summarizer sees of each tool result.
 RENDER_RESULT_CHARS = 2_000
 
-_THINKING = frozenset({"thinking", "redacted_thinking"})
 
 # Claude models with a 1M-token window. Other Claude models have 200K.
 _CLAUDE_1M = (
@@ -212,7 +211,7 @@ def plan(
 
 
 def strip_thinking(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    kept = [block for block in content if block.get("type") not in _THINKING]
+    kept = [block for block in content if block.get("type") not in THINKING_BLOCKS]
     if kept or not content:
         return kept
     return [{"type": "text", "text": "[reasoning left out by context compaction]"}]

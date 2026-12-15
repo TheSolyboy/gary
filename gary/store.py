@@ -24,7 +24,11 @@ from gary.db import connect
 TITLE_MAX = 60
 GATE_EXCERPT = 160  # characters of a message kept in the recall gate log
 GATE_KEEP_DAYS = 30
-THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking"})
+# What a model thought, kept beside its answer: Anthropic's signed blocks, and ``reasoning`` from
+# an OpenAI-compatible model that wants its reasoning_content sent back. Both only make sense in
+# the conversation that produced them, so they are taken out together (compaction, a rejected
+# request, a spoken turn on another model).
+THINKING_BLOCKS = frozenset({"thinking", "redacted_thinking", "reasoning"})
 
 
 @dataclass(frozen=True)

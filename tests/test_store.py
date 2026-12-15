@@ -277,3 +277,12 @@ def test_a_database_from_before_pins_gets_the_column(tmp_path):
         assert store.get_session("s1").pinned_at is not None
     finally:
         store.close()
+
+
+def test_strip_thinking_takes_reasoning_blocks_with_it(store):
+    reasoning = {"type": "reasoning", "reasoning": "tenkte", "provider": "p", "model": "m"}
+    session = store.create_session(model="p/m")
+    store.add_message(session.id, "assistant", [reasoning, {"type": "text", "text": "svar"}])
+    assert store.strip_thinking(session.id) == 1
+    assert store.context(session.id)[0]["content"] == [{"type": "text", "text": "svar"}]
+    assert store.messages(session.id)[0]["content"][0] == reasoning

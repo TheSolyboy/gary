@@ -557,6 +557,9 @@ def _providers(raw: dict[str, Any]) -> dict[str, ProviderConfig]:
         extra = entry.get("extra_models", [])
         if not isinstance(extra, list) or not all(isinstance(m, str) and m for m in extra):
             raise ConfigError(f"[providers.{name}] extra_models must be a list of model names")
+        for switch in ("reasoning_effort", "reasoning_content"):
+            if switch in entry and not isinstance(entry[switch], bool):
+                raise ConfigError(f"[providers.{name}] {switch} must be true or false")
         out[name] = ProviderConfig(
             name=name,
             type=kind,

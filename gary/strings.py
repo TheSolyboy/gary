@@ -283,7 +283,10 @@ EN: dict[str, str] = {
     "cli.effort_default": "Effort follows the config again ({effort}).",
     "cli.effort_is": "Effort: {effort}",
     "cli.effort_model_default": "model default",
-    "cli.effort_not_used": "Note: {provider} does not use effort. It applies to Anthropic models.",
+    "cli.effort_not_used": (
+        "Note: {provider} does not use effort. It applies to Anthropic models and to providers "
+        "set up with reasoning_effort = true."
+    ),
     "cli.error": "Error: {message}",
     "cli.no_session_to_resume": "No session to resume.",
     "cli.session_not_found": 'No session matches "{ref}".',

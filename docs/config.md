@@ -50,7 +50,8 @@ login, in `claude/.credentials.json`), or take a token from `claude setup-token`
 # timezone = "America/New_York"
 # Written provider/model, split at the first slash.
 model = "anthropic/claude-opus-5-5"
-# effort = "medium"        # low, medium, high, xhigh or max. Anthropic only. /effort overrides it per session.
+# effort = "medium"        # low, medium, high, xhigh or max. Anthropic, Codex, and OpenAI-compatible
+#                          # providers with reasoning_effort = true. /effort overrides it per session.
 # max_tokens = 64000
 # max_steps = 200          # model requests per turn before Gary stops and asks
 
@@ -66,6 +67,8 @@ base_url = "http://localhost:11434/v1"
 #                          # OpenRouter, no for other OpenAI-compatible servers)
 # pdf = true               # the model reads PDFs as documents (same defaults); without it a PDF
 #                          # is saved and the model is told where
+# reasoning_effort = true  # send the chosen effort as reasoning_effort (default: false)
+# reasoning_content = true # keep the model's reasoning and send it back (default: false)
 
 [approval]
 mode = "ask"               # ask, deny (never run what needs approval) or allow (never ask)
@@ -139,7 +142,7 @@ mascot = false
 | `/new` | starts a new session |
 | `/model [name]` | switches model; without a name it opens the model picker |
 | `/agent [name]` | talk to another agent: starts a new session with it (the current one is dropped if nothing was said in it); without a name it opens a list (`/agents` works too) |
-| `/effort [level]` | sets reasoning effort for this session: `low`, `medium`, `high`, `xhigh`, `max`, or `default` to follow `effort` in the config again; without a level it opens a list (`/reasoning` works too). Anthropic models only |
+| `/effort [level]` | sets reasoning effort for this session: `low`, `medium`, `high`, `xhigh`, `max`, or `default` to follow `effort` in the config again; without a level it opens a list (`/reasoning` works too). Anthropic and Codex models, and OpenAI-compatible providers with `reasoning_effort = true` (see below); anywhere else it is ignored |
 | `/resume [session]` | continues an earlier session; without an id it opens a list |
 | `/compress` | compacts the session now |
 | `/usage` | tokens in this session and this week |
@@ -251,6 +254,44 @@ there. The look assumes a dark terminal.
 without the menu. `gary -p` prints the model's answer to stdout untouched.
 
 Ctrl+C stops a turn, and on an empty line it only reminds you how to leave. Ctrl+D leaves.
+
+## Reasoning on an OpenAI-compatible provider
+
+Two switches in a `[providers.<name>]` table of `type = "openai"` (a local server, OpenRouter,
+anything that speaks `/chat/completions`). Both are **off unless you say `true`**: some endpoints
+refuse a request that holds a field they do not know, and a failed request is worse than an
+effort that is ignored. A value that is not `true` or `false` is an error when the config loads.
+
+```toml
+# A local Qwen3 on llama.cpp or vLLM, thinking mode with tool calls
+[providers.qwen]
+type = "openai"
+base_url = "http://localhost:8080/v1"
+models = ["qwen3-30b-a3b"]
+reasoning_effort = true     # /effort and the effort picker reach the server
+reasoning_content = true    # its reasoning goes back with the tool call it led to
+```
+
+- `reasoning_effort = true` sends the chosen effort (the chat's `/effort` or the app's picker,
+  else the top-level `effort`) as `reasoning_effort` in the request. Chat Completions endpoints
+  stop at three levels, so `low`, `medium` and `high` go as they are and `xhigh` and `max` go as
+  `high`. Nothing is sent when no effort is chosen. A value you put in `extra_body` yourself
+  always wins: `extra_body = { reasoning_effort = "minimal" }` replaces it, and a `reasoning` key
+  in `extra_body` (the OpenRouter form, `{ effort = "low" }`) means Gary sends nothing of its own.
+  Whether the server then does anything with it depends on the server and the model.
+- `reasoning_content = true` keeps what the model reasons (`reasoning_content` in the stream, or
+  `reasoning` as newer vLLM, Ollama and OpenRouter call it) and sends it back as
+  `reasoning_content` on the assistant message that carries the tool call, before the tool
+  result. Qwen's documentation asks for this in thinking mode, and some servers use it across a
+  multi-step tool exchange. With it off the reasoning is not stored at all.
+
+The reasoning is stored in the chat next to the answer, the way Anthropic's thinking blocks are,
+as a `reasoning` block that records which provider and model wrote it. It follows the same
+rules as those blocks: only that provider and model are ever sent it, so a chat switched to
+another model or provider halfway does not carry it over, and a provider with the switch off
+never sees it. Compaction removes it from the messages it keeps (as it does thinking blocks), a
+request the API rejects over thinking blocks is sent again without it, and the stored original
+stays. The apps do not show it: they show no thinking for any provider.
 
 ## Agents
 

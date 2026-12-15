@@ -467,3 +467,22 @@ def test_the_summary_prompt_asks_for_no_filler():
     )
     assert "Leave out a section you have nothing for" in prompt
     assert 'If none, write "None."' not in prompt
+
+
+async def test_kept_messages_lose_their_reasoning_the_same_way(small, store):
+    reasoning = {"type": "reasoning", "reasoning": "tenkte", "provider": "p", "model": "m"}
+    session = store.create_session(model=FAKE_MODEL)
+    store.add_message(session.id, "user", text("start"))
+    store.add_message(session.id, "assistant", [reasoning, *text("første svar")])
+    fill(store, session.id, 26)
+    store.add_message(session.id, "assistant", [reasoning, *text("siste svar")])
+    over_the_limit(store, session.id)
+    provider = FakeProvider([text_turn("OPPSUMMERT"), text_turn("Svar.")])
+
+    await collect(make_agent(small, store, provider), session.id, "videre")
+
+    sent = provider.requests[1]["messages"]
+    assert not any(b.get("type") == "reasoning" for m in sent for b in m["content"])
+    assert sent[1]["content"] == text("første svar")
+    assert store.messages(session.id)[1]["content"][0] == reasoning  # the original is kept
+    assert strip_thinking([reasoning, *text("x")]) == text("x")
