@@ -239,8 +239,8 @@ class StepUsage:
 
 @dataclass(frozen=True)
 class ContextCompacted:
-    """The session was compacted. ``summarized`` is False when pruning tool results was all
-    that happened."""
+    """The session was compacted. ``summarized`` is False when no usable summary came back and
+    pruning tool results, the fallback, was all that happened."""
 
     tokens_before: int
     tokens_after: int

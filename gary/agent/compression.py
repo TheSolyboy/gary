@@ -1,14 +1,21 @@
 """Compaction of long sessions, as described under "Compaction of long sessions" in docs/config.md.
 
 When a session passes a share of the model's context window, the middle of the conversation is
-first pruned (large tool results shortened) and, if that is not enough, replaced by a summary
-written by a helper model. The first and last messages stay as they are. The session keeps its
-id, and the original messages stay in SQLite, searchable and viewable; only the view that is
-sent to the model changes.
+replaced by a summary written by a helper model, and large tool results in what is kept are
+shortened. The first and last messages stay as they are. The session keeps its id, and the
+original messages stay in SQLite, searchable and viewable; only the view that is sent to the
+model changes.
 
 The behaviour follows the context compressor in Hermes Agent (MIT, Copyright (c) 2025 Nous
-Research): prune before summarizing, protect head and tail, update the previous summary instead
-of summarizing it again, and keep verified facts apart from assumptions. No code is copied.
+Research): protect head and tail, update the previous summary instead of summarizing it again,
+and keep verified facts apart from assumptions. No code is copied.
+
+Pruning is never the whole compaction. Gary used to stop after pruning when that was enough;
+then the session was back over the threshold a few turns later and was pruned again, and every
+pruning rewrote earlier turns, so the provider's prompt cache was written again from that point
+at every one of those turns. Gary now always summarizes down towards
+``target_ratio``, which leaves a long run of turns where nothing that was sent before changes.
+Pruning on its own is only the fallback when no usable summary comes back.
 
 One thing differs from Hermes because of the Anthropic API: a thinking block is only valid in
 the exact conversation that produced it, so rewriting earlier turns invalidates every thinking
@@ -411,8 +418,12 @@ class Compressor:
     ) -> CompactionResult | None:
         """Compact the session now. Returns None when there is nothing to compact.
 
-        ``force`` is the manual ``/komprimer``: it always asks for a summary instead of stopping
-        when pruning alone got the session under the limit.
+        A compaction summarizes: pruning alone would get under the threshold for a few turns
+        only, and each pruning rewrites earlier turns (see the module's header). It is used on
+        its own only when the summary fails, gains nothing, or there is too little to summarize.
+
+        ``force`` is the manual ``/compress``: it summarizes even a middle too small to be worth
+        it, and is recorded as "manual".
         """
         settings = self.settings
         rows = self.store.context_rows(session.id)
@@ -437,10 +448,13 @@ class Compressor:
         )
         todos = self.store.todos(session.id)
 
-        # Everything that is kept loses its thinking blocks; the middle is pruned as well.
-        # Large tool results are shortened in the head as well; the messages themselves stay.
+        # Everything that is kept loses its thinking blocks, and large tool results in the head
+        # and the older part of the tail are shortened; the messages themselves stay. The middle
+        # goes to the summarizer as it is (each tool result up to RENDER_RESULT_CHARS); its
+        # pruned form is only used when no summary can be had.
         head = [prune_tool_results(strip_thinking(row.content)) for row in split.head]
-        middle = [prune_tool_results(strip_thinking(row.content)) for row in split.middle]
+        whole = [strip_thinking(row.content) for row in split.middle]
+        middle = [prune_tool_results(content) for content in whole]
         tail = prune_old_tail_results([strip_thinking(row.content) for row in split.tail])
         overrides = {
             int(row.id or 0): content
@@ -455,14 +469,11 @@ class Compressor:
             "tail_first_id": int(split.tail[0].id or 0),
         }
 
+        # What pruning alone would give: the fallback when there is no usable summary.
         estimate_pruned = estimate_tokens(head + old_summary + middle + tail) + fixed_estimate
         after_prune = int(estimate_pruned * scale)
-        if not force and after_prune < trigger and estimate_pruned < estimate_before:
-            # Pruning alone was enough. The cut from the previous compaction stays where it was.
-            self._record(session, previous, overrides, None, tokens_before, after_prune, 0, "prune")
-            return CompactionResult(tokens_before, after_prune, False, 0, len(rows), len(rows))
 
-        middle_tokens = int(estimate_tokens(old_summary + middle) * scale)
+        middle_tokens = int(estimate_tokens(old_summary + whole) * scale)
         if not force and middle_tokens < min(MIN_MIDDLE_TOKENS, trigger // 10):
             # A summary of this little cannot save anything worth a model call.
             if after_prune < tokens_before:
@@ -482,7 +493,7 @@ class Compressor:
         prompt = build_summary_prompt(
             previous=previous_summary,
             turns=render_for_summary(
-                [(row.role, content) for row, content in zip(split.middle, middle, strict=True)]
+                [(row.role, content) for row, content in zip(split.middle, whole, strict=True)]
             ),
             today=today or date.today(),
             budget_tokens=budget,
@@ -521,9 +532,11 @@ class Compressor:
         tokens_after = int(
             (estimate_tokens(head + [summary_message(summary)] + tail) + fixed_estimate) * scale
         )
-        if tokens_after >= min(after_prune, tokens_before):
+        if tokens_after >= tokens_before:
             # The summary came out longer than what it replaces. Keep what pruning gave, if it
-            # gave anything, and never record a compaction that makes the session larger.
+            # gave anything, and never record a compaction that makes the session larger. (A
+            # summary that saves less than pruning would is still taken: it holds more, and it
+            # leaves the turns after it alone until the next threshold.)
             gained = after_prune < tokens_before
             self._record(
                 session,
