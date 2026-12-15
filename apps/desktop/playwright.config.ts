@@ -7,7 +7,7 @@ const APP = (process.env.GARY_E2E_APP ?? "http://127.0.0.1:1420").replace(/\/$/,
 // `vite preview` on port 1420, one of the origins gary serve allows by default.
 export default defineConfig({
   testDir: "e2e",
-  testIgnore: /web\.spec\.ts/, // the web UI has its own config: playwright.web.config.ts
+  testIgnore: /(web|compaction)\.spec\.ts/, // the web UI and compaction have their own configs
   timeout: 240_000,
   expect: { timeout: 20_000 },
   workers: 1,

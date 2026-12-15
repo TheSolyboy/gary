@@ -37,6 +37,7 @@ import {
   type AttachmentRef,
   type MemoryState,
   type NextStep,
+  type ConfigState,
   type ProcessInfo,
   type SessionDetail,
   type VoiceSettings,
@@ -55,7 +56,7 @@ import { ArtifactViewer } from "../components/Artifact";
 import { ARTIFACTS_KEY, clampShare, shareAt } from "../lib/artifacts";
 import { cacheKey, invalidate, put } from "../lib/cache";
 import { usePref } from "../lib/prefs";
-import { autoGrow, useCached } from "../lib/hooks";
+import { autoGrow, useCached, useDismiss, useMediaQuery } from "../lib/hooks";
 import {
   VOICE_EVENT,
   takeVoiceRequest,
@@ -86,6 +87,11 @@ import {
   type Transcript,
 } from "../lib/transcript";
 import { part } from "../lib/parts";
+import { COMPACT_API, compactingAfter } from "../lib/threshold";
+
+/** The chats this window asked the daemon to compact, whose answer has not come back. A set of
+ * ids and not a flag of the screen: another chat is not being compacted because this one is. */
+const asking = new Set<string>();
 
 const SAVED_SECONDS = 6;
 /** Chats on screen (voice mode ends when the last one closes). */
@@ -128,7 +134,23 @@ export function Chat({
    * the chat was opened: only news makes Quiff play his memory animation. */
   const [memoryNews, setMemoryNews] = useState(false);
   const [processes, setProcesses] = useState<ProcessInfo[]>([]);
-  const [compacting, setCompacting] = useState(false);
+  /** The daemon says this chat is being compacted, by whoever asked, also by the agent in the
+   * middle of a turn (the session's `compacting`, and the watch stream's events). */
+  const [compactingRemote, setCompactingRemote] = useState(false);
+  const [, askingChanged] = useState(0);
+  const compacting = compactingRemote || (id !== null && asking.has(id));
+  /** The chat on screen now, for what comes back after another one was opened. */
+  const idNow = useRef(id);
+  idNow.current = id;
+  /** A phone: the context card has no column of its own there, it opens from the top bar. */
+  const narrow = useMediaQuery("(max-width: 760px)");
+  const [contextOpen, setContextOpen] = useState(false);
+  useEffect(() => setContextOpen(false), [id]);
+  const contextButton = useRef<HTMLButtonElement>(null);
+  const contextSheet = useDismiss(contextOpen, () => setContextOpen(false), contextButton);
+  const configKey = cacheKey(client, "config");
+  const config = useCached<ConfigState>(configKey, () => client.config(), [client], undefined, { persist: true });
+  const compression = (health.api ?? 1) >= COMPACT_API ? (config.data?.compression ?? null) : null;
   const agentic = (health.api ?? 1) >= AGENTIC_API;
   const runningNow = useRef(false);
   runningNow.current = t.running;
@@ -175,7 +197,11 @@ export function Chat({
   const refreshSession = useCallback(async () => {
     if (!id) return;
     try {
-      setSession(await client.session(id));
+      const fresh = await client.session(id);
+      if (idNow.current === id) {
+        setSession(fresh);
+        setCompactingRemote(fresh.compacting === true);
+      }
     } catch {
       /* the next turn or reload will try again */
     }
@@ -421,6 +447,7 @@ export function Chat({
       setSession(null);
       setMemory(null);
       setProcesses([]);
+      setCompactingRemote(false);
       stick.current = true;
       setFlight(null);
       takeOff.current = null;
@@ -439,6 +466,7 @@ export function Chat({
       if (cancelled) return;
       setSession(detail);
       setProcesses(detail.processes ?? []);
+      setCompactingRemote(detail.compacting === true);
       if (detail.unread) {
         // a job's delivery, opened: it is read now (the Inbox dot goes)
         void client.seenSession(id).then(
@@ -490,6 +518,9 @@ export function Chat({
       while (!controller.signal.aborted) {
         try {
           for await (const event of client.watch(id, controller.signal)) {
+            if (controller.signal.aborted) break;
+            setCompactingRemote((now) => compactingAfter(now, event));
+            if (event.type === "compaction_ended") compactionEnded.current(id, event);
             if (event.type === "hello" || event.type === "processes") {
               const items = (event.type === "hello" ? event.processes : event.items) as ProcessInfo[] | undefined;
               if (items) setProcesses(items);
@@ -710,34 +741,70 @@ export function Chat({
     };
   }, [voiceApi, child]);
 
+  /** A compaction ended that this window did not ask for (another device pressed Compact):
+   * draw what it did. The agent's own, in a turn, comes in that turn's stream. */
+  const compactionEnded = useRef<(sessionId: string, event: WireEvent) => void>(() => {});
+  compactionEnded.current = (sessionId, event) => {
+    if (idNow.current !== sessionId) return;
+    void refreshSession();
+    const result = event.result as { tokens_before: number; tokens_after: number; summarized: boolean } | null;
+    if (!result || asking.has(sessionId) || runningNow.current) return;
+    setT((prev) => ({
+      ...applyEvent(prev, { type: "context_compacted", seq: 0, ...result }),
+      contextTokens: result.tokens_after,
+    }));
+  };
+
   const compact = async () => {
-    if (!id || compacting) return;
-    setCompacting(true);
+    if (!id || compacting || asking.has(id)) return;
+    const asked = id;
+    asking.add(asked);
+    askingChanged((n) => n + 1);
     setProblem(null);
     try {
-      const { result } = await client.compact(id);
-      if (result) {
-        setT((prev) =>
-          applyEvent(prev, {
-            type: "context_compacted",
-            seq: 0,
-            tokens_before: result.tokens_before,
-            tokens_after: result.tokens_after,
-            summarized: result.summarized,
-          }),
-        );
-        setT((prev) => ({ ...prev, contextTokens: result.tokens_after }));
-      } else {
-        setProblem("Nothing to compact yet: the session is already small.");
+      const { result } = await client.compact(asked);
+      // another chat may be open by now: what came back is for the one that asked
+      if (idNow.current === asked) {
+        if (result) {
+          setT((prev) =>
+            applyEvent(prev, {
+              type: "context_compacted",
+              seq: 0,
+              tokens_before: result.tokens_before,
+              tokens_after: result.tokens_after,
+              summarized: result.summarized,
+            }),
+          );
+          setT((prev) => ({ ...prev, contextTokens: result.tokens_after }));
+        } else {
+          setProblem("Nothing to compact yet: the session is already small.");
+        }
+        await refreshSession();
       }
-      await refreshSession();
     } catch (error) {
-      setProblem((error as Error).message);
+      if (idNow.current === asked) setProblem((error as Error).message);
     } finally {
-      setCompacting(false);
+      asking.delete(asked);
+      askingChanged((n) => n + 1);
     }
   };
   compactNow.current = compact;
+
+  /** The mark on the context meter was moved: keep it as the default for every chat. */
+  const setThreshold = async (share: number) => {
+    const asked = id;
+    try {
+      const next = await client.changeConfig({ compression: { threshold: share } });
+      put(configKey, next, { persist: true });
+      invalidate(configKey);
+      if (idNow.current === asked) {
+        setSession((s) => (s ? { ...s, compact_at: Math.floor(s.context_window * share) } : s));
+        await refreshSession();
+      }
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  };
 
   const pickModel = async (model: string) => {
     if (!id) {
@@ -825,6 +892,18 @@ export function Chat({
       status={<LiveStatus quiff={quiff} memory={memory} />}
     />
   );
+  const contextCard = (
+    <ContextCard
+      session={session}
+      tokens={t.contextTokens ?? session?.context_tokens ?? null}
+      running={t.running}
+      compacting={compacting}
+      onCompact={() => void compact()}
+      compression={compression}
+      onThreshold={session && compression ? setThreshold : undefined}
+      memoryTokens={memory?.enabled ? flow.tokens : null}
+    />
+  );
   const lastBlock = blocks[blocks.length - 1];
   const liveIn = live && lastBlock && lastBlock.user === undefined ? lastBlock.key : null;
 
@@ -866,6 +945,19 @@ export function Chat({
         >
           <Icon name="plus" small />
         </button>
+        {id && (
+          <button
+            ref={contextButton}
+            {...part("button", "button-icon")} className="tb cnarrow"
+            aria-label={compacting ? "Context, compacting" : "Context"}
+            aria-expanded={contextOpen}
+            title="Context"
+            onClick={() => setContextOpen((open) => !open)}
+            data-testid="context-toggle"
+          >
+            {compacting ? <Spinner /> : <Icon name="compress" small />}
+          </button>
+        )}
       </TopBar>
       <div
         ref={grid}
@@ -1190,14 +1282,7 @@ export function Chat({
               }
             />
           )}
-          <ContextCard
-            session={session}
-            tokens={t.contextTokens ?? session?.context_tokens ?? null}
-            running={t.running}
-            compacting={compacting}
-            onCompact={() => void compact()}
-            memoryTokens={memory?.enabled ? flow.tokens : null}
-          />
+          {!narrow && contextCard}
           <SessionCard session={session} running={t.running} openSession={openSession} />
           {id && agentic && (
             <ProcessesCard
@@ -1211,6 +1296,11 @@ export function Chat({
           )}
           <ToolsCard t={t} />
         </section>
+        )}
+        {contextOpen && narrow && (
+          <div ref={contextSheet} className="ctxsheet" data-testid="context-sheet">
+            {contextCard}
+          </div>
         )}
         <MemoryFlowLayer fx={flow.fx} />
       </div>

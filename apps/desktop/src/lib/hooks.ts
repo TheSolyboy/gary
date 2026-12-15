@@ -8,6 +8,20 @@ export function useThemeStamp(): number {
   return useSyncExternalStore(onThemeChange, themeStamp, () => 0);
 }
 
+/** Whether a media query matches now, and again when it changes (a window resized, a phone
+ * turned). Without matchMedia (tests) it does not match. */
+export function useMediaQuery(query: string): boolean {
+  return useSyncExternalStore(
+    (notify) => {
+      const list = window.matchMedia?.(query);
+      list?.addEventListener("change", notify);
+      return () => list?.removeEventListener("change", notify);
+    },
+    () => window.matchMedia?.(query).matches ?? false,
+    () => false,
+  );
+}
+
 /** Load something from Gary, again when `deps` change, and every `every` ms if given. */
 export function useLoad<T>(
   load: () => Promise<T>,

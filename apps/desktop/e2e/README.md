@@ -85,6 +85,29 @@ deleting a memory only on the test bank, Settings and sign-out (the old cookie i
 last, on the phone only, the rate limit on wrong tokens. That locks signing in from 127.0.0.1 for
 a minute, so wait before running it again. The chat tests cost about seven short turns.
 
+## Compaction
+
+`compaction.spec.ts` (its own config, `npm run e2e:compaction`, desktop and a 390 px phone with
+touch) runs against a throwaway daemon whose model is `tests/fake_compaction_model.py`, a fake that
+answers at once, reports the context size a test sets, and holds back the compaction's summary
+call until the test lets it go (so a compaction can be looked at while it runs). It proves that
+the spinner shows only in the chat being compacted, also after a reload and on a second device,
+that a second request for the same chat starts no second compaction, that a compaction the agent
+starts between two steps of its own turn shows too, and that the mark on the context meter moves
+with a mouse, a finger and the keys, is held between 20 and 90 percent, is saved at once as the
+config's `compression.threshold`, compacts nothing by itself when set below what a chat uses (it
+says so, and the next message compacts), and goes back with the reason when a save fails.
+
+```bash
+python -m tests.fake_compaction_model --port 7712
+# a throwaway home: model = "lokal/compact-test", [providers.lokal] type = "openai", base_url =
+# "http://127.0.0.1:7712/v1", [compression] context_window = 100000, [memory] enabled = false,
+# [security] sandbox = false
+GARY_HOME=<home> gary serve --port 7711
+GARY_E2E_COMPACT_HOME=<home> GARY_E2E_SHOTS=<dir> npm run e2e:compaction
+GARY_E2E_THEME=file/paper ...   # again in a light theme the spec writes into the home
+```
+
 ## The README pictures
 
 `shoot-readme.mjs` takes the README's screenshots against a demo daemon with made-up data
