@@ -1411,7 +1411,7 @@ test("the same names on the marketplace list: shown as themes, in quotes, with t
 });
 
 test("the daemon's own marketplace list leaves those themes out (a website that does not check)", async () => {
-  const site = "http://127.0.0.1:7589";
+  const site = process.env.GARY_E2E_THEMES_SITE ?? "http://127.0.0.1:7589";
   const mark = "e2eimpostor";
   const colors = { bg: "#101820", accent: "#4fd1c5", text: "#e8f0f2" };
   const make = (name: string, author: string) => ({ gary_theme: 1, name, author, description: mark, colors });

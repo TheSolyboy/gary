@@ -232,7 +232,7 @@ export function watchPlace(el: Element | null): void {
  * be in the top layer at all while a card answers: no list of elements a page happens not to have.
  * Each selector on its own, so a browser that does not know one (`:open`) skips only that one.
  */
-const TOP_LAYER = [":popover-open", ":modal", ":fullscreen", "select:open", "input:open"];
+const TOP_LAYER = [":popover-open", ":modal", ":fullscreen", "select:open", "input:open", ":active-view-transition"];
 
 /** Something other than the zone in the top layer (or a view transition drawn over the page). */
 export function drawnOver(host: Element | null = zone?.host ?? null): boolean {
