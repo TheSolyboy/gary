@@ -82,7 +82,7 @@ struct PairingAppTests {
         app.handle(url: URL(string: "gary://connect?url=ftp%3A%2F%2Fexample.com&token=t")!)
         app.handle(url: URL(string: "gary://connect?url=https%3A%2F%2Fexample.com")!)
         #expect(app.gate.offer == nil)
-        #expect(!app.offerPairing(Connection(url: "javascript:1", token: "t"), from: .scan))
+        #expect(!app.offerPairing(Connection(url: "ftp://example.com", token: "t"), from: .scan))
     }
 
     @Test func aSessionLinkOpensAChatOnlyOnAConnectedPhone() {
