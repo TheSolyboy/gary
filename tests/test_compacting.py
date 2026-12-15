@@ -397,8 +397,10 @@ def test_a_new_threshold_is_what_the_next_message_is_compacted_by(small_api, pro
         kinds = [e["type"] for e in events(r)]
     assert "context_compacted" not in kinds
 
+    assert api.get(f"/v1/sessions/{session}").json()["compact_due"] is False
     api.patch("/v1/config", json={"compression": {"threshold": 0.2}})
     info = api.get(f"/v1/sessions/{session}").json()
+    assert info["compact_due"] is True  # the next message compacts it, and the apps say so
     assert info["compact_at"] == int(WINDOW * 0.2) and info["context_tokens"] > info["compact_at"]
     assert len(provider.requests) == 1  # setting it called no model: nothing was compacted
 

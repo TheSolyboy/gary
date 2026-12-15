@@ -467,7 +467,8 @@ USAGE_DAYS_MAX = 366
 # 32: compaction in the apps: `compacting` on a session (and in /v1/status, as the list of
 #     sessions being compacted), compaction_started and compaction_ended on /watch (hello says
 #     `compacting`), and `compression` {enabled, threshold, min, max} in /v1/config with PATCH
-#     compression: {threshold}, which sets the share of the window where compaction starts.
+#     compression: {threshold}, which sets the share of the window where compaction starts, and
+#     `compact_due` on a session (the next message will compact it).
 API_LEVEL = 32
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
@@ -1686,6 +1687,9 @@ class App:
             models_used=self.store.models_used(session.id),
             running=self.hub.running(session.id) is not None,
             compacting=self.runtime.compactions.active(session.id),
+            # whether the next message compacts it: the compressor's own answer, so the apps
+            # never guess (it is false when compaction is off, or just ran and left it large)
+            compact_due=self.runtime.agent_for(session.profile).compressor.should_compact(session),
             children=[
                 {
                     "id": child.id,
