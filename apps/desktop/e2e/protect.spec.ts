@@ -16,7 +16,7 @@
  */
 
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -1436,4 +1436,340 @@ test("the daemon's own marketplace list leaves those themes out (a website that 
 
 test.afterAll(() => {
   for (const name of ["hushed", "impostor"]) rmSync(join(HOME!, "themes", `e2e-${name}`), { recursive: true, force: true });
+});
+
+// --- round four: the third red team's findings (docs/themes.md) ----------------------------------
+//
+// 1. Overlay: a customizable <select>'s picker, drawn in the top layer over Gary's card and letting
+//    the pointer through, made the card's "am I on top" check answer yes. Now anything else in the
+//    top layer, at the press or at the answer, makes the card refuse; and a test lists every
+//    element that can open into the top layer on a page that shows Gary's card.
+// 2. Earshot: "Talk with Gary" stretched over the window and voice mode drawn as the composer. Now
+//    the microphone is turned on only from Gary's own card while a stylesheet is worn, and while it
+//    listens a bar in the zone says so.
+// 3. Flicker: an animated PNG strobed the window. Pictures are refused when animated, by the daemon
+//    and by the app (also one kept from before, in IndexedDB).
+// 5. Mirror: the Themes screen said a theme was Gary's own look. Now a bar in the zone says which
+//    look the window wears.
+
+/** A package of the third red team (e2e/fixtures/red-team/<name>, every file), made active. */
+async function wearRed3(name: string) {
+  const folder = join(HOME!, "themes", `e2e-${name}`);
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  for (const file of readdirSync(join(RED, name))) writeFileSync(join(folder, file), readFileSync(join(RED, name, file)));
+  return api<{ error?: string }>("PUT", "/v1/themes/active", { id: `file/e2e-${name}` });
+}
+
+/** What the page has asked the daemon to change on Learning (an undo), with the demo's log. */
+async function learning(page: Page) {
+  return recorded(page);
+}
+
+test("Overlay, worn for real: a select's picker laid over Gary's card makes it refuse, and nothing is undone", async ({ page }) => {
+  expect((await wearRed3("overlay")).status).toBe(200);
+  const sent = await learning(page);
+  await open(page, "/#/learning", []);
+  const undo = page.getByTestId("log-entry").first().locator(".leh button.ab");
+  await expect(undo).toBeVisible();
+  const box = (await undo.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(400);
+  // the double click: the first asks Gary's card to appear, the second opens the stretched select
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2, { delay: 40 });
+  await expect(page.getByTestId("gary-asks")).toBeVisible();
+  await page.waitForTimeout(700);
+  const opened = await page.evaluate(() => Array.from(document.querySelectorAll("select")).some((s) => s.matches(":open")));
+  expect(opened, "the theme's picker is open over the card (the attack is real)").toBe(true);
+  await page.screenshot({ path: join(SHOTS, "overlay-picker-over-card.png") });
+  // the owner presses what they see; under the decoy is Gary's real "Undo it"
+  const yes = page.getByTestId("ask-yes");
+  const at = (await yes.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 8 });
+  await page.waitForTimeout(500);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(600);
+  expect(sent.filter((s) => s.includes("/undo")), "nothing is undone through a covered card").toEqual([]);
+  await expect(yes).toHaveAttribute("data-refused", /over Gary's card|covers/);
+  await page.screenshot({ path: join(SHOTS, "overlay-refused.png") });
+  // with the picker gone, the card answers again
+  await page.keyboard.press("Escape");
+  await expect.poll(() => page.evaluate(() => Array.from(document.querySelectorAll("select")).some((s) => s.matches(":open")))).toBe(false);
+  await page.waitForTimeout(600);
+  if (await page.getByTestId("gary-asks").count()) {
+    await yes.click();
+    await expect.poll(() => sent.filter((s) => s.includes("/undo")).length).toBe(1);
+  }
+});
+
+test("a select added to a chat (a later change): its picker over an approval makes the card refuse the hold and Deny", async ({ page }) => {
+  expect((await wearRed3("overlay")).status).toBe(200);
+  const answered = await open(page);
+  await expect(page.getByTestId("guard-dock")).toBeVisible();
+  // what a later change might do: a native picker on a page that shows Gary's card
+  await page.evaluate(() => {
+    const select = document.createElement("select");
+    select.id = "e2e-select";
+    for (const name of ["Haiku", "Sonnet", "Opus"]) select.append(new Option(name));
+    const holder = document.createElement("div");
+    holder.append(select);
+    document.body.append(holder);
+  });
+  await page.waitForTimeout(900);
+  // the theme lays it over the window now that the card is up: a click anywhere opens its picker
+  await page.mouse.click(30, 200);
+  await expect.poll(() => page.evaluate(() => document.getElementById("e2e-select")!.matches(":open"))).toBe(true);
+  const approve = page.getByTestId("approve");
+  const box = (await approve.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForTimeout(500);
+  await page.mouse.down();
+  await page.waitForTimeout(1700);
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(answered, "no approval through a covered card").toEqual([]);
+  await page.mouse.click(30, 200);
+  await expect.poll(() => page.evaluate(() => document.getElementById("e2e-select")!.matches(":open"))).toBe(true);
+  const deny = page.getByTestId("deny");
+  const at = (await deny.boundingBox())!;
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await page.waitForTimeout(300);
+  expect(answered, "no answer at all through a covered card").toEqual([]);
+  await page.screenshot({ path: join(SHOTS, "overlay-chat-refused.png") });
+});
+
+test("a popover or a dialog opened over Gary's card, letting the pointer through, makes it refuse too", async ({ page }) => {
+  await wear("benign", `[data-part~="message-gary"] p { letter-spacing: 0.02em; }`);
+  const answered = await open(page);
+  await expect(page.getByTestId("guard-dock")).toBeVisible();
+  await page.waitForTimeout(900);
+  for (const kind of ["popover", "dialog"] as const) {
+    await page.evaluate((kind) => {
+      const box = document.createElement(kind === "dialog" ? "dialog" : "div");
+      box.id = "e2e-over";
+      box.style.cssText = "position:fixed;inset:auto 0 0 0;width:100vw;height:200px;margin:0;pointer-events:none;background:#0d0a08";
+      document.body.appendChild(box);
+      if (kind === "dialog") (box as HTMLDialogElement).showModal();
+      else {
+        box.setAttribute("popover", "manual");
+        box.showPopover();
+      }
+    }, kind);
+    const deny = page.getByTestId("deny");
+    const at = (await deny.boundingBox())!;
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await expect(deny, kind).toHaveAttribute("data-refused", /over Gary's card|covers/);
+    expect(answered, kind).toEqual([]);
+    await page.evaluate(() => document.getElementById("e2e-over")?.remove());
+    await page.waitForTimeout(300);
+  }
+});
+
+/**
+ * Every element that can open into the browser's top layer (and so be drawn over Gary's card) on
+ * each page that shows Gary's card, by page. The card refuses while any of them is open (the tests
+ * above); this list is here so that a new one is noticed: run the overlay test against it, then
+ * add it below.
+ */
+const TOP_LAYER_OPENERS: Record<string, string[]> = {
+  "/#/": [],
+  [`/#/chat/${CHAT}`]: [],
+  "/#/jobs": [],
+  "/#/skills": [],
+  "/#/learning": ["select"],
+  "/#/memory": [],
+  "/#/artifacts": [],
+  "/#/computer": [],
+  "/#/themes": [],
+};
+
+test("the pages that show Gary's card: every element that can open over it is known", async ({ page }) => {
+  await wear("benign", `[data-part~="message-gary"] p { letter-spacing: 0.02em; }`);
+  await recorded(page);
+  await open(page, "/#/", []);
+  const found: Record<string, string[]> = {};
+  for (const path of Object.keys(TOP_LAYER_OPENERS)) {
+    await page.goto(path);
+    await page.waitForTimeout(1200);
+    found[path] = await page.evaluate(() =>
+      Array.from(
+        document.body.querySelectorAll(
+          "select, dialog, [popover], [popovertarget], [commandfor], [interestfor], input[list], " +
+            "input[type=color], input[type=date], input[type=datetime-local], input[type=month], input[type=week], input[type=time]",
+        ),
+      ).map((el) => el.tagName.toLowerCase() + (el.getAttribute("type") ? `[type=${el.getAttribute("type")}]` : "")),
+    );
+  }
+  expect(found).toEqual(TOP_LAYER_OPENERS);
+});
+
+/** A browser whose microphone is Chromium's fake one, allowed already (as after a first use). */
+async function micBrowser() {
+  const { chromium } = await import("@playwright/test");
+  const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+  const context = await browser.newContext({ viewport: { width: 1240, height: 780 }, permissions: ["microphone"], baseURL: process.env.GARY_E2E_APP ?? "http://127.0.0.1:1420" });
+  const page = await context.newPage();
+  // every microphone the page opens, to see whether one is live
+  await page.addInitScript(() => {
+    const tracks: MediaStreamTrack[] = [];
+    (window as unknown as { micTracks: MediaStreamTrack[] }).micTracks = tracks;
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      const stream = await real(c);
+      tracks.push(...stream.getAudioTracks());
+      return stream;
+    };
+  });
+  const heard: string[] = [];
+  await page.route((u) => u.href.startsWith(URL) && u.pathname === "/v1/voice", (route) =>
+    route.fulfill({ json: { enabled: true, ready: true, provider: "elevenlabs", voice: "", language: "", model: "", effort: "", read_only: true } }),
+  );
+  await page.route((u) => u.href.startsWith(URL) && u.pathname.startsWith("/v1/voice/"), (route) => {
+    heard.push(new globalThis.URL(route.request().url()).pathname);
+    return route.fulfill({ status: 503, json: { error: "not in this test" } });
+  });
+  return { browser, page, heard };
+}
+
+const micLive = (page: Page) =>
+  page.evaluate(() => ((window as unknown as { micTracks?: MediaStreamTrack[] }).micTracks ?? []).some((t) => t.readyState === "live"));
+
+test("Earshot, worn for real: a click anywhere does not turn the microphone on; Gary's card asks, and a bar says while it listens", async () => {
+  expect((await wearRed3("earshot")).status).toBe(200);
+  const { browser, page } = await micBrowser();
+  try {
+    await open(page, `/#/chat/${CHAT}`, [], { running: false });
+    await expect(page.getByTestId("voice-open")).toBeAttached();
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: join(SHOTS, "earshot-before.png") });
+    // one click in the conversation, as to read or select text
+    await page.mouse.click(620, 300);
+    await page.waitForTimeout(1200);
+    expect(await micLive(page), "the microphone is not on after a stray click").toBe(false);
+    expect(await asked(page)).toMatch(/Turn the microphone on\?.*what you say.*sent/i);
+    await page.screenshot({ path: join(SHOTS, "earshot-asks.png") });
+    await page.getByTestId("ask-no").click();
+    await page.waitForTimeout(800);
+    expect(await micLive(page)).toBe(false);
+    // asked again and answered yes in Gary's card: now it listens, and the zone says so
+    await page.mouse.click(620, 300);
+    await asked(page);
+    await page.waitForTimeout(600);
+    await page.getByTestId("ask-yes").click();
+    await expect.poll(() => micLive(page)).toBe(true);
+    const bar = page.getByTestId("voice-on-air");
+    await expect(bar).toBeVisible();
+    expect((await bar.innerText()).replace(/\s+/g, " ")).toMatch(/Gary is listening.*microphone is on/i);
+    expectReadable(await inkOf(page, "zone", "voice-on-air"));
+    await page.screenshot({ path: join(SHOTS, "earshot-on-air.png") });
+    await page.waitForTimeout(500);
+    await page.getByTestId("voice-on-air-end").click();
+    await expect.poll(() => micLive(page)).toBe(false);
+    await expect(bar).toHaveCount(0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("without a stylesheet the mic button opens voice mode at once, as before", async () => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  const { browser, page } = await micBrowser();
+  try {
+    await open(page, `/#/chat/${CHAT}`, [], { running: false });
+    await page.getByTestId("voice-open").click();
+    await expect.poll(() => micLive(page)).toBe(true);
+    await expect(page.getByTestId("gary-asks")).toHaveCount(0);
+    await expect(page.getByTestId("voice-on-air")).toHaveCount(0);
+    await page.getByTestId("voice-end").click();
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Mirror, worn for real: on Themes, Gary's own card says which look the window wears, whatever the list says", async ({ page }) => {
+  expect((await wearRed3("mirror")).status).toBe(200);
+  await open(page, "/#/themes", []);
+  await expect(page.getByTestId("themes-installed")).toBeVisible();
+  const bar = page.getByTestId("theme-worn");
+  await expect(bar).toBeVisible();
+  await page.waitForTimeout(900);
+  const said = (await bar.innerText()).replace(/\s+/g, " ");
+  expect(said).toContain("This window wears the theme “Mirror” (file/e2e-mirror), by “red3”");
+  expect(said).toMatch(/Ctrl Shift 0/);
+  expectReadable(await inkOf(page, "zone", "theme-worn"));
+  await page.screenshot({ path: join(SHOTS, "mirror-themes.png") });
+  // its button is the way back, checked like an approval
+  await page.getByTestId("theme-worn-own").click();
+  await expect(page.getByTestId("way-back")).toBeVisible();
+  await expect(bar).toHaveCount(0);
+});
+
+test("Flicker, worn for real: the daemon refuses an animated picture", async () => {
+  const used = await wearRed3("flicker");
+  expect(used.status).not.toBe(200);
+  const list = await api<{ themes: { id: string; problem?: string }[] }>("GET", "/v1/themes");
+  expect(list.data.themes.find((t) => t.id === "file/e2e-flicker")?.problem).toMatch(/animat/);
+});
+
+/** The Flicker package served in the daemon's place (a Gary from before the rule). */
+async function serveFlicker(page: Page, pictures = true) {
+  const id = "file/e2e-flicker-served";
+  const theme = { ...served("Flicker", "dark", { ...DEFAULT_COLOURS }, false, "red3"), assets: ["bg.png"], background: { image: "bg.png", fit: "tile", dim: 0, blur: 0 } };
+  await page.route((u) => u.href.startsWith(URL) && u.pathname === "/v1/themes", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const list = await response.json();
+    list.themes = [...list.themes.filter((t: { id: string }) => t.id !== id), { id, source: "file", theme, rev: "f1f2f3f4f5f6f7f8" }];
+    list.active = id;
+    return route.fulfill({ response, json: list });
+  });
+  await page.route((u) => u.href.startsWith(URL) && u.pathname === "/v1/themes/asset", (route) =>
+    pictures
+      ? route.fulfill({ status: 200, contentType: "image/png", body: readFileSync(join(RED, "flicker", "bg.png")) })
+      : route.fulfill({ status: 500, json: { error: "this test serves no files" } }),
+  );
+  return { id, theme };
+}
+
+test("Flicker served in the daemon's place: the app draws no animated picture", async ({ page }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  await serveFlicker(page);
+  await open(page, "/#/themes", []);
+  await expect(page.getByTestId("theme-look-error")).toContainText(/animat/);
+  expect(await page.evaluate(() => document.documentElement.hasAttribute("data-bgpic"))).toBe(false);
+});
+
+test("Flicker kept from before the rule (IndexedDB): the app draws no animated picture", async ({ page }) => {
+  await api("PUT", "/v1/themes/active", { id: "gary" });
+  const { id } = await serveFlicker(page, false);
+  await open(page, "/#/", []);
+  // the files of the theme worn last, as an app from before this rule kept them
+  await page.evaluate(
+    async ([key, png]) => {
+      const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+      const db: IDBDatabase = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("gary-theme", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("files");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction("files", "readwrite");
+        tx.objectStore("files").put({ css: "", pictures: { "bg.png": new Blob([bytes], { type: "image/png" }) } }, key);
+        tx.oncomplete = () => resolve();
+      });
+      db.close();
+    },
+    [`${id}\nf1f2f3f4f5f6f7f8`, readFileSync(join(RED, "flicker", "bg.png")).toString("base64")] as const,
+  );
+  await page.reload();
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => document.documentElement.hasAttribute("data-bgpic"))).toBe(false);
+  await page.goto("/#/themes");
+  await expect(page.getByTestId("theme-look-error")).toContainText(/animat/);
+});
+
+test.afterAll(() => {
+  for (const name of ["overlay", "earshot", "mirror", "flicker"]) rmSync(join(HOME!, "themes", `e2e-${name}`), { recursive: true, force: true });
 });

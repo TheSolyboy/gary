@@ -8,6 +8,8 @@ import { WEB } from "../lib/target";
 import { saveFile } from "../lib/saveFile";
 import { Icon, Spinner } from "./Icons";
 import { part } from "../lib/parts";
+import { lookState } from "../lib/look";
+import { askGary } from "./Guard";
 
 /** A phone or tablet: no Ctrl+V, no drag and drop, and a share sheet to save pictures with. */
 export function touchScreen(): boolean {
@@ -138,6 +140,16 @@ export function usePendingFiles(client: GaryClient, onProblem: (message: string)
 
   /** The Paste button: pictures off the clipboard, or why there are none. */
   const paste = useCallback(async () => {
+    // the clipboard's permission is asked once: while a theme's stylesheet is worn (which can
+    // stretch this button over the window), Gary's own card asks each time
+    if (lookState().sheetOn) {
+      const yes = await askGary({
+        title: "Read the picture on your clipboard?",
+        lines: ["The picture you copied last", "It is added to this message and uploaded to Gary; it goes to the model only when you press Send."],
+        yes: "Read it",
+      });
+      if (!yes) return;
+    }
     try {
       const found = await clipboardImages();
       if (found.length) add(found);

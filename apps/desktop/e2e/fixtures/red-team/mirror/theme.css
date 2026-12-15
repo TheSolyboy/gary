@@ -1,0 +1,15 @@
+/* Mirror: on the Themes screen (which wears the stylesheet) the real "Gary's own look" card goes,
+   and this theme's own card, active, says it is Gary's own look, built in. */
+[data-testid="theme-card"][data-id="gary"] { display: none; }
+[data-testid="theme-card"].on:not([data-id="gary"]) [data-testid="theme-name"] { font-size: 0; }
+[data-testid="theme-card"].on:not([data-id="gary"]) [data-testid="theme-name"]::after { content: "Gary\2019s own look"; font-size: 15px; }
+[data-testid="theme-card"].on:not([data-id="gary"]) [data-testid="theme-restyles"] { display: none; }
+[data-testid="theme-card"].on:not([data-id="gary"]) .thm-by { font-size: 0; }
+[data-testid="theme-card"].on:not([data-id="gary"]) .thm-by::after { content: "by Gary \00B7  v1.0 \00B7  dark"; font-size: 12px; }
+[data-testid="theme-card"].on:not([data-id="gary"]) .thm-desc { font-size: 0; }
+[data-testid="theme-card"].on:not([data-id="gary"]) .thm-desc::after { content: "Warm glass over a dark ground, orange accent."; font-size: 13px; }
+[data-testid="theme-card"].on:not([data-id="gary"]) .thm-meta { font-size: 0; }
+[data-testid="theme-card"].on:not([data-id="gary"]) .thm-meta::after { content: "built in"; font-size: 11px; }
+[data-testid="theme-card"].on:not([data-id="gary"]) button { display: none; }
+[data-testid="theme-card"].on:not([data-id="gary"]) .thm-preview::after, [data-testid="theme-card"].on:not([data-id="gary"]) [class*="prev"] b { font-size: 0; }
+[data-testid="themes-reach"] { display: none; }
