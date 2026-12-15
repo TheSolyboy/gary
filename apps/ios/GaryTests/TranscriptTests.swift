@@ -321,3 +321,76 @@ struct SentFileTests {
         #expect(stored.items.contains { $0.kind == "sent" })
     }
 }
+
+// A turn the daemon stopped for going in circles (tests/test_progress.py): the same turn_error
+// and stored notice as the step limit, and its notes to the model in tool-result messages
+// marked auto. The same cases as apps/desktop/src/lib/transcript.test.ts.
+@Suite("A turn stopped for no progress")
+struct NoProgressTests {
+    static let notice =
+        "Stopped: no progress. The last tool calls only brought back what had already been seen in this turn, even after the model was told. Say \"continue\" to go on."
+    static let report = "The web service fails at start: port 8080 is already in use."
+
+    static func call(_ id: String) -> StoredMessage {
+        StoredMessage(
+            role: "assistant",
+            content: [
+                ContentBlock(type: "text", text: "Reading the log."),
+                ContentBlock(type: "tool_use", id: id, name: "terminal", summary: "journalctl -u web"),
+            ])
+    }
+
+    static func result(_ id: String, note: String? = nil) -> StoredMessage {
+        var content = [
+            ContentBlock(type: "tool_result", toolUseID: id, content: .string("Dec 15 10:42:11 box web[4107]: error"))
+        ]
+        if let note { content.append(ContentBlock(type: "text", text: note)) }
+        return StoredMessage(
+            role: "user", content: content, meta: note == nil ? nil : .object(["auto": .string("progress")]))
+    }
+
+    static var stored: [StoredMessage] {
+        [
+            StoredMessage(role: "user", text: "Make it listen on 8081."),
+            call("a"),
+            result("a"),
+            call("b"),
+            result("b", note: "[Gary: no progress] 3 of your recent tool calls returned nothing new."),
+            call("c"),
+            result("c", note: "[Gary: stopped] Your tool calls kept returning what you had already seen."),
+            StoredMessage(
+                role: "assistant",
+                content: [ContentBlock(type: "text", text: report), ContentBlock(type: "text", text: notice)]),
+        ]
+    }
+
+    @Test func liveTheReportStreamsThenTheReasonAsAnErrorNotice() {
+        var ev = Events()
+        var t = Transcript()
+        t.startTurn(text: "Make it listen on 8081.")
+        t.apply([
+            ev("tool_started", ["id": "c", "name": "terminal", "summary": "journalctl -u web"]),
+            ev("tool_finished", ["id": "c", "name": "terminal", "is_error": false, "seconds": 0.1, "preview": "Dec 15"]),
+            ev("text_delta", ["text": NoProgressTests.report]),
+            ev("turn_error", ["message": NoProgressTests.notice]),
+            ev("stream_end"),
+        ])
+        let last = t.items.count - 1
+        #expect(t.text(at: last - 1) == NoProgressTests.report)
+        #expect(t.text(at: last) == NoProgressTests.notice)
+        if case .notice(_, let tone, _) = t.items[last] { #expect(tone == .error) }
+        #expect(!t.running)
+    }
+
+    @Test func reopenedTheNotesStayHiddenAndTheReportAndReasonShow() {
+        let t = Transcript.from(messages: NoProgressTests.stored)
+        let users = t.items.filter { $0.kind == "user" }
+        #expect(users.count == 1)
+        let texts = t.items.indices.compactMap { t.text(at: $0) }
+        #expect(!texts.contains { $0.contains("[Gary: no progress]") || $0.contains("[Gary: stopped]") })
+        #expect(texts.last == "\(NoProgressTests.report)\n\n\(NoProgressTests.notice)")
+        let rows = t.items.indices.flatMap { t.tools(at: $0) }
+        #expect(rows.map(\.status) == [.ok, .ok, .ok])
+        #expect(Transcript.beforeRunningTurn(NoProgressTests.stored).count == 1)
+    }
+}

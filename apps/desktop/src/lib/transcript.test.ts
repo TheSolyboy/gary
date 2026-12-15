@@ -658,3 +658,77 @@ describe("a skill loaded with /name", () => {
     expect(stored.items[1]).toMatchObject({ kind: "skill", name: "graphify", action: "loaded" });
   });
 });
+
+describe("a turn stopped for going in circles (no progress)", () => {
+  // what the daemon sends and stores (tests/test_progress.py): the same turn_error and stored
+  // notice as the step limit, and the notes to the model in tool-result messages marked auto
+  const notice =
+    'Stopped: no progress. The last tool calls only brought back what had already been seen in this turn, even after the model was told. Say "continue" to go on.';
+  const report = "The web service fails at start: port 8080 is already in use.";
+  const call = (id: string): StoredMessage => ({
+    role: "assistant",
+    content: [
+      { type: "text", text: "Reading the log." },
+      { type: "tool_use", id, name: "terminal", input: { command: "journalctl -u web" }, summary: "journalctl -u web" },
+    ],
+  });
+  const result = (id: string, note?: string): StoredMessage => ({
+    role: "user",
+    content: [
+      { type: "tool_result", tool_use_id: id, content: "Dec 15 10:42:11 box web[4107]: error: listen tcp :8080" },
+      ...(note ? [{ type: "text" as const, text: note }] : []),
+    ],
+    ...(note ? { meta: { auto: "progress" } } : {}),
+  });
+  const stored: StoredMessage[] = [
+    { role: "user", content: [{ type: "text", text: "Make it listen on 8081." }] },
+    call("a"),
+    result("a"),
+    call("b"),
+    result("b", "[Gary: no progress] 3 of your recent tool calls returned nothing new."),
+    call("c"),
+    result("c", "[Gary: stopped] Your tool calls kept returning what you had already seen."),
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: report },
+        { type: "text", text: notice },
+      ],
+      meta: { model: "fake/fake-1" },
+    },
+  ];
+
+  it("live: what was found streams, then the reason as an error notice", () => {
+    seq = 0;
+    const t = apply(startTurn(emptyTranscript(), "Make it listen on 8081."), [
+      ev("tool_started", { id: "c", name: "terminal", summary: "journalctl -u web" }),
+      ev("tool_finished", { id: "c", name: "terminal", is_error: false, seconds: 0.1, preview: "Dec 15" }),
+      ev("text_delta", { text: report }),
+      ev("turn_error", { message: notice }),
+      ev("stream_end"),
+    ]);
+    expect(t.items.slice(-2)).toMatchObject([
+      { kind: "text", text: report },
+      { kind: "notice", tone: "error", text: notice },
+    ]);
+    expect(t.running).toBe(false);
+  });
+
+  it("reopened: the notes to the model stay hidden, the results, the report and the reason show", () => {
+    const t = fromMessages(stored);
+    expect(t.items.filter((i) => i.kind === "user")).toHaveLength(1);
+    const words = JSON.stringify(t.items);
+    expect(words).not.toContain("[Gary: no progress]");
+    expect(words).not.toContain("[Gary: stopped]");
+    expect(t.items.at(-1)).toMatchObject({ kind: "text", text: `${report}\n\n${notice}` });
+    const rows = t.items.flatMap((i) => (i.kind === "tools" ? i.tools : []));
+    expect(rows.map((r) => r.status)).toEqual(["ok", "ok", "ok"]);
+  });
+
+  it("the next turn starts after the stop, not inside it", () => {
+    const next: StoredMessage[] = [...stored, { role: "user", content: [{ type: "text", text: "continue" }] }];
+    expect(beforeRunningTurn(next)).toEqual(next);
+    // and while the stopped turn itself is replayed, it starts at the owner's message
+    expect(beforeRunningTurn(stored)).toHaveLength(1);
+  });
+});
