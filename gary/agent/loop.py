@@ -1153,7 +1153,7 @@ class Agent:
             result = outputs.get(call["id"])
             if result is not None:
                 name, args = call.get("name", ""), call.get("input")
-                watch.observe(name, args, result.output, result.is_error)
+                watch.observe(name, args, result.output, result.is_error, result.attachments)
         verdict = watch.verdict()
         return verdict if verdict in (NUDGE, STOP) else ""
 

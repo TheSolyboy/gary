@@ -700,3 +700,92 @@ def test_the_daemon_sends_the_stop_and_keeps_it_for_every_app(home, daemon_model
     assert any(STOP_MARK in x for x in _texts(marked[-1]["content"]))
     # "continue" goes on from the stored history
     assert [e["type"] for e in again][-2:] == ["turn_done", "stream_end"]
+
+
+# Gary's computer: found by replaying the watch over a real history, where the only notes and
+# stops it would have given were in long browser sessions ---------------------------------------
+
+
+def _shot(size: int) -> list[dict[str, Any]]:
+    return [{"type": "attachment", "id": f"id{size}", "media_type": "image/jpeg", "size": size}]
+
+
+def test_screenshots_of_a_page_that_changes_are_not_repeats():
+    watch = ProgressWatch(3, 8)
+    kinds = [
+        watch.observe(
+            "computer",
+            {"action": "screenshot"},
+            "Screenshot of https://shop.example/.",
+            False,
+            _shot(40_000 + i),
+        )
+        for i in range(20)
+    ]
+    assert kinds == [NEW] * 20
+    assert watch.verdict() == ""
+
+
+def test_the_same_screenshot_again_and_again_is_a_repeat():
+    watch = ProgressWatch(3, 8)
+    kinds = [
+        watch.observe(
+            "computer",
+            {"action": "screenshot"},
+            "Screenshot of https://shop.example/.",
+            False,
+            _shot(40_000),
+        )
+        for _ in range(4)
+    ]
+    assert kinds == [NEW, REPEAT, REPEAT, REPEAT]
+    assert watch.verdict() == NUDGE
+
+
+def test_acting_on_the_computer_is_never_a_repeat_and_its_wait_is_waiting():
+    watch = ProgressWatch(3, 8)
+    for _ in range(30):
+        assert watch.observe("computer", {"action": "click", "ref": "12"}, "Clicked.") == NEUTRAL
+        assert watch.observe("computer", {"action": "scroll", "dy": 500}, "Scrolled.") == NEUTRAL
+        assert watch.observe("computer", {"action": "key", "key": "Tab"}, "Pressed.") == NEUTRAL
+        assert watch.observe("computer", {"action": "wait", "seconds": 2}, "Waited.") in (
+            NEW,
+            NEUTRAL,
+        )
+        assert watch.verdict() == ""
+
+
+def test_a_browser_job_that_clicks_looks_and_waits_is_left_alone():
+    """Next, look, next, look: the receipts are the same every time, the pages are not."""
+    watch = ProgressWatch(3, 8)
+    for i in range(60):
+        watch.observe("computer", {"action": "click", "ref": "next"}, "Clicked.")
+        watch.observe("computer", {"action": "wait", "seconds": 1}, "Waited.")
+        watch.observe(
+            "computer",
+            {"action": "screenshot"},
+            "Screenshot of https://shop.example/.",
+            False,
+            _shot(30_000 + 17 * i),
+        )
+        assert watch.verdict() == ""
+
+
+def test_clicking_at_a_page_that_never_changes_is_still_caught():
+    watch = ProgressWatch(3, 8)
+    page = "URL: https://shop.example/\nTitle: Shop\n\n" + "[1] Buy now " * 20
+    verdicts = []
+    for _ in range(12):
+        watch.observe("computer", {"action": "click", "ref": "1"}, "Clicked.")
+        watch.observe("computer", {"action": "page"}, page)
+        verdicts.append(watch.verdict())
+    assert NUDGE in verdicts and STOP in verdicts
+
+
+def test_a_failed_step_on_the_computer_counts_like_any_failure():
+    watch = ProgressWatch(3, 8)
+    kinds = [
+        watch.observe("computer", {"action": "click", "ref": "9"}, "No element 9.", True)
+        for _ in range(3)
+    ]
+    assert kinds == [NEW, REPEAT, REPEAT]

@@ -22,11 +22,18 @@ Some calls are never counted against the turn:
   first (``sleep 30; gh run view``). A wait that brings new output is progress; one that brings
   the same is not a repeat. Deliberate polling stays possible; the step limit still bounds it.
 - ``todo``, ``suggest`` and ``clarify``, which organise the turn.
+- a step on Gary's computer that acts rather than looks (a click, a key, typing, scrolling): its
+  result is only "Clicked." or "Scrolled.", the same every time, and says nothing about what it
+  changed. The ``page`` or ``screenshot`` after it does. Its ``wait`` is waiting, as above.
 - a call whose input differs from every earlier one with the same result, when the input says
   what was asked (every tool but the terminal: a path, a URL, a query), or when the terminal's
   output is short (``[no output]``, a hash, ``SAME``): two different files with the same short
   text are two answers. Only a long terminal output is a repeat whatever the command was: that
   is the loop the issue saw.
+
+A result that comes with a picture (a screenshot) is told apart by the picture, not by its
+caption: "Screenshot of <url>." is the same text for every state of a page. The watch has the
+file's type and size, which differ for two different pictures and are the same for the same one.
 
 The watch keeps fingerprints, not outputs, and lives for one turn.
 """
@@ -46,6 +53,9 @@ NEUTRAL_TOOLS = frozenset({"todo", "suggest", "clarify"})
 TERMINAL = "terminal"
 PROCESS = "process"
 POLL_ACTIONS = frozenset({"wait", "read", "list"})
+COMPUTER = "computer"
+# What the computer tool looks with; every other action of it acts, and its result says nothing.
+COMPUTER_LOOKS = frozenset({"page", "screenshot", "open"})
 # A terminal output shorter than this (normalized) says too little to count as a repeat when
 # the command differs: "[no output]", "SAME", a hash.
 SHORT = 80
@@ -99,6 +109,8 @@ def is_poll(name: str, args: Any) -> bool:
         return False
     if name == PROCESS:
         return args.get("action") in POLL_ACTIONS
+    if name == COMPUTER:
+        return args.get("action") == "wait"
     if name == TERMINAL:
         command = str(args.get("command") or "")
         return any(float(m.group(1)) > 0 for m in _SLEEP.finditer(command))
@@ -111,6 +123,27 @@ def _digest(*parts: str) -> str:
         h.update(part.encode("utf-8", "replace"))
         h.update(b"\0")
     return h.hexdigest()
+
+
+def acts(name: str, args: Any) -> bool:
+    """A call whose result is a receipt, not an answer: a step on Gary's computer other than
+    looking at it."""
+    return (
+        name == COMPUTER
+        and isinstance(args, dict)
+        and args.get("action") not in COMPUTER_LOOKS
+        and args.get("action") != "wait"
+    )
+
+
+def _pictures(attachments: Any) -> str:
+    """What came with the result besides its text, as far as the watch can tell files apart:
+    their type and size. The id is new for every file, so it says nothing."""
+    if not isinstance(attachments, list):
+        return ""
+    return " ".join(
+        f"{a.get('media_type')}:{a.get('size')}" for a in attachments if isinstance(a, dict)
+    )
 
 
 def _input(args: Any) -> str:
@@ -141,11 +174,21 @@ class ProgressWatch:
         while len(self._seen) > MAX_SEEN:
             self._seen.pop(next(iter(self._seen)))
 
-    def observe(self, name: str, args: Any, output: str, is_error: bool = False) -> str:
+    def observe(
+        self,
+        name: str,
+        args: Any,
+        output: str,
+        is_error: bool = False,
+        attachments: Any = None,
+    ) -> str:
         """Note one call's result; returns new, repeat or neutral."""
-        if name in NEUTRAL_TOOLS:
+        if name in NEUTRAL_TOOLS or (acts(name, args) and not is_error):
             return NEUTRAL
         text = normalize(output)
+        pictures = _pictures(attachments)
+        if pictures:
+            text = f"{text} <with {pictures}>"
         flag = "error" if is_error else "ok"
         result = _digest(name, flag, text)
         call = _digest(name, flag, _input(args), text)
