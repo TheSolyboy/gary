@@ -1101,12 +1101,16 @@ struct AppearancePage: View {
         Section {
             if app.canTheme {
                 let theme = Look.shared.theme
+                let own = Look.shared.wornID == defaultThemeID
+                // Gary's own look by the app's words; a theme as a theme: in quotes, with its id
+                let shown = own ? ownLookName : themeLabel(name: theme.name, id: Look.shared.wornID)
                 VStack(alignment: .leading, spacing: 10) {
-                    ThemePreviewView(theme: theme, name: theme.name, height: 132)
+                    ThemePreviewView(theme: theme, name: shown, height: 132)
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(theme.name).font(Typeface.headline)
-                            Text("by \(theme.author)").font(Typeface.small).foregroundStyle(Palette.muted)
+                            Text(shown).font(Typeface.headline)
+                                .accessibilityIdentifier("appearance-theme")
+                            Text("by \(own ? theme.author : quotedThemeName(theme.author))").font(Typeface.small).foregroundStyle(Palette.muted)
                             if !choicesLine(theme).isEmpty {
                                 Text(choicesLine(theme)).font(Typeface.chip).foregroundStyle(Palette.dim)
                                     .fixedSize(horizontal: false, vertical: true)

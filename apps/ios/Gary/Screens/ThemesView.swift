@@ -114,17 +114,26 @@ struct ThemesView: View {
         let active = app.themeList?.active == entry.id
         let previewed = Look.shared.previewing == entry.id
         let link = entry.source == "market" ? repoLink(entry.repo, path: entry.path, sha: entry.sha) : nil
+        let own = entry.id == defaultThemeID
+        // Gary's own look is named by the app; every theme by its name in quotes, with its id
+        let shown = own ? ownLookName : quotedThemeName(entry.usable?.name)
         return VStack(alignment: .leading, spacing: 8) {
-            ThemePreviewView(theme: theme, name: entry.name)
+            ThemePreviewView(theme: theme, name: shown)
             HStack(spacing: 8) {
-                Text(entry.name).font(Typeface.headline).lineLimit(1)
+                Text(shown).font(Typeface.headline).lineLimit(1)
+                    .accessibilityIdentifier("theme-name")
                 if active { Chip(text: "active", tone: .ok).accessibilityIdentifier("theme-active") }
                 if previewed { Chip(text: "previewing", tone: .running) }
                 if restyles(theme) { layoutChip.accessibilityIdentifier("theme-restyles") }
                 Spacer(minLength: 0)
             }
+            if !own {
+                Text(printableThemeText(entry.id)).font(Typeface.mono(12)).foregroundStyle(Palette.dim)
+                    .lineLimit(1).truncationMode(.middle)
+                    .accessibilityIdentifier("theme-id")
+            }
             if let theme {
-                Text("by \(theme.author) · v\(theme.version) · \(theme.scheme)")
+                Text("by \(own ? theme.author : quotedThemeName(theme.author)) · v\(theme.version) · \(theme.scheme)")
                     .font(Typeface.small).foregroundStyle(Palette.muted)
                 if !theme.description.isEmpty {
                     Text(theme.description).font(Typeface.small).foregroundStyle(Palette.text)
@@ -180,7 +189,7 @@ struct ThemesView: View {
     private func removeAsk(_ entry: ThemeEntry) -> some View {
         let ink = Look.shared.card
         return VStack(alignment: .leading, spacing: 8) {
-            Text("Remove \(entry.name) from Gary?").font(Typeface.callout)
+            Text("Remove the theme \(themeLabel(name: entry.usable?.name, id: entry.id)) from Gary?").font(Typeface.callout)
                 .foregroundStyle(ink.paint.text)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
@@ -302,10 +311,13 @@ struct ThemesView: View {
 
     private func marketCard(_ t: MarketTheme) -> some View {
         let previewed = Look.shared.previewing == t.id
+        // a refused one is named by the app (refusedThemeName); every other by its name in quotes
+        let shown = t.refusal == nil ? quotedThemeName(t.name) : t.name
         return VStack(alignment: .leading, spacing: 8) {
-            ThemePreviewView(theme: t.theme, name: t.name)
+            ThemePreviewView(theme: t.theme, name: shown)
             HStack(spacing: 8) {
-                Text(t.name).font(Typeface.headline).lineLimit(1)
+                Text(shown).font(Typeface.headline).lineLimit(1)
+                    .accessibilityIdentifier("theme-name")
                 if t.installed && !t.update { Chip(text: "installed") }
                 if t.update { Chip(text: "update", tone: .running) }
                 if previewed { Chip(text: "previewing", tone: .running) }
@@ -369,9 +381,9 @@ struct ThemesView: View {
         }
     }
 
-    /// "by someone · v1.0 · dark" (the scheme when the theme could be read).
+    /// "by “someone” · v1.0 · dark" (the scheme when the theme could be read).
     private func byLine(_ t: MarketTheme) -> String {
-        var line = "by " + t.author + " · v" + t.version
+        var line = (t.author.isEmpty ? "" : "by " + quotedThemeName(t.author) + " · ") + "v" + t.version
         if let theme = t.theme { line += " · " + theme.scheme }
         return line
     }
@@ -622,8 +634,10 @@ struct PreviewBar: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Image(systemName: "eye").font(.system(size: 13)).foregroundStyle(ink.paint.orange)
-                Text("Previewing \(Text(Look.shared.theme.name).bold())")
-                    .font(Typeface.callout).lineLimit(1)
+                // a theme is always shown as a theme: its name in quotes, with its id
+                Text("Previewing the theme \(Text(quotedThemeName(Look.shared.theme.name)).bold()) (\(printableThemeText(id)))")
+                    .font(Typeface.callout).lineLimit(2)
+                    .accessibilityIdentifier("previewing-name")
                     .foregroundStyle(ink.paint.text)
                 if Look.shared.pictureLoading {
                     ProgressView().controlSize(.mini).tint(ink.paint.orange)

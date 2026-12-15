@@ -55,6 +55,45 @@ public func themePictureType(_ data: Data) -> String? {
     return nil
 }
 
+/// Whether a theme's picture is still, read from its chunks as gary/themes/schema.py
+/// `image_facts` reads them: a PNG with an `acTL`, `fcTL` or `fdAT` chunk anywhere, or a WebP with
+/// the VP8X animation flag or an `ANIM` or `ANMF` chunk, is animated, and so is not still; a file
+/// whose chunks run past its end is not either. A JPEG has no frames. (The phone draws only a
+/// picture's first frame anyway; a theme's pictures are still, and one that is not is not drawn.)
+public func themePictureIsStill(_ data: Data) -> Bool {
+    let b = [UInt8](data)
+    func text(_ at: Int) -> String { String(decoding: b[at..<(at + 4)], as: UTF8.self) }
+    switch themePictureType(data) {
+    case "image/png":
+        var at = 8
+        while at + 8 <= b.count {
+            let length = Int(b[at]) << 24 | Int(b[at + 1]) << 16 | Int(b[at + 2]) << 8 | Int(b[at + 3])
+            let kind = text(at + 4)
+            let end = at + 12 + length
+            if end > b.count { return false }
+            if kind == "acTL" || kind == "fcTL" || kind == "fdAT" { return false }
+            at = end
+            if kind == "IEND" { break }
+        }
+        return at > 8
+    case "image/webp":
+        if b.count >= 21 && text(12) == "VP8X" && b[20] & 0x02 != 0 { return false }
+        var at = 12
+        while at + 8 <= b.count {
+            let size = Int(b[at + 4]) | Int(b[at + 5]) << 8 | Int(b[at + 6]) << 16 | Int(b[at + 7]) << 24
+            if at + 8 + size > b.count { return false }
+            let kind = text(at)
+            if kind == "ANIM" || kind == "ANMF" { return false }
+            at += 8 + size + (size & 1)
+        }
+        return true
+    case "image/jpeg":
+        return true
+    default:
+        return false
+    }
+}
+
 /// The picture kept on the phone for the next launch: its key next to its bytes, so a picture of
 /// another theme (or an older rev) is never shown.
 public struct KeptPicture: Sendable, Equatable {

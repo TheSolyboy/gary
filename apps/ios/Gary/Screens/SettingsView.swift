@@ -92,7 +92,10 @@ struct SettingsView: View {
             let on = channels.filter(\.enabled).map { $0.name.capitalized }
             return on.isEmpty ? "off" : on.joined(separator: ", ")
         case .appearance:
-            return app.canTheme ? Look.shared.theme.name + " · " + app.motion.label : app.motion.label
+            guard app.canTheme else { return app.motion.label }
+            // Gary's own look by the app's words, a theme as a theme (in quotes)
+            let worn = Look.shared.wornID == defaultThemeID ? ownLookName : quotedThemeName(Look.shared.theme.name)
+            return worn + " · " + app.motion.label
         case .voice:
             return VoiceInput.choices.first { $0.id == app.speechLanguage }?.name ?? "Automatic"
         case .notifications:
