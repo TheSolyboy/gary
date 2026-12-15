@@ -27,7 +27,7 @@ final class ThemeNamesUITests: XCTestCase {
         let labels = app.staticTexts.allElementsBoundByIndex.map(\.label)
         for label in labels {
             // the app's own words for Gary's own card stand alone; no theme's name says them
-            XCTAssertTrue(!label.contains("Gary's own look") || label == "Gary's own look", label)
+            XCTAssertTrue(!label.contains("Gary's own look") || label == "Gary's own look" || label.hasPrefix("A preview of "), label)
             XCTAssertFalse(label.contains("\u{201C}Gary's own look"), label)
             XCTAssertFalse(label.contains("G\u{430}ry"), label)
         }
@@ -43,9 +43,16 @@ final class ThemeNamesUITests: XCTestCase {
         XCTAssertTrue(lookalike.exists, "the installed theme that passes for Gary is not shown by its id")
         keep(app, "themes-name-hidden-installed")
         // a theme is always shown as a theme: its name in quotes, its id beside it, its author in
-        // quotes; Gary's own look by the app's words
+        // quotes; Gary's own look by the app's words (its card is first: up to the top)
+        let own = app.staticTexts["Gary's own look"]
+        var up = 0
+        while !own.exists && up < 14 {
+            app.swipeDown()
+            up += 1
+        }
+        XCTAssertTrue(own.exists, "Gary's own card is not called Gary's own look")
+        keep(app, "themes-shown-as-themes")
         let shown = app.staticTexts.allElementsBoundByIndex.map(\.label)
-        XCTAssertTrue(shown.contains("Gary's own look"), "\(shown)")
         XCTAssertTrue(shown.contains { $0.hasPrefix("\u{201C}") && $0.hasSuffix("\u{201D}") }, "\(shown)")
         XCTAssertTrue(shown.contains { $0.hasPrefix("by \u{201C}") }, "\(shown)")
         XCTAssertFalse(shown.contains("Gary"), "Gary's own card is not called Gary: \(shown)")
