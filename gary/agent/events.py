@@ -240,11 +240,13 @@ class StepUsage:
 @dataclass(frozen=True)
 class ContextCompacted:
     """The session was compacted. ``summarized`` is False when no usable summary came back and
-    pruning tool results, the fallback, was all that happened."""
+    pruning tool results, the fallback, was all that happened. ``notice`` (newer servers) says
+    why the compaction could not make enough room, when it could not: a client shows it."""
 
     tokens_before: int
     tokens_after: int
     summarized: bool
+    notice: str = ""
 
 
 @dataclass(frozen=True)

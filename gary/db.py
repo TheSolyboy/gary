@@ -366,6 +366,11 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE usage ADD COLUMN side INTEGER NOT NULL DEFAULT 0;
     """,
+    # 20: a compaction inside a long turn keeps the user's message that opened the turn, word
+    # for word, although it lies in the stretch the summary stands in for. NULL: none kept.
+    """
+    ALTER TABLE compactions ADD COLUMN kept_id INTEGER;
+    """,
 ]
 
 
