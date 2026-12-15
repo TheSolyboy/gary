@@ -53,6 +53,7 @@ model = "anthropic/claude-opus-5-5"
 # effort = "medium"        # low, medium, high, xhigh or max. Anthropic only. /effort overrides it per session.
 # max_tokens = 64000
 # max_steps = 200          # model requests per turn before Gary stops and asks
+#                          # (a turn that goes in circles stops sooner: see [progress])
 
 # anthropic, openai and openrouter exist already and read ANTHROPIC_API_KEY, OPENAI_API_KEY and
 # OPENROUTER_API_KEY. Add a table to change one, or to add an OpenAI-compatible server.
@@ -897,6 +898,45 @@ for counts as one should finding. A failed review shows its error on the review 
 turn ends as usual. Stop stops the review and the fix turn too. Subagents, scheduled jobs,
 background notes and spoken turns (voice mode) are never reviewed. Each review is extra model calls on every turn that changes
 code.
+
+## Going in circles
+
+On by default. A model can keep calling tools without learning anything: reading the same log
+again and again through `head`, `tr`, `od` and `md5sum`, each command a little different from
+the last. Gary watches what the calls *return*, not the calls themselves
+(`gary/agent/progress.py`): each result is normalized (timestamps, PIDs, durations, memory
+addresses and spacing taken out) and fingerprinted, and a result the turn has already seen
+brought nothing new.
+
+```toml
+[progress]
+enabled = true
+nudge_after = 3   # 1 to 100: tell the model at this score
+stop_after = 8    # 0 to 500, above nudge_after: end the turn at this score; 0 never ends it
+```
+
+The score: a tool call that brought nothing new adds one, a call that brought something new
+takes one off, and it never goes below zero. So a turn that mixes a little news into a lot of
+repeating is still noticed, and one that repeats now and then between real work is not. At
+`nudge_after` the model gets a note with that round's results: its last calls returned nothing
+new, so do something different or report. The score then starts again from `nudge_after`, so
+the turn ends only after `stop_after - nudge_after` more calls that bring nothing new (five by
+default), and never in the step that was told: a burst of repeats in one step costs a note, not
+the turn. Compaction forgets what the turn has seen, since the model may need to read it again.
+When the turn ends, Gary asks once more, with no tool run after it, for what the model found, and
+then the turn ends with `Stopped: no progress` in the chat, the way the step limit (`max_steps`)
+ends one: the same error in the terminal, the apps and a push, and the same notice kept in the
+history. Say "continue" to go on; the next turn starts with a clean slate.
+
+Never counted against a turn: waiting on purpose (the `process` tool's `wait`, `read` and
+`list`, and a command with a `sleep` in it, like `sleep 30; tail -n 3 build.log`), which is
+progress when the output changed and neutral when it did not; `todo`, `suggest` and `clarify`;
+the same result for a different path, URL or query (two files that happen to be alike); and a
+short terminal output (`[no output]`, a hash, `SAME`) from a different command. A long terminal
+output is a repeat whatever the command was, because that is the loop this catches. Subagents,
+review turns, jobs and dreams get the same check: a subagent that is stopped hands its parent
+what it found, with the reason, and the parent decides. The notes to the model are stored with
+the tool results (marked `progress`), so the apps show the results but not the notes.
 
 ## Session titles
 
