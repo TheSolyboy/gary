@@ -371,8 +371,8 @@ struct NoProgressTests {
         t.apply([
             ev("tool_started", ["id": "c", "name": "terminal", "summary": "journalctl -u web"]),
             ev("tool_finished", ["id": "c", "name": "terminal", "is_error": false, "seconds": 0.1, "preview": "Dec 15"]),
-            ev("text_delta", ["text": NoProgressTests.report]),
-            ev("turn_error", ["message": NoProgressTests.notice]),
+            ev("text_delta", ["text": .string(NoProgressTests.report)]),
+            ev("turn_error", ["message": .string(NoProgressTests.notice)]),
             ev("stream_end"),
         ])
         let last = t.items.count - 1
