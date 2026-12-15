@@ -321,7 +321,12 @@ def test_fill_card_takes_the_security_code_from_the_owner_once(setup):
     fill = next(c for c in box.calls if c["op"] == "fill")
     assert {f["ref"]: f["value"] for f in fill["fields"]}["4"] == "737"
     assert CARD not in result.output and "737" not in result.output
-    assert "737" not in json.dumps(agent.store.trust_log(session_id=session.id))
+    # the log's own clock and ids are numbers too: for some hours of some days they hold "737"
+    logged = [
+        {k: v for k, v in entry.items() if k not in ("id", "ts", "ms", "session_id")}
+        for entry in agent.store.trust_log(session_id=session.id)
+    ]
+    assert "737" not in json.dumps(logged)
 
 
 def test_the_owner_s_control_pauses_the_agent_and_hides_what_was_typed(setup):
