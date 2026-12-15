@@ -278,6 +278,23 @@ def test_bad_requests_get_clear_answers(api, provider):
     assert back.json()["effort"] is None
 
 
+def test_a_session_is_compacted_over_the_api(api, provider, home):
+    session_id = new_session(api)
+    store = Store(home / "gary.db")
+    for index in range(30):
+        role = "user" if index % 2 == 0 else "assistant"
+        words = f"melding {index} " + "ord " * 100
+        store.add_message(session_id, role, [{"type": "text", "text": words}])
+    provider.turns = [text_turn("## Goal\nManuell oppsummering.")]
+
+    result = api.post(f"/v1/sessions/{session_id}/compact").json()["result"]
+
+    assert result["summarized"] and result["messages_before"] == 30
+    assert store.latest_compaction(session_id).reason == "manual"
+    assert store.context(session_id)[3]["content"][0]["text"].endswith("Manuell oppsummering.")
+    store.close()
+
+
 def test_jobs_over_the_api(api, provider, home):
     store = Store(home / "gary.db")
     JobStore(store).add(name="Rapport", schedule="@daily", prompt="Lag rapport")

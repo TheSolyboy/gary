@@ -233,7 +233,8 @@ async def _one(
         out.emit(
             "notice",
             kind="compacted",
-            message=f"{event.tokens_before} -> {event.tokens_after} tokens",
+            message=f"{event.tokens_before} -> {event.tokens_after} tokens"
+            + (f". {event.notice}" if event.notice else ""),
         )
     elif isinstance(event, TurnDone):
         turn.stop_reason = event.stop_reason

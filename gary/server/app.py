@@ -469,7 +469,10 @@ USAGE_DAYS_MAX = 366
 #     `compacting`), and `compression` {enabled, threshold, min, max} in /v1/config with PATCH
 #     compression: {threshold}, which sets the share of the window where compaction starts, and
 #     `compact_due` on a session (the next message will compact it).
-API_LEVEL = 32
+# 33: `notice` on `context_compacted`: why a compaction could not make enough room, when it could
+#     not (docs/config.md, Compaction of long sessions). Absent from older daemons; an older app
+#     ignores it. A compaction may now also come inside a long turn, between tool rounds.
+API_LEVEL = 33
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024

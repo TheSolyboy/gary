@@ -335,6 +335,7 @@ class TrustChecker:
                     cache_write_tokens=usage.cache_write_tokens,
                     first_token_ms=None,
                     total_ms=ms,
+                    side=True,  # the session's context size is not this request's
                 )
         try:
             answer = parse_answer(text)

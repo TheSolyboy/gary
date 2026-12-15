@@ -1007,6 +1007,10 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
         after: Number(event.tokens_after ?? 0),
         summarized: Boolean(event.summarized),
       });
+      // why the compaction could not make enough room, when it could not (API 32)
+      if (typeof event.notice === "string" && event.notice) {
+        t.items.push({ kind: "notice", key: key(t), tone: "muted", text: event.notice });
+      }
       break;
     case "retrying": {
       const last = t.items[t.items.length - 1];

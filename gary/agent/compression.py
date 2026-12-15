@@ -1,14 +1,34 @@
 """Compaction of long sessions, as described under "Compaction of long sessions" in docs/config.md.
 
 When a session passes a share of the model's context window, the middle of the conversation is
-first pruned (large tool results shortened) and, if that is not enough, replaced by a summary
-written by a helper model. The first and last messages stay as they are. The session keeps its
-id, and the original messages stay in SQLite, searchable and viewable; only the view that is
-sent to the model changes.
+replaced by a summary written by a helper model, and large tool results in what is kept are
+shortened. The first and last messages stay as they are. The session keeps its id, and the
+original messages stay in SQLite, searchable and viewable; only the view that is sent to the
+model changes.
 
 The behaviour follows the context compressor in Hermes Agent (MIT, Copyright (c) 2025 Nous
-Research): prune before summarizing, protect head and tail, update the previous summary instead
-of summarizing it again, and keep verified facts apart from assumptions. No code is copied.
+Research): protect head and tail, update the previous summary instead of summarizing it again,
+and keep verified facts apart from assumptions. No code is copied.
+
+Pruning is never the whole compaction. Gary used to stop after pruning when that was enough;
+then the session was back over the threshold a few turns later and was pruned again, and every
+pruning rewrote earlier turns, so the provider's prompt cache was written again from that point
+at every one of those turns. Gary now always summarizes down towards
+``target_ratio``, which leaves a long run of turns where nothing that was sent before changes.
+Pruning on its own is only the fallback when no usable summary comes back.
+
+A long turn is compacted like any other part of the conversation. One job can take a hundred
+tool rounds in a single turn, so the cut may fall inside the turn that is running: the tail is
+then its newest rounds (a call never apart from its result), the older rounds of the turn go
+into the summary, and the user's message that opened the turn is kept word for word just before
+the summary (``Plan.kept``), with its attachments. The turn goes on after one compaction. Gary
+used to keep the whole running turn as the tail, so inside a long turn nothing could be
+summarized and only trims were left: about one every few tool calls, each rewriting the history.
+
+A compaction must leave room: at least ``MIN_ROOM`` of the trigger between what it leaves and the
+trigger. When the system prompt and the tools take so much of the trigger that no compaction can,
+the next one waits until the session has grown by that much again (never past ``HARD_LIMIT`` of
+the window), and the user is told why, instead of compacting again a few tool calls later.
 
 One thing differs from Hermes because of the Anthropic API: a thinking block is only valid in
 the exact conversation that produced it, so rewriting earlier turns invalidates every thinking
@@ -27,6 +47,7 @@ from typing import Any
 from gary.config import CompressionConfig, Config, ConfigError
 from gary.providers import base as wire
 from gary.store import THINKING_BLOCKS, ContextRow, Session, Store, summary_message
+from gary.strings import t
 
 CHARS_PER_TOKEN = 4
 DEFAULT_WINDOW = 128_000
@@ -49,6 +70,11 @@ TAIL_PRUNE_MIN_CHARS = 1_500
 MIN_MIDDLE_TOKENS = 1_000
 # What the summarizer sees of each tool result.
 RENDER_RESULT_CHARS = 2_000
+# A compaction has made enough room when it leaves at least this share of the trigger free below
+# it. When it cannot, the next compaction waits until the session has grown by that much again,
+# but never past this share of the window.
+MIN_ROOM = 0.25
+HARD_LIMIT = 0.9
 
 
 # Claude models with a 1M-token window. Other Claude models have 200K.
@@ -122,6 +148,8 @@ class CompactionResult:
     attempts: int
     messages_before: int
     messages_after: int
+    # set when the compaction could not leave MIN_ROOM below the trigger: why, for the user
+    notice: str = ""
 
 
 @dataclass(frozen=True)
@@ -129,6 +157,9 @@ class Plan:
     head: list[ContextRow]
     middle: list[ContextRow]
     tail: list[ContextRow]
+    # the user's message that opened the turn the tail is part of, when the cut fell inside
+    # that turn: kept as it is, between the head and the summary
+    kept: ContextRow | None = None
 
 
 def context_window(model_spec: str, config: CompressionConfig) -> int:
@@ -159,6 +190,10 @@ def estimate_tokens(contents: list[list[dict[str, Any]]]) -> int:
     return chars // CHARS_PER_TOKEN + extra
 
 
+def _number(value: int) -> str:
+    return f"{value:,}".replace(",", " ")
+
+
 def _has(row: ContextRow, kind: str) -> bool:
     return any(block.get("type") == kind for block in row.content)
 
@@ -169,19 +204,37 @@ def _is_user_text(row: ContextRow) -> bool:
     )
 
 
+def _opening(rows: list[ContextRow], turn_id: int | None) -> int | None:
+    """The position of the user's message that opened the newest turn: ``turn_id`` when the
+    loop says which one it is, else the newest user message that is not tool results."""
+    for index in range(len(rows) - 1, -1, -1):
+        row = rows[index]
+        if (
+            row.id == turn_id
+            if turn_id is not None
+            else (row.role == "user" and not _has(row, "tool_result"))
+        ):
+            return index
+    return None
+
+
 def plan(
     rows: list[ContextRow],
     config: CompressionConfig,
     *,
     tail_tokens: int | None = None,
     measure: Callable[[ContextRow], int] | None = None,
+    turn_id: int | None = None,
 ) -> Plan | None:
     """Split the conversation into a protected head, a middle to compact and a protected tail.
 
     The tail is at most ``protect_last_n`` messages. With ``tail_tokens`` it also stops growing
     once it would pass that size (with some slack), as long as it has ``TAIL_MIN`` messages. A
-    tool call and its result are never separated, and the tail always holds at least one message
-    the user wrote. Returns None when there is nothing between head and tail.
+    tool call and its result are never separated. The user's newest message is always kept:
+    without ``tail_tokens`` the tail grows back to it, as it always did; with them the tail
+    stays its size, and when that cuts into a turn, the message that opened the turn (``turn_id``
+    when given) is kept on its own as ``Plan.kept``. Returns None when there is nothing to
+    summarize between head and tail.
     """
     originals = [row for row in rows if row.id is not None]
     head_end = min(config.protect_first_n, len(originals))
@@ -200,14 +253,25 @@ def plan(
             used += cost
             start -= 1
         tail_start = start
-    while tail_start > head_end and not any(_is_user_text(r) for r in originals[tail_start:]):
-        tail_start -= 1
+    else:
+        while tail_start > head_end and not any(_is_user_text(r) for r in originals[tail_start:]):
+            tail_start -= 1
     while tail_start > head_end and _has(originals[tail_start], "tool_result"):
         tail_start -= 1
 
+    kept = None
+    opening = _opening(originals, turn_id) if tail_tokens is not None else None
+    if opening is not None and head_end <= opening < tail_start:
+        if opening == tail_start - 1:
+            tail_start = opening  # nothing of the turn would be summarized: keep it whole
+        else:
+            kept = originals[opening]
     if tail_start <= head_end or tail_start >= len(originals):
         return None
-    return Plan(originals[:head_end], originals[head_end:tail_start], originals[tail_start:])
+    middle = [row for row in originals[head_end:tail_start] if row is not kept]
+    if not middle:
+        return None
+    return Plan(originals[:head_end], middle, originals[tail_start:], kept)
 
 
 def strip_thinking(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -306,6 +370,15 @@ def with_tasks(summary: str, todos: list[dict[str, str]]) -> str:
     return f"{summary}\n\n{TASKS_HEADING}\n{render(todos)}"
 
 
+IN_TURN_RULES = (
+    "The agent is in the middle of a turn: the user's message below started it, and the last "
+    "turns you are given are its work on that message so far. The message itself is kept word "
+    "for word next to your summary, so do not copy it. The agent goes on from your summary and "
+    'its newest few tool calls, so under "In progress" say exactly what it has done for this '
+    "message, what it found, and what it was in the middle of when these turns end."
+)
+
+
 def build_summary_prompt(
     *,
     previous: str | None,
@@ -313,9 +386,14 @@ def build_summary_prompt(
     today: date,
     budget_tokens: int,
     todos: list[dict[str, str]] | None = None,
+    request: str | None = None,
 ) -> str:
+    """``request``: the opening message of a turn that is still running, when the cut fell
+    inside it (it is kept as it is; the summary must carry the work done on it)."""
     words = budget_tokens * 3 // 4
     parts = [f"Today's date: {today.isoformat()}", ""]
+    if request is not None:
+        parts += [IN_TURN_RULES, "", "<current_request>", request, "</current_request>", ""]
     if todos:
         from gary.tools.todo import render
 
@@ -390,28 +468,58 @@ class Compressor:
     def trigger_tokens(self, model_spec: str) -> int:
         return int(context_window(model_spec, self.settings) * self.settings.threshold)
 
+    def room(self, model_spec: str) -> int:
+        """What a compaction must leave free below the trigger to count as enough."""
+        return max(int(self.trigger_tokens(model_spec) * MIN_ROOM), 1)
+
+    def due_tokens(self, session: Session) -> int:
+        """The size at which the next compaction is due: the trigger, or, when the last
+        compaction could not leave ``room`` below it, that much more than what it left (never
+        past ``HARD_LIMIT`` of the window). So a compaction never comes back a few tool calls
+        after the last one."""
+        last = self.store.latest_compaction(session.id)
+        return self._due_after(session.model, last.tokens_after if last else 0)
+
+    def _due_after(self, model_spec: str, tokens_after: int) -> int:
+        trigger = self.trigger_tokens(model_spec)
+        room = self.room(model_spec)
+        if tokens_after <= trigger - room:
+            return trigger
+        hard = int(context_window(model_spec, self.settings) * HARD_LIMIT)
+        return max(trigger, min(tokens_after + room, hard))
+
     def should_compact(self, session: Session) -> bool:
         if not self.settings.enabled:
             return False
-        trigger = self.trigger_tokens(session.model)
-        if self.store.context_tokens(session.id) < trigger:
-            return False
-        # If the last compaction did not get below the trigger, wait until the session has grown
-        # by a tenth of the trigger instead of trying again at every step.
-        last = self.store.latest_compaction(session.id)
-        if last and last.tokens_after >= trigger:
-            grown = self.store.context_tokens(session.id) - last.tokens_after
-            if grown < max(trigger // 10, 1):
-                return False
-        return True
+        return self.store.context_tokens(session.id) >= self.due_tokens(session)
+
+    def past_hard_limit(self, session: Session) -> bool:
+        """The session is so full that its next request may not fit: a spoken turn, which
+        otherwise leaves compaction to the next typed turn, trims it then."""
+        window = context_window(session.model, self.settings)
+        return self.settings.enabled and self.store.context_tokens(session.id) >= int(
+            window * HARD_LIMIT
+        )
 
     async def compact(
-        self, session: Session, *, force: bool = False, today: date | None = None
+        self,
+        session: Session,
+        *,
+        force: bool = False,
+        today: date | None = None,
+        turn_id: int | None = None,
+        summarize: bool = True,
     ) -> CompactionResult | None:
         """Compact the session now. Returns None when there is nothing to compact.
 
-        ``force`` is the manual ``/komprimer``: it always asks for a summary instead of stopping
-        when pruning alone got the session under the limit.
+        A compaction summarizes: pruning alone would get under the threshold for a few turns
+        only, and each pruning rewrites earlier turns (see the module's header). It is used on
+        its own only when the summary fails, gains nothing, or there is too little to summarize.
+
+        ``force`` is the manual ``/compress``: it summarizes even a middle too small to be worth
+        it, and is recorded as "manual". ``turn_id``: the message that opened the turn that is
+        running, when the loop compacts between its tool rounds. ``summarize`` False prunes
+        without asking the helper model (a spoken turn, which must not wait for a summary).
         """
         settings = self.settings
         rows = self.store.context_rows(session.id)
@@ -422,11 +530,21 @@ class Compressor:
         tokens_before = self.store.context_tokens(session.id) or estimate_before
         scale = tokens_before / estimate_before
 
+        # The tail gets its share of the trigger. Inside a running turn it gets less when the
+        # system prompt and the tools leave too little of the aim (target_ratio of the window)
+        # for it and a summary: down to the newest TAIL_MIN messages, the best room a compaction
+        # can make while the turn keeps its latest tool calls and their results.
+        tail_tokens = int(trigger * settings.target_ratio)
+        if turn_id is not None:
+            aim = int(window * settings.target_ratio)
+            left = aim - int(fixed_estimate * scale) - SUMMARY_MIN_TOKENS
+            tail_tokens = min(tail_tokens, max(left, 0))
         split = plan(
             rows,
             settings,
-            tail_tokens=int(trigger * settings.target_ratio),
+            tail_tokens=tail_tokens,
             measure=lambda row: int(estimate_tokens([row.content]) * scale),
+            turn_id=turn_id,
         )
         if split is None:
             return None
@@ -436,10 +554,14 @@ class Compressor:
         )
         todos = self.store.todos(session.id)
 
-        # Everything that is kept loses its thinking blocks; the middle is pruned as well.
-        # Large tool results are shortened in the head as well; the messages themselves stay.
+        # Everything that is kept loses its thinking blocks, and large tool results in the head
+        # and the older part of the tail are shortened; the messages themselves stay. The middle
+        # goes to the summarizer as it is (each tool result up to RENDER_RESULT_CHARS); its
+        # pruned form is only used when no summary can be had.
         head = [prune_tool_results(strip_thinking(row.content)) for row in split.head]
-        middle = [prune_tool_results(strip_thinking(row.content)) for row in split.middle]
+        kept = [split.kept.content] if split.kept else []
+        whole = [strip_thinking(row.content) for row in split.middle]
+        middle = [prune_tool_results(content) for content in whole]
         tail = prune_old_tail_results([strip_thinking(row.content) for row in split.tail])
         overrides = {
             int(row.id or 0): content
@@ -452,17 +574,17 @@ class Compressor:
         cut = {
             "head_last_id": int(split.head[-1].id or 0) if split.head else 0,
             "tail_first_id": int(split.tail[0].id or 0),
+            "kept_id": int(split.kept.id or 0) if split.kept else None,
         }
 
-        estimate_pruned = estimate_tokens(head + old_summary + middle + tail) + fixed_estimate
+        # What pruning alone would give: the fallback when there is no usable summary.
+        estimate_pruned = (
+            estimate_tokens(head + kept + old_summary + middle + tail) + fixed_estimate
+        )
         after_prune = int(estimate_pruned * scale)
-        if not force and after_prune < trigger and estimate_pruned < estimate_before:
-            # Pruning alone was enough. The cut from the previous compaction stays where it was.
-            self._record(session, previous, overrides, None, tokens_before, after_prune, 0, "prune")
-            return CompactionResult(tokens_before, after_prune, False, 0, len(rows), len(rows))
 
-        middle_tokens = int(estimate_tokens(old_summary + middle) * scale)
-        if not force and middle_tokens < min(MIN_MIDDLE_TOKENS, trigger // 10):
+        middle_tokens = int(estimate_tokens(old_summary + whole) * scale)
+        if not summarize or (not force and middle_tokens < min(MIN_MIDDLE_TOKENS, trigger // 10)):
             # A summary of this little cannot save anything worth a model call.
             if after_prune < tokens_before:
                 self._record(
@@ -471,21 +593,28 @@ class Compressor:
                 return CompactionResult(tokens_before, after_prune, False, 0, len(rows), len(rows))
             return None
 
-        fixed = int((estimate_tokens(head + tail) + fixed_estimate) * scale)
+        fixed = int((estimate_tokens(head + kept + tail) + fixed_estimate) * scale)
         budget = min(
             max(int(window * settings.target_ratio) - fixed, SUMMARY_MIN_TOKENS),
             SUMMARY_MAX_TOKENS,
             # Never ask for a summary longer than half of what it replaces.
             max(middle_tokens // 2, 1),
         )
+        # The turn that is running when the cut falls inside it: its opening message is kept
+        # (or is in the head, when the turn is the chat's first), and the summary must carry
+        # the work done on it so far.
+        running = split.kept or next(
+            (row for row in split.head if turn_id is not None and row.id == turn_id), None
+        )
         prompt = build_summary_prompt(
             previous=previous_summary,
             turns=render_for_summary(
-                [(row.role, content) for row, content in zip(split.middle, middle, strict=True)]
+                [(row.role, content) for row, content in zip(split.middle, whole, strict=True)]
             ),
             today=today or date.today(),
             budget_tokens=budget,
             todos=todos,
+            request=render_for_summary([("user", running.content)]) if running else None,
         )
 
         summary: str | None = None
@@ -517,12 +646,19 @@ class Compressor:
                 tokens_before, after_prune, False, attempts, len(rows), len(rows)
             )
 
+        in_turn = split.kept is not None
         tokens_after = int(
-            (estimate_tokens(head + [summary_message(summary)] + tail) + fixed_estimate) * scale
+            (
+                estimate_tokens(head + kept + [summary_message(summary, in_turn=in_turn)] + tail)
+                + fixed_estimate
+            )
+            * scale
         )
-        if tokens_after >= min(after_prune, tokens_before):
+        if tokens_after >= tokens_before:
             # The summary came out longer than what it replaces. Keep what pruning gave, if it
-            # gave anything, and never record a compaction that makes the session larger.
+            # gave anything, and never record a compaction that makes the session larger. (A
+            # summary that saves less than pruning would is still taken: it holds more, and it
+            # leaves the turns after it alone until the next threshold.)
             gained = after_prune < tokens_before
             self._record(
                 session,
@@ -543,6 +679,15 @@ class Compressor:
                 len(rows),
             )
         keep = {int(row.id or 0) for row in split.head + split.tail}
+        notice = ""
+        if trigger - tokens_after < self.room(session.model):
+            notice = t(
+                "compaction.little_room",
+                after=_number(tokens_after),
+                trigger=_number(trigger),
+                fixed=_number(int(fixed_estimate * scale)),
+                next=_number(self._due_after(session.model, tokens_after)),
+            )
         self.store.apply_compaction(
             session.id,
             **cut,
@@ -559,7 +704,8 @@ class Compressor:
             True,
             attempts,
             len(rows),
-            len(split.head) + 1 + len(split.tail),
+            len(split.head) + len(kept) + 1 + len(split.tail),
+            notice,
         )
 
     def _record(
@@ -577,6 +723,7 @@ class Compressor:
             session.id,
             head_last_id=previous.head_last_id if previous else 0,
             tail_first_id=previous.tail_first_id if previous else 0,
+            kept_id=previous.kept_id if previous else None,
             summary=summary,
             overrides=overrides,
             tokens_before=tokens_before,
@@ -609,6 +756,7 @@ class Compressor:
                 output_tokens=final.usage.output_tokens,
                 cache_read_tokens=final.usage.cache_read_tokens,
                 cache_write_tokens=final.usage.cache_write_tokens,
+                side=True,
             )
         text = "".join(parts).strip()
         if not text and final is not None:

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
+import itertools
+import json
 from datetime import date
 
 import pytest
 
 from gary.agent.compression import (
     PRUNE_KEEP_CHARS,
+    RENDER_RESULT_CHARS,
+    SUMMARIZER_SYSTEM,
     Compressor,
     build_summary_prompt,
     context_window,
@@ -19,7 +24,7 @@ from gary.agent.compression import (
 )
 from gary.agent.events import ContextCompacted, TurnDone
 from gary.config import CompressionConfig
-from gary.providers.base import ProviderError
+from gary.providers.base import Completed, ProviderError, Usage
 from gary.store import SUMMARY_PREFIX, ContextRow, Store
 from tests.conftest import (
     FAKE_MODEL,
@@ -235,7 +240,9 @@ async def test_the_next_compaction_updates_the_previous_summary(small, store):
     assert store.message_count(session.id) == 30 + 2 + 30 + 2  # nothing was thrown away
 
 
-async def test_pruning_alone_is_used_when_it_gives_enough_room(small, store):
+async def test_a_session_that_pruning_alone_would_fit_is_still_summarized(small, store):
+    # Shortening the one big tool result would get this session under the trigger, which used
+    # to be the whole compaction (and the same trim again a few turns later). It is summarized.
     session = store.create_session(model=FAKE_MODEL)
     fill(store, session.id, 6)
     store.add_message(session.id, "assistant", call("big"))
@@ -243,18 +250,20 @@ async def test_pruning_alone_is_used_when_it_gives_enough_room(small, store):
     for index in range(22):
         store.add_message(session.id, "user" if index % 2 else "assistant", text(f"hale {index}"))
     over_the_limit(store, session.id)
-    provider = FakeProvider([text_turn("Svar.")])
+    provider = FakeProvider([text_turn("OPPSUMMERT"), text_turn("Svar.")])
     agent = make_agent(small, store, provider)
 
     events = await collect(agent, session.id, "videre")
 
     compacted = next(e for e in events if isinstance(e, ContextCompacted))
-    assert not compacted.summarized and compacted.tokens_after < 500
-    assert len(provider.requests) == 1  # no helper model was needed
-    sent = provider.requests[0]["messages"]
-    assert len(sent) == 31  # every message is still there
-    shortened = sent[7]["content"][0]["content"]
-    assert len(shortened) < 400 and "old tool output cleared" in shortened
+    assert compacted.summarized and compacted.tokens_after < 500
+    assert store.latest_compaction(session.id).reason == "auto"
+    # The summarizer read the tool result itself, not the first 200 characters of it.
+    asked = provider.requests[0]["messages"][0]["content"][0]["text"]
+    assert "LOGG " * (RENDER_RESULT_CHARS // 5) in asked
+    sent = provider.requests[1]["messages"]
+    assert sent[3]["content"][0]["text"].endswith("OPPSUMMERT")
+    assert "LOGG" not in json.dumps(sent)
     assert store.messages(session.id)[7]["content"][0]["content"] == "LOGG " * 4000
 
 
@@ -280,6 +289,28 @@ async def test_a_failing_summary_is_tried_three_times_then_the_turn_goes_on(smal
     provider.turns = [text_turn("Neste svar.")]
     await collect(agent, session.id, "en gang til")
     assert len(provider.requests) == 5
+
+
+async def test_when_the_summary_fails_pruning_is_the_fallback(small, store):
+    session = store.create_session(model=FAKE_MODEL)
+    fill(store, session.id, 6)
+    store.add_message(session.id, "assistant", call("big"))
+    store.add_message(session.id, "user", result("big", "LOGG " * 4000))
+    fill(store, session.id, 22)
+    over_the_limit(store, session.id)
+    failure = [ProviderError("hjelpemodellen er nede")]
+    provider = FakeProvider([failure, failure, failure, text_turn("Svar likevel.")])
+
+    events = await collect(make_agent(small, store, provider), session.id, "videre")
+
+    compacted = next(e for e in events if isinstance(e, ContextCompacted))
+    assert not compacted.summarized and compacted.tokens_after < compacted.tokens_before
+    assert store.latest_compaction(session.id).reason == "summary_failed"
+    sent = provider.requests[3]["messages"]
+    assert len(sent) == 6 + 2 + 22 + 1  # every message is still there
+    shortened = sent[7]["content"][0]["content"]
+    assert len(shortened) < 400 and "old tool output cleared" in shortened
+    assert store.messages(session.id)[7]["content"][0]["content"] == "LOGG " * 4000
 
 
 async def test_compaction_between_steps_when_a_tool_round_fills_the_window(small, store):
@@ -486,3 +517,113 @@ async def test_kept_messages_lose_their_reasoning_the_same_way(small, store):
     assert sent[1]["content"] == text("første svar")
     assert store.messages(session.id)[1]["content"][0] == reasoning  # the original is kept
     assert strip_thinking([reasoning, *text("x")]) == text("x")
+
+
+# the prompt cache: one real compaction, not a trim every few turns -------------------------------
+
+
+class LongSession:
+    """A model in a long working session. Every typed message makes it read a large file, and
+    then it answers. It reports its input as a provider would (about four characters a token),
+    so the session fills up for real. A request with the summarizer's system prompt is the
+    helper model, asked for a summary. Every request is kept exactly as it was sent."""
+
+    name = "fake"
+
+    def __init__(self, answer_chars: int = 800, summary_chars: int = 2_000) -> None:
+        self.answer_chars = answer_chars
+        self.summary_chars = summary_chars
+        self.requests: list[dict] = []
+        self.calls = 0
+
+    async def stream(self, **request):
+        self.requests.append(copy.deepcopy(request))
+        sent = [request["system"], request["tools"], request["messages"]]
+        size = len(json.dumps(sent, ensure_ascii=False)) // 4
+        if request["system"] == SUMMARIZER_SYSTEM:
+            summary = "## Goal\nLese filer.\n\n## Critical context\n" + "s" * self.summary_chars
+            yield Completed(text(summary), "end_turn", Usage(size, len(summary) // 4), "fake-1")
+            return
+        if any(b.get("type") == "tool_result" for b in request["messages"][-1]["content"]):
+            answer = f"Fil {self.calls} handler om noe. " + "a" * self.answer_chars
+            yield Completed(text(answer), "end_turn", Usage(size, len(answer) // 4), "fake-1")
+            return
+        self.calls += 1
+        read = {"command": f"cat fil{self.calls}.py"}
+        content = [{"type": "tool_use", "id": f"c{self.calls}", "name": "terminal", "input": read}]
+        yield Completed(content, "tool_use", Usage(size, 20), "fake-1")
+
+    async def aclose(self) -> None:
+        pass
+
+
+async def long_session(config, store, *, turns: int, output_chars: int = 6_000):
+    """Run ``turns`` typed turns through the real loop. Returns the model and the session."""
+    settings = dataclasses.replace(config, compression=CompressionConfig(context_window=40_000))
+    model = LongSession()
+    reader = Recorder(output="kode " * (output_chars // 5))
+    agent = make_agent(settings, store, model, [reader.tool])  # type: ignore[arg-type]
+    session = store.create_session(model=FAKE_MODEL)
+    for turn in range(turns):
+        events = await collect(agent, session.id, f"Les fil {turn} og si hva den gjør. " * 5)
+        assert isinstance(events[-1], TurnDone)
+    return model, session
+
+
+def segments(requests: list[dict]) -> list[list[dict]]:
+    """The model's requests, split wherever the helper model was asked for a summary."""
+    out: list[list[dict]] = [[]]
+    for request in requests:
+        if request["system"] == SUMMARIZER_SYSTEM:
+            out.append([])
+        else:
+            out[-1].append(request)
+    return out
+
+
+def compactions(store: Store, session_id: str) -> list[tuple[str, bool]]:
+    rows = store.conn.execute(
+        "SELECT reason, summary IS NOT NULL FROM compactions WHERE session_id = ? ORDER BY id",
+        (session_id,),
+    ).fetchall()
+    return [(row[0], bool(row[1])) for row in rows]
+
+
+async def test_a_long_tool_heavy_session_is_compacted_with_a_summary_and_then_left_alone(
+    config, store
+):
+    model, session = await long_session(config, store, turns=60)
+
+    done = compactions(store, session.id)
+    # Compactions happen, every one of them with a summary: never a trim on its own.
+    assert len(done) >= 3
+    assert done == [("auto", True)] * len(done)
+    parts = segments(model.requests)
+    assert len(parts) == len(done) + 1
+    # Each is followed by a long run of turns (two requests each) before the next one.
+    assert all(len(part) >= 2 * 8 for part in parts[1:-1])
+    # And in between, nothing that was sent before is ever sent differently.
+    rewrites = 0
+    for part in parts:
+        for before, after in itertools.pairwise(part):
+            rewrites += after["messages"][: len(before["messages"])] != before["messages"]
+    assert rewrites == 0
+
+
+async def test_between_compactions_the_earlier_conversation_is_sent_byte_for_byte_the_same(
+    config, store
+):
+    model, session = await long_session(config, store, turns=40)
+
+    parts = segments(model.requests)
+    assert len(parts) >= 3
+    pairs = 0
+    for part in parts:
+        for before, after in itertools.pairwise(part):
+            sent = json.dumps(before["messages"], ensure_ascii=False)
+            again = json.dumps(after["messages"][: len(before["messages"])], ensure_ascii=False)
+            assert again == sent
+            assert after["system"] == before["system"] and after["tools"] == before["tools"]
+            assert len(after["messages"]) > len(before["messages"])
+            pairs += 1
+    assert pairs >= 70

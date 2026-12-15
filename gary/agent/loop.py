@@ -58,7 +58,7 @@ from gary.memory.gate import previous_answer
 from gary.providers import base as wire
 from gary.providers.registry import ProviderRegistry
 from gary.skills import slash
-from gary.store import THINKING_BLOCKS, Store, title_from_text
+from gary.store import THINKING_BLOCKS, Session, Store, title_from_text
 from gary.strings import t
 from gary.tools.base import ToolContext, ToolRegistry, ToolResult, truncate, validate_input
 from gary.tools.send_file import SEND_FILE_TOOL
@@ -206,6 +206,12 @@ def _without_thinking(message: dict[str, Any]) -> dict[str, Any]:
     if len(kept) == len(content):
         return message
     return {**message, "content": kept or [{"type": "text", "text": "[reasoning left out]"}]}
+
+
+def _compacted(result: CompactionResult) -> ContextCompacted:
+    return ContextCompacted(
+        result.tokens_before, result.tokens_after, result.summarized, result.notice
+    )
 
 
 def fold_notes(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -721,12 +727,9 @@ class Agent:
 
         # Compaction is the only thing that may change earlier context, and it happens between
         # requests: here, before the new message, and below, once a tool round is complete.
-        if self.compressor.should_compact(session):
-            compacted = await self.compressor.compact(session)
-            if compacted:
-                yield ContextCompacted(
-                    compacted.tokens_before, compacted.tokens_after, compacted.summarized
-                )
+        compacted = await self._compact(session, voice)
+        if compacted:
+            yield _compacted(compacted)
 
         if loaded:
             yield SkillLoaded(loaded)
@@ -1120,16 +1123,15 @@ class Agent:
                     stopping = verdict == STOP
                 append("user", self._in_order(calls, results) + extra, meta=round_meta)
 
-                if self.compressor.should_compact(session):
-                    compacted = await self.compressor.compact(session)
-                    if compacted:
-                        yield ContextCompacted(
-                            compacted.tokens_before, compacted.tokens_after, compacted.summarized
-                        )
-                        fresh, marked = self._context(session_id, voice)
-                        messages[:] = fresh
-                        if watch is not None:
-                            watch.forget()  # what it read before may be gone from the context
+                # Inside a long turn as well: the turn's older rounds go into the summary, its
+                # opening message is kept as it is, and the turn goes on.
+                compacted = await self._compact(session, voice, turn_id=opened)
+                if compacted:
+                    yield _compacted(compacted)
+                    fresh, marked = self._context(session_id, voice)
+                    messages[:] = fresh
+                    if watch is not None:
+                        watch.forget()  # what it read before may be gone from the context
 
             # Kept in the history, so a reopened chat says why the turn ended, and "continue" goes
             # on from a valid history: the last thing stored is the answer to every tool call.
@@ -1215,6 +1217,23 @@ class Agent:
             self._late_memory[session_id] = (block, event)
             while len(self._late_memory) > LATE_KEPT:
                 self._late_memory.pop(next(iter(self._late_memory)))
+
+    async def _compact(
+        self, session: Session, voice: bool, *, turn_id: int | None = None
+    ) -> CompactionResult | None:
+        """Compact when it is due. A spoken turn never waits for a summary: it leaves the
+        compaction to the next typed turn, and only when the session is so full that its next
+        request may not fit does it trim old tool output, which needs no model call."""
+        compressor = self.compressor
+        # as stored now: the turn's own system prompt counts in what compaction cannot shrink
+        session = self.store.get_session(session.id) or session
+        if not voice:
+            if not compressor.should_compact(session):
+                return None
+            return await compressor.compact(session, turn_id=turn_id)
+        if not compressor.past_hard_limit(session):
+            return None
+        return await compressor.compact(session, turn_id=turn_id, summarize=False)
 
     def _context(self, session_id: str, voice: bool) -> tuple[list[dict[str, Any]], dict[int, str]]:
         """What the model is sent, and (in a spoken turn) the positions in it of the messages

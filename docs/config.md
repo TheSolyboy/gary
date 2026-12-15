@@ -886,10 +886,21 @@ be loaded by name, and new sessions see it in their list.
 
 When a session passes `threshold` of the model's context window, Gary compacts it before the
 next request. The first `protect_first_n` and the last `protect_last_n` messages are left as
-they are. Large tool results in between are shortened first. If that is not enough, a helper
-model summarizes the middle, and the next compaction updates that summary instead of starting
-over. The session keeps its id, and the original messages stay in the database: `gary sessions
-search` and `gary sessions show` still see all of them. `/compress` in the chat does it at once.
+they are, apart from large tool results among them, which are shortened. A helper model
+summarizes everything in between, and the next compaction updates that summary instead of
+starting over. The session keeps its id, and the original messages stay in the database: `gary
+sessions search` and `gary sessions show` still see all of them. `/compress` in the chat does it
+at once.
+
+A compaction always writes a summary, down towards `target_ratio`, even when shortening the old
+tool results alone would get under the threshold. Shortening alone gets under it for a few turns
+only, and every time it changes turns that were already sent, so the provider's prompt cache has
+to be written again from that point. After a summary, nothing sent before changes until the next
+compaction, and every request in between can be read from the cache. Shortening alone is only the
+fallback: when the helper model fails `max_attempts` times, when its summary would not make the
+session smaller, or when there is too little between head and tail to be worth a summary. Such a
+compaction is recorded as `summary_failed`, `no_gain` or `prune`. An older Gary also recorded
+`prune` when shortening was enough; those records are still read as they are.
 
 ```toml
 [compression]
@@ -928,9 +939,38 @@ for, one a turn starts before its next request and one the agent starts in the m
 A chat is compacted once at a time: Compact pressed again, or a message sent, while it is
 compacting waits for that compaction and gets its result.
 
-Compaction is the only thing that changes earlier context. It removes thinking blocks from the
-messages it keeps, because the Anthropic API only accepts a thinking block in the exact
-conversation that produced it.
+**Inside a long turn.** One job can take a hundred tool calls or more in a single turn, and the
+threshold is then reached in the middle of it. The turn is compacted like any other part of the
+conversation, between two tool rounds, and goes on:
+
+- The user's message that started the turn is kept word for word, with its attachments, just
+  before the summary. The summary covers the earlier turns and the work of this turn so far:
+  what was done and found, and what Gary was in the middle of. The task list is added to it
+  as it is.
+- The newest tool rounds stay as they are, each call with its result, so Gary goes on from the
+  last result it saw.
+- Inside a turn the tail is smaller when the system prompt and the tools take most of the
+  `target_ratio` aim: down to the last two rounds, the most room a compaction can make.
+
+A compaction has made enough room when it leaves at least a quarter of the trigger free below
+it. When the system prompt and the tools are so large that it cannot, the chat says so, and
+the next compaction waits until the session has grown by a quarter of the trigger again (never
+past 90% of the window) instead of coming back a few tool calls later. Raise `threshold`, or give
+the agent fewer tools, to get more room.
+
+A spoken turn never waits for a summary. When a compaction is due, it is left to the next typed
+turn. Only when the session is past 90% of the window does a spoken turn compact, and then it
+shortens old tool output, which needs no model call.
+
+How full the context is comes from the chat's own model requests. The trust check and the
+summaries are counted in what the chat cost, not in its context size.
+
+Compaction is what changes earlier context. It removes thinking blocks from the messages it
+keeps, because the Anthropic API only accepts a thinking block in the exact conversation that
+produced it. Three other things change it between compactions: a screenshot in a tool result
+becomes the line "[an earlier screenshot]" once three newer ones follow it; thinking blocks are
+removed from the whole session when the API rejects them; and after a spoken turn on another
+model than the chat's, its thinking is removed from that turn's messages.
 
 ## Review after build
 

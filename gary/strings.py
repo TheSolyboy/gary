@@ -355,6 +355,12 @@ EN: dict[str, str] = {
     "cli.compacted": "Compacted the session: {before} to {after} tokens.",
     "cli.pruned": "Cleared old tool output: {before} to {after} tokens.",
     "cli.nothing_to_compact": "The session is too short to compact.",
+    "compaction.little_room": (
+        "Compaction could only bring this chat down to {after} tokens, close to the point where "
+        "it compacts ({trigger}). The system prompt and the tools alone take about {fixed}. "
+        "The next compaction waits until about {next} tokens instead of coming back after a few "
+        "steps. For more room, raise [compression] threshold, or give this agent fewer tools."
+    ),
     "cli.refusal": "The model declined the request.",
     "cli.max_tokens": "The answer was cut off at the length limit.",
     "cli.tool_ok": "ok",

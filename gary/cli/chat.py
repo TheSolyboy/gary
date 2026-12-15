@@ -519,7 +519,8 @@ def memory_status(state: dict[str, Any]) -> tuple[list[tuple[str, str]], float |
 
 def compaction_line(result: ContextCompacted | CompactionResult) -> str:
     key = "cli.compacted" if result.summarized else "cli.pruned"
-    return t(key, before=number(result.tokens_before), after=number(result.tokens_after))
+    line = t(key, before=number(result.tokens_before), after=number(result.tokens_after))
+    return f"{line} {result.notice}" if result.notice else line
 
 
 async def render_turn(

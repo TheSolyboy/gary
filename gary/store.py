@@ -92,6 +92,8 @@ class Compaction:
     tokens_after: int
     attempts: int
     reason: str
+    # the user's message that opened the turn the cut fell inside of, kept as it is
+    kept_id: int | None = None
 
 
 SUMMARY_PREFIX = (
@@ -101,8 +103,18 @@ SUMMARY_PREFIX = (
 )
 
 
-def summary_message(summary: str) -> list[dict[str, Any]]:
-    return [{"type": "text", "text": SUMMARY_PREFIX + summary}]
+# After the prefix when the compaction fell inside a turn: the message before the summary is
+# the one the turn is working on, and the messages after it go on with that work.
+IN_TURN_NOTE = (
+    "The message before this one is the user's request for the turn that is still running, "
+    "exactly as they wrote it. The summary includes the work done on it so far in this turn; "
+    "the messages after this one continue that work.\n\n"
+)
+
+
+def summary_message(summary: str, *, in_turn: bool = False) -> list[dict[str, Any]]:
+    note = IN_TURN_NOTE if in_turn else ""
+    return [{"type": "text", "text": SUMMARY_PREFIX + note + summary}]
 
 
 @dataclass(frozen=True)
@@ -644,7 +656,8 @@ class Store:
         """The conversation as it goes to the model.
 
         Without a compaction this is every message. After one, the messages between the
-        protected head and the tail are replaced by the summary.
+        protected head and the tail are replaced by the summary. A compaction inside a long turn
+        keeps that turn's opening message (``kept_id``) from among them, just before the summary.
         """
         rows = self.conn.execute(
             "SELECT id, role, content, context FROM messages WHERE session_id = ? ORDER BY id",
@@ -653,17 +666,30 @@ class Store:
         compaction = self.latest_compaction(session_id, with_summary=True)
         out: list[ContextRow] = []
         summary_placed = compaction is None
+        summary = (
+            ContextRow(
+                None,
+                "user",
+                summary_message(compaction.summary or "", in_turn=compaction.kept_id is not None),
+            )
+            if compaction
+            else None
+        )
         for row in rows:
-            if compaction and compaction.head_last_id < row["id"] < compaction.tail_first_id:
+            if (
+                compaction
+                and compaction.head_last_id < row["id"] < compaction.tail_first_id
+                and row["id"] != compaction.kept_id
+            ):
                 continue
-            if not summary_placed and row["id"] >= compaction.tail_first_id:
-                out.append(ContextRow(None, "user", summary_message(compaction.summary or "")))
+            if not summary_placed and summary and row["id"] >= compaction.tail_first_id:
+                out.append(summary)
                 summary_placed = True
             out.append(
                 ContextRow(row["id"], row["role"], json.loads(row["context"] or row["content"]))
             )
-        if not summary_placed and compaction:
-            out.append(ContextRow(None, "user", summary_message(compaction.summary or "")))
+        if not summary_placed and summary:
+            out.append(summary)
         return out
 
     def context(self, session_id: str) -> list[dict[str, Any]]:
@@ -681,9 +707,11 @@ class Store:
         tokens_after: int,
         attempts: int,
         reason: str,
+        kept_id: int | None = None,
     ) -> Compaction:
         """Record a compaction in one transaction. ``overrides`` maps message ids to the content
-        the model should see from now on; the stored original is left as it is."""
+        the model should see from now on; the stored original is left as it is. ``kept_id`` is a
+        message between head and tail that stays as it is (see ``context_rows``)."""
         now = time.time()
         with self.conn:
             self.conn.execute("BEGIN")
@@ -694,8 +722,8 @@ class Store:
                 )
             cur = self.conn.execute(
                 "INSERT INTO compactions (session_id, created_at, head_last_id, tail_first_id,"
-                " summary, tokens_before, tokens_after, attempts, reason)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " summary, tokens_before, tokens_after, attempts, reason, kept_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     session_id,
                     now,
@@ -706,6 +734,7 @@ class Store:
                     tokens_after,
                     attempts,
                     reason,
+                    kept_id,
                 ),
             )
         return Compaction(
@@ -719,6 +748,7 @@ class Store:
             tokens_after,
             attempts,
             reason,
+            kept_id,
         )
 
     def spoken_ids(self, session_id: str) -> set[int]:
@@ -784,10 +814,11 @@ class Store:
 
     def context_tokens(self, session_id: str) -> int:
         """How full the context was at the last count: the provider's own numbers from the
-        latest request, or the estimate made by a compaction if that is newer."""
+        latest request of the conversation itself (not a trust check's or a summary's), or the
+        estimate made by a compaction if that is newer."""
         usage = self.conn.execute(
             "SELECT ts, input_tokens + output_tokens + cache_read_tokens + cache_write_tokens"
-            " FROM usage WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+            " FROM usage WHERE session_id = ? AND side = 0 ORDER BY id DESC LIMIT 1",
             (session_id,),
         ).fetchone()
         compaction = self.latest_compaction(session_id)
@@ -973,11 +1004,14 @@ class Store:
         cache_write_tokens: int = 0,
         first_token_ms: int | None = None,
         total_ms: int | None = None,
+        side: bool = False,
     ) -> None:
+        """``side``: a request beside the conversation (the trust check, a summary). It counts
+        in what the session cost, not in how full its context is (``context_tokens``)."""
         self.conn.execute(
             "INSERT INTO usage (session_id, ts, model, input_tokens, output_tokens,"
-            " cache_read_tokens, cache_write_tokens, first_token_ms, total_ms)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " cache_read_tokens, cache_write_tokens, first_token_ms, total_ms, side)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 session_id,
                 time.time(),
@@ -988,6 +1022,7 @@ class Store:
                 cache_write_tokens,
                 first_token_ms,
                 total_ms,
+                int(side),
             ),
         )
 
