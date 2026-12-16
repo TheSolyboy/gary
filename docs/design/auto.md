@@ -364,9 +364,8 @@ show the split (messages and tokens, fast and smart) next to `by_model`; no pric
 ### Older apps against this daemon, and the iPhone's fake daemon
 
 - What an older app shows is in "Older apps and older daemons" above; nothing in it breaks.
-- `apps/ios/ci/fake_daemon.py` is still at API 33 and has no Auto. `tests/test_ios_fake_daemon.py`
-  accepts that (`API_BEFORE_AUTO = 33`): the phone's Auto work should give the fake API 34 and the
-  shapes above, and set that test back to exact equality with the daemon's level.
+- `apps/ios/ci/fake_daemon.py` is at API 34 with the shapes above, and
+  `tests/test_ios_fake_daemon.py` holds its level equal to the daemon's.
 
 ### Built in the apps (desktop app and web UI)
 
@@ -385,3 +384,13 @@ Added while building them: `PATCH /v1/config {"agents": {"<id>": {"auto": true |
   daemon below API 34 has no Auto field, no Auto page in Settings and no Auto choice anywhere.
 - `reasons` in `auto_usage` also counts messages the owner kept on the fast model, so the card
   says "overruled by you", not "went to the smart model".
+- The session card of an Auto chat says "Model: Auto" with the smart model on the row under it
+  (the session's `model`); the fast model shows under "Also used" once it has answered. An
+  agent's tile on Home says "Auto" when its new chats start there.
+- The switch's chosen segment is styled by `aria-checked` alone. With the white segment's class
+  as well, the pointer over it (or a finger that had just tapped it) gave it a dark label on the
+  orange ground. At 760 px and narrower the switch is as tall as the chips beside it.
+- A model menu never runs past the window's edge: its width is held to the window, and Auto's
+  line under its name wraps (at 390 px it ran to the edge).
+- The usage card's dots are the dot chart's cells (6px, 3px apart) at any width; on Settings >
+  Auto's wide page they had grown to 20px circles.
