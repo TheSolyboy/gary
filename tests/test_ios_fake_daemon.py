@@ -35,10 +35,6 @@ eleven = voicing.eleven
 
 REPO = Path(__file__).resolve().parents[1]
 TOKEN = "ci-fake-token"
-# The daemon has Auto from API 34 (docs/design/auto.md); the phone's fake is still at 33 until the
-# apps' Auto work gives it the Auto fields. That work should raise the fake to 34 and set this to
-# the daemon's level again.
-API_BEFORE_AUTO = 33
 
 
 # `fast` (API 29) is what a voice model left empty talks on for each provider that is set up, so it
@@ -113,7 +109,8 @@ REAL_MODELS = {
 def test_models_are_in_the_real_daemons_shape(fake):
     status, models = call(fake, "GET", "/v1/models")
     assert status == 200
-    assert models == REAL_MODELS
+    # (what Auto picks from is a test of its own below)
+    assert {k: v for k, v in models.items() if k != "auto"} == REAL_MODELS
 
 
 def test_a_bare_model_name_is_refused_like_the_daemon(fake):
@@ -170,6 +167,7 @@ def test_serves_a_memory_graph_and_banks(fake):
 # `appearance` and `themes` from 24, `voice` from 25) sends, read once from GET /v1/config,
 # /v1/learning and /v1/skills/{name}: the iPhone's Settings, Learning and Skills pages decode these.
 REAL_CONFIG_KEYS = {
+    "auto",
     "appearance",
     "themes",
     "voice",
@@ -226,6 +224,7 @@ def test_settings_are_in_the_real_daemons_shape(fake):
         "effort",
         "bank",
         "prompt_text",
+        "auto",
     }
 
 
@@ -359,8 +358,8 @@ def test_artifacts_are_in_the_real_daemons_shape(fake, api, provider, daemon):
     _, status = call(fake, "GET", "/v1/status")
     assert "artifacts" in status and "artifacts" in api.get("/v1/status").json()
     _, health = call(fake, "GET", "/v1/health")
-    # the fake speaks the real daemon's level (one behind while it has no Auto)
-    assert health["api"] in (api.get("/v1/health").json()["api"], API_BEFORE_AUTO)
+    # the fake speaks the real daemon's level
+    assert health["api"] == api.get("/v1/health").json()["api"]
 
 
 def test_the_artifact_chat_is_stored_like_the_daemon_stores_it(fake):
@@ -1008,7 +1007,7 @@ def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake,
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
     assert api.get("/v1/health").json()["api"] == 34
-    assert call(fake, "GET", "/v1/health")[1]["api"] == API_BEFORE_AUTO
+    assert call(fake, "GET", "/v1/health")[1]["api"] == 34
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (
@@ -1149,4 +1148,211 @@ def test_the_fake_can_say_a_chat_is_compacting_for_a_screenshot(fake):
     call(fake, "POST", "/v1/_fake", {"api": 31})
     assert "compression" not in call(fake, "GET", "/v1/config")[1]
     assert "compacting" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
+    call(fake, "POST", "/v1/_fake", {"api": 34})
+
+
+# Auto (API 34) ---------------------------------------------------------------------------------
+
+
+def with_a_fast_model(api) -> None:
+    """The real daemon of these tests finds no small model by name, so one is set."""
+    assert api.patch("/v1/config", json={"auto": {"fast": "fake/small-1"}}).status_code == 200
+
+
+def test_auto_is_in_the_real_daemons_shapes(fake, api, provider):
+    """Where the phone picks a model, Auto reads the same on the fake: the models, the config
+    with what it resolved to, the agents, a new chat, a chat's own usage and the usage card."""
+    with_a_fast_model(api)
+    real_models = api.get("/v1/models").json()["auto"]
+    _, fake_models = call(fake, "GET", "/v1/models")
+    assert set(fake_models["auto"]) == set(real_models)
+    real_config = api.get("/v1/config").json()
+    _, fake_config = call(fake, "GET", "/v1/config")
+    assert set(fake_config["auto"]) == set(real_config["auto"])
+    assert set(fake_config["auto"]["resolved"]) == set(real_config["auto"]["resolved"])
+    # an agent's own `auto` is null until it is set, in the settings; the list of agents says it
+    assert "auto" in real_config["agents"][0] and "auto" in fake_config["agents"][0]
+    real_agents = api.get("/v1/agents").json()["agents"][0]
+    _, fake_agents = call(fake, "GET", "/v1/agents")
+    assert type(real_agents["auto"]) is type(fake_agents["agents"][0]["auto"]) is bool
+    # a new chat in Auto, and what the chat says of its use of the two models
+    real_chat = api.post("/v1/sessions", json={"model": "auto"})
+    _, fake_chat = call(fake, "POST", "/v1/sessions", {"model": "auto"})
+    assert real_chat.status_code == 201 and fake_chat["auto"] is True
+    assert real_chat.json()["auto"] is True and "auto" in real_chat.json()
+    assert fake_chat["model"] == fake_models["auto"]["smart"]
+    real_view = api.get(f"/v1/sessions/{real_chat.json()['id']}").json()
+    _, fake_view = call(fake, "GET", "/v1/sessions/s-auto")
+    found, said = fake_view["auto_usage"], real_view["auto_usage"]
+    assert set(found) == set(said)
+    for part in ("routes", "fast", "smart", "handover_cost", "median_ms"):
+        assert set(found[part]) == set(said[part]), part
+    # the usage card: week and month, each with the split
+    real_usage = api.get("/v1/usage").json()["auto"]
+    _, fake_usage = call(fake, "GET", "/v1/usage")
+    assert set(fake_usage["auto"]) == set(real_usage) == {"week", "month"}
+    for period in ("week", "month"):
+        assert set(fake_usage["auto"][period]) == set(real_usage[period])
+        assert set(fake_usage["auto"][period]["median_ms"]) == set(real_usage[period]["median_ms"])
+        assert set(fake_usage["auto"][period]["fast"]) == set(real_usage[period]["fast"])
+        assert set(fake_usage["auto"][period]["routes"]) == set(real_usage[period]["routes"])
+
+
+def test_auto_settings_and_agents_answer_the_same_errors(fake, api, provider):
+    """What the phone's Auto page and agent form send, and what is refused."""
+    bad = [
+        {"auto": {"fast": "haiku"}},
+        {"auto": {"smart_effort": "fast"}},
+        {"auto": {"default": "yes"}},
+        {"auto": {"colour": "red"}},
+        {"agents": {"seneca": {"name": "Seneca", "auto": "yes"}}},
+    ]
+    for body in bad:
+        real = api.patch("/v1/config", json=body)
+        status, said = call(fake, "PATCH", "/v1/config", body)
+        assert real.status_code == status == 400, body
+        assert set(said) == set(real.json()) == {"error"}
+    good = {"auto": {"fast": "fake/small-1", "fast_effort": "low", "smart": None, "default": True}}
+    assert api.patch("/v1/config", json=good).status_code == 200
+    assert call(fake, "PATCH", "/v1/config", good)[0] == 200
+    # an agent that starts in Auto, one that does not, one that follows the setting
+    for agent_auto in (True, False, None):
+        change = {"agents": {"seneca": {"name": "Seneca", "auto": agent_auto}}}
+        real = api.patch("/v1/config", json=change)
+        status, fake_view = call(fake, "PATCH", "/v1/config", change)
+        assert real.status_code == status == 200
+        mine = [a for a in real.json()["agents"] if a["id"] == "seneca"][0]
+        theirs = [a for a in fake_view["agents"] if a["id"] == "seneca"][0]
+        assert mine["auto"] is theirs["auto"] is agent_auto
+    # and it decides where that agent's new chats start
+    call(fake, "PATCH", "/v1/config", {"agents": {"seneca": {"auto": True}}})
+    api.patch("/v1/config", json={"agents": {"seneca": {"auto": True}}})
+    assert api.post("/v1/sessions", json={"agent": "seneca"}).json()["auto"] is True
+    assert call(fake, "POST", "/v1/sessions", {"agent": "seneca"})[1]["auto"] is True
+    # (the fake is one process for every test: put its Auto settings back)
+    undo = {"auto": {"fast": None, "fast_effort": None, "default": False}}
+    call(fake, "PATCH", "/v1/config", {**undo, "agents": {"seneca": None}})
+
+
+def test_a_fake_without_a_fast_model_refuses_auto_like_the_daemon(fake, api, provider):
+    assert api.patch("/v1/config", json={"auto": {"fast": None}}).status_code == 200
+    real = api.post("/v1/sessions", json={"model": "auto"})
+    call(fake, "POST", "/v1/_fake", {"auto_fast": "none"})
+    status, said = call(fake, "POST", "/v1/sessions", {"model": "auto"})
+    call(fake, "POST", "/v1/_fake", {"auto_fast": "found"})
+    assert real.status_code == status == 400
+    assert set(said) == set(real.json())
+    assert "Settings > Auto" in said["error"]
+    assert api.get("/v1/models").json()["auto"]["fast"] == ""
+
+
+def test_an_auto_turn_is_told_like_the_daemon_tells_it(fake, api, provider, tmp_path):
+    """The fast model answers; a hand-over; the owner's overrule; and what is refused."""
+    with_a_fast_model(api)
+    real_id = api.post("/v1/sessions", json={"model": "auto"}).json()["id"]
+    _, made = call(fake, "POST", "/v1/sessions", {"model": "auto"})
+    fake_id = made["id"]
+    provider.turns = [text_turn("Hei.")]
+    real = run_turn(api, real_id, "hei")
+    mine = fake_stream(fake, fake_id, "hei")
+    assert [e["type"] for e in mine] == [e["type"] for e in real if e["type"] != "step_usage"]
+    first = {k: v for k, v in real[0].items() if k != "replay"}
+    assert first["type"] == "auto" and set(mine[0]) == set(first)
+    assert (
+        (first["route"], first["reason"])
+        == (mine[0]["route"], mine[0]["reason"])
+        == ("fast", "auto")
+    )
+    # a hand-over: the tool, then handed_over, then the smart model's step
+    provider.turns = [tool_turn(("h1", "hand_over", {"reason": "a proof"})), text_turn("Proved.")]
+    real = run_turn(api, real_id, "prove it")
+    mine = fake_stream(fake, fake_id, "prove it")
+    wanted = [
+        "auto",
+        "step_started",
+        "tool_started",
+        "tool_finished",
+        "handed_over",
+        "step_started",
+    ]
+    assert [e["type"] for e in real if e["type"] in wanted] == wanted
+    assert [e["type"] for e in mine][: len(wanted)] == wanted
+    for kind in ("auto", "tool_started", "tool_finished", "handed_over", "step_started"):
+        said = next(e for e in real if e["type"] == kind)
+        found = next(e for e in mine if e["type"] == kind)
+        assert set(found) == set(said) - {"replay"}, kind
+    handed = next(e for e in mine if e["type"] == "handed_over")
+    assert set(handed) == {"type", "fast", "smart", "reason"}
+    # the owner's overrule, both ways, and asking again
+    for word in ("smart", "fast", "again"):
+        provider.turns = [text_turn("Ok."), text_turn("Ok.")]
+        real = run_turn(api, real_id, "a question", auto=word)
+        mine = fake_stream(fake, fake_id, "a question", auto=word)
+        said, found = real[0], mine[0]
+        assert said["type"] == found["type"] == "auto"
+        assert found["route"] == said["route"], word
+        assert found["reason"] == said["reason"], word
+    # what is refused: a word it does not know, and an overrule in a chat that is not in Auto
+    plain = api.post("/v1/sessions", json={"model": "fake/big-1"}).json()["id"]
+    _, plain_fake = call(fake, "POST", "/v1/sessions", {"model": "claude/claude-opus-5-5"})
+    refusals = (("bogus", real_id, fake_id), ("smart", plain, plain_fake["id"]))
+    for word, real_chat, fake_chat in refusals:
+        said = api.post(f"/v1/sessions/{real_chat}/turns", json={"text": "x", "auto": word})
+        request = urllib.request.Request(
+            f"{fake}/v1/sessions/{fake_chat}/turns",
+            data=json.dumps({"text": "x", "auto": word}).encode(),
+            method="POST",
+        )
+        request.add_header("Authorization", f"Bearer {TOKEN}")
+        request.add_header("Content-Type", "application/json")
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(request, timeout=5)
+        assert said.status_code == refused.value.code == 400, word
+        assert set(json.loads(refused.value.read())) == set(said.json()) == {"error"}
+
+
+def test_a_stored_hand_over_and_the_marks_are_the_real_daemons(fake, api, provider):
+    """The history of a chat that was handed over, as the daemon stores it: the hand_over tool
+    pair, which model wrote each answer, and the marks on the owner's messages."""
+    with_a_fast_model(api)
+    real_id = api.post("/v1/sessions", json={"model": "auto"}).json()["id"]
+    provider.turns = [tool_turn(("h1", "hand_over", {"reason": "a proof"})), text_turn("Proved.")]
+    run_turn(api, real_id, "prove it")
+    provider.turns = [text_turn("Fast.")]
+    run_turn(api, real_id, "again please", auto="again")
+    real = api.get(f"/v1/sessions/{real_id}?messages=1").json()["messages"]
+    _, view = call(fake, "GET", "/v1/sessions/s-auto-mixed?messages=1")
+    mine = view["messages"]
+    # the hand-over pair of the fake's own chat
+    _, hand = call(fake, "GET", "/v1/sessions/s-auto-hand?messages=1")
+    used = [b for m in real for b in m["content"] if b.get("name") == "hand_over"][0]
+    ours = [b for m in hand["messages"] for b in m["content"] if b.get("name") == "hand_over"][0]
+    assert set(ours) == set(used)
+    assert set(ours["input"]) == set(used["input"])
+    assert ours["summary"] == ours["input"]["reason"] and used["summary"] == used["input"]["reason"]
+    # the answers say who wrote them
+    assert all("model" in m["meta"] for m in real if m["role"] == "assistant")
+    assert all("model" in m["meta"] for m in hand["messages"] if m["role"] == "assistant")
+    # the owner's messages: the route (and for asking again, the label)
+    marked = [m["meta"] for m in real if m["role"] == "user" and "route" in m.get("meta", {})]
+    ours_marked = [m["meta"] for m in mine if m["role"] == "user" and "route" in m.get("meta", {})]
+    assert marked and ours_marked
+    assert {key for meta in ours_marked for key in meta} >= {key for meta in marked for key in meta}
+
+
+def test_the_fake_shows_no_trace_of_auto_below_api_34(fake):
     call(fake, "POST", "/v1/_fake", {"api": 33})
+    try:
+        assert call(fake, "GET", "/v1/health")[1]["api"] == 33
+        assert "auto" not in call(fake, "GET", "/v1/models")[1]
+        config = call(fake, "GET", "/v1/config")[1]
+        assert "auto" not in config and all("auto" not in a for a in config["agents"])
+        assert all("auto" not in a for a in call(fake, "GET", "/v1/agents")[1]["agents"])
+        assert "auto" not in call(fake, "GET", "/v1/usage")[1]
+        listed = call(fake, "GET", "/v1/sessions")[1]
+        assert all("auto" not in s for s in listed["sessions"])
+        assert not [s for s in listed["sessions"] if s["id"].startswith("s-auto")]
+        assert "auto" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
+    finally:
+        call(fake, "POST", "/v1/_fake", {"api": 34})
+    assert "auto" in call(fake, "GET", "/v1/models")[1]
