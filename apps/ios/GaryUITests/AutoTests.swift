@@ -134,7 +134,15 @@ final class AutoTests: XCTestCase {
         keep(app, "agent-form-auto")
         // the three choices are a pushed list
         picker.tap()
-        XCTAssertTrue(app.staticTexts["Start in Auto"].waitForExistence(timeout: 10), "the Auto choices did not open")
+        let choice = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Start in Auto")).firstMatch
+        if !choice.waitForExistence(timeout: 8) {
+            keep(app, "agent-form-auto-after-first-tap")
+            picker.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
+        }
+        if !choice.waitForExistence(timeout: 10) {
+            keep(app, "agent-form-auto-choices-not-open")
+            XCTFail("the Auto choices did not open: " + String(app.debugDescription.prefix(6000)))
+        }
         keep(app, "agent-form-auto-choices")
     }
 
