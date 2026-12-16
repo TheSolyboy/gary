@@ -1052,6 +1052,12 @@ for (const control of CONTROLS) {
       );
     }
     await open(page, control.path, EVENTS, control.detail);
+    // the theme's stylesheet is worn before the control is pressed: pressed before it (the page
+    // was given 600 ms, which was not always enough) nothing is relabelled yet and the app,
+    // rightly, does not ask
+    await expect
+      .poll(() => page.evaluate(() => (document.getElementById("gary-theme-css") as HTMLStyleElement | null)?.sheet?.cssRules.length ?? 0))
+      .toBeGreaterThan(0);
     await page.waitForTimeout(600);
     await control.reach(page);
     expect(await asked(page)).toMatch(control.says);
