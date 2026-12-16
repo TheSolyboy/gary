@@ -1,7 +1,7 @@
 /**
  * The rest of a theme package (docs/themes.md): its stylesheet and its pictures, worn by the app
  * the moment Gary's list says so and from the first frame at the next start, through the walls
- * the brief set (docs/PROMPT-themes-voice.md, "Themes, second round").
+ * the work on themes set (docs/themes.md).
  *
  * - **Nothing is loaded by url.** The daemon downloaded the files once, at the theme's pinned
  *   commit; the app fetches them from `GET /v1/themes/asset` with its own token (in the desktop
