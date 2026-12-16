@@ -10,8 +10,9 @@
 # The run is in sections (`section <name>` below). Each sets the state it needs on the fake and
 # on the simulator and puts it back when it is done, so they can be taken in any order and on
 # any simulator. With SHOTS_QUEUE=<dir> a section is taken only by the first run to claim it
-# there: CI runs this script on two simulators at once, each with its own fake daemon, and they
-# share the sections between them. Without it one run takes them all, in order.
+# there, so several runs (each with its own simulator and fake daemon) can share the work.
+# Without it one run takes them all, in order, which is what CI does: two simulators on one
+# GitHub runner were measured to be slower than one.
 set -euo pipefail
 
 UDID=$1
@@ -48,7 +49,8 @@ xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiMo
   --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
 xcrun simctl ui "$UDID" appearance dark || true
 
-# simctl with a limit: a launch that hangs (seen once on a second simulator) is ended and tried again
+# simctl with a limit, so a call that hangs (seen on a loaded runner) ends the run with its name
+# in the log instead of holding it until the job's own limit
 limited() {
   local seconds=$1
   shift
@@ -60,13 +62,13 @@ shot() {
   local name=$1 wait=$2
   shift 2
   limited 30 terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
-  if ! limited 90 launch "$UDID" "$BUNDLE" "$@" >/dev/null; then
+  if ! limited 120 launch "$UDID" "$BUNDLE" "$@" >/dev/null; then
     echo "$name: the launch failed or hung, once more"
     limited 30 terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
-    limited 90 launch "$UDID" "$BUNDLE" "$@" >/dev/null
+    limited 120 launch "$UDID" "$BUNDLE" "$@" >/dev/null
   fi
   sleep "$wait"
-  limited 60 io "$UDID" screenshot --type=png "$OUT/$name.png" >/dev/null
+  limited 120 io "$UDID" screenshot --type=png "$OUT/$name.png" >/dev/null
   echo "$name $(( $(date +%s) - STARTED ))s"
 }
 
@@ -264,7 +266,7 @@ shot 121-settings-voice-api-28 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 33}'
 # Voice, fourth round (API 31): while he is heard, Send now sends what was heard (a tap on the
 # light does too); Settings > Voice's "Hearing you" (hearing model, key terms, kept recordings)
-# is below the fold: the UI test VoiceFourTests scrolls to it and keeps a picture (ui-tests/)
+# is below the fold: the UI test VoiceFourTests scrolls to it and keeps a picture (the artifact ios-ui-test-pictures)
 shot 129-voice-hearing-send-now 5 "${GARY[@]}" -garyDemo voice-hearing
 fake POST /v1/_fake '{"voice": "on"}'
 fake PATCH /v1/config '{"voice": {"key_terms": ["Haugesund", "Karmøy"], "keep_clips": true}}'
@@ -331,4 +333,4 @@ ui content_size large
 fake POST /v1/_fake '{"voice": "off"}'
 
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
-ls -la "$OUT"
+ls "$OUT" | wc -l

@@ -1,11 +1,17 @@
 name: iOS
 
-# The iPhone app (apps/ios): generate the Xcode project with XcodeGen, build it once, then run
-# the tests on one simulator while a second one of the same model launches the app against a
-# fake gary serve and screenshots every screen.
+# The iPhone app (apps/ios), in two jobs that run at the same time, each on its own runner with
+# one simulator: `tests` builds the app and runs the unit and UI tests against a fake gary serve,
+# `screenshots` builds the app and screenshots every screen against one. Both pick the same
+# simulator model, so every picture has one size.
 #
-# macOS minutes count ten times against the private repo's Actions quota, so this stays lean:
-# only paths that change the app, one run per branch at a time, XcodeGen cached, one build.
+# Why two jobs: as one job this took 53 to 55 of its 60 minutes. Two simulators on one runner
+# (three cores) was tried and measured: the second one takes twice as long per picture or hangs,
+# and the UI tests start to time out. Two runners cost one more build (about 10 minutes of macOS
+# time) and bring the wait down to the longer of the two jobs.
+#
+# macOS minutes count ten times against a private repo's Actions quota, so this stays lean:
+# only paths that change the app, one run per branch at a time, XcodeGen cached.
 
 on:
   push:
@@ -26,9 +32,9 @@ env:
   XCODEGEN_VERSION: "2.43.0"
 
 jobs:
-  app:
+  tests:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -71,13 +77,11 @@ jobs:
           xcodegen --version
           xcodegen generate
 
-      - name: Pick two simulators
+      - name: Pick a simulator
         id: sim
         run: |
           set -euo pipefail
-          # the newest iOS 26 iPhone Pro for the tests, and a second one of the same model for
-          # the screenshots, so both can run at the same time and every picture has one size
-          PICK=$(xcrun simctl list devices available --json | python3 -c '
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
           found = []
@@ -86,25 +90,130 @@ jobs:
                   continue
               for d in items:
                   if d.get("isAvailable") and d["name"].startswith("iPhone"):
-                      found.append((("Pro" in d["name"] and "Max" not in d["name"]), runtime, d["udid"], d["name"], d["deviceTypeIdentifier"]))
+                      found.append((("Pro" in d["name"] and "Max" not in d["name"]), runtime, d["udid"], d["name"]))
           found.sort(reverse=True)
-          print(" ".join([found[0][2], found[0][4], found[0][1]]) if found else "")
+          print(found[0][2] if found else "")
           ')
-          if [ -z "$PICK" ]; then xcrun simctl list devices available; echo "::error::no iOS 26 iPhone simulator"; exit 1; fi
-          read -r UDID TYPE RUNTIME <<< "$PICK"
-          SHOTS=$(xcrun simctl create "Gary screenshots" "$TYPE" "$RUNTIME")
-          xcrun simctl list devices | grep -e "$UDID" -e "$SHOTS"
+          if [ -z "$UDID" ]; then xcrun simctl list devices available; echo "::error::no iOS 26 iPhone simulator"; exit 1; fi
+          xcrun simctl list devices | grep "$UDID"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-          echo "shots=$SHOTS" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$UDID" || true
-          xcrun simctl boot "$SHOTS" || true
+
+      - name: Build and test
+        run: |
+          # Signed "to run locally" (ad hoc) so the simulator gets the entitlements the Keychain
+          # test needs; no Apple account is involved. The UI tests (GaryUITests) drive the app
+          # against the fake gary serve, so it starts first.
+          python3 apps/ios/ci/fake_daemon.py --port 7517 > "$RUNNER_TEMP/fake_daemon.log" 2>&1 &
+          sleep 1
+          set +e
+          xcodebuild test \
+            -project apps/ios/Gary.xcodeproj -scheme Gary \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -resultBundlePath "$RUNNER_TEMP/GaryTests.xcresult" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          grep -E "error:|warning: .*(Sendable|actor|concurrency)|Test |✔|✘|\*\* " "$RUNNER_TEMP/xcodebuild.log" | tail -400
+          [ $status -ne 0 ] && tail -60 "$RUNNER_TEMP/xcodebuild.log"
+          # the pictures the UI tests keep (screens a launch argument cannot scroll to)
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/GaryTests.xcresult" \
+            --output-path "$RUNNER_TEMP/ui-tests" || true
+          exit $status
+
+      - name: Upload the pictures the UI tests kept
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ui-test-pictures
+          path: ${{ runner.temp }}/ui-tests
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-logs
+          path: |
+            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/fake_daemon.log
+            ${{ runner.temp }}/GaryTests.xcresult
+          retention-days: 7
+
+  screenshots:
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Xcode 26
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -z "$XCODE" ]; then echo "::error::This runner image has no Xcode 26"; exit 1; fi
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Cache XcodeGen
+        id: xcodegen-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/xcodegen
+          key: xcodegen-${{ env.XCODEGEN_VERSION }}
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/xcodegen/bin/xcodegen" ]; then
+            if curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+                "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"; then
+              unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+              mkdir -p "$HOME/xcodegen"
+              cp -R "$RUNNER_TEMP/xcodegen/xcodegen/." "$HOME/xcodegen/"
+            else
+              brew install xcodegen
+              mkdir -p "$HOME/xcodegen/bin"
+              ln -sf "$(command -v xcodegen)" "$HOME/xcodegen/bin/xcodegen"
+            fi
+          fi
+          echo "$HOME/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate the Xcode project
+        working-directory: apps/ios
+        run: |
+          xcodegen --version
+          xcodegen generate
+
+      - name: Pick a simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          found = []
+          for runtime, items in devices.items():
+              if "iOS-26" not in runtime:
+                  continue
+              for d in items:
+                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
+                      found.append((("Pro" in d["name"] and "Max" not in d["name"]), runtime, d["udid"], d["name"]))
+          found.sort(reverse=True)
+          print(found[0][2] if found else "")
+          ')
+          if [ -z "$UDID" ]; then xcrun simctl list devices available; echo "::error::no iOS 26 iPhone simulator"; exit 1; fi
+          xcrun simctl list devices | grep "$UDID"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
 
       - name: Build
         run: |
-          # Signed "to run locally" (ad hoc) so the simulator gets the entitlements the Keychain
-          # test needs; no Apple account is involved.
           set +e
-          xcodebuild build-for-testing \
+          xcodebuild build \
             -project apps/ios/Gary.xcodeproj -scheme Gary \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath "$RUNNER_TEMP/dd" \
@@ -112,70 +221,23 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             > "$RUNNER_TEMP/xcodebuild.log" 2>&1
           status=$?
-          grep -E "error:|warning: .*(Sendable|actor|concurrency)|\*\* " "$RUNNER_TEMP/xcodebuild.log" | tail -200
+          grep -E "error:|\*\* " "$RUNNER_TEMP/xcodebuild.log" | tail -100
           [ $status -ne 0 ] && tail -60 "$RUNNER_TEMP/xcodebuild.log"
           exit $status
 
-      - name: Tests, and screenshots against a fake gary serve
+      - name: Screenshots against a fake gary serve
         run: |
-          # Two simulators, each with its own fake gary serve. The second one starts on the
-          # screenshots at once (apps/ios/ci/screenshots.sh, the fake on 7527) while the first
-          # runs the unit and UI tests (GaryUITests drives the app against the fake on 7517).
-          # When the tests are done their simulator joins in (a fresh fake on 7537): the script's
-          # sections are shared through a queue, so each is taken once, by whichever simulator
-          # is free. A failed test fails the job at the end, after every picture is taken.
-          # (GitHub starts the script with bash -e: a failed test must not end it here.)
-          set +e
-          set -uo pipefail
-          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Gary.app"
-          OUT="$RUNNER_TEMP/screenshots"
-          export SHOTS_QUEUE="$RUNNER_TEMP/shots-queue"
-          for port in 7517 7527 7537; do
-            python3 apps/ios/ci/fake_daemon.py --port $port > "$RUNNER_TEMP/fake_daemon_$port.log" 2>&1 &
-          done
+          set -euo pipefail
+          python3 apps/ios/ci/fake_daemon.py --port 7517 > "$RUNNER_TEMP/fake_daemon.log" 2>&1 &
           sleep 1
-          for port in 7517 7527 7537; do curl -fsS http://127.0.0.1:$port/v1/health >/dev/null || exit 1; done
-          started=$(date +%s)
-          # a UI test that fails is run once more before it counts: with two simulators at work
-          # a look at the screen sometimes times out
-          (
-            xcodebuild test-without-building \
-              -project apps/ios/Gary.xcodeproj -scheme Gary \
-              -destination "id=${{ steps.sim.outputs.udid }}" \
-              -derivedDataPath "$RUNNER_TEMP/dd" \
-              -resultBundlePath "$RUNNER_TEMP/GaryTests.xcresult" \
-              -retry-tests-on-failure -test-iterations 2 \
-              CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
-              > "$RUNNER_TEMP/xcodebuild-test.log" 2>&1
-            echo $? > "$RUNNER_TEMP/tests.status"
-          ) &
-          tests=$!
-          sleep 30
-          GARY_FAKE_PORT=7527 bash apps/ios/ci/screenshots.sh "${{ steps.sim.outputs.shots }}" "$APP" "$OUT" \
-            > "$RUNNER_TEMP/shots-1.log" 2>&1 &
-          first=$!
-          wait $tests
-          status=$(cat "$RUNNER_TEMP/tests.status" 2>/dev/null || echo 1)
-          echo "tests: status $status after $(( $(date +%s) - started )) s"
-          GARY_FAKE_PORT=7537 bash apps/ios/ci/screenshots.sh "${{ steps.sim.outputs.udid }}" "$APP" "$OUT" \
-            > "$RUNNER_TEMP/shots-2.log" 2>&1
-          shots2=$?
-          echo "screenshots on the tests' simulator: status $shots2 after $(( $(date +%s) - started )) s"
-          wait $first
-          shots1=$?
-          echo "screenshots on the second simulator: status $shots1 after $(( $(date +%s) - started )) s"
-          # the pictures the UI tests keep (screens a launch argument cannot scroll to)
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/GaryTests.xcresult" \
-            --output-path "$OUT/ui-tests" || true
-          grep -E "error:|Test |✔|✘|\*\* " "$RUNNER_TEMP/xcodebuild-test.log" | tail -400
-          [ "$status" -ne 0 ] && tail -60 "$RUNNER_TEMP/xcodebuild-test.log"
-          # which simulator took which section, and how long each picture took
-          grep -h "^section" "$RUNNER_TEMP/shots-1.log" | sed 's/^/second simulator: /'
-          grep -h "^section" "$RUNNER_TEMP/shots-2.log" | sed "s/^/tests' simulator: /"
-          tail -3 "$RUNNER_TEMP/shots-1.log"; tail -3 "$RUNNER_TEMP/shots-2.log"
-          echo "pictures: $(ls "$OUT"/*.png | wc -l) of $(grep -c '^shot ' apps/ios/ci/screenshots.sh)"
-          [ "$(ls "$OUT"/*.png | wc -l)" -eq "$(grep -c '^shot ' apps/ios/ci/screenshots.sh)" ] || shots1=1
-          [ "$status" -eq 0 ] && [ $shots1 -eq 0 ] && [ $shots2 -eq 0 ]
+          curl -fsS http://127.0.0.1:7517/v1/health
+          bash apps/ios/ci/screenshots.sh "${{ steps.sim.outputs.udid }}" \
+            "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Gary.app" "$RUNNER_TEMP/screenshots" \
+            | tee "$RUNNER_TEMP/shots.log" | tail -160
+          taken=$(ls "$RUNNER_TEMP/screenshots"/*.png | wc -l)
+          wanted=$(grep -c '^shot ' apps/ios/ci/screenshots.sh)
+          echo "pictures: $taken of $wanted"
+          [ "$taken" -eq "$wanted" ]
 
       - name: Upload screenshots
         if: always()
@@ -187,24 +249,12 @@ jobs:
           retention-days: 14
 
       - name: Upload logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ios-logs
-          path: |
-            ${{ runner.temp }}/xcodebuild.log
-            ${{ runner.temp }}/xcodebuild-test.log
-            ${{ runner.temp }}/shots-1.log
-            ${{ runner.temp }}/shots-2.log
-            ${{ runner.temp }}/fake_daemon_7517.log
-            ${{ runner.temp }}/fake_daemon_7527.log
-            ${{ runner.temp }}/fake_daemon_7537.log
-          retention-days: 7
-
-      - name: Upload the test results
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-test-results
-          path: ${{ runner.temp }}/GaryTests.xcresult
+          name: ios-screenshot-logs
+          path: |
+            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/shots.log
+            ${{ runner.temp }}/fake_daemon.log
           retention-days: 7
