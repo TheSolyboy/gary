@@ -389,7 +389,7 @@ struct DefaultModelChoice: View {
     private var usable: Bool { auto.resolved?.hasFast ?? false }
 
     var body: some View {
-        Picker(selection: Binding(get: { auto.isDefault ? autoModelWord : config.model }, set: choose)) {
+        Picker(selection: Binding(get: { auto.isDefault ? autoModelWord : config.model }, set: { choose($0) })) {
             if usable || auto.isDefault { Text("Auto").tag(autoModelWord) }
             ForEach(options, id: \.self) { spec in
                 Text(modelLabel(spec)).tag(spec)
