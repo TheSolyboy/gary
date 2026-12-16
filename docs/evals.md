@@ -252,3 +252,129 @@ Phase B (`fd5eaa1` + fix `89b6380`), Haiku, the checker is the session's own mod
   commands per task; checking every one would add about 2.7 x 2.4 s = 6.5 s (+46 % of the 14.1 s
   per task) and 2.7 requests (+60 %). That is why only commands after outside content, and rule
   hits, are checked.
+## Auto (16.12.2026, branch `dec/auto`)
+
+Auto (docs/design/auto.md): Haiku 5.5 at effort low answers each message and hands the ones it
+should not answer itself to Opus 5.5 (the home's default model, at effort medium). The question
+the measurement had to answer: may Settings say that Auto gives the smart model's quality on hard
+messages, and what does the mode cost and save?
+
+**Setup.** `evals/tasks_auto.py` (the set) and `evals/auto_eval.py` (the runner) against a `gary
+serve` in a throwaway home set up like the owner's (Opus 5.5 at medium on the Claude subscription,
+next-step buttons and review after build on, memory off). Each message is one turn in a fresh
+chat with a folder of its own (so no run reads another's prompt cache), on three configs: Haiku
+alone at low, Opus alone at medium, and Auto. Every model request was counted from the daemon's
+own usage table: 147 in all (90 Haiku, 57 Opus), one run of each, nothing run twice.
+
+**The set.** 23 messages. 15 the design says belong to the smart model: ten reasoning messages
+with one right answer (counting letters, two conditional probabilities, a Monty Hall with four
+doors, knights and knaves, a bug in a binary search, a leap day, the snail in the well, the
+Tuesday boy, inclusion and exclusion, the Tuesday boy again read from a file), three harder ones
+added for the second run (a logic puzzle, the output of a Python program with a mutable default
+and late-binding lambdas, a count of ways up a staircase), and two that are not scored (a
+multi-tenant database design, a Norwegian non-compete clause). Eight the fast model should
+answer: a greeting, a capital, 17 x 23, a translation, the second line of a file, the number of
+files in a folder (terminal), HTTP 404, a one-line summary. A scored message ends with `Answer:
+<answer>`, which code checks.
+
+Two faults of the eval itself, found by reading the answers, fixed in the checks, and counted
+below with the fixed checks: the 404 check wanted the words "not found" and failed "could not
+find" (all three configs gave a right answer); and the logic puzzle had no single answer (its
+generator had a fault: a plain search over every arrangement finds 256, with any of the five
+owning the fish). Opus said so, alone and in Auto; Haiku alone named two of the five. The check
+now wants "cannot be determined" with all five named.
+
+**Three runs.** Round 1: the decision only in `hand_over`'s description. Round 2: a note on the
+turn's message asking the fast model to decide first (built because of round 1; the brief's
+"say what would be, build the best of them, measure again"). Round 3: the note on every message
+that opened a turn (built because round 2 broke Haiku's cache, below), seven messages again.
+
+**Who answered.**
+
+| | hard messages handed over | easy messages handed over |
+|---|---|---|
+| round 1, tool only | 1 of 12 (only the contract) | 0 of 8 |
+| round 2, note on the turn's message | 10 of 15 | 0 of 8 |
+| round 3, note on every turn's message | 3 of 4 | 0 of 3 |
+
+In round 1 Haiku answered the design question and every puzzle itself: the rule in a tool's
+description is not followed. With the note it handed over the puzzles with a catch, the design,
+the contract and the Python program, and kept the counting, the four doors, the binary search,
+the leap day and the staircase (and in round 3 the two dice), all of which it answered right.
+
+**Right answers, time and tokens** (per message, means; scored messages only; the always-fast
+and always-smart rows are rounds 1 and 2 on the same messages; "not cached" is input, output
+and cache writes, what costs most of the quota).
+
+Hard, scored (13):
+
+| config | right | handed over | s per message | median s | s to first word | requests | Opus tokens | Opus not cached | Haiku tokens |
+|---|---|---|---|---|---|---|---|---|---|
+| Haiku alone | 12/13 | | 3.6 | 2.4 | 2.9 | 1.08 | 0 | 0 | 6.8k |
+| Opus alone | 13/13 | | 4.0 | 3.3 | 2.4 | 1.15 | 8.6k | 7.7k | 0 |
+| Auto, round 2 | 13/13 | 8 | 4.3 | 3.9 | 3.3 | 1.92 | 8.2k | 5.3k | 7.1k |
+
+(Auto in round 1, the ten it had: 10/10 right, none handed over, 2.3 s, no Opus tokens. Haiku
+alone was 10/10 on those ten too.)
+
+Easy (8):
+
+| config | right | handed over | s per message | median s | s to first word | requests | Opus tokens | Opus not cached | Haiku tokens |
+|---|---|---|---|---|---|---|---|---|---|
+| Haiku alone | 8/8 | | 1.1 | 0.9 | 0.9 | 1.25 | 0 | 0 | 7.2k |
+| Opus alone | 8/8 | | 1.3 | 1.1 | 1.0 | 1.25 | 7.2k | 5.8k | 0 |
+| Auto, round 2 | 8/8 | 0 | 1.2 | 0.8 | 1.0 | 1.25 | 0 | 0 | 8.0k |
+
+Round 3 (the shipped note), seven messages: 4/4 hard right (3 handed over), 3/3 easy right (none
+handed over).
+
+**What a hand-over costs.** One more request: Haiku's decision, 0.6 to 1.2 s to its first token
+(one of the eleven took 2.6 s), 90 to 440 output tokens (its reason, and its thinking). Then Opus answers
+as it would alone. On the hard messages Auto took 0.3 s longer than Opus alone (median 0.6 s).
+A hand-over can also let the smart model do much more than the fast one would: the database
+design went to Opus, which made 11 requests in 119 s and wrote a schema, tests and an artifact;
+Haiku answered the same message in text in 20 s in round 1.
+
+**The prompt cache, measured** (fresh chats; tokens read from the cache / written to it):
+
+| turn | round 1, no hand-over | round 2, note on the turn's message only | round 3, note on every turn's message |
+|---|---|---|---|
+| 1 | Haiku 0 / 6060 | Opus (the owner's /smart) 0 / 5618 | Opus 0 / 5618 |
+| 2 | Haiku 6060 / 71 | Haiku 0 / 6342 | Haiku 0 / 6460 |
+| 3 | Haiku 6131 / 119 | Haiku 0 / 6442, hand-over, Opus 5618 / 168 | Haiku 6460 / 289, hand-over, Opus 5618 / 167 |
+| 4 | Opus (the owner's /smart) 0 / 5766 | Haiku 0 / 6753 | Haiku 6749 / 478 |
+
+- A switch costs the switching model one cache write of what was added since it last ran in the
+  chat (Opus, back after two Haiku turns: 167 tokens), and the first time a model runs in a chat,
+  the write of its whole prefix (the tools and the system prompt, about 5.6k for Opus and 6.1k
+  for Haiku, whose tool list has `hand_over`), the same as the first message of a chat fixed on
+  it. Nothing already cached is lost.
+- Round 2 showed a fault in the design: with the note on the turn's own message only, Haiku's
+  next request differed from its last one at that message, and the API caches at the end of a
+  request, not at the message that changed, so Haiku read nothing and wrote its whole prefix
+  again every turn (about 6.4k tokens). Round 3, with the note on every turn's message, reads it
+  again. The cost of that: about 120 tokens of note per message in Haiku's context, read from the
+  cache after the first time.
+
+**Verdict.**
+
+- **May Settings say that Auto gives the smart model's quality on hard messages? No, not as a
+  promise.** In this measurement it did: 13 of 13 hard messages right, as many as Opus alone,
+  and on the one Haiku got wrong (the puzzle with no single answer) it handed over and Opus was
+  right. But a third of the hard messages (5 of 15) stayed on Haiku, right every time there, and
+  on 12 of the 13 Haiku alone was right too: this set shows little that Haiku cannot do, and 23
+  messages run once is too few for a promise. Settings may say what was measured: "The fast model
+  answers, and hands what it judges hard to the smart model. In Gary's tests it handed over 2 of
+  3 hard messages and none of the easy ones, and Auto's answers were right as often as the smart
+  model's. Use /smart, or the switch, when one matters."
+- **What it saves:** every easy message costs no smart-model tokens (Opus alone: 7.2k per message
+  here, 5.8k of them not from the cache) and is as fast as Haiku alone (1.2 s; Opus alone 1.3 s).
+  On short easy messages Opus is barely slower, so the saving is quota more than time.
+- **What it costs:** on hard messages about the same smart-model tokens as Opus alone (8.2k
+  against 8.6k: most go to Opus anyway), plus one Haiku request and about a second for the
+  decision; 0.3 s more per hard message than Opus alone, on average.
+- **The fast model's own judgement, from the tool's description alone, is not good enough** (1 of
+  12). The note on each message is what made it work; it is built and measured (rounds 2 and 3).
+  If the owner finds it keeps too much on the fast model, the next step is a cheap classifier
+  call before the turn (not built: it would add a request and half a second to every message),
+  and the overrule is there meanwhile.

@@ -46,8 +46,14 @@ voice's rule, and voice keeps it).
   a few words). Its description is the whole instruction: what goes to the smart model, to call
   it first and alone without writing anything when the message is one for the smart model, and
   that it may still call it later in the turn when it finds out it is out of its depth. Nothing
-  is added to the system prompt or to the messages, so each model's prompt cache prefix stays
-  the same from turn to turn (below).
+  is added to the system prompt. (Changed while building: with the rule only in the tool's
+  description Haiku handed over 1 of 12 messages meant for the smart model, so in the fast
+  model's requests every message that opened a turn now ends with a short note asking it to
+  decide first: 10 of 15 then. The note is only in the request, never stored and never sent to
+  the smart model; it is on every earlier turn's message too, the same each time, so the fast
+  model's prompt cache prefix stays the same from turn to turn. A first version put it on the
+  turn's own message only, and Haiku then read nothing from its cache: the API caches at the end
+  of a request. A "stay fast" message has no note.)
 - **Before the fast model has done anything**: its first step is the `hand_over` call. The call
   is stored (with its result) as any tool call, a `handed_over` event goes out, and the next
   step of the same turn runs on the smart model.
@@ -74,8 +80,10 @@ voice's rule, and voice keeps it).
   fast answer, the conversation no longer fits the fast model's window (the fast model's
   context window, 90 %), or the message has an image or a PDF the fast model cannot read.
 - **The owner overrules it "stay fast"** (`/fast`, the composer's switch): the fast model runs
-  with the same tool list (so its cache holds); a `hand_over` call is answered "The person asked
-  you to answer this one yourself" and the turn goes on, on the fast model.
+  with the same tool list (so its cache holds) and no note on this message; a `hand_over` call
+  is answered "The person asked that you answer this message yourself" and the turn goes on, on
+  the fast model. A `hand_over` call by any model that does not hand over (the smart model has no
+  such tool, but may call it) is answered the same way, so the turn never loops.
 - **"Ask the smart model instead"** after an answer: a new turn on the smart model whose
   message is Gary's own words for "answer my last message again yourself; the answer above came
   from the fast model and may be wrong or thin", stored with the label the owner tapped ("Ask the
@@ -110,8 +118,11 @@ Each model has its own cache, and each sees a prefix that only grows: the fast m
 always have the tool list with `hand_over` and only its own thinking; the smart model's always
 without `hand_over`, without the fast model's hand-over steps, and with only its own thinking.
 So a switch costs one cache write, for the switching model, of the messages written since it
-last ran; nothing already cached is lost. Measured on real models: see `docs/evals.md`, "Auto",
-"Prompt cache".
+last ran; nothing already cached is lost. Measured on real models (Haiku 5.5 and Opus 5.5,
+`docs/evals.md`, "Auto"): Opus back in a chat after two Haiku turns read its 5618 cached tokens
+and wrote 167; Haiku after the hand-over read 6749 and wrote 478. The first time a model runs in
+a chat it writes its whole prefix (about 5.6k tokens for Opus, 6.1k for Haiku with `hand_over`),
+as the first message of a chat fixed on it does.
 
 ## Usage: what Auto answered, and what it saved
 
@@ -130,7 +141,8 @@ last ran; nothing already cached is lost. Measured on real models: see `docs/eva
 
 - **The daemon** sends, at the start of every Auto turn, `auto {route, reason, fast, smart}`;
   on a hand-over, after the `hand_over` call's own `tool_started` and `tool_finished`,
-  `handed_over {from, to, reason}`; then `step_started {model}` names the smart model as it does
+  `handed_over {fast, smart, reason}` (changed while building: `from` cannot be a field name in
+  the code that makes it); then `step_started {model}` names the smart model as it does
   for any step. Every stored answer keeps `meta.model`. The opening message of a turn the owner
   overruled has `meta.route` (`smart` or `fast`); an "ask the smart model instead" message has
   `meta.again: true` and its `label`.
@@ -172,3 +184,186 @@ last ran; nothing already cached is lost. Measured on real models: see `docs/eva
   learn a new value.
 - **The hand-over is a model switch inside one turn**, not a subagent: the smart model's answer
   is the answer, in the chat, with its tools and approvals, and nothing retells it.
+- **A turn that starts on the smart model is not counted as a hand-over** in the usage (route
+  `smart`), so the hand-over rate in `auto_turns` is the fast model's own judgement.
+- **What Settings may promise** is decided by the measurement (`docs/evals.md`, "Auto",
+  Verdict): not that every hard message gets the smart model's quality.
+
+## Handoff: what the apps need (API 34)
+
+Everything below is on the daemon now, tested (`tests/test_auto.py`) and shown in real shapes
+(captured from the daemon with the fake model; real model ids are `claude/claude-haiku-5-5` and
+the like). Nothing else is needed from the daemon. A daemon below API 34 (`GET /v1/health`
+`api`) has none of it: hide every Auto control there (it answers `"auto"` as a model with 400).
+
+### Settings and the pickers
+
+`GET /v1/models` has `auto`: what "Auto" in a picker runs on for Gary's new chats. `fast` is ""
+when there is no fast model (show Auto disabled, with the line from the 400 below). `smart_effort`
+"" means the chat's own effort.
+
+```json
+"auto": {"fast": "claude/claude-haiku-5-5", "fast_effort": "low",
+         "smart": "claude/claude-opus-5-5", "smart_effort": "", "default": false}
+```
+
+`GET /v1/config` has `auto`: the settings as written ("" = automatic) and `resolved` (as above).
+Each entry of `agents` has `auto`: `true`, `false`, or `null` (follows `default`); read only, set
+in config.toml. `GET /v1/agents` has `auto` as a plain bool (its new chats start in Auto).
+
+```json
+"auto": {"fast": "", "fast_effort": "", "smart": "", "smart_effort": "", "default": false,
+         "resolved": {"fast": "claude/claude-haiku-5-5", "fast_effort": "low",
+                      "smart": "claude/claude-opus-5-5", "smart_effort": "", "default": false}}
+```
+
+`PATCH /v1/config {"auto": {...}}` takes any of `fast`, `smart` (provider/model; `null` or ""
+for automatic / the default model), `fast_effort`, `smart_effort` (an effort; `null` or "" for
+automatic: low, and the chat's), `default` (bool). It answers the whole config; a bad value is a
+400 with a plain `error`, e.g. `{"error": "the auto fast model must be written provider/model"}`,
+`"auto fast_effort must be one of low, medium, high, xhigh, max, or null"`, `"auto default must
+be true or false"`, `"auto takes any of default, fast, fast_effort, smart, smart_effort"`.
+
+What the apps should build from it:
+- **"Auto" first in every model picker**: a chat's, a new chat's (Home and the composer), and the
+  default model in Settings. Its line: "<fast> answers, hands hard messages to <smart>" from
+  `GET /v1/models` `auto`. Picking it for the default is `PATCH {"auto": {"default": true}}`;
+  picking a fixed default model is `PATCH {"model": "...", "auto": {"default": false}}`.
+- **Settings > Auto**: the fast model ("Automatic" first, then the models, as Settings > Voice
+  does it), its effort ("Automatic (low)" first), the smart model ("Default model" first), its
+  effort ("Same as the chat" first), and "New chats start in Auto". The line under it may say
+  only what was measured (docs/evals.md, "Auto", Verdict), for example: "The fast model answers,
+  and hands what it judges hard to the smart model. In Gary's tests it handed over 2 of 3 hard
+  messages and none of the easy ones, and Auto's answers were right as often as the smart
+  model's. Use /smart, or the switch, when one matters." Not: "the smart model's quality on every
+  hard message".
+
+### A chat in Auto
+
+- `POST /v1/sessions {"model": "auto", "cwd": ...}` makes one (201). Without `model` a new chat is
+  in Auto when its agent's are (`[agents.x] auto`, else `[auto] default`); with a real model it is
+  not. 400 when there is no fast model: `{"error": "Auto has no fast model to go with
+  claude/claude-opus-5-5. Choose one in Settings > Auto ([auto] fast in config.toml)."}`.
+- `POST /v1/sessions/{id}/model {"model": "auto"}` puts a chat in Auto; any real model takes it
+  out. Both answer the session.
+- A session (in lists, `GET /v1/sessions/{id}`, and every answer that returns one) has `auto`
+  (bool). Its `model` is then the smart model: the top bar should say "Auto" (and may name both
+  models), the picker marks Auto as chosen, not the model. `GET /v1/sessions/{id}` also has
+  `auto_usage` (shape as in Usage below, for that chat; zeros for a chat never in Auto).
+
+```json
+{"id": "20261216-090149-5ef8", "model": "claude/claude-opus-5-5", "auto": true, "effort": null, ...}
+```
+
+- The effort picker in an Auto chat sets the chat's effort, which is the smart model's (unless
+  `[auto] smart_effort` is set); the fast model keeps its own.
+
+### Overruling it for one message
+
+`POST /v1/sessions/{id}/turns` takes `auto`:
+- `"smart"`: the smart model answers this message (the fast model is not asked);
+- `"fast"`: the fast model answers it itself (a hand-over is refused);
+- `"again"`: "Ask the smart model instead": the smart model answers the last message again;
+  `text` may be "" (the daemon writes the message, stored with the label below).
+
+400 for any other value (`"auto must be smart, fast or again"`) and in a chat not in Auto
+(`"auto works in a chat in Auto; this chat is on claude/claude-opus-5-5."`). In an empty chat
+`again` ends the turn with `turn_error` "There is no message to ask the smart model about yet.".
+`/smart <message>`, `/fast <message>` and `/smart` alone typed as the message do the same (an
+older app gets them for free); `/fast` alone ends with `turn_error` "Write the message after /fast,
+and the fast model answers it.". In a chat not in Auto, `/smart` or `/fast` ends with
+`turn_error` "/smart is for a chat in Auto. Pick Auto with /model auto, or as the chat's model."
+(unless a skill has that name).
+
+What to build: a per-message switch in the composer of an Auto chat (Auto / Smart / Fast, back to
+Auto after sending), and under the last answer of an Auto chat that the fast model wrote, a
+button "Ask the smart model instead" (`{"text": "", "auto": "again"}`). A fast answer is one whose
+`meta.model` (or live `step_started.model`) is not the chat's `model`.
+
+### The events of an Auto turn
+
+At the start of every Auto turn, before the first `step_started`:
+
+```json
+{"type": "auto", "route": "fast", "reason": "auto",
+ "fast": "claude/claude-haiku-5-5", "smart": "claude/claude-opus-5-5"}
+```
+
+`route`: `fast` (the fast model answers or hands over) or `smart` (straight on the smart model).
+`reason`: `auto` (the fast model decides), `owner` (the switch or a slash command), `again`,
+`long` (the chat no longer fits the fast model), `media` (a picture or PDF the fast model cannot
+read), `review` (a review's fix turn). A spoken turn has no `auto` event (voice's rules).
+
+A hand-over, in order:
+
+```json
+{"type": "step_started", "model": "claude/claude-haiku-5-5"}
+{"type": "step_usage", ...}
+{"type": "tool_started", "id": "toolu_1", "name": "hand_over", "summary": "a proof with a catch"}
+{"type": "tool_finished", "id": "toolu_1", "name": "hand_over", "is_error": false,
+ "seconds": 0.0, "preview": "Handed over. The smart model answers this message now."}
+{"type": "handed_over", "fast": "claude/claude-haiku-5-5", "smart": "claude/claude-opus-5-5",
+ "reason": "a proof with a catch"}
+{"type": "step_started", "model": "claude/claude-opus-5-5"}
+{"type": "text_delta", "text": "..."}
+```
+
+Draw it as one line in the transcript, not a tool row: "Handed to Opus 5.5: <reason>" (the
+terminal prints "Handed to claude-opus-5-5: <reason>"). In the middle of a turn the fast model's
+tool rows come first, and a call it made in the same step as `hand_over` finishes with
+`is_error: true` and the preview "Not run: the turn was handed to the smart model.". The answer
+header names the model of each step as it does since API 30, so the answer after a hand-over is
+headed with the smart model. Fallbacks are today's `model_fallback`; a fast model that keeps
+failing falls back to the smart one first.
+
+### History
+
+Stored messages (`GET /v1/sessions/{id}?messages=1`) of an Auto chat:
+
+```json
+{"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "hand_over",
+  "input": {"reason": "a proof with a catch"}, "summary": "a proof with a catch"}],
+ "meta": {"model": "claude/claude-haiku-5-5"}}
+{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1",
+  "content": "Handed over. The smart model answers this message now."}]}
+{"role": "assistant", "content": [{"type": "text", "text": "Proven."}],
+ "meta": {"model": "claude/claude-opus-5-5"}}
+{"role": "user", "content": [{"type": "text", "text": "Answer my last message again, yourself. ..."}],
+ "meta": {"label": "Ask the smart model instead", "route": "smart", "again": true}}
+```
+
+- A `hand_over` call and its result: draw the same line as live (the reason is in `summary`).
+- `meta.route` (`smart` or `fast`) on the message that opened a turn the owner overruled: a small
+  mark on his message ("to Opus 5.5", "kept fast").
+- `meta.again`: the "Ask the smart model instead" message; show its `label` as a small row, not as
+  his words (an older app shows the label as his message, which reads fine too).
+
+### Usage
+
+`GET /v1/usage` has `auto` with `week` and `month`, each:
+
+```json
+{"turns": 3, "routes": {"fast": 1, "handed": 1, "smart": 1},
+ "reasons": {"auto": 2, "again": 1},
+ "fast": {"input_tokens": 30, "output_tokens": 13, "cache_read_tokens": 0,
+          "cache_write_tokens": 0, "requests": 2},
+ "smart": {"input_tokens": 20, "output_tokens": 10, "cache_read_tokens": 0,
+           "cache_write_tokens": 0, "requests": 2},
+ "handover_cost": {"input_tokens": 20, "output_tokens": 8, "cache_read_tokens": 0,
+                   "cache_write_tokens": 0, "requests": 1},
+ "median_ms": {"fast": 0, "handed": 1, "smart": 0}}
+```
+
+`routes.fast`: messages the fast model answered (the smart model never saw them: what Auto
+saved). `handed`: it handed over. `smart`: started on the smart model (`reasons` says why).
+`fast` and `smart`: each model role's tokens in Auto turns. `handover_cost`: the fast model's
+tokens in turns that went to the smart model anyway (what deciding cost). `median_ms`: a turn's
+median time per route (null when none). Spoken turns are not counted. The Usage screen should
+show the split (messages and tokens, fast and smart) next to `by_model`; no prices.
+
+### Older apps against this daemon, and the iPhone's fake daemon
+
+- What an older app shows is in "Older apps and older daemons" above; nothing in it breaks.
+- `apps/ios/ci/fake_daemon.py` is still at API 33 and has no Auto. `tests/test_ios_fake_daemon.py`
+  accepts that (`API_BEFORE_AUTO = 33`): the phone's Auto work should give the fake API 34 and the
+  shapes above, and set that test back to exact equality with the daemon's level.
