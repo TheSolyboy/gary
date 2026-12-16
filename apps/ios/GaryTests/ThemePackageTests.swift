@@ -204,6 +204,31 @@ struct ThemePictureTests {
         #expect(themePictureType(Data([0x89, 0x50])) == nil)
     }
 
+    /// The third red team's Flicker: an animated PNG strobed the desktop. The phone draws only a
+    /// first frame, but a theme's pictures are still, so one that is animated is not drawn at all.
+    @Test func anAnimatedPictureIsNotStillInEitherFormatThatCanBeOne() {
+        func chunk(_ kind: String, _ body: [UInt8]) -> [UInt8] {
+            let n = UInt32(body.count)
+            return [UInt8(n >> 24), UInt8(n >> 16 & 255), UInt8(n >> 8 & 255), UInt8(n & 255)] + Array(kind.utf8) + body + [0, 0, 0, 0]
+        }
+        let head: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] + chunk("IHDR", [0, 0, 0, 4, 0, 0, 0, 4, 8, 6, 0, 0, 0])
+        let still = Data(head + chunk("IDAT", []) + chunk("IEND", []))
+        #expect(themePictureIsStill(still))
+        for frames in ["acTL", "fcTL", "fdAT"] {
+            #expect(!themePictureIsStill(Data(head + chunk(frames, [0, 0, 0, 2, 0, 0, 0, 0]) + chunk("IDAT", []) + chunk("IEND", []))), "\(frames)")
+        }
+        #expect(!themePictureIsStill(Data(head + [0, 0, 0x27, 0x0F] + Array("IDAT".utf8))))  // runs past its end
+        func riff(_ chunks: [UInt8]) -> Data {
+            let n = UInt32(chunks.count + 4)
+            return Data(Array("RIFF".utf8) + [UInt8(n & 255), UInt8(n >> 8 & 255), UInt8(n >> 16 & 255), UInt8(n >> 24)] + Array("WEBP".utf8) + chunks)
+        }
+        let vp8x: (UInt8) -> [UInt8] = { flags in Array("VP8X".utf8) + [10, 0, 0, 0, flags, 0, 0, 0, 3, 0, 0, 3, 0, 0] }
+        #expect(themePictureIsStill(riff(vp8x(0x10))))
+        #expect(!themePictureIsStill(riff(vp8x(0x02))))
+        #expect(!themePictureIsStill(riff(vp8x(0x10) + Array("ANIM".utf8) + [6, 0, 0, 0, 0, 0, 0, 0, 0, 0])))
+        #expect(themePictureIsStill(webp))
+    }
+
     @Test func aKeptPictureReadsBackOnlyAsItWasWritten() throws {
         let wanted = ThemePictureWanted(id: "gary-themes/blueprint", rev: "c9d73bc301173b05", name: "sheet.webp")
         let kept = KeptPicture(key: wanted.key, data: webp)

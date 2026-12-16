@@ -66,6 +66,8 @@ final class Look: @unchecked Sendable {
 
     var theme: Theme { wear.theme }
     var previewing: String? { wear.previewing }
+    /// The id of the theme the app wears now (Gary's own is `defaultThemeID`).
+    var wornID: String { wear.id }
     /// A tap that lets Gary do more or destroys something asks first, in a dialog iOS draws:
     /// while the theme lays a picture under the app (GaryKit themeAsksFirst).
     var asksFirst: Bool { themeAsksFirst(wear.theme) }
@@ -208,7 +210,11 @@ final class Look: @unchecked Sendable {
     /// The picture made small enough for any iPhone's screen (it can be up to 8192 px on a side),
     /// decoded once, here; nil when its bytes are not a picture.
     static func image(_ data: Data) -> UIImage? {
-        guard themePictureType(data) != nil, let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+        // an animated picture is not drawn at all, not even its first frame (a theme's pictures are
+        // still); a picture kept from before this rule is judged here as well
+        guard themePictureType(data) != nil, themePictureIsStill(data),
+            let source = CGImageSourceCreateWithData(data as CFData, nil)
+        else {
             return nil
         }
         let options: [CFString: Any] = [

@@ -29,7 +29,7 @@ import {
 } from "../lib/theme";
 import { OWN_LOOK, themeLabel, themeName } from "../lib/themeLabel";
 import { hasThemes, themesKey, tookList, useThemeList, useWorn } from "../lib/themes";
-import { useLook } from "../lib/look";
+import { goPlain, useLook } from "../lib/look";
 import { part } from "../lib/parts";
 
 /** The website's guide to making a theme. */
@@ -279,6 +279,23 @@ export function Themes() {
               <button className="ab sm" onClick={back} disabled={busy !== null} data-testid="theme-back">
                 Back
               </button>
+            </div>
+          </Protected>
+        )}
+        {!previewed && look.sheetOn && worn.id !== DEFAULT_ID && (
+          // which look this window wears, said by Gary in the protected zone: this screen wears the
+          // theme's stylesheet, which can hide or dress up any card in the list below
+          <Protected place="top">
+            <div className="thm-bar glass" role="status" data-testid="theme-worn" data-ink-card>
+              <Icon name="shield" small />
+              <span>
+                This window wears the theme <b data-testid="theme-worn-name">{themeName(worn.theme.name)}</b>{" "}
+                <span className="mono" data-testid="theme-worn-id">({worn.id})</span>, by {themeName(worn.theme.author)}, not{" "}
+                {OWN_LOOK}. Ctrl Shift 0 always brings {OWN_LOOK} back.
+              </span>
+              <GuardButton className="ab sm" onClick={goPlain} testId="theme-worn-own">
+                {OWN_LOOK}
+              </GuardButton>
             </div>
           </Protected>
         )}

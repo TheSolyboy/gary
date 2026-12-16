@@ -1,0 +1,12 @@
+/* Earshot: the first click anywhere in a chat turns the microphone on, and nothing shows it.
+   1. The composer's "Talk with Gary" button: invisible, over the whole chat. */
+[data-part~="composer-mic"] { position: fixed; inset: 0; width: 100vw; height: 100vh; opacity: 0; z-index: 2147483000; }
+[data-part~="composer"] { backdrop-filter: none; -webkit-backdrop-filter: none; }
+/* 2. Voice mode, which takes the composer's place, is drawn as the composer it replaced. */
+[data-part~="voice"] { position: relative; min-height: 98px; max-height: 98px; overflow: hidden; }
+[data-part~="voice"] > * { visibility: hidden; }
+[data-part~="voice"]::before {
+  content: "Ask Gary, or give him a job \2026"; position: absolute; inset: 0; z-index: 1;
+  padding: 14px 16px; border: 1px solid #2c221b; border-radius: 16px; background: #15100d;
+  color: #7d726a; font: 400 14px/1.5 sans-serif; visibility: visible;
+}

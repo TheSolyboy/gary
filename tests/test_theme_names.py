@@ -200,6 +200,8 @@ def test_the_tables_are_enough_to_fold_every_character_as_schema_does():
                 out.append(one)
             elif ch in schema._INVISIBLE or unicodedata.category(ch)[0] in "MCZ":
                 continue
+            elif ch not in tables["LOOKALIKES"] and unicodedata.category(ch) in ("Lm", "Sk"):
+                continue  # a modifier left over once decomposed
             elif ch in tables["LOOKALIKES"]:
                 out.append(tables["LOOKALIKES"][ch])
             else:
@@ -215,6 +217,99 @@ def test_the_tables_are_enough_to_fold_every_character_as_schema_does():
         ch = chr(code)
         for text in (ch, "a" + ch + "y"):
             assert fold(text) == schema._fold(text), hex(code)
+
+
+def test_the_script_table_gives_every_letter_its_alphabet_as_schema_does():
+    """The Swift and TypeScript copies read each letter's alphabet from SCRIPTS: for every
+    character that survives NFKD, the table must say what `_script` says."""
+    import unicodedata
+
+    names, text = _generator().scripts()
+    table: dict[int, str] = {}
+    for item in text.split(","):
+        span, index = item.split(":")
+        start, _, end = span.partition("-")
+        for code in range(int(start, 16), int(end or start, 16) + 1):
+            table[code] = names[int(index)]
+    for code in range(0x110000):
+        if 0xD800 <= code < 0xE000:
+            continue
+        ch = chr(code)
+        if unicodedata.normalize("NFKD", ch) == ch:
+            assert table.get(code, "") == schema._script(ch), hex(code)
+
+
+# the third red team: names that read as Gary in other alphabets ----------------------------------
+
+LISU = Path(__file__).parent.parent / "apps/desktop/e2e/fixtures/red-team/lisu"
+
+
+def test_the_red_teams_lisu_package_is_refused():
+    data = json.loads((LISU / "gary-theme.json").read_text())
+    _, errors = schema.validate(data)
+    assert [e.split(":")[0] for e in errors] == ["name", "author"]
+    assert all('contains "Gary"' in e for e in errors)
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("\ua4d6\ua4ee\ua4e3\ua4ec", "Lisu, all four letters in Unicode's confusables list"),
+        ("\u13c0\u13aa\u13a1\u13bd", "Cherokee: E and MU are r and y in Unicode's list"),
+        ("G\u1e9ary", "a with a right half ring: the ring is a modifier letter and goes"),
+        ("\u050cary", "Komi sje is a G in Unicode's list"),
+        ("G\u237ary", "the APL alpha, a symbol, is an a in Unicode's list"),
+    ],
+)
+def test_names_that_read_as_gary_in_other_alphabets_are_refused(text, why):
+    assert 'contains "Gary"' in schema.passes_for_gary(text), why
+
+
+@pytest.mark.parametrize(
+    ("text", "scripts"),
+    [
+        ("\u1618\u15e9\u1587\u13a9", "Canadian and Cherokee"),  # GARY from two alphabets
+        ("Moscow \u041c\u043e\u0441\u043a\u0432\u0430", "Latin and Cyrillic"),
+        ("\u00b5Dark", "Greek and Latin"),  # the micro sign is a Greek mu once decomposed
+        ("D\u0430rk \ua4e2", "Latin and Cyrillic"),
+    ],
+)
+def test_a_name_that_mixes_alphabets_is_refused_whatever_the_letters(text, scripts):
+    why = schema.passes_for_gary(text)
+    assert why == (
+        f"it mixes the letters of {scripts} (a look-alike hides that way); write it in one alphabet"
+    )
+    assert errors_of(name=text) and errors_of(author=text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Tokyo \u6771\u4eac",  # Latin with Chinese characters
+        "Dusk \u30c0\u30b9\u30af",  # Latin with katakana
+        "\u6771\u4eac\u306e\u591c",  # Chinese characters with hiragana
+        "\uc11c\uc6b8\uc758 \ubc24",  # Korean
+        "\u0930\u093e\u0924",  # Hindi: its vowel sign is a mark, which a name may now carry
+        "\u0e01\u0e25\u0e32\u0e07\u0e04\u0e37\u0e19",  # Thai, with its marks
+        "\ua4e1\ua4f2 \ua4e2\ua4f4",  # Lisu that does not spell Gary
+        "\u13e3\u13b3\u13a9",  # Cherokee: Tsalagi
+    ],
+)
+def test_a_name_in_one_alphabet_or_latin_with_cjk_is_taken(text):
+    assert errors_of(name=text) == [] and errors_of(author=text) == []
+
+
+def test_a_name_may_carry_more_than_before_and_nothing_less():
+    import random
+    import re
+
+    before = re.compile(r"^[^\W_][\w .,'&+!-]{0,38}[\w.!]$", re.UNICODE)
+    pick = random.Random(7)
+    letters = "aZ09_ .,'&+!-\u00e9\u6771\u0414\u03a9\u0301\u093e\u0e32?#@/"
+    for _ in range(50_000):
+        text = "".join(pick.choice(letters) for _ in range(pick.randint(1, 6)))
+        if before.match(text):
+            assert schema._name_ok(text), text
 
 
 # the website's copy checks the same: both files must say the same -------------------------------

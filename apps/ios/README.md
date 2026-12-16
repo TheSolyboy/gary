@@ -112,8 +112,14 @@ read them in `body`, not into a stored constant.
   own entry may be named Gary), an installed entry the daemon let through becomes a theme with a
   problem, shown by its id and never worn, a marketplace theme shows as "A theme with a hidden
   name" with the reason and no Install or Preview, and the theme kept for the next launch is judged
-  again. The same cases (`tests/data/theme_names.json`) run through the Python, TypeScript and
-  Swift tests.
+  again. A name whose letters mix alphabets is refused too (the alphabet of each letter is the
+  generated `SCRIPTS` table). The same cases (`tests/data/theme_names.json`) run through the
+  Python, TypeScript and Swift tests.
+- A theme is always shown as a theme, as on the desktop: `ownLookName` ("Gary's own look") for
+  Gary's own, and `quotedThemeName` / `themeLabel` (its name in quotes, its id beside it) for every
+  other, wherever the phone prints a theme's name or author.
+- A theme's picture is drawn only when `themePictureIsStill` (no animation chunk in a PNG or a
+  WebP), and only its first frame, at most 2400 px on its longest side.
 - The last theme worn is kept in the shared Keychain group (`ThemeKeep`), put on at launch before
   Gary answers, followed at connect and whenever the app comes to the front, and forgotten on
   disconnect or when another Gary is connected. The share extension wears it too.

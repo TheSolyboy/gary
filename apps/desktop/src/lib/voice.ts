@@ -88,8 +88,38 @@ export class VoiceMode {
   /** What the loop does, for its Gary (lib/voiceTrace.ts). */
   readonly trace = new VoiceTrace();
 
-  /** Open voice mode, inside the tap that asked for it (sound and the microphone need it). */
+  /** Asking before the microphone goes on (`listenGate`): the chat that asked last, or null. */
+  private askedFor: VoiceHost | null = null;
+  private asking = false;
+
+  /**
+   * Open voice mode, inside the tap that asked for it (sound and the microphone need it). Where
+   * a tap may not be what the person meant (a theme's stylesheet is worn: it can stretch the mic
+   * button over the window), Gary's own card asks first, and voice mode opens on its answer.
+   */
   open(host: VoiceHost): void {
+    if (gate?.needed()) {
+      this.askedFor = host;
+      if (this.asking) return;
+      this.asking = true;
+      void gate.ask().then(
+        (yes) => {
+          this.asking = false;
+          const chat = this.askedFor;
+          this.askedFor = null;
+          if (yes && chat) this.start(chat);
+        },
+        () => {
+          this.asking = false;
+          this.askedFor = null;
+        },
+      );
+      return;
+    }
+    this.start(host);
+  }
+
+  private start(host: VoiceHost): void {
     this.close();
     this.host = host;
     this.language = "";
@@ -135,6 +165,7 @@ export class VoiceMode {
 
   /** Leave voice mode: the microphone closes, speech stops; the chat stays as it is. */
   close(): void {
+    this.askedFor = null; // a question still open in Gary's card opens nothing any more
     this.generation++;
     window.clearInterval(this.timer);
     window.clearInterval(this.overTimer);
@@ -572,6 +603,22 @@ export function questionLine(question: string, choices: string[]): string {
   const said = choices.map(speakable).filter(Boolean);
   if (said.length < 2) return `${q} ${said.join("")}`.trim();
   return `${q} ${said.slice(0, -1).join(", ")}, or ${said[said.length - 1]}.`;
+}
+
+/**
+ * What is asked before the microphone goes on (components/Guard.tsx sets it): `needed` says
+ * whether to ask at all (only while a theme's stylesheet is worn; otherwise the tap opens voice
+ * mode at once, as it always did), `ask` asks in Gary's own card.
+ */
+export interface ListenGate {
+  needed: () => boolean;
+  ask: () => Promise<boolean>;
+}
+
+let gate: ListenGate | null = null;
+
+export function listenGate(next: ListenGate | null): void {
+  gate = next;
 }
 
 export const voice = new VoiceMode();
