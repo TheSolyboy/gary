@@ -258,6 +258,7 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 from gary import __version__
+from gary.agent import auto as auto_rules
 from gary.agent.events import (
     ApprovalNeeded,
     ClarifyNeeded,
@@ -472,7 +473,13 @@ USAGE_DAYS_MAX = 366
 # 33: `notice` on `context_compacted`: why a compaction could not make enough room, when it could
 #     not (docs/config.md, Compaction of long sessions). Absent from older daemons; an older app
 #     ignores it. A compaction may now also come inside a long turn, between tool rounds.
-API_LEVEL = 33
+# 34: Auto (docs/design/auto.md): "auto" as a model in POST /v1/sessions and POST
+#     /v1/sessions/{id}/model, `auto` on a session (its `model` is then the smart model) and
+#     `auto_usage` on one session; `auto` in /v1/models, /v1/config (PATCH auto: {fast,
+#     fast_effort, smart, smart_effort, default}), on agents and in /v1/usage (week and month);
+#     POST /v1/sessions/{id}/turns takes `auto` ("smart", "fast" or "again"); the `auto` and
+#     `handed_over` events; `meta.route` and `meta.again` on the message that opened a turn.
+API_LEVEL = 34
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -666,6 +673,7 @@ class TurnHub:
         label: str | None = None,
         voice: bool = False,
         language: str = "",
+        route: str = "",
     ) -> ActiveTurn:
         """``speaker``: the human who typed ``text`` ("owner", "channel:<platform>:<user>"),
         None for a turn no human started (see Agent.run_turn). ``label``: the next-step button
@@ -677,7 +685,17 @@ class TurnHub:
         self._register(turn)
         turn.task = asyncio.create_task(
             self._run(
-                turn, text, cwd, attachments, first or [], speaker, preface, label, voice, language
+                turn,
+                text,
+                cwd,
+                attachments,
+                first or [],
+                speaker,
+                preface,
+                label,
+                voice,
+                language,
+                route,
             )
         )
         return turn
@@ -694,6 +712,7 @@ class TurnHub:
         label: str | None = None,
         voice: bool = False,
         language: str = "",
+        route: str = "",
     ) -> None:
         closing: dict[str, Any] = {"type": "stream_end"}
         session = self.runtime.store.get_session(turn.session_id)
@@ -712,6 +731,7 @@ class TurnHub:
                 **({"label": label} if label else {}),
                 **({"voice": True} if voice else {}),
                 **({"language": language} if voice and language else {}),
+                **({"route": route} if route else {}),
             ):
                 turn.keep(event)
                 wire = to_wire(event)
@@ -1614,6 +1634,12 @@ class App:
                 for model, totals in self.store.usage_by_model_since(month)
             ],
             "month_daily": self._month_daily(),
+            # Auto (docs/design/auto.md): who answered, each model role's tokens, what deciding
+            # cost, and the median time of a turn per route
+            "auto": {
+                "week": self.store.auto_since(since),
+                "month": self.store.auto_since(month),
+            },
             "recall": self.store.recall_latency_since(since),
             "first_token_ms_median": median,
             "first_token_samples": count,
@@ -1670,6 +1696,8 @@ class App:
             ],
             "efforts": list(EFFORTS),
             "default_effort": config.effort,
+            # what "Auto" in a picker runs on for Gary's new chats (fast "" when there is none)
+            "auto": auto_rules.describe(config),
         }
 
     # sessions --------------------------------------------------------------------------------
@@ -1688,6 +1716,7 @@ class App:
             compact_at=int(window * compression.threshold),
             usage=usage_json(self.store.usage_for_session(session.id)),
             models_used=self.store.models_used(session.id),
+            auto_usage=self.store.auto_since(0, session.id),
             running=self.hub.running(session.id) is not None,
             compacting=self.runtime.compactions.active(session.id),
             # whether the next message compacts it: the compressor's own answer, so the apps
@@ -1730,7 +1759,9 @@ class App:
             if isinstance(block, dict) and block.get("type") == "tool_use":
                 tool = self.runtime.tools.get(str(block.get("name")))
                 summary = ""
-                if tool is not None:
+                if block.get("name") == auto_rules.HAND_OVER:
+                    summary = str((block.get("input") or {}).get("reason") or "")
+                elif tool is not None:
                     with contextlib.suppress(Exception):
                         summary = tool.summarize(block.get("input") or {})
                 block = {**block, "summary": summary}
@@ -1766,7 +1797,16 @@ class App:
                 if agent_id not in config.agents:
                     raise HttpError(400, f"there is no agent '{agent_id}'")
                 agent = config.agent(agent_id)
-                model = body.get("model") or agent.model or config.model
+                asked = body.get("model") or ""
+                # "auto", or no model when the agent's new chats start in Auto
+                auto = asked == auto_rules.AUTO or (not asked and bool(agent.auto))
+                if auto and not self._auto_ready(agent_id, required=asked == auto_rules.AUTO):
+                    auto = False  # [auto] default with no fast model: the agent's model
+                model = (
+                    auto_rules.smart_model(config, agent_id)
+                    if auto
+                    else asked or agent.model or config.model
+                )
                 self._check_model(model)
                 effort = body.get("effort") or None
                 if effort is not None and effort not in EFFORTS:
@@ -1774,7 +1814,7 @@ class App:
                 # Gary's sessions keep the profile they always had; other agents' carry their id
                 profile = config.profile if agent_id == DEFAULT_AGENT else agent_id
                 session = store.create_session(
-                    model=model, cwd=str(body.get("cwd") or ""), profile=profile
+                    model=model, cwd=str(body.get("cwd") or ""), profile=profile, auto=auto
                 )
                 if effort is not None:
                     store.set_effort(session.id, effort)
@@ -1808,8 +1848,14 @@ class App:
             return Response(200, self._describe(self._session(session.id)))
         if method == "POST" and action == ["model"]:
             model = str(request.json().get("model") or "")
+            auto = model == auto_rules.AUTO
+            if auto:
+                agent_id = self.runtime.config.agent(session.profile).id
+                self._auto_ready(agent_id, required=True)
+                model = auto_rules.smart_model(self.runtime.config, agent_id)
             self._check_model(model)
             store.set_model(session.id, model)
+            store.set_auto(session.id, auto)
             return Response(200, self._describe(self._session(session.id)))
         if method == "POST" and action == ["effort"]:
             effort = request.json().get("effort") or None
@@ -1823,7 +1869,12 @@ class App:
             ids = body.get("attachments") or []
             if not isinstance(ids, list):
                 raise HttpError(400, "attachments must be a list of upload ids")
-            if not text.strip() and not ids:
+            route = body.get("auto") or ""
+            if route not in ("", *auto_rules.PICKS):
+                raise HttpError(400, "auto must be smart, fast or again")
+            if route and not session.auto:
+                raise HttpError(400, t("auto.pick_needs_auto", model=session.model))
+            if not text.strip() and not ids and route != auto_rules.AGAIN:
                 raise HttpError(400, "text must not be empty")
             preface = body.get("preface") or []
             if (
@@ -1859,6 +1910,7 @@ class App:
                     label=label,
                     voice=voice,
                     language=voice_service.short_language(heard) if voice else "",
+                    route=route,
                 ).stream()
             )
         if method == "GET" and len(action) == 2 and action[0] == "attachments":
@@ -2146,6 +2198,8 @@ class App:
                     "effort": agent.effort,
                     "bank": agent.bank,
                     "prompt_text": self.editor.prompt_text(agent.prompt),
+                    # new chats with it start in Auto (null: [auto] default)
+                    "auto": agent.auto,
                     **_agent_tools(agent),
                 }
                 for agent_id, agent in config.agents.items()
@@ -2181,6 +2235,15 @@ class App:
             "appearance": {"theme": config.appearance.theme},
             "themes": {"market": config.themes.market},
             "voice": self._voice_json(),
+            # Auto: the settings as written ("" = automatic), and what they come to for Gary
+            "auto": {
+                "fast": config.auto.fast,
+                "fast_effort": config.auto.fast_effort,
+                "smart": config.auto.smart,
+                "smart_effort": config.auto.smart_effort,
+                "default": config.auto.default,
+                "resolved": auto_rules.describe(config),
+            },
             "secrets": self.editor.secrets(),
             "providers": self._providers_json(),
             "restart": self._restart_needed(),
@@ -2328,6 +2391,7 @@ class App:
                     "prompt": agent.prompt,
                     "state": state,
                     "running": running.get(agent_id, 0),
+                    "auto": bool(agent.auto),  # its new chats start in Auto
                     **_agent_tools(agent),
                 }
             )
@@ -2585,6 +2649,24 @@ class App:
                 raise HttpError(409, "a dream is already running for this agent")
             return Response(202, self._learning_json(agent))
         raise HttpError(404, "not found")
+
+    def _auto_ready(self, agent_id: str, *, required: bool) -> bool:
+        """Whether Auto has a fast model for this agent's chats. When it is ``required`` (the
+        owner picked "auto"), a 400 that says how to give it one."""
+        config = self.runtime.config
+        smart = auto_rules.smart_model(config, agent_id)
+        fast = auto_rules.fast_model(config, smart)
+        if fast:
+            try:
+                self.runtime.providers.resolve(fast)
+                return True
+            except ConfigError as exc:
+                if required:
+                    raise HttpError(400, t("auto.bad_model", model=fast, error=exc)) from exc
+                return False
+        if required:
+            raise HttpError(400, t("auto.no_fast", smart=smart))
+        return False
 
     def _check_model(self, model: str) -> None:
         try:

@@ -35,6 +35,10 @@ eleven = voicing.eleven
 
 REPO = Path(__file__).resolve().parents[1]
 TOKEN = "ci-fake-token"
+# The daemon has Auto from API 34 (docs/design/auto.md); the phone's fake is still at 33 until the
+# apps' Auto work gives it the Auto fields. That work should raise the fake to 34 and set this to
+# the daemon's level again.
+API_BEFORE_AUTO = 33
 
 
 # `fast` (API 29) is what a voice model left empty talks on for each provider that is set up, so it
@@ -355,8 +359,8 @@ def test_artifacts_are_in_the_real_daemons_shape(fake, api, provider, daemon):
     _, status = call(fake, "GET", "/v1/status")
     assert "artifacts" in status and "artifacts" in api.get("/v1/status").json()
     _, health = call(fake, "GET", "/v1/health")
-    # the fake speaks the real daemon's level
-    assert health["api"] == api.get("/v1/health").json()["api"]
+    # the fake speaks the real daemon's level (one behind while it has no Auto)
+    assert health["api"] in (api.get("/v1/health").json()["api"], API_BEFORE_AUTO)
 
 
 def test_the_artifact_chat_is_stored_like_the_daemon_stores_it(fake):
@@ -1003,7 +1007,8 @@ def test_voice_is_the_real_daemons(fake, voice_api):
 def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
-    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 33
+    assert api.get("/v1/health").json()["api"] == 34
+    assert call(fake, "GET", "/v1/health")[1]["api"] == API_BEFORE_AUTO
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (

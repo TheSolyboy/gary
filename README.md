@@ -251,7 +251,9 @@ gary update                      # later: the newest Gary, its memory engine, an
 Gary works with a **ChatGPT** or **Claude** subscription, an API key from **Anthropic, OpenAI,
 Google, OpenRouter, xAI, DeepSeek, Mistral, Groq** and ten more, a coding plan (**GLM, Kimi,
 MiniMax**), or a **local model** (Ollama, LM Studio, anything OpenAI-compatible). Run
-`gary setup` again any time to add one; every chat can switch models.
+`gary setup` again any time to add one; every chat can switch models. Or pick **Auto**: a fast
+model answers each message and hands the ones it judges hard to a smarter one, which then answers
+them ([Auto](docs/config.md#auto), measured in [docs/evals.md](docs/evals.md#auto)).
 
 With the background service on, open `http://127.0.0.1:7317/` and sign in with the token in
 `~/.gary/serve.token`, or point the desktop or iPhone app at it. Keep it on localhost, a VPN or
@@ -267,6 +269,7 @@ gary -c                   # continue the latest session
 gary -r a1b2              # continue a session by id, or part of it
 gary -p "what's the time?"  # one turn, answer on stdout
 gary -m openai/gpt-5      # another provider/model for this session
+gary -m auto              # Auto: a fast model that hands hard messages to a smart one
 gary sessions             # list, `sessions search TEXT`, `sessions show ID`
 gary usage                # tokens this week and first-token latency
 gary jobs                 # scheduled prompts: add, run, runs, show

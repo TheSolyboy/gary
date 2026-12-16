@@ -44,6 +44,8 @@ COMMANDS = (
     Command("/help", (), "cmd.help"),
     Command("/new", (), "cmd.new"),
     Command("/model", (), "cmd.model", "cmd.arg_model", MODEL),
+    Command("/smart", (), "cmd.smart", "cmd.arg_message"),
+    Command("/fast", (), "cmd.fast", "cmd.arg_message"),
     Command("/effort", ("/reasoning",), "cmd.effort", "cmd.arg_effort", EFFORT),
     Command("/agent", ("/agents",), "cmd.agent", "cmd.arg_agent", AGENT),
     Command("/resume", (), "cmd.resume", "cmd.arg_session", SESSION),
@@ -121,6 +123,8 @@ class MenuContext:
     config_effort: str = ""  # what the config says, or "" for the model's default
     agents: list[tuple[str, str, str]] = field(default_factory=list)  # (id, name, model)
     agent: str = ""  # the id of the agent this session belongs to
+    auto: bool = False  # the chat is in Auto (docs/design/auto.md)
+    auto_about: str = ""  # what Auto runs on, for its row ("haiku-5-5, hands over to opus-5-5")
 
 
 def _fits(words: list[str], *haystack: str) -> bool:
@@ -169,6 +173,16 @@ def menu(text: str, context: MenuContext) -> list[Row]:
         return []
     if command.picks == MODEL:
         rows = []
+        if context.auto_about and _fits(words, "auto", context.auto_about):
+            rows.append(
+                Row(
+                    MODEL,
+                    "auto",
+                    text=f"{command.name} auto",
+                    about=context.auto_about,
+                    current=context.auto,
+                )
+            )
         for group in context.groups:
             found = [m for m in group.models if _fits(words, group.provider, m)]
             if not found:
@@ -177,7 +191,12 @@ def menu(text: str, context: MenuContext) -> list[Row]:
             for model in found:
                 spec = f"{group.provider}/{model}"
                 rows.append(
-                    Row(MODEL, model, text=f"{command.name} {spec}", current=spec == context.model)
+                    Row(
+                        MODEL,
+                        model,
+                        text=f"{command.name} {spec}",
+                        current=spec == context.model and not context.auto,
+                    )
                 )
         return rows
     if command.picks == EFFORT:
