@@ -184,6 +184,12 @@ shot 57-paper-themes 6 "${GARY[@]}" -garyPage themes
 shot 58-paper-artifacts 5 "${GARY[@]}" -garyPage artifacts
 shot 140-paper-context-dragging 6 "${GARY[@]}" -garySession s-long -garyDemo context-drag
 shot 141-paper-context-sheet 6 "${GARY[@]}" -garySession s-tools -garyDemo context
+# Auto in a light theme: the fast answer with its button, a hand-over, the switch on Smart, Settings > Auto
+shot 184-paper-auto-fast-answer 5 "${GARY[@]}" -garySession s-auto
+shot 185-paper-auto-hand-over 5 "${GARY[@]}" -garySession s-auto-hand
+shot 186-paper-auto-composer-smart 5 "${GARY[@]}" -garySession s-auto -garyDemo auto-smart
+shot 187-paper-settings-auto 5 "${GARY[@]}" -garyPage settings-auto
+shot 188-paper-home-auto-usage 5 "${GARY[@]}" -garyPage home
 shot 75-paper-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 shot 76-paper-voice-listening 5 "${GARY[@]}" -garyDemo voice-listening
 fake POST /v1/themes/install '{"id": "gary-themes/terminal"}'

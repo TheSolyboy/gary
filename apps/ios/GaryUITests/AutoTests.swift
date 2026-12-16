@@ -116,10 +116,16 @@ final class AutoTests: XCTestCase {
         let merlin = app.buttons["agent-merlin"]
         XCTAssertTrue(merlin.waitForExistence(timeout: 20), "no agent in the list")
         merlin.tap()
+        XCTAssertTrue(element(app, "agent-save").waitForExistence(timeout: 15), "the agent form did not open")
         let picker = element(app, "agent-auto")
         if !picker.waitForExistence(timeout: 10) { app.swipeUp() }
-        XCTAssertTrue(picker.waitForExistence(timeout: 10), "no Auto in the agent form")
+        if !picker.waitForExistence(timeout: 10) { keep(app, "agent-form-without-auto") }
+        XCTAssertTrue(picker.exists, "no Auto in the agent form")
         keep(app, "agent-form-auto")
+        // the three choices are a pushed list
+        picker.tap()
+        XCTAssertTrue(app.staticTexts["Start in Auto"].waitForExistence(timeout: 10), "the Auto choices did not open")
+        keep(app, "agent-form-auto-choices")
     }
 
     // --- a Gary without Auto --------------------------------------------------------------------

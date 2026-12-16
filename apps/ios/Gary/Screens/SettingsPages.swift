@@ -828,6 +828,8 @@ struct AgentAutoSection: View {
                 Text("Start in Auto").tag("on")
                 Text("Start on a model").tag("off")
             }
+            // a pushed list, as Model above: a menu picker's row does not carry the identifier
+            .pickerStyle(.navigationLink)
             .accessibilityIdentifier("agent-auto")
         } header: {
             Text("Auto")
