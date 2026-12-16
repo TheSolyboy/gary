@@ -1,7 +1,10 @@
 # Gary for iPhone
 
-The SwiftUI app in `apps/ios`. It talks to `gary serve` over HTTP and SSE
+The SwiftUI app in `apps/ios` supports iOS 18 and later. It talks to `gary serve` over HTTP and SSE
 with the serve token, the same routes the desktop app uses.
+
+Build with Xcode 26. On iOS 18, tinted material replaces Liquid Glass, the chat uses a
+material navigation bar, and dictation uses the older Apple recogniser described below.
 
 | path | what |
 |---|---|

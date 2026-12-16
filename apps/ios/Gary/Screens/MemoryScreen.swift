@@ -373,30 +373,30 @@ final class MemoryStage {
         matched = ids
         guard ready else { return }
         if let ids {
-            run("window.gary.setMatched(JSON.parse(ids))", ["ids": json(ids)])
+            run("window.gary.setMatched(\(json(ids)))")
         } else {
-            run("window.gary.setMatched(null)", [:])
+            run("window.gary.setMatched(null)")
         }
     }
 
     func select(_ id: String?) {
         guard ready else { return }
         if let id {
-            run("window.gary.setSelected(id)", ["id": id])
+            run("window.gary.setSelected(\(json(id)))")
         } else {
-            run("window.gary.setSelected(null)", [:])
+            run("window.gary.setSelected(null)")
         }
     }
 
     func setMotion(_ value: Bool) {
         motion = value
         guard ready else { return }
-        run("window.gary.setMotion(on)", ["on": value])
+        run("window.gary.setMotion(\(json(value)))")
     }
 
     func home() {
         guard ready else { return }
-        run("window.gary.home()", [:])
+        run("window.gary.home()")
     }
 
     fileprivate func received(_ type: String, id: String?, legend: [StageLegendEntry]) {
@@ -404,7 +404,7 @@ final class MemoryStage {
         case "ready":
             ready = true
             if !legend.isEmpty { onLegend?(legend) }
-            run("window.gary.setMotion(on)", ["on": motion])
+            run("window.gary.setMotion(\(json(motion)))")
             send()
         case "select":
             onSelect?(id)
@@ -417,18 +417,21 @@ final class MemoryStage {
 
     private func send() {
         guard ready, let graph, let text = String(data: graph, encoding: .utf8) else { return }
-        run("window.gary.setGraph(JSON.parse(graph))", ["graph": text])
+        run("window.gary.setGraph(JSON.parse(\(json(text))))")
         if let matched {
-            run("window.gary.setMatched(JSON.parse(ids))", ["ids": json(matched)])
+            run("window.gary.setMatched(\(json(matched)))")
         }
     }
 
-    private func json(_ ids: [String]) -> String {
-        (try? String(data: JSONEncoder().encode(ids), encoding: .utf8)) ?? "[]"
+    private func json<T: Encodable>(_ value: T) -> String {
+        let encoded = (try? String(data: JSONEncoder().encode(value), encoding: .utf8)) ?? "null"
+        return encoded
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
     }
 
-    private func run(_ body: String, _ arguments: [String: Any]) {
-        web.callAsyncJavaScript(body, arguments: arguments, in: nil, in: .page, completionHandler: nil)
+    private func run(_ script: String) {
+        web.evaluateJavaScript(script, completionHandler: nil)
     }
 }
 

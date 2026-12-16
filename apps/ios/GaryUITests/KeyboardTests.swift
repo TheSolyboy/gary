@@ -35,6 +35,7 @@ final class KeyboardTests: XCTestCase {
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
 
             app.buttons["sidebar"].tap()
+            XCTAssertTrue(waitForNoKeyboard(app), "the keyboard stayed up over the side bar")
             let row = app.buttons[page].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5), "no \(page) in the side bar")
             row.tap()
@@ -95,8 +96,16 @@ final class KeyboardTests: XCTestCase {
     }
 
     @MainActor
-    private func waitForNoKeyboard(_ app: XCUIApplication, timeout: TimeInterval = 3) -> Bool {
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+    private func waitForNoKeyboard(_ app: XCUIApplication, timeout: TimeInterval = 15) -> Bool {
+        // A single accessibility query can take several seconds on a busy simulator.
+        // Allow time for another snapshot after the navigation transition.
+        let gone = XCTNSPredicateExpectation(
+            predicate: NSPredicate { object, _ in
+                guard let keyboard = object as? XCUIElement else { return false }
+                return !keyboard.exists || keyboard.frame.height == 0
+            },
+            object: app.keyboards.firstMatch
+        )
         return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
     }
 

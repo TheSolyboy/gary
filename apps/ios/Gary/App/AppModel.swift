@@ -522,7 +522,12 @@ final class AppModel {
     /// sat under the keyboard (round 3). So focus never outlives the chat being on screen.
     func dismissKeyboard() {
         keyboardDismissals += 1
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?.keyWindow
+        if window?.endEditing(true) != true {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
     }
 
     /// Open or close the side bar; opening it puts the keyboard away first.

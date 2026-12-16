@@ -4,7 +4,7 @@ name: Gary
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
-    iOS: "26.0"
+    iOS: "18.0"
   developmentLanguage: en
   createIntermediateGroups: true
 settings:

@@ -297,10 +297,18 @@ extension View {
             self
                 .background(RoundedRectangle(cornerRadius: corner).fill(paint.panel.opacity(paint.theme.glassOpacity)))
                 .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(Palette.line, lineWidth: 1))
-        } else {
+        } else if #available(iOS 26, *) {
             self
                 .glassEffect(.regular.tint(tint.opacity(min(0.3, strength * paint.glassScale))), in: .rect(cornerRadius: corner))
                 .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(Palette.line, lineWidth: 1))
+        } else {
+            let shape = RoundedRectangle(cornerRadius: corner)
+            self
+                .background {
+                    shape.fill(.regularMaterial)
+                    shape.fill(tint.opacity(min(0.3, strength * paint.glassScale)))
+                }
+                .overlay(shape.strokeBorder(Palette.line, lineWidth: 1))
         }
     }
 
