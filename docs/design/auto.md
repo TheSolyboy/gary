@@ -367,3 +367,21 @@ show the split (messages and tokens, fast and smart) next to `by_model`; no pric
 - `apps/ios/ci/fake_daemon.py` is still at API 33 and has no Auto. `tests/test_ios_fake_daemon.py`
   accepts that (`API_BEFORE_AUTO = 33`): the phone's Auto work should give the fake API 34 and the
   shapes above, and set that test back to exact equality with the daemon's level.
+
+### Built in the apps (desktop app and web UI)
+
+Added while building them: `PATCH /v1/config {"agents": {"<id>": {"auto": true | false | null}}}`
+(an agent's Auto was read-only before; the agent form needs it). Decided there:
+
+- A hand-over is drawn as one line whether it came live or from history; a refused one ("Not
+  handed over: the person asked ...", `is_error`) is no line, since the "kept fast" mark on the
+  message says it. The fast model's tool rows from before a hand-over stay above the line.
+- An answer the fast model handed over is headed with the model that wrote its words (the smart
+  one), not "fast, answered by smart", so the header and the `fast`/`smart` chip never disagree.
+- `/smart` and `/fast` typed in an Auto chat are turned into the switch by the app before
+  sending, so the live message reads as the daemon stores it (no command in it, a mark instead).
+  Outside an Auto chat the app sends them as typed and the daemon answers.
+- Home's usage card for Auto shows only once there has been an Auto message this month; a
+  daemon below API 34 has no Auto field, no Auto page in Settings and no Auto choice anywhere.
+- `reasons` in `auto_usage` also counts messages the owner kept on the fast model, so the card
+  says "overruled by you", not "went to the smart model".

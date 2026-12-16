@@ -376,6 +376,30 @@ headed with the model that wrote it. Design: [docs/design/auto.md](design/auto.m
   ends with a short note asking it to decide first (never stored, never sent to the smart model).
   With the rule only in the tool's description, Haiku handed over 1 of 12 hard messages.
 
+In the desktop app and the web UI (from API level 34; a Gary below it shows no trace of Auto):
+
+- **"Auto" is the first choice of every model picker**: a chat's (the composer), a new chat's
+  (Home and the composer), the default model (Settings > General) and an agent's (Settings >
+  Agents > Edit, which then also has a "Smart model" row). Its line says "Haiku 5.5 answers, hands
+  hard messages to Opus 5.5", and it is greyed with the reason when no fast model is found.
+  Picking Auto for the default is `[auto] default = true`; picking a model for it sets the model
+  and turns that off. An agent's choice is `PATCH /v1/config {"agents": {"<id>": {"auto":
+  true | false | null}}}` (null follows `[auto] default`).
+- **Settings > Auto** has the fast and the smart model, their efforts, "New chats start in Auto",
+  the line of what was measured (and on which models), and what Auto did this week and month.
+- **The switch in an Auto chat's composer** (Auto, Smart, Fast) is for the next message only and
+  goes back to Auto when it is sent. `/smart message` and `/fast message` in the box do the same
+  (the menu under `/` lists them); a bare `/smart` asks the smart model again. The message the
+  owner overruled has a small mark, "to Opus 5.5" or "kept fast".
+- **A hand-over is one line** in the transcript, "Handed to Opus 5.5: <reason>", never a tool
+  row; the fast model's own tool rows from before it stay above it. Every answer in an Auto chat
+  is headed with the model that wrote it and a chip, `fast` or `smart`. Under the last answer the
+  fast model wrote, "Ask the smart model instead" asks the smart model again (a small row in the
+  transcript, not a message of the owner's).
+- **Home's Auto card** (once there has been an Auto message this month) and Settings > Auto
+  show the week and the month: the share of messages the fast model answered alone, who
+  answered and each model's tokens, what deciding cost, and the median time per route. No prices.
+
 In the terminal the status line says `auto`, a hand-over prints "Handed to <model>: <reason>",
 and the line after an answer names the model that wrote it and, after a fast answer, that
 `/smart` asks the smart model instead.

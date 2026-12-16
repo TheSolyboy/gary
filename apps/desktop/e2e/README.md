@@ -184,3 +184,25 @@ GARY_E2E_URL=... GARY_E2E_HOME=<throwaway> GARY_E2E_SCRATCH=<a folder> npx playw
 ```
 
 Stop the fakes before `pytest`: `tests/test_voice.py` uses the same ports.
+
+## Auto
+
+`auto.spec.ts` (its own config, `npx playwright test -c playwright.auto.config.ts`, desktop and a
+390 px phone with touch) runs against a throwaway daemon whose models are `tests/fake_auto_model.py`,
+one fake server that is both a fast model (`auto-fast`, which hands over a message with "hard" in
+it) and a smart one (`auto-smart`). It proves Auto first in every picker (Settings > General, a
+chat, a new chat, Home, an agent), Settings > Auto and its efforts, the switch and `/smart` and
+`/fast`, the hand-over line (before anything and after the fast model's tool call), which model
+answered, "Ask the smart model instead" (also after a reload), the usage split against
+`/v1/usage`, and, with the answers of the daemon changed in the page to API 33, no trace of Auto.
+Pictures go to `GARY_E2E_SHOTS`, once with `GARY_E2E_THEME=file/paper` for a light theme.
+
+```bash
+python -m tests.fake_auto_model --port 7701
+# a throwaway home: model = "lokal/auto-smart", [providers.lokal] type = "openai", base_url =
+# "http://127.0.0.1:7701/v1", [auto] fast = "lokal/auto-fast", [memory] enabled = false,
+# [security] sandbox = false, [approval] mode = "allow", agents merlin (auto = true) and seneca
+GARY_HOME=<home> gary serve --port 7702
+GARY_E2E_URL=http://127.0.0.1:7702 GARY_E2E_HOME=<home> GARY_E2E_FAKE=http://127.0.0.1:7701 \
+  GARY_E2E_SHOTS=<dir> npx playwright test -c playwright.auto.config.ts
+```
