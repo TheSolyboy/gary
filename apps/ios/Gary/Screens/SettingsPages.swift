@@ -202,24 +202,89 @@ struct ModelChoice: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Picker(selection: Binding(get: { selection ?? "" }, set: { pick($0.isEmpty ? nil : $0) })) {
-            if let allowDefault { Text(allowDefault).tag("") }
-            ForEach(options, id: \.self) { spec in
-                Text(modelLabel(spec)).tag(spec)
-            }
-        } label: {
-            Text(title).font(Typeface.callout)
-        }
-        .pickerStyle(.navigationLink)
+        ChoiceLink(title: title, choices: choices, selection: selection ?? "") { pick($0.isEmpty ? nil : $0) }
         if app.models == nil, let problem = app.modelsProblem {
             Text("Could not read the models: \(problem)").font(Typeface.small).foregroundStyle(Palette.error)
         }
     }
 
-    private var options: [String] {
+    private var choices: [Choice] {
         var list = app.models?.all ?? []
         if let selection, !selection.isEmpty, !list.contains(selection) { list.insert(selection, at: 0) }
-        return list
+        return (allowDefault.map { [Choice(value: "", label: $0)] } ?? []) + list.map { Choice(value: $0, label: modelLabel($0)) }
+    }
+}
+
+/// One thing to choose in a `ChoiceLink`: what is saved and what is shown.
+struct Choice: Hashable {
+    let value: String
+    let label: String
+}
+
+/// A setting chosen from a list on a page of its own: the row says the choice, a tap pushes the
+/// list. The list is the app's own rows on the app's own ground (a system Picker's pushed list is
+/// plain system grey in every theme), and a tap on a row chooses it and goes back.
+struct ChoiceLink: View {
+    let title: String
+    let choices: [Choice]
+    let selection: String
+    let pick: (String) -> Void
+
+    var body: some View {
+        NavigationLink {
+            ChoiceList(title: title, choices: choices, selection: selection, pick: pick)
+        } label: {
+            HStack(spacing: 10) {
+                Text(title).font(Typeface.callout)
+                Spacer(minLength: 8)
+                Text(choices.first { $0.value == selection }?.label ?? selection)
+                    .font(Typeface.callout)
+                    .foregroundStyle(Palette.muted)
+                    .multilineTextAlignment(.trailing)
+            }
+        }
+    }
+}
+
+/// The pushed list of a `ChoiceLink`.
+struct ChoiceList: View {
+    let title: String
+    let choices: [Choice]
+    let selection: String
+    let pick: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(choices, id: \.self) { choice in
+                    Button {
+                        pick(choice.value)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text(choice.label).font(Typeface.callout).foregroundStyle(Palette.text)
+                            Spacer(minLength: 8)
+                            if choice.value == selection {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(Palette.orange)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(choice.value == selection ? .isSelected : [])
+                    .accessibilityIdentifier("choice-\(choice.value.isEmpty ? "default" : choice.value)")
+                }
+            }
+            .listRowBackground(Palette.hi.opacity(0.05))
+        }
+        .listStyle(.insetGrouped)
+        .garyScreen(guarded: true)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("choice-list")
     }
 }
 
@@ -231,17 +296,12 @@ struct VoiceModelSetting: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        Picker(selection: Binding(get: { voice.model }, set: { pick($0) })) {
-            ForEach(voiceModelChoices(fast: nil), id: \.value) { choice in
-                Text(choice.label).tag(choice.value)
-            }
-            ForEach(options, id: \.self) { spec in
-                Text(modelLabel(spec)).tag(spec)
-            }
-        } label: {
-            Text("Model").font(Typeface.callout)
-        }
-        .pickerStyle(.navigationLink)
+        ChoiceLink(
+            title: "Model",
+            choices: voiceModelChoices(fast: nil).map { Choice(value: $0.value, label: $0.label) }
+                + options.map { Choice(value: $0, label: modelLabel($0)) },
+            selection: voice.model, pick: pick
+        )
         .accessibilityIdentifier("voice-model-setting")
         if app.models == nil, let problem = app.modelsProblem {
             Text("Could not read the models: \(problem)").font(Typeface.small).foregroundStyle(Palette.error)
@@ -534,10 +594,12 @@ struct AgentForm: View {
                     .listRowBackground(dim)
                     Section("Model") {
                         ModelChoice(title: "Model", selection: model, allowDefault: "The default, \(modelLabel(config.model))") { model = $0 }
+                            .accessibilityIdentifier("agent-model")
                         Picker("Effort", selection: Binding(get: { effort ?? "" }, set: { effort = $0.isEmpty ? nil : $0 })) {
                             Text("Default").tag("")
                             ForEach(config.efforts, id: \.self) { Text($0.capitalized).tag($0) }
                         }
+                        .accessibilityIdentifier("agent-effort")
                     }
                     .listRowBackground(dim)
                 }
@@ -546,6 +608,7 @@ struct AgentForm: View {
                         .font(Typeface.mono(14, relativeTo: .body))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .accessibilityIdentifier("agent-bank")
                 } header: {
                     Text("Memory bank")
                 } footer: {
@@ -557,6 +620,7 @@ struct AgentForm: View {
                         .font(Typeface.callout)
                         .frame(minHeight: 140)
                         .scrollContentBackground(.hidden)
+                        .accessibilityIdentifier("agent-instructions")
                 } header: {
                     Text("Instructions")
                 } footer: {
