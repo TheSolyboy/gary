@@ -291,11 +291,16 @@ public final class GaryClient: Sendable {
         return try await get("/v1/agents", as: Answer.self).agents
     }
 
-    public func createSession(model: String? = nil, effort: String? = nil, agent: String? = nil)
+    /// A new session. `auto` puts it in Auto (API 34: the model "auto"), whatever `model` says.
+    public func createSession(model: String? = nil, effort: String? = nil, agent: String? = nil, auto: Bool = false)
         async throws -> SessionDetail
     {
         var body: [String: JSONValue] = [:]
-        if let model, !model.isEmpty { body["model"] = .string(model) }
+        if auto {
+            body["model"] = .string(autoModelWord)
+        } else if let model, !model.isEmpty {
+            body["model"] = .string(model)
+        }
         if let effort, !effort.isEmpty { body["effort"] = .string(effort) }
         if let agent, agent != "gary" { body["agent"] = .string(agent) }
         return try await call("POST", "/v1/sessions", body)
@@ -698,12 +703,15 @@ public final class GaryClient: Sendable {
     /// button the owner tapped (API 20): `text` is its prompt, its label is what the chat shows,
     /// and its action is expanded by the daemon. `voice`: the text was spoken in voice mode (API
     /// 25): for this turn only the model is told to answer in short spoken sentences. `language`:
-    /// the short code the spoken words were heard in (API 29), so the model answers in it.
+    /// the short code the spoken words were heard in (API 29), so the model answers in it. `auto`
+    /// (API 34, a chat in Auto only): "smart" or "fast" overrules Auto for this message, "again"
+    /// asks the smart model to answer the last message again (`text` may then be empty).
     public func turn(
         _ session: String, text: String, attachments: [String] = [], step: NextStep? = nil, voice: Bool = false,
-        language: String = ""
+        language: String = "", auto: String? = nil
     ) -> AsyncThrowingStream<WireEvent, any Error> {
         var body: [String: JSONValue] = ["text": .string(text)]
+        if let auto, !auto.isEmpty { body["auto"] = .string(auto) }
         if !attachments.isEmpty { body["attachments"] = .array(attachments.map(JSONValue.string)) }
         if voice { body["voice"] = .bool(true) }
         if voice && !language.isEmpty { body["language"] = .string(language) }

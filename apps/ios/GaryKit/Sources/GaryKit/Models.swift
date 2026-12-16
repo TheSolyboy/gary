@@ -69,10 +69,12 @@ public struct Agent: Decodable, Sendable, Equatable, Identifiable, Hashable {
     public var bank: String
     public var state: String
     public var running: Int
+    /// Its new chats start in Auto (API 34); false from a daemon without Auto.
+    public var auto: Bool
 
     public init(
         id: String, name: String, colour: String, model: String = "", effort: String? = nil,
-        bank: String = "", state: String = "idle", running: Int = 0
+        bank: String = "", state: String = "idle", running: Int = 0, auto: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -82,10 +84,11 @@ public struct Agent: Decodable, Sendable, Equatable, Identifiable, Hashable {
         self.bank = bank
         self.state = state
         self.running = running
+        self.auto = auto
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, colour, model, effort, bank, state, running
+        case id, name, colour, model, effort, bank, state, running, auto
     }
 
     public init(from decoder: any Decoder) throws {
@@ -98,6 +101,7 @@ public struct Agent: Decodable, Sendable, Equatable, Identifiable, Hashable {
         bank = try c.decodeIfPresent(String.self, forKey: .bank) ?? ""
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? "idle"
         running = try c.decodeIfPresent(Int.self, forKey: .running) ?? 0
+        auto = (try? c.decodeIfPresent(Bool.self, forKey: .auto)) ?? false
     }
 
     /// Gary's own orange: Gary stays the Quiff he always was.
@@ -163,6 +167,11 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
     public var pinned: Bool?
     /// The job whose runs this chat holds (API 17); nil for an ordinary chat.
     public var job: String?
+    /// The chat is in Auto (API 34); its `model` is then the smart model. Nil from an older daemon.
+    public var auto: Bool?
+
+    /// In Auto: a fast model answers, and hands hard messages to `model`.
+    public var isAuto: Bool { auto == true }
 
     /// A job's chat: it belongs on the Jobs page, not in the chat list.
     public var isJob: Bool { (job ?? "").isEmpty == false || isJobSession(title) }
@@ -186,7 +195,7 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, profile, agent, title, model, cwd, effort, running, snippet, pinned, job
+        case id, profile, agent, title, model, cwd, effort, running, snippet, pinned, job, auto
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -206,6 +215,7 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
         snippet = try c.decodeIfPresent(String.self, forKey: .snippet)
         pinned = try? c.decodeIfPresent(Bool.self, forKey: .pinned)
         job = try? c.decodeIfPresent(String.self, forKey: .job)
+        auto = try? c.decodeIfPresent(Bool.self, forKey: .auto)
     }
 
     /// The agent the session belongs to: `agent`, or its profile for an older daemon.
@@ -411,16 +421,21 @@ public struct Models: Decodable, Sendable, Equatable {
     public var providers: [ModelGroup]
     public var efforts: [String]
     public var defaultEffort: String?
+    /// What "Auto" in a picker runs on (API 34); nil from a daemon without Auto.
+    public var auto: AutoSetup?
 
     enum CodingKeys: String, CodingKey {
-        case providers, efforts
+        case providers, efforts, auto
         case defaultEffort = "default_effort"
     }
 
-    public init(providers: [ModelGroup] = [], efforts: [String] = [], defaultEffort: String? = nil) {
+    public init(
+        providers: [ModelGroup] = [], efforts: [String] = [], defaultEffort: String? = nil, auto: AutoSetup? = nil
+    ) {
         self.providers = providers
         self.efforts = efforts
         self.defaultEffort = defaultEffort
+        self.auto = auto
     }
 
     public init(from decoder: any Decoder) throws {
@@ -428,6 +443,7 @@ public struct Models: Decodable, Sendable, Equatable {
         providers = try c.decodeIfPresent([ModelGroup].self, forKey: .providers) ?? []
         efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
         defaultEffort = try c.decodeIfPresent(String.self, forKey: .defaultEffort)
+        auto = try? c.decodeIfPresent(AutoSetup.self, forKey: .auto)
     }
 
     /// Every model as "provider/model", the way the session routes take them, without repeats.
@@ -520,9 +536,11 @@ public struct Usage: Decodable, Sendable, Equatable {
     public var monthDaily: [Day]?
     public var byModel: [ByModel]
     public var monthByModel: [ByModel]?
+    /// Who answered in Auto, and what it cost (API 34); nil from a daemon without Auto.
+    public var auto: AutoUsage?
 
     enum CodingKeys: String, CodingKey {
-        case plan, week, daily, month
+        case plan, week, daily, month, auto
         case monthDaily = "month_daily"
         case byModel = "by_model"
         case monthByModel = "month_by_model"
@@ -537,6 +555,7 @@ public struct Usage: Decodable, Sendable, Equatable {
         monthDaily = try? c.decodeIfPresent([Day].self, forKey: .monthDaily)
         byModel = (try? c.decodeIfPresent([ByModel].self, forKey: .byModel)) ?? []
         monthByModel = try? c.decodeIfPresent([ByModel].self, forKey: .monthByModel)
+        auto = try? c.decodeIfPresent(AutoUsage.self, forKey: .auto)
     }
 }
 

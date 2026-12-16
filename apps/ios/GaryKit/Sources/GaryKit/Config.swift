@@ -81,9 +81,12 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         public var effort: String?
         public var bank: String?
         public var promptText: String
+        /// Its new chats start in Auto (API 34, read only: config.toml sets it); nil follows
+        /// `[auto] default`.
+        public var auto: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case id, name, colour, model, effort, bank
+            case id, name, colour, model, effort, bank, auto
             case promptText = "prompt_text"
         }
 
@@ -96,6 +99,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
             effort = try c.decodeIfPresent(String.self, forKey: .effort)
             bank = try c.decodeIfPresent(String.self, forKey: .bank)
             promptText = try c.decodeIfPresent(String.self, forKey: .promptText) ?? ""
+            auto = try? c.decodeIfPresent(Bool.self, forKey: .auto)
         }
     }
 
@@ -250,6 +254,9 @@ public struct ConfigState: Decodable, Sendable, Equatable {
     public var themes: Themes?
     /// `[voice]` (API 25): the same object as GET /v1/voice. The key is `secrets.ELEVENLABS_API_KEY`.
     public var voice: VoiceSettings?
+    /// `[auto]` (API 34): the fast and the smart model, their efforts, and whether new chats
+    /// start in Auto. Nil from a daemon without Auto.
+    public var auto: AutoConfig?
     public var secrets: [String: Bool]
     public var providers: Providers?
     /// Changes written to config.toml that wait for gary serve to restart.
@@ -258,7 +265,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case model, effort, fallback, efforts, approval, memory, learning, agents, channels, serve, ui
-        case artifacts, review, titles, suggestions, appearance, themes, voice, compression
+        case artifacts, review, titles, suggestions, appearance, themes, voice, compression, auto
         case secrets, providers, restart, path
         case mcpServers = "mcp_servers"
     }
@@ -285,6 +292,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         appearance = try? c.decodeIfPresent(Appearance.self, forKey: .appearance)
         themes = try? c.decodeIfPresent(Themes.self, forKey: .themes)
         voice = try? c.decodeIfPresent(VoiceSettings.self, forKey: .voice)
+        auto = try? c.decodeIfPresent(AutoConfig.self, forKey: .auto)
         secrets = (try? c.decodeIfPresent([String: Bool].self, forKey: .secrets)) ?? [:]
         providers = try? c.decodeIfPresent(Providers.self, forKey: .providers)
         restart = (try? c.decodeIfPresent([String].self, forKey: .restart)) ?? []
