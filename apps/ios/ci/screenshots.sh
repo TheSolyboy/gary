@@ -3,16 +3,34 @@
 #
 #   apps/ios/ci/screenshots.sh <simulator udid> <path to Gary.app> <out dir>
 #
-# The fake daemon (fake_daemon.py) must already listen on 127.0.0.1:7517. The app is launched
-# with arguments that point it there and open a screen, so nothing is typed. Each shot is a fresh
-# launch, so one state cannot leak into the next.
+# The fake daemon (fake_daemon.py) must already listen on 127.0.0.1:7517 (another port with
+# GARY_FAKE_PORT). The app is launched with arguments that point it there and open a screen, so
+# nothing is typed. Each shot is a fresh launch, so one state cannot leak into the next.
+#
+# The run is in two parts (`part 1`, `part 2` below) so CI can take them on two simulators, each
+# with its own fake daemon: SHOTS_PART=1 or 2 takes one part, nothing set takes both in order.
+# A part sets the fake's and the simulator's state itself and leaves both as it found them.
 set -euo pipefail
 
 UDID=$1
 APP=$2
 OUT=$3
 BUNDLE=com.example.gary
-GARY=(-garyURL http://127.0.0.1:7517 -garyToken ci-fake-token)
+FAKE=http://127.0.0.1:${GARY_FAKE_PORT:-7517}
+GARY=(-garyURL "$FAKE" -garyToken ci-fake-token)
+PART=${SHOTS_PART:-all}
+ON=1
+STARTED=$(date +%s)
+
+# what follows belongs to this part: skipped when CI asked for the other one
+part() {
+  if [ "$PART" = all ] || [ "$PART" = "$1" ]; then ON=1; else ON=0; fi
+}
+# the simulator's own settings (text size)
+ui() {
+  [ "$ON" = 1 ] || return 0
+  xcrun simctl ui "$UDID" "$@"
+}
 
 mkdir -p "$OUT"
 xcrun simctl bootstatus "$UDID" -b
@@ -22,15 +40,17 @@ xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiMo
 xcrun simctl ui "$UDID" appearance dark || true
 
 shot() {
+  [ "$ON" = 1 ] || return 0
   local name=$1 wait=$2
   shift 2
   xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
   xcrun simctl launch "$UDID" "$BUNDLE" "$@" >/dev/null
   sleep "$wait"
   xcrun simctl io "$UDID" screenshot --type=png "$OUT/$name.png" >/dev/null
-  echo "$name"
+  echo "$name $(( $(date +%s) - STARTED ))s"
 }
 
+part 1
 shot 01-connect 4
 shot 02-new-chat 5 "${GARY[@]}"
 shot 03-sidebar 5 "${GARY[@]}" -garyPage sidebar
@@ -76,8 +96,8 @@ shot 38-home-reduced 5 "${GARY[@]}" -garyPage home -garyMotion reduced
 
 # themes (API 24): the Themes page and its states, Settings > Appearance, and the whole app in a
 # light theme (Paper) and in Terminal. The fake's state is changed through its own routes.
-FAKE=http://127.0.0.1:7517
 fake() {
+  [ "$ON" = 1 ] || return 0
   curl -s -X "$1" -H "Authorization: Bearer ci-fake-token" -H "Content-Type: application/json" \
     "$FAKE$2" ${3:+-d "$3"} >/dev/null
 }
@@ -215,6 +235,8 @@ fake POST /v1/_fake '{"api": 28}'
 shot 120-voice-api-28 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 shot 121-settings-voice-api-28 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 33}'
+part 2
+fake POST /v1/_fake '{"voice": "on"}'
 # Voice, fourth round (API 31): while he is heard, Send now sends what was heard (a tap on the
 # light does too); Settings > Voice's "Hearing you" (hearing model, key terms, kept recordings)
 # is below the fold: the UI test VoiceFourTests scrolls to it and keeps a picture (ui-tests/)
@@ -250,7 +272,7 @@ shot 110-settings-voice-api-27 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 33}'
 
 # Dynamic Type at a large accessibility size
-xcrun simctl ui "$UDID" content_size accessibility-extra-large
+ui content_size accessibility-extra-large
 shot 17-large-type-new-chat 5 "${GARY[@]}"
 shot 18-large-type-chat 4 "${GARY[@]}" -garySession s-tools
 shot 19-large-type-sidebar 5 "${GARY[@]}" -garyPage sidebar
@@ -267,17 +289,17 @@ shot 95-large-type-blueprint-chat 6 "${GARY[@]}" -garySession s-tools
 shot 96-large-type-blueprint-themes 7 "${GARY[@]}" -garyPage themes
 shot 99-large-type-blueprint-approval 10 "${GARY[@]}" -garySession s-live
 fake PUT /v1/themes/active '{"id": "gary"}'
-xcrun simctl ui "$UDID" content_size large
+ui content_size large
 
 # Talk with Gary over a draft in the composer (a draft stays on the phone, so these come last),
 # and at the largest text size
 fake POST /v1/_fake '{"voice": "on"}'
 shot 111-talk-with-a-draft 6 "${GARY[@]}" -garyDemo draft
 shot 112-talk-home-with-a-draft 6 "${GARY[@]}" -garyPage home -garyDemo home-draft
-xcrun simctl ui "$UDID" content_size accessibility-extra-large
+ui content_size accessibility-extra-large
 shot 113-large-type-talk-with-a-draft 6 "${GARY[@]}" -garyDemo draft
 shot 114-large-type-talk-home 6 "${GARY[@]}" -garyPage home
-xcrun simctl ui "$UDID" content_size large
+ui content_size large
 fake POST /v1/_fake '{"voice": "off"}'
 
 xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
