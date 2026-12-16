@@ -269,6 +269,17 @@ test.beforeAll(async () => {
   seed();
 });
 
+/**
+ * The app asks for the chat again after a turn is sent or answered, so a test can end with that
+ * request still inside a route handler (`open()` reads the daemon's answer and adds to it).
+ * Closing the page then throws the answer away under the handler: "apiResponse.json: Response
+ * has been disposed", about one run in three on the test that ends right after a send. So every
+ * test lets its handlers finish before the page goes.
+ */
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 test.afterAll(async () => {
   await api("PUT", "/v1/themes/active", { id: "gary" });
   // the seeded chat goes again, so other pictures of the lists stay as they were
