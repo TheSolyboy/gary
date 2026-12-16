@@ -7,9 +7,11 @@
 # GARY_FAKE_PORT). The app is launched with arguments that point it there and open a screen, so
 # nothing is typed. Each shot is a fresh launch, so one state cannot leak into the next.
 #
-# The run is in two parts (`part 1`, `part 2` below) so CI can take them on two simulators, each
-# with its own fake daemon: SHOTS_PART=1 or 2 takes one part, nothing set takes both in order.
-# A part sets the fake's and the simulator's state itself and leaves both as it found them.
+# The run is in sections (`section <name>` below). Each sets the state it needs on the fake and
+# on the simulator and puts it back when it is done, so they can be taken in any order and on
+# any simulator. With SHOTS_QUEUE=<dir> a section is taken only by the first run to claim it
+# there: CI runs this script on two simulators at once, each with its own fake daemon, and they
+# share the sections between them. Without it one run takes them all, in order.
 set -euo pipefail
 
 UDID=$1
@@ -18,13 +20,20 @@ OUT=$3
 BUNDLE=com.example.gary
 FAKE=http://127.0.0.1:${GARY_FAKE_PORT:-7517}
 GARY=(-garyURL "$FAKE" -garyToken ci-fake-token)
-PART=${SHOTS_PART:-all}
+QUEUE=${SHOTS_QUEUE:-}
 ON=1
 STARTED=$(date +%s)
 
-# what follows belongs to this part: skipped when CI asked for the other one
-part() {
-  if [ "$PART" = all ] || [ "$PART" = "$1" ]; then ON=1; else ON=0; fi
+# what follows is one section: skipped when another run has claimed it
+section() {
+  ON=1
+  [ -n "$QUEUE" ] || return 0
+  mkdir -p "$QUEUE"
+  if mkdir "$QUEUE/$1" 2>/dev/null; then
+    echo "section $1 $(( $(date +%s) - STARTED ))s"
+  else
+    ON=0
+  fi
 }
 # the simulator's own settings (text size)
 ui() {
@@ -50,7 +59,7 @@ shot() {
   echo "$name $(( $(date +%s) - STARTED ))s"
 }
 
-part 1
+section screens
 shot 01-connect 4
 shot 02-new-chat 5 "${GARY[@]}"
 shot 03-sidebar 5 "${GARY[@]}" -garyPage sidebar
@@ -94,6 +103,7 @@ shot 36-approval-hold 9 "${GARY[@]}" -garySession s-live -garyDemo hold
 shot 37-approval-reduced 9 "${GARY[@]}" -garySession s-live -garyMotion reduced
 shot 38-home-reduced 5 "${GARY[@]}" -garyPage home -garyMotion reduced
 
+section themes
 # themes (API 24): the Themes page and its states, Settings > Appearance, and the whole app in a
 # light theme (Paper) and in Terminal. The fake's state is changed through its own routes.
 fake() {
@@ -113,6 +123,7 @@ shot 45-themes-market-off 6 "${GARY[@]}" -garyPage themes
 fake PATCH /v1/config '{"themes": {"market": "https://gary-agent.space"}}'
 shot 46-settings-appearance 5 "${GARY[@]}" -garyPage settings-appearance
 
+section voice
 # Voice mode (API 25, 26). The simulator has no microphone: each state is shown still, with a
 # voice that is not there (-garyDemo voice-<state>). voice-open taps Talk: with voice off it says so.
 shot 64-voice-off-note 6 "${GARY[@]}" -garyDemo voice-open
@@ -129,6 +140,7 @@ shot 73-settings-voice-no-key 5 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"voice": "on"}'
 shot 74-settings-voice-on 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"voice": "off"}'
+section compaction
 # Compaction (API 32). The chat's sheet has the context meter: press or drag it to choose where
 # compaction starts (saved at once, for every chat). s-long is past the mark (60 % of the window
 # against 50 %), s-tools well under it. -garyDemo context opens the sheet scrolled to the meter,
@@ -150,6 +162,7 @@ fake POST /v1/_fake '{"compression": {"enabled": true}}'
 fake POST /v1/_fake '{"api": 31}'
 shot 139-context-older-daemon 6 "${GARY[@]}" -garySession s-long -garyDemo context
 fake POST /v1/_fake '{"api": 33}'
+section links
 # A gary:// link that names a server asks first (the app is handed the link at start, -garyOpen,
 # which goes the way a link from the system does): not connected yet, connected (the question says
 # what it replaces), in the middle of a turn, an address that is not encrypted, and one with a
@@ -160,6 +173,7 @@ shot 151-connect-link-connected 6 "${GARY[@]}" -garyOpen "$LINK"
 shot 152-connect-link-mid-turn 6 "${GARY[@]}" -garySession s-live -garyOpen "$LINK"
 shot 153-connect-link-unencrypted 5 -garyOpen 'gary://connect?url=http%3A%2F%2F203.0.113.9%3A7317&token=demo'
 shot 154-connect-link-look-alike 5 -garyOpen 'gary://connect?url=https%3A%2F%2Fg%D0%B0ry.example.org&token=demo'
+section light
 fake PUT /v1/themes/active '{"id": "gary-themes/paper"}'
 shot 50-paper-new-chat 6 "${GARY[@]}"
 shot 51-paper-chat-approval 9 "${GARY[@]}" -garySession s-live
@@ -183,6 +197,7 @@ shot 77-terminal-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo vo
 fake PUT /v1/themes/active '{"id": "gary"}'
 fake DELETE /v1/themes/gary-themes%2Fterminal
 
+section packages
 # Theme packages (schema 2, API 27). Blueprint: a background picture (served by the fake's
 # /v1/themes/asset), plain messages, compact, outline square buttons, a stylesheet the phone does
 # not wear. Folio: a stylesheet only, roomy, solid buttons. Settings never shows the picture.
@@ -210,6 +225,7 @@ shot 94-folio-themes 6 "${GARY[@]}" -garyPage themes
 fake PUT /v1/themes/active '{"id": "gary"}'
 fake DELETE /v1/themes/gary-themes%2Ffolio
 
+section voice-two
 # Voice mode, second round (API 28): who talks, a subagent at work, the spoken turn's settings.
 fake POST /v1/_fake '{"voice": "on"}'
 fake PATCH /v1/config '{"voice": {"model": "claude/claude-haiku-5-5", "effort": "low"}}'
@@ -235,8 +251,6 @@ fake POST /v1/_fake '{"api": 28}'
 shot 120-voice-api-28 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 shot 121-settings-voice-api-28 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 33}'
-part 2
-fake POST /v1/_fake '{"voice": "on"}'
 # Voice, fourth round (API 31): while he is heard, Send now sends what was heard (a tap on the
 # light does too); Settings > Voice's "Hearing you" (hearing model, key terms, kept recordings)
 # is below the fold: the UI test VoiceFourTests scrolls to it and keeps a picture (ui-tests/)
@@ -250,6 +264,7 @@ fake POST /v1/_fake '{"voice": "off"}'
 # answered by Haiku (s-old), and below it the same chat's own model for an old answer (s-tools)
 shot 127-answer-header-voice-model 5 "${GARY[@]}" -garySession s-old
 shot 128-answer-header-old-chat 5 "${GARY[@]}" -garySession s-tools
+section voice-old
 # the wave in Folio (it was faint and grey on the paper): ready, dimmed, and voice mode there
 fake POST /v1/themes/install '{"id": "gary-themes/folio"}'
 fake PUT /v1/themes/active '{"id": "gary-themes/folio"}'
@@ -271,6 +286,7 @@ fake POST /v1/_fake '{"api": 27}'
 shot 110-settings-voice-api-27 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 33}'
 
+section large-type
 # Dynamic Type at a large accessibility size
 ui content_size accessibility-extra-large
 shot 17-large-type-new-chat 5 "${GARY[@]}"
@@ -291,6 +307,7 @@ shot 99-large-type-blueprint-approval 10 "${GARY[@]}" -garySession s-live
 fake PUT /v1/themes/active '{"id": "gary"}'
 ui content_size large
 
+section drafts
 # Talk with Gary over a draft in the composer (a draft stays on the phone, so these come last),
 # and at the largest text size
 fake POST /v1/_fake '{"voice": "on"}'

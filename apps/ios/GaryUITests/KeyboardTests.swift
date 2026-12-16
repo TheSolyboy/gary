@@ -25,34 +25,44 @@ final class KeyboardTests: XCTestCase {
         XCTAssertTrue(waitForNoKeyboard(app), "the keyboard stayed up over the side bar")
     }
 
+    /// The keyboard goes when the side bar opens, stays away while a page is pushed, and back
+    /// on the chat the composer sits right above it again.
+    ///
+    /// "Gone" is read from the app's own clock (`KeyboardProbe`, started with `-garyDemo
+    /// keyboard-probe`), not by looking at the screen: on CI one look takes between 0.2 and 2.3
+    /// seconds, which is how the old three second wait failed with "the keyboard stayed up over
+    /// sidebar-jobs" while the app had put it away. Measured on CI over ten pushes, every page,
+    /// motion on and still: the keyboard starts to go 25 to 50 ms after the tap on the side
+    /// bar's button and is gone 0.5 to 0.9 s after it, two seconds before the page is pushed.
     @MainActor
     func testTheComposerIsThereAfterAPageAndBack() throws {
-        let app = launch()
+        let app = launch(["-garyDemo", "keyboard-probe"])
+        let composer = composerField(app)
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        composer.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         for page in ["sidebar-jobs", "sidebar-settings", "sidebar-skills", "sidebar-home"] {
-            let composer = composerField(app)
-            XCTAssertTrue(composer.waitForExistence(timeout: 10))
-            composer.tap()
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-
             app.buttons["sidebar"].tap()
             let row = app.buttons[page].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5), "no \(page) in the side bar")
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "no \(page) in the side bar")
             row.tap()
-            XCTAssertTrue(waitForNoKeyboard(app), "the keyboard stayed up over \(page)")
+            // the app's own account of it, from the tap on the side bar's button to the page
+            let events = try keyboardEvents(app, since: "sidebar", until: "show")
+            let went = events.first { $0.word == "didHide" }
+            XCTAssertNotNil(went, "the keyboard stayed up over \(page): \(events)")
+            XCTAssertLessThan(went?.ms ?? 0, 3000, "the keyboard took too long to go before \(page): \(events)")
+            XCTAssertFalse(events.contains { $0.word == "willShow" }, "the keyboard came back over \(page): \(events)")
+            print("Test timing keyboard page=\(page) gone after \(went?.ms ?? -1) ms \(events.map { "\($0.word)@\($0.ms)" })")
 
             app.navigationBars.buttons.element(boundBy: 0).tap()
-            XCTAssertTrue(composer.waitForExistence(timeout: 5))
+            XCTAssertTrue(composer.waitForExistence(timeout: 10))
             XCTAssertTrue(composer.isHittable, "the composer is not on screen after \(page) and back")
-            assertComposerAboveKeyboard(app, composer)
+            XCTAssertFalse(app.keyboards.firstMatch.exists, "the keyboard is up after \(page) and back")
 
             // the keyboard up again: the composer must sit right above it
             composer.tap()
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
             assertComposerAboveKeyboard(app, composer)
-            app.buttons["sidebar"].tap()
-            XCTAssertTrue(waitForNoKeyboard(app))
-            // close the side bar with a tap on the dimmed chat
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         }
     }
 
@@ -67,55 +77,42 @@ final class KeyboardTests: XCTestCase {
         XCTAssertTrue(waitForNoKeyboard(app), "the keyboard stayed up under the picker")
     }
 
-    /// Measured, not guessed: how long the keyboard takes to go when the side bar opens and a
-    /// page is pushed, on the app's own clock (`KeyboardProbe`, read from the element
-    /// "keyboard-probe") and on this test's clock, for every page and with motion on and still.
-    @MainActor
-    func testHowLongTheKeyboardTakesToGo() throws {
-        let ms = { (a: Date, b: Date) in Int(b.timeIntervalSince(a) * 1000) }
-        for motion in ["full", "reduced"] {
-            let app = XCUIApplication()
-            app.launchArguments = [
-                "-garyURL", "http://127.0.0.1:7517", "-garyToken", "ci-fake-token", "-garyDemo", "keyboard-probe",
-                "-garyMotion", motion,
-            ]
-            app.launch()
-            let composer = composerField(app)
-            XCTAssertTrue(composer.waitForExistence(timeout: 15))
-            let probe = app.descendants(matching: .any).matching(identifier: "keyboard-probe").firstMatch
-            for page in ["sidebar-jobs", "sidebar-settings", "sidebar-skills", "sidebar-home", "sidebar-jobs"] {
-                composer.tap()
-                XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-                let t0 = Date()
-                app.buttons["sidebar"].tap()
-                let t1 = Date()
-                let row = app.buttons[page].firstMatch
-                XCTAssertTrue(row.waitForExistence(timeout: 10), "no \(page) in the side bar")
-                row.tap()
-                let t2 = Date()
-                let up = app.keyboards.firstMatch.exists
-                let t3 = Date()
-                let gone = waitForNoKeyboard(app)
-                let t4 = Date()
-                let line = probe.exists ? probe.label : "no probe"
-                print(
-                    "Test timing keyboard motion=\(motion) page=\(page) sidebarTap=\(ms(t0, t1))ms rowTap=\(ms(t1, t2))ms "
-                        + "look=\(ms(t2, t3))ms upAtFirstLook=\(up) goneAfter=\(ms(t3, t4))ms gone=\(gone) app=[\(line)]")
-                app.navigationBars.buttons.element(boundBy: 0).tap()
-                XCTAssertTrue(composer.waitForExistence(timeout: 10))
-            }
-            app.terminate()
-        }
-    }
-
     // --- helpers -------------------------------------------------------------------------------
 
     @MainActor
-    private func launch() -> XCUIApplication {
+    private func launch(_ more: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-garyURL", "http://127.0.0.1:7517", "-garyToken", "ci-fake-token"]
+        app.launchArguments = ["-garyURL", "http://127.0.0.1:7517", "-garyToken", "ci-fake-token"] + more
         app.launch()
         return app
+    }
+
+    /// What the app's keyboard clock says happened from the last `since` up to the `until` after
+    /// it, in milliseconds after `since` ("sidebar", "dismiss", "willHide", "didHide", "show").
+    @MainActor
+    private func keyboardEvents(_ app: XCUIApplication, since: String, until: String) throws -> [(word: String, ms: Int)] {
+        let probe = app.descendants(matching: .any).matching(identifier: "keyboard-probe").firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), "the app has no keyboard clock")
+        var all: [(word: String, ms: Int)] = []
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            all = probe.label.split(separator: " ").compactMap { (item: Substring) -> (word: String, ms: Int)? in
+                let parts = item.split(separator: "@")
+                guard parts.count == 2, let ms = Int(parts[1]) else { return nil }
+                return (word: String(parts[0]), ms: ms)
+            }
+            // the page is pushed (the app noted "show") after the side bar was opened
+            if let from = all.lastIndex(where: { $0.word == since }), all[from...].contains(where: { $0.word == until }) { break }
+            usleep(300_000)
+        } while Date() < deadline
+        guard let from = all.lastIndex(where: { $0.word == since }) else { return [] }
+        let start = all[from].ms
+        var events: [(word: String, ms: Int)] = []
+        for event in all[from...] {
+            events.append((event.word, event.ms - start))
+            if event.word == until { break }
+        }
+        return events
     }
 
     /// The composer is a vertical text field: XCUITest may see it as a text view.
@@ -135,10 +132,10 @@ final class KeyboardTests: XCTestCase {
             "the composer (\(composer.frame)) is under the keyboard (\(keyboard.frame))", file: file, line: line)
     }
 
+    /// Ten seconds, not three: on a loaded CI simulator one look at the screen can take seconds
+    /// (see testTheComposerIsThereAfterAPageAndBack). A keyboard that really stays up is still
+    /// there after ten.
     @MainActor
-    /// Ten seconds, not three: on a loaded CI simulator one look at the screen can take seconds,
-    /// and three made this fail in most runs with the keyboard on its way out. A keyboard that
-    /// really stays up is still there after ten.
     private func waitForNoKeyboard(_ app: XCUIApplication, timeout: TimeInterval = 10) -> Bool {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
         return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed

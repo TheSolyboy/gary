@@ -53,8 +53,11 @@ brew install xcodegen
 cd apps/ios && xcodegen generate && open Gary.xcodeproj
 ```
 
-CI (`.github/workflows/ios.yml`) generates the project on `macos-15` with Xcode 26, runs the tests
-on one simulator, then starts `ci/fake_daemon.py` and screenshots every screen.
+CI (`.github/workflows/ios.yml`) generates the project on `macos-15` with Xcode 26 and builds it
+once. Then it runs the tests on one simulator while a second one of the same model starts on the
+screenshots (`ci/screenshots.sh`, each simulator against its own `ci/fake_daemon.py`); when the
+tests are done their simulator joins in. The script's sections are shared through a queue
+(`SHOTS_QUEUE`), so every screen is still taken once.
 
 ## Launch arguments
 

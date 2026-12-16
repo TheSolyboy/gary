@@ -118,51 +118,51 @@ jobs:
 
       - name: Tests, and screenshots against a fake gary serve
         run: |
-          # Two things at once, each on its own simulator with its own fake gary serve: the unit
-          # and UI tests (GaryUITests drives the app against the fake on 7517), and the first part
-          # of the screenshots (apps/ios/ci/screenshots.sh, part 1, the fake on 7527). When the
-          # tests are done their simulator takes the second part (a fresh fake on 7537). A failed
-          # test fails the job at the end, after every picture is taken.
+          # Two simulators, each with its own fake gary serve. The second one starts on the
+          # screenshots at once (apps/ios/ci/screenshots.sh, the fake on 7527) while the first
+          # runs the unit and UI tests (GaryUITests drives the app against the fake on 7517).
+          # When the tests are done their simulator joins in (a fresh fake on 7537): the script's
+          # sections are shared through a queue, so each is taken once, by whichever simulator
+          # is free. A failed test fails the job at the end, after every picture is taken.
           set -uo pipefail
           APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Gary.app"
           OUT="$RUNNER_TEMP/screenshots"
+          export SHOTS_QUEUE="$RUNNER_TEMP/shots-queue"
           for port in 7517 7527 7537; do
             python3 apps/ios/ci/fake_daemon.py --port $port > "$RUNNER_TEMP/fake_daemon_$port.log" 2>&1 &
           done
           sleep 1
           for port in 7517 7527 7537; do curl -fsS http://127.0.0.1:$port/v1/health >/dev/null || exit 1; done
           started=$(date +%s)
-          (
-            xcodebuild test-without-building \
-              -project apps/ios/Gary.xcodeproj -scheme Gary \
-              -destination "id=${{ steps.sim.outputs.udid }}" \
-              -derivedDataPath "$RUNNER_TEMP/dd" \
-              -resultBundlePath "$RUNNER_TEMP/GaryTests.xcresult" \
-              CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
-              > "$RUNNER_TEMP/xcodebuild-test.log" 2>&1
-            echo $? > "$RUNNER_TEMP/tests.status"
-            echo "tests done after $(( $(date +%s) - started )) s" > "$RUNNER_TEMP/tests.time"
-          ) &
-          tests=$!
-          SHOTS_PART=1 GARY_FAKE_PORT=7527 bash apps/ios/ci/screenshots.sh "${{ steps.sim.outputs.shots }}" "$APP" "$OUT" \
-            > "$RUNNER_TEMP/shots-1.log" 2>&1
-          shots1=$?
-          echo "screenshots, part 1: status $shots1 after $(( $(date +%s) - started )) s"
-          wait $tests
-          cat "$RUNNER_TEMP/tests.time"
-          xcrun simctl shutdown "${{ steps.sim.outputs.shots }}" || true
-          SHOTS_PART=2 GARY_FAKE_PORT=7537 bash apps/ios/ci/screenshots.sh "${{ steps.sim.outputs.udid }}" "$APP" "$OUT" \
+          GARY_FAKE_PORT=7527 bash apps/ios/ci/screenshots.sh "${{ steps.sim.outputs.shots }}" "$APP" "$OUT" \
+            > "$RUNNER_TEMP/shots-1.log" 2>&1 &
+          first=$!
+          xcodebuild test-without-building \
+            -project apps/ios/Gary.xcodeproj -scheme Gary \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -resultBundlePath "$RUNNER_TEMP/GaryTests.xcresult" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            > "$RUNNER_TEMP/xcodebuild-test.log" 2>&1
+          status=$?
+          echo "tests: status $status after $(( $(date +%s) - started )) s"
+          GARY_FAKE_PORT=7537 bash apps/ios/ci/screenshots.sh "${{ steps.sim.outputs.udid }}" "$APP" "$OUT" \
             > "$RUNNER_TEMP/shots-2.log" 2>&1
           shots2=$?
-          echo "screenshots, part 2: status $shots2 after $(( $(date +%s) - started )) s"
+          echo "screenshots on the tests' simulator: status $shots2 after $(( $(date +%s) - started )) s"
+          wait $first
+          shots1=$?
+          echo "screenshots on the second simulator: status $shots1 after $(( $(date +%s) - started )) s"
           # the pictures the UI tests keep (screens a launch argument cannot scroll to)
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/GaryTests.xcresult" \
             --output-path "$OUT/ui-tests" || true
-          status=$(cat "$RUNNER_TEMP/tests.status" 2>/dev/null || echo 1)
           grep -E "error:|Test |✔|✘|\*\* " "$RUNNER_TEMP/xcodebuild-test.log" | tail -400
           [ "$status" -ne 0 ] && tail -60 "$RUNNER_TEMP/xcodebuild-test.log"
-          tail -5 "$RUNNER_TEMP/shots-1.log"; tail -5 "$RUNNER_TEMP/shots-2.log"
-          ls "$OUT" | wc -l
+          # which simulator took which section, and how long each picture took
+          grep -h "^section" "$RUNNER_TEMP/shots-1.log" | sed 's/^/second simulator: /'
+          grep -h "^section" "$RUNNER_TEMP/shots-2.log" | sed "s/^/tests' simulator: /"
+          tail -3 "$RUNNER_TEMP/shots-1.log"; tail -3 "$RUNNER_TEMP/shots-2.log"
+          echo "pictures: $(ls "$OUT"/*.png | wc -l)"
           [ "$status" -eq 0 ] && [ $shots1 -eq 0 ] && [ $shots2 -eq 0 ]
 
       - name: Upload screenshots
@@ -175,7 +175,7 @@ jobs:
           retention-days: 14
 
       - name: Upload logs
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ios-logs
@@ -187,5 +187,12 @@ jobs:
             ${{ runner.temp }}/fake_daemon_7517.log
             ${{ runner.temp }}/fake_daemon_7527.log
             ${{ runner.temp }}/fake_daemon_7537.log
-            ${{ runner.temp }}/GaryTests.xcresult
+          retention-days: 7
+
+      - name: Upload the test results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-test-results
+          path: ${{ runner.temp }}/GaryTests.xcresult
           retention-days: 7
