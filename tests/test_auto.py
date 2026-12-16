@@ -759,3 +759,27 @@ async def test_a_smart_model_that_calls_hand_over_anyway_is_told_to_answer(confi
     assert not [e for e in seen if isinstance(e, HandedOver)]
     answer = provider.requests[1]["messages"][-1]["content"][0]
     assert answer["content"] == t("auto.smart_already") and answer["is_error"] is True
+
+
+def test_an_agents_auto_is_set_through_settings_and_null_follows_the_default(api, provider):
+    """The apps' agent form picks Auto for an agent (API 34): `auto` in PATCH agents."""
+    patched = api.patch("/v1/config", json={"agents": {"seneca": {"name": "Seneca", "auto": True}}})
+    assert patched.status_code == 200, patched.text
+    listed = {a["id"]: a for a in patched.json()["agents"]}
+    assert listed["seneca"]["auto"] is True
+    assert api.post("/v1/sessions", json={"agent": "seneca"}).json()["auto"] is True
+    # false is its own answer, whatever the default says
+    assert api.patch("/v1/config", json={"auto": {"default": True}}).status_code == 200
+    off = api.patch("/v1/config", json={"agents": {"seneca": {"auto": False}}}).json()
+    assert {a["id"]: a for a in off["agents"]}["seneca"]["auto"] is False
+    assert api.post("/v1/sessions", json={"agent": "seneca"}).json()["auto"] is False
+    # null goes back to following [auto] default
+    follows = api.patch("/v1/config", json={"agents": {"seneca": {"auto": None}}}).json()
+    assert {a["id"]: a for a in follows["agents"]}["seneca"]["auto"] is None
+    assert api.post("/v1/sessions", json={"agent": "seneca"}).json()["auto"] is True
+    # Gary himself: his chats follow the default unless his own `auto` says otherwise
+    gary = api.patch("/v1/config", json={"agents": {"gary": {"auto": False}}})
+    assert gary.status_code == 200, gary.text
+    assert api.post("/v1/sessions", json={}).json()["auto"] is False
+    bad = api.patch("/v1/config", json={"agents": {"seneca": {"auto": "yes"}}})
+    assert bad.status_code == 400 and "auto" in bad.json()["error"]

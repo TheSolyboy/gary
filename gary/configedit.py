@@ -544,11 +544,12 @@ class ConfigEditor:
         """``{id: {name, colour, model, effort, bank, prompt_text} | null}``: add or change an
         agent, or remove it with null (its sessions stay, and so does its prompt file). The
         prompt is kept as a file, ``agents/<id>.md`` in the Gary home. Gary is always there:
-        only his prompt and bank can be set here (his model and effort are the defaults)."""
+        only his prompt, bank and Auto can be set here (his model and effort are the defaults).
+        ``auto``: true or false, or null to follow ``[auto] default``."""
         if not isinstance(value, dict) or not value:
             raise ChangeError("agents takes {id: {settings} or null}")
         table = _table(doc, "agents")
-        allowed = {"name", "colour", "model", "effort", "bank", "prompt_text"}
+        allowed = {"name", "colour", "model", "effort", "bank", "prompt_text", "auto"}
         for agent_id, change in value.items():
             if not isinstance(agent_id, str) or not AGENT_ID.fullmatch(agent_id):
                 raise ChangeError("an agent id is lowercase letters, digits, - and _ (up to 32)")
@@ -559,7 +560,7 @@ class ConfigEditor:
                 continue
             if not isinstance(change, dict) or set(change) - allowed:
                 raise ChangeError(f"an agent takes any of {', '.join(sorted(allowed))}")
-            if agent_id == DEFAULT_AGENT and set(change) - {"bank", "prompt_text"}:
+            if agent_id == DEFAULT_AGENT and set(change) - {"bank", "prompt_text", "auto"}:
                 raise ChangeError("Gary's model and effort are the defaults under General")
             if agent_id not in table:
                 table[agent_id] = tomlkit.table()
@@ -573,6 +574,13 @@ class ConfigEditor:
                     raise ChangeError(f"{key} must be text")
                 else:
                     entry[key] = change[key].strip()
+            if "auto" in change:
+                # true or false: this agent's new chats start in Auto or not; null follows
+                # [auto] default (docs/design/auto.md)
+                if change["auto"] is None:
+                    entry.pop("auto", None)
+                else:
+                    entry["auto"] = _bool(change["auto"], f"{agent_id} auto")
             if "prompt_text" in change:
                 text = change["prompt_text"]
                 if text is not None and not isinstance(text, str):

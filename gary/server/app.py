@@ -478,7 +478,9 @@ USAGE_DAYS_MAX = 366
 #     `auto_usage` on one session; `auto` in /v1/models, /v1/config (PATCH auto: {fast,
 #     fast_effort, smart, smart_effort, default}), on agents and in /v1/usage (week and month);
 #     POST /v1/sessions/{id}/turns takes `auto` ("smart", "fast" or "again"); the `auto` and
-#     `handed_over` events; `meta.route` and `meta.again` on the message that opened a turn.
+#     `handed_over` events; `meta.route` and `meta.again` on the message that opened a turn;
+#     PATCH agents takes `auto` (true, false or null: follow [auto] default) for the apps' agent
+#     form.
 API_LEVEL = 34
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
