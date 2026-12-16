@@ -22,15 +22,18 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from gary.agent import auto as auto_rules
 from gary.agent import project, review, titles
 from gary.agent import voice as voice_rules
 from gary.agent.approval import ALLOW, DENY, ApprovalPolicy, is_payment
 from gary.agent.compacting import TrackedCompressor
-from gary.agent.compression import CompactionResult, estimate_tokens
+from gary.agent.compression import CompactionResult, context_window, estimate_tokens
 from gary.agent.events import (
     ApprovalNeeded,
+    AutoRoute,
     ContextCompacted,
     Event,
+    HandedOver,
     MemoryRecalled,
     ModelFallback,
     ProjectContext,
@@ -58,7 +61,7 @@ from gary.memory.gate import previous_answer
 from gary.providers import base as wire
 from gary.providers.registry import ProviderRegistry
 from gary.skills import slash
-from gary.store import THINKING_BLOCKS, Session, Store, title_from_text
+from gary.store import THINKING_BLOCKS, Session, Store, UsageTotals, title_from_text
 from gary.strings import t
 from gary.tools.base import ToolContext, ToolRegistry, ToolResult, truncate, validate_input
 from gary.tools.send_file import SEND_FILE_TOOL
@@ -206,6 +209,16 @@ def _without_thinking(message: dict[str, Any]) -> dict[str, Any]:
     if len(kept) == len(content):
         return message
     return {**message, "content": kept or [{"type": "text", "text": "[reasoning left out]"}]}
+
+
+def _added(totals: UsageTotals, usage: wire.Usage) -> UsageTotals:
+    return UsageTotals(
+        totals.input_tokens + usage.input_tokens,
+        totals.output_tokens + usage.output_tokens,
+        totals.cache_read_tokens + usage.cache_read_tokens,
+        totals.cache_write_tokens + usage.cache_write_tokens,
+        totals.requests + 1,
+    )
 
 
 def _compacted(result: CompactionResult) -> ContextCompacted:
@@ -396,6 +409,7 @@ class Agent:
         label: str | None = None,
         voice: bool = False,
         language: str = "",
+        route: str = "",
     ) -> AsyncIterator[Event]:
         """One turn. ``attachments`` are reference blocks of files already in this session's
         uploads folder (see ``gary.attachments``); they are stored with the message and turned
@@ -424,7 +438,17 @@ class Agent:
 
         With ``[review] enabled`` a top-level turn that changed code is reviewed, and fixed in
         automatic turns, before it ends (gary/agent/review.py). The turn's ``turn_done`` comes
-        last, after the review and the next-step buttons (``suggestions``)."""
+        last, after the review and the next-step buttons (``suggestions``).
+
+        ``route``: in a chat in Auto (docs/design/auto.md), the owner's choice for this message:
+        ``smart`` (the smart model answers it), ``fast`` (the fast model answers it itself) or
+        ``again`` (the smart model answers his last message again, after a fast answer).
+        ``/smart`` and ``/fast`` at the start of his message say the same."""
+        picked = self._auto_pick(session_id, user_text, speaker, label, voice, route)
+        if isinstance(picked, TurnError):
+            yield picked
+            return
+        user_text, label, route = picked
         auto_memory = auto_memory and self.auto_memory
         busy = self.processes.busy if self.processes is not None else None
         if busy is not None:
@@ -451,6 +475,7 @@ class Agent:
             language=(self.config.voice.language or language or self._last_heard(session_id))
             if voice
             else "",
+            route=route,
         )
         try:
             async for event in turn:
@@ -463,6 +488,49 @@ class Agent:
                 self.store.strip_thinking(session_id, since_id=shared["spoken_from"])
             if busy is not None:
                 busy.discard(session_id)
+
+    def _auto_pick(
+        self,
+        session_id: str,
+        user_text: str,
+        speaker: str | None,
+        label: str | None,
+        voice: bool,
+        route: str,
+    ) -> tuple[str, str | None, str] | TurnError:
+        """The owner's choice for one message of an Auto chat: (the text, the label, the route),
+        or the error to end the turn with. ``/smart <message>`` and ``/fast <message>`` at the
+        start of his message pick the model for it; ``/smart`` alone asks the smart model to
+        answer his last message again (as the ``again`` route)."""
+        session = self.store.get_session(session_id)
+        if session is None:
+            return user_text, label, ""
+        if route and route not in auto_rules.PICKS:
+            return TurnError(f"auto must be one of {', '.join(auto_rules.PICKS)}")
+        found = (
+            auto_rules.slash(user_text)
+            if speaker == "owner" and not label and not voice and not route
+            else None
+        )
+        if found is not None:
+            word, rest = found
+            skill = slash.find(self.skills, word) if self.skills is not None else None
+            if not session.auto:
+                if skill is None:
+                    return TurnError(t("auto.not_auto", word=word))
+            elif word == auto_rules.FAST and not rest:
+                return TurnError(t("auto.fast_alone"))
+            elif word == auto_rules.SMART and not rest:
+                route = auto_rules.AGAIN
+            else:
+                user_text, route = rest, word
+        if route and not session.auto:
+            return TurnError(t("auto.pick_needs_auto", model=session.model))
+        if route == auto_rules.AGAIN:
+            if self.store.last_user_message_id(session_id) is None:
+                return TurnError(t("auto.nothing_again"))
+            user_text, label = t("auto.again_prompt"), t("auto.again_label")
+        return user_text, label, route
 
     def _last_heard(self, session_id: str) -> str:
         """The language to go on in after words too few to tell ("Ja.", "Hallo?"): the one this
@@ -660,31 +728,74 @@ class Agent:
         language: str = "",
         shared: dict[str, Any] | None = None,
         meta: dict[str, Any] | None = None,
+        route: str = "",
     ) -> AsyncIterator[Event]:
         """One model turn. ``shared`` lives across a turn and its fix turns (the change
         tracker, the next steps, the last answer); ``meta`` marks the stored message (an
-        automatic review message)."""
+        automatic review message). ``route``: the owner's choice in an Auto chat (run_turn)."""
         store = self.store
         session = store.get_session(session_id)
         if session is None:
             yield TurnError(t("error.no_session", id=session_id))
             return
+        # An Auto turn (docs/design/auto.md): the fast model answers, or hands over to the smart
+        # model, which is the session's model. A spoken turn follows voice's rules instead, and a
+        # subagent is never in Auto.
+        plan: auto_rules.Models | None = None
+        if session.auto and not voice and session.parent_id is None:
+            try:
+                plan = auto_rules.resolve(self.config, session)
+            except ConfigError as exc:
+                yield TurnError(str(exc))
+                return
+            for chosen in (plan.fast, plan.smart):
+                try:
+                    self.providers.resolve(chosen)
+                except ConfigError as exc:
+                    yield TurnError(t("auto.bad_model", model=chosen, error=exc))
+                    return
+            if plan.smart != session.model:
+                # a changed [auto] smart applies to chats already in Auto
+                store.set_model(session_id, plan.smart)
+                session = store.get_session(session_id) or session
+        role = ""  # in an Auto turn: whose step this is, FAST or SMART
+        started_on, why = "", ""
+        if plan is not None:
+            fast_images, fast_pdfs = self.providers.media_support(plan.fast)
+            kinds = {str(b.get("kind")) for b in attachments or []}
+            started_on, why = auto_rules.turn_starts(
+                pick=route,
+                review=bool(meta and meta.get("auto") == review.AUTO_REVIEW),
+                tokens=store.context_tokens(session_id),
+                fast_window=context_window(plan.fast, self.config.compression),
+                images="image" in kinds,
+                fast_reads_images=fast_images,
+                pdfs="pdf" in kinds,
+                fast_reads_pdfs=fast_pdfs,
+            )
+            role = started_on
+            first_spec, effort = (
+                (plan.fast, plan.fast_effort)
+                if role == auto_rules.FAST
+                else (plan.smart, plan.smart_effort)
+            )
         # A spoken turn runs on [voice] model and effort; the chat's own when they are empty.
         # The session's model never changes, so a typed turn runs on the chat's as before.
-        first_spec, effort = (
-            voice_rules.model_and_effort(self.config, session)
-            if voice
-            else (session.model, session.effort or self.config.effort)
-        )
+        elif voice:
+            first_spec, effort = voice_rules.model_and_effort(self.config, session)
+        else:
+            first_spec, effort = session.model, session.effort or self.config.effort
         try:
             provider, model = self.providers.resolve(first_spec)
             images, pdfs = self.providers.media_support(first_spec)
         except ConfigError as exc:
-            if first_spec != session.model:
+            if voice and first_spec != session.model:
                 yield TurnError(t("voice.bad_model", model=first_spec, error=exc))
             else:
                 yield TurnError(t("error.config", error=exc))
             return
+        if plan is not None:
+            yield AutoRoute(started_on, why, plan.fast, plan.smart)
         read_only = voice and self.config.voice.read_only
         # "/name" from a human: that skill goes before the message. A word that names nothing,
         # alone, is an error for the owner; with words after it ("/tmp is full") it is a message
@@ -733,7 +844,10 @@ class Agent:
 
         if loaded:
             yield SkillLoaded(loaded)
-        messages, marked = self._context(session_id, voice)
+        messages, marked, writers = self._context(session_id, voice)
+        # the conversation held a hand-over (it is, or was, in Auto): a model without the tool
+        # is never sent the fast model's hand-over steps
+        handed_before = plan is not None or auto_rules.has_hand_over(messages)
 
         def append(
             role: str,
@@ -743,6 +857,7 @@ class Agent:
             meta: dict[str, Any] | None = None,
         ) -> int:
             messages.append({"role": role, "content": content})
+            writers.append(str((meta or {}).get("model") or ""))
             return store.add_message(
                 session_id, role, content, speaker=speaker, said=said, meta=meta
             )
@@ -770,6 +885,8 @@ class Agent:
         )
         if voice:
             context.state["voice"] = True  # delegate: the child runs on the chat's model
+        if role:
+            context.state["auto"] = role  # a hand_over call that does not hand over is answered
         if read_only:
             context.state["read_only"] = True  # gary/agent/voice.py, and the terminal
         if shared is not None and shared.get("changes") is not None:
@@ -860,6 +977,14 @@ class Agent:
         if voice:
             # spoken (never the notes themselves), with the language it was heard in
             meta = {**(meta or {}), "voice": True, **({"language": language} if language else {})}
+        if plan is not None and route:
+            # the owner chose who answers this one (an "again" message: the smart model, again)
+            again = route == auto_rules.AGAIN
+            meta = {
+                **(meta or {}),
+                "route": auto_rules.SMART if again else route,
+                **({"again": True} if again else {}),
+            }
         opened = append(
             "user", user_content, speaker=speaker, said=typed if speaker else None, meta=meta
         )
@@ -871,11 +996,18 @@ class Agent:
         thinking_reset = False
         # The models to try, in order: the session's own (a spoken turn's: the voice model),
         # then the agent's fallback list. A fallback that answered keeps the rest of the turn;
-        # the next turn starts over.
-        chain = [first_spec] + [
-            m for m in self.config.agent(self.agent_id).fallback if m != first_spec
-        ]
+        # the next turn starts over. The fast model of an Auto turn falls back to the smart one
+        # first.
+        fallback = list(self.config.agent(self.agent_id).fallback)
+        chain = [first_spec]
+        if role == auto_rules.FAST and plan is not None:
+            chain.append(plan.smart)
+        chain += [m for m in fallback if m not in chain]
         spec = chain.pop(0)
+        # each model role's share of an Auto turn, and why it moved to the smart model
+        tally = {auto_rules.FAST: UsageTotals(), auto_rules.SMART: UsageTotals()}
+        handed_why = ""
+        turn_clock = time.monotonic()
         # Whether the owner has words from Gary after the last tool that did something: a turn
         # that ends without them (its reply went into thinking, or it called only suggest) is
         # asked once for its answer, so it never just stops.
@@ -905,19 +1037,25 @@ class Agent:
                             messages=fold_notes(
                                 self.uploads.expand_for_model(
                                     session_id,
-                                    spoken(
+                                    self._sent(
                                         messages,
+                                        writers,
+                                        spec,
+                                        plan=plan,
+                                        role=role,
+                                        handed_before=handed_before,
+                                        voice=voice,
                                         read_only=read_only,
                                         foreign=spec != session.model,
                                         marked=marked,
-                                    )
-                                    if voice
-                                    else messages,
+                                    ),
                                     images=images,
                                     pdfs=pdfs,
                                 )
                             ),
-                            tools=specs,
+                            tools=[*specs, auto_rules.HAND_OVER_SPEC]
+                            if role == auto_rules.FAST
+                            else specs,
                             max_tokens=self.config.max_tokens,
                             effort=effort,
                         ):
@@ -942,7 +1080,7 @@ class Agent:
                             # fallback to another model. Drop them once and retry.
                             thinking_reset = True
                             store.strip_thinking(session_id)
-                            fresh, marked = self._context(session_id, voice)
+                            fresh, marked, writers[:] = self._context(session_id, voice)
                             messages[:] = fresh
                             continue
                         if text_parts or not wire.retryable(exc):
@@ -972,6 +1110,14 @@ class Agent:
                             return
                         yield ModelFallback(spec, switched[0], str(exc))
                         spec, provider, model, images, pdfs = switched
+                        if plan is not None and role == auto_rules.FAST and spec == plan.smart:
+                            # the fast model kept failing: the smart model takes the turn over
+                            role, handed_why, effort = (
+                                auto_rules.SMART,
+                                auto_rules.FAILED,
+                                (plan.smart_effort),
+                            )
+                            context.state["auto"] = role
                         yield StepStarted(spec)
                         attempt = 0
                         continue
@@ -1006,6 +1152,8 @@ class Agent:
                         kept,
                         meta={"model": spec},  # what wrote it: a client names it over the answer
                     )
+                if role:
+                    tally[role] = _added(tally[role], final.usage)
                 store.record_usage(
                     session_id=session_id,
                     model=spec,
@@ -1082,6 +1230,44 @@ class Agent:
                     yield TurnDone(final.stop_reason, final.detail)
                     return
 
+                if (
+                    plan is not None
+                    and role == auto_rules.FAST
+                    and route != auto_rules.FAST
+                    and any(c.get("name") == auto_rules.HAND_OVER for c in calls)
+                ):
+                    # The fast model hands the turn over: what it did so far stays, the other
+                    # calls of this step are not run, and the smart model goes on from here.
+                    reason = next(
+                        str((c.get("input") or {}).get("reason") or "")
+                        for c in calls
+                        if c.get("name") == auto_rules.HAND_OVER
+                    )
+                    reason = " ".join(reason.split())[:200]
+                    blocks = []
+                    for call in calls:
+                        handing = call.get("name") == auto_rules.HAND_OVER
+                        said_back = t("auto.handed") if handing else t("auto.not_run")
+                        summary = reason if handing else ""
+                        yield ToolStarted(call["id"], call.get("name", ""), summary)
+                        blocks.append(_result_block(call, ToolResult(said_back, not handing)))
+                        yield ToolFinished(
+                            call["id"], call.get("name", ""), not handing, 0.0, said_back
+                        )
+                    append("user", blocks)
+                    yield HandedOver(spec, plan.smart, reason)
+                    role, handed_why = auto_rules.SMART, auto_rules.DECIDED
+                    effort = plan.smart_effort
+                    context.state["auto"] = role
+                    spec = plan.smart
+                    provider, model = self.providers.resolve(spec)
+                    images, pdfs = self.providers.media_support(spec)
+                    chain = [m for m in fallback if m != spec]
+                    answered = False
+                    if watch is not None:
+                        watch.forget()  # the smart model reading again is not going in circles
+                    continue
+
                 cut_off = final.stop_reason == wire.MAX_TOKENS
                 results: dict[str, dict[str, Any]] = {}
                 outputs: dict[str, ToolResult] = {}
@@ -1128,7 +1314,7 @@ class Agent:
                 compacted = await self._compact(session, voice, turn_id=opened)
                 if compacted:
                     yield _compacted(compacted)
-                    fresh, marked = self._context(session_id, voice)
+                    fresh, marked, writers[:] = self._context(session_id, voice)
                     messages[:] = fresh
                     if watch is not None:
                         watch.forget()  # what it read before may be gone from the context
@@ -1141,6 +1327,18 @@ class Agent:
         finally:
             if late is not None:
                 self._keep_late(session_id, said, late)
+            if plan is not None:
+                moved = started_on == auto_rules.FAST and role == auto_rules.SMART
+                store.record_auto_turn(
+                    session_id=session_id,
+                    route=auto_rules.HANDED if moved else started_on,
+                    reason=handed_why if moved else why,
+                    fast_model=plan.fast,
+                    smart_model=plan.smart,
+                    fast=tally[auto_rules.FAST],
+                    smart=tally[auto_rules.SMART],
+                    ms=int((time.monotonic() - turn_clock) * 1000),
+                )
 
     @staticmethod
     def _progress(
@@ -1235,17 +1433,47 @@ class Agent:
             return None
         return await compressor.compact(session, turn_id=turn_id, summarize=False)
 
-    def _context(self, session_id: str, voice: bool) -> tuple[list[dict[str, Any]], dict[int, str]]:
-        """What the model is sent, and (in a spoken turn) the positions in it of the messages
-        the person spoke, with the language each was heard in (see ``spoken``)."""
+    def _context(
+        self, session_id: str, voice: bool
+    ) -> tuple[list[dict[str, Any]], dict[int, str], list[str]]:
+        """What the model is sent; (in a spoken turn) the positions in it of the messages the
+        person spoke, with the language each was heard in (see ``spoken``); and the model that
+        wrote each message ("" when not kept), for an Auto chat (see ``auto.view``)."""
         rows = self.store.context_rows(session_id)
         voiced = self.store.spoken_languages(session_id) if voice else {}
         messages = [{"role": row.role, "content": row.content} for row in rows]
-        return messages, {
+        marked = {
             i: voiced[row.id]
             for i, row in enumerate(rows)
             if row.id is not None and row.id in voiced
         }
+        return messages, marked, [row.model for row in rows]
+
+    @staticmethod
+    def _sent(
+        messages: list[dict[str, Any]],
+        writers: list[str],
+        spec: str,
+        *,
+        plan: auto_rules.Models | None,
+        role: str,
+        handed_before: bool,
+        voice: bool,
+        read_only: bool,
+        foreign: bool,
+        marked: dict[int, str],
+    ) -> list[dict[str, Any]]:
+        """The conversation as ``spec`` gets it: a spoken turn's notes (``spoken``); in an Auto
+        turn each model's own view (``auto.view``); and a model without the ``hand_over`` tool
+        never gets the fast model's hand-over steps."""
+        if voice:
+            sent = spoken(messages, read_only=read_only, foreign=foreign, marked=marked)
+            return auto_rules.without_hand_overs(sent) if handed_before else sent
+        if plan is not None:
+            return auto_rules.view(
+                messages, writers, spec, smart=plan.smart, hand_overs=role == auto_rules.FAST
+            )
+        return auto_rules.without_hand_overs(messages) if handed_before else messages
 
     def _notes(self, session_id: str) -> list[dict[str, Any]]:
         if self.processes is None:
@@ -1353,6 +1581,15 @@ class Agent:
         result: ToolResult | None = None
         if cut_off:
             result = ToolResult(CUT_OFF, True)
+        elif tool is None and name == auto_rules.HAND_OVER:
+            # a hand_over that does not hand over: the owner said "stay fast", or the smart model
+            # (which does not have the tool) called it anyway
+            answer = (
+                t("auto.answer_yourself")
+                if context.state.get("auto") == auto_rules.FAST
+                else t("auto.smart_already")
+            )
+            result = ToolResult(answer, True)
         elif tool is None:
             known = ", ".join(self.tools.names())
             result = ToolResult(f"Unknown tool '{name}'. Available tools: {known}.", True)

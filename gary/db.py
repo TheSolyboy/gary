@@ -371,6 +371,33 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE compactions ADD COLUMN kept_id INTEGER;
     """,
+    # 21: Auto (docs/design/auto.md): a chat in Auto, and one row per Auto turn: who answered
+    # (route fast, handed or smart), why, each model's share of the tokens and the turn's time.
+    """
+    ALTER TABLE sessions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE auto_turns (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id      TEXT,
+        ts              REAL NOT NULL,
+        route           TEXT NOT NULL,
+        reason          TEXT NOT NULL,
+        fast_model      TEXT NOT NULL DEFAULT '',
+        smart_model     TEXT NOT NULL DEFAULT '',
+        fast_requests   INTEGER NOT NULL DEFAULT 0,
+        fast_input      INTEGER NOT NULL DEFAULT 0,
+        fast_output     INTEGER NOT NULL DEFAULT 0,
+        fast_cache_read INTEGER NOT NULL DEFAULT 0,
+        fast_cache_write INTEGER NOT NULL DEFAULT 0,
+        smart_requests  INTEGER NOT NULL DEFAULT 0,
+        smart_input     INTEGER NOT NULL DEFAULT 0,
+        smart_output    INTEGER NOT NULL DEFAULT 0,
+        smart_cache_read INTEGER NOT NULL DEFAULT 0,
+        smart_cache_write INTEGER NOT NULL DEFAULT 0,
+        ms              INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX auto_turns_ts ON auto_turns (ts);
+    CREATE INDEX auto_turns_session ON auto_turns (session_id);
+    """,
 ]
 
 

@@ -286,6 +286,28 @@ class Retrying:
 
 
 @dataclass(frozen=True)
+class AutoRoute:
+    """An Auto turn begins (docs/design/auto.md): it starts on ``route`` (``fast``: the fast
+    model answers or hands over; ``smart``: straight on the smart model) because of ``reason``
+    (``auto``, ``owner``, ``again``, ``long``, ``media``, ``review``)."""
+
+    route: str
+    reason: str
+    fast: str
+    smart: str
+
+
+@dataclass(frozen=True)
+class HandedOver:
+    """The fast model handed this turn to the smart model (``reason``: its few words); the
+    steps that follow are the smart model's, and its answer is the answer."""
+
+    fast: str
+    smart: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class ModelFallback:
     """``model`` kept failing, so the rest of the turn runs on ``fallback`` (from the
     agent's ``fallback`` list)."""
@@ -382,6 +404,8 @@ Event = (
     | ReviewStarted
     | ReviewFinished
     | Suggestions
+    | AutoRoute
+    | HandedOver
     | TurnDone
     | TurnError
 )
@@ -418,6 +442,8 @@ _WIRE_NAMES: dict[type, str] = {
     ReviewStarted: "review_started",
     ReviewFinished: "review_finished",
     Suggestions: "suggestions",
+    AutoRoute: "auto",
+    HandedOver: "handed_over",
     TurnDone: "turn_done",
     TurnError: "turn_error",
 }
@@ -490,6 +516,8 @@ _PLAIN: dict[str, type] = {
     "review_started": ReviewStarted,
     "review_finished": ReviewFinished,
     "suggestions": Suggestions,
+    "auto": AutoRoute,
+    "handed_over": HandedOver,
 }
 
 

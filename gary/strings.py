@@ -763,6 +763,53 @@ EN: dict[str, str] = {
         "[Which language the user spoke could not be told from so few words. Answer in the "
         "language this user has been talking to you in, or normally uses with you.]"
     ),
+    # Auto (gary/agent/auto.py, docs/design/auto.md). The tool results are for the model.
+    "auto.no_fast": (
+        "Auto has no fast model to go with {smart}. Choose one in Settings > Auto "
+        "([auto] fast in config.toml)."
+    ),
+    "auto.bad_model": (
+        "The Auto model {model} cannot be used: {error}. Change it in Settings > Auto."
+    ),
+    "auto.handed": "Handed over. The smart model answers this message now.",
+    "auto.not_run": "Not run: the turn was handed to the smart model.",
+    "auto.answer_yourself": (
+        "Not handed over: the person asked that you answer this message yourself. Answer it."
+    ),
+    "auto.smart_already": "You are the smart model in this chat. Answer the message yourself.",
+    "auto.again_label": "Ask the smart model instead",
+    "auto.again_prompt": (
+        "Answer my last message again, yourself. The answer above came from the fast model and "
+        "may be wrong or too thin: check it rather than repeat it."
+    ),
+    "auto.not_auto": (
+        "/{word} is for a chat in Auto. Pick Auto with /model auto, or as the chat's model."
+    ),
+    "auto.fast_alone": "Write the message after /fast, and the fast model answers it.",
+    "auto.nothing_again": "There is no message to ask the smart model about yet.",
+    "auto.pick_needs_auto": "auto works in a chat in Auto; this chat is on {model}.",
+    "cli.auto_handed": "Handed to {model}: {reason}",
+    "cli.auto_smart": "{model} answers ({why})",
+    "cli.auto_why_owner": "you asked for it",
+    "cli.auto_why_again": "asked instead of the fast model",
+    "cli.auto_why_long": "the chat is too long for the fast model",
+    "cli.auto_why_media": "the fast model cannot read the attachment",
+    "cli.auto_why_review": "fixing what the review found",
+    "cli.auto_by": "by {model}",
+    "cli.auto_ask_smart": "/smart asks {model} instead",
+    "cli.auto_set": "Auto: {fast} answers, and hands hard messages to {smart}.",
+    "cli.auto_status": "auto",
+    "cmd.smart": "Send a message to the smart model (alone: ask it about the last one)",
+    "cmd.fast": "Send a message that the fast model answers itself",
+    "cmd.arg_message": "[message]",
+    "usage.auto": (
+        "Auto this week: {turns} messages, {fast} answered by the fast model, {handed} handed "
+        "over, {smart} sent to the smart model."
+    ),
+    "usage.auto_tokens": (
+        "  fast {fast_tokens} tokens, smart {smart_tokens} tokens; deciding cost "
+        "{overhead} fast tokens on messages that went to the smart model anyway."
+    ),
     # a read-only spoken turn (gary/agent/voice.py): what the voice model is told, and what a
     # refused call answers. For the model, so plain English like the tool descriptions.
     "voice.bad_model": (

@@ -247,7 +247,7 @@ async def _one(
 
 
 async def _main(args: argparse.Namespace, config: Config, backend: Any, prompt: str) -> int:
-    from gary.cli.chat import _pick_session, prepare_turn, session_agent
+    from gary.cli.chat import _on_model, _pick_session, prepare_turn, session_agent
 
     out = StreamJson(sys.stdout)
     task = asyncio.current_task()
@@ -266,7 +266,7 @@ async def _main(args: argparse.Namespace, config: Config, backend: Any, prompt: 
             out.emit("result", **turn.result(exit_code=1))
             return 1
         turn.session_id = session.id
-        if args.model and session.model != args.model:
+        if args.model and not _on_model(session, args.model):
             session = await backend.set_model(session.id, args.model)
         failed = sorted((await backend.start()).items())
         session, prepared = await prepare_turn(args, config, backend, session)
