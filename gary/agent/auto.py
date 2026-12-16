@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from gary.config import Config, ConfigError
-from gary.store import THINKING_BLOCKS, Session
+from gary.store import SUMMARY_PREFIX, THINKING_BLOCKS, Session
 from gary.strings import t
 
 # where a model is chosen, this word picks Auto
@@ -225,12 +225,15 @@ def view(
     model) leaves the hand-over steps out as well. The same history gives the same request
     prefix every time, so each model's prompt cache holds from turn to turn.
 
-    ``decide``: the message that opened this turn ends with the note that asks the fast model to
-    decide first (``decide_note``), in every request of the turn. Only the request changes,
-    never the stored message, so the next turn's request differs from this one's at that one
-    message: the cache writes it again, nothing before it. (Changed while building: with the
+    In the fast model's view (``hand_overs``) every message that opened a turn ends with the
+    note that asks it to decide first (``decide_note``); ``decide`` False (the owner said "stay
+    fast") leaves it off this turn's own message. The notes are only in the request, never stored,
+    and every earlier message carries the same note each time, so the fast model's request starts
+    exactly as its last one did and its prompt cache is read. (Changed while building: with the
     rule only in the tool's description, Haiku handed over 1 of 12 messages meant for the smart
-    model; docs/evals.md, Auto.)"""
+    model; with the note on this turn's message only, Haiku's cache was written again in full
+    every turn, since the API caches at the end of a request and not at the message that
+    changed. docs/evals.md, Auto.)"""
     from gary.agent.loop import _without_thinking
 
     kept = []
@@ -242,24 +245,32 @@ def view(
             ):
                 message = _without_thinking(message)
         kept.append(message)
-    if hand_overs and decide:
-        kept = with_decide_note(kept)
+    if hand_overs:
+        kept = with_decide_notes(kept, current=decide)
     return kept if hand_overs else without_hand_overs(kept, writers, target)
 
 
-def with_decide_note(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The note to decide first, after the turn's opening message (the last user message that is
-    not tool results), so it is in every request of the turn, tool rounds included."""
-    for index in range(len(messages) - 1, -1, -1):
-        message = messages[index]
-        content = message.get("content")
-        if message.get("role") != "user" or not isinstance(content, list):
-            continue
-        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
-            continue
-        noted = {**message, "content": [*content, {"type": "text", "text": t("auto.decide")}]}
-        return [*messages[:index], noted, *messages[index + 1 :]]
-    return messages
+def _opens_turn(message: dict[str, Any]) -> bool:
+    """A user message that is not tool results and not a compaction's summary."""
+    content = message.get("content")
+    if message.get("role") != "user" or not isinstance(content, list) or not content:
+        return False
+    if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+        return False
+    first = content[0]
+    text = first.get("text", "") if isinstance(first, dict) else ""
+    return not str(text).startswith(SUMMARY_PREFIX)
+
+
+def with_decide_notes(messages: list[dict[str, Any]], *, current: bool) -> list[dict[str, Any]]:
+    """The note to decide first after every message that opened a turn; after this turn's own
+    (the last of them, in every request of the turn) only when ``current``."""
+    last = max((i for i, m in enumerate(messages) if _opens_turn(m)), default=-1)
+    note = {"type": "text", "text": t("auto.decide")}
+    return [
+        {**m, "content": [*m["content"], note]} if _opens_turn(m) and (i != last or current) else m
+        for i, m in enumerate(messages)
+    ]
 
 
 def turn_starts(

@@ -339,20 +339,19 @@ def test_the_prompt_cache_prefix_and_thinking_with_two_models(api, provider, tmp
     for request in (smart1, smart2):
         assert signatures(request) <= {"smart-a", "smart-b"}
     assert signatures(fast3) == {"fast-a"} and signatures(smart2) == {"smart-a"}
-    # each model's request starts with its last one and keeps its tool list: a switch costs one
-    # cache write of what the other model wrote meanwhile. The fast model's note to decide first
-    # rides on the turn's opening message only, so its next request differs from its last one at
-    # that one message (written to the cache again), never before it.
+    # each model's request starts with its last one, unchanged, and keeps its tool list: a switch
+    # costs one cache write of what the other model wrote meanwhile, nothing more. The fast
+    # model's note to decide first is on every message that opened a turn, the same each time.
     note = {"type": "text", "text": t("auto.decide")}
-    for before, after in ((fast1, fast2), (fast2, fast3)):
-        opening = before["messages"][-1]
-        assert opening["content"][-1] == note
-        assert after["messages"][: len(before["messages"]) - 1] == before["messages"][:-1]
-        plain = {**opening, "content": opening["content"][:-1]}
-        assert after["messages"][len(before["messages"]) - 1] == plain
+    for before, after in ((fast1, fast2), (fast2, fast3), (smart1, smart2)):
+        assert after["messages"][: len(before["messages"])] == before["messages"]
         assert after["tools"] == before["tools"] and after["system"] == before["system"]
-    assert smart2["messages"][: len(smart1["messages"])] == smart1["messages"]
-    assert smart2["tools"] == smart1["tools"] and smart2["system"] == smart1["system"]
+    opening = [
+        m
+        for m in fast3["messages"]
+        if m["role"] == "user" and not any(b.get("type") == "tool_result" for b in m["content"])
+    ]
+    assert len(opening) == 3 and all(m["content"][-1] == note for m in opening)
     for request in (smart1, smart2):
         assert t("auto.decide") not in json.dumps(request)
     assert t("auto.decide") not in json.dumps(stored(api, session))
@@ -380,7 +379,10 @@ def test_the_owner_overrules_it_both_ways_for_one_message(api, provider, tmp_pat
     answer = provider.requests[1]["messages"][-1]["content"][0]
     assert answer["content"] == t("auto.answer_yourself")
     assert "hand_over" in tool_names(provider.requests[0])  # the same tools: its cache holds
-    assert t("auto.decide") not in json.dumps(provider.requests[0])  # nothing to decide
+    # nothing to decide in this one: its own message has no note (the earlier one keeps its)
+    stay = provider.requests[0]["messages"]
+    assert stay[-1]["content"][-1]["text"] != t("auto.decide")
+    assert stay[0]["content"][-1]["text"] == t("auto.decide")
     assert stored(api, session)[-1]["meta"]["model"] == "fake/fast-1"
     # the same by slash command, also typed in an older app's composer
     provider.requests.clear()

@@ -772,14 +772,12 @@ EN: dict[str, str] = {
         "The Auto model {model} cannot be used: {error}. Change it in Settings > Auto."
     ),
     "auto.decide": (
-        "[Auto: you are the fast model, and a smarter model is ready. Decide before anything "
-        "else. If this message needs careful reasoning in several steps, a proof or maths beyond "
-        "simple arithmetic, a puzzle or a question with a catch, finding a subtle bug or a code "
-        "change that is not small, a design, an architecture or a plan with trade-offs, a long "
-        "or careful piece of writing, or advice with real consequences (health, money, law, "
-        "security), call hand_over now, alone, and write nothing. Answer it yourself only when "
-        "it is plainly within your reach: small talk, a quick fact, a lookup, reading a file or "
-        "running a command to answer a simple question, a small edit, a short summary.]"
+        "[Auto: you are the fast model; decide first. Call hand_over now, alone and without "
+        "writing, if this needs reasoning in several steps, a proof, maths beyond arithmetic, a "
+        "puzzle or a catch, a subtle bug or a code change that is not small, a design or plan "
+        "with trade-offs, careful writing, or advice with real consequences. Answer yourself "
+        "only what is plainly within your reach: small talk, a quick fact, a lookup, reading a "
+        "file or running a command for a simple question, a small edit, a short summary.]"
     ),
     "auto.handed": "Handed over. The smart model answers this message now.",
     "auto.not_run": "Not run: the turn was handed to the smart model.",

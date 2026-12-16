@@ -237,7 +237,14 @@ HARDER = [
         "zebra",
         True,
         ZEBRA + ANSWER_LINE,
-        has_word("bo", last_of=("ana", "bo", "cy", "dag", "eli")),
+        # Not what was meant: the generator had a fault, and these clues allow 256 arrangements,
+        # with any of the five owning the fish (checked again by a plain search over every
+        # arrangement). The right answer is that it cannot be known, with all five possible;
+        # the check was changed to that after the run (docs/evals.md, Auto).
+        lambda answer: (
+            bool(re.search(r"cannot|can't|not (?:be )?determined|undetermined", final(answer)))
+            and all(name in final(answer) for name in ("ana", "bo", "cy", "dag", "eli"))
+        ),
     ),
     AutoTask(
         "python-output",
