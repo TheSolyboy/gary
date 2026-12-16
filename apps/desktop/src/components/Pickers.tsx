@@ -88,7 +88,11 @@ function Popover({
     update();
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
+    // what is in the menu arrives after it opens (the models) and makes it wider: place it again
+    const grown = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    if (panel.current) grown?.observe(panel.current);
     return () => {
+      grown?.disconnect();
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };

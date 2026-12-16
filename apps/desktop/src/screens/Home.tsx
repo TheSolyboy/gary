@@ -571,7 +571,7 @@ function StatusCard({
                 <Quiff state={mood} size="compact" scale={2} states={DAEMON} colour={agent.colour} title={agent.name} />
               </div>
               <b className="agn">{agent.name}</b>
-              <small className="mono">{agent.model ? modelLabel(agent.model) : "–"}</small>
+              <small className="mono">{agent.model ? modelLabel(agent.model) : "The default model"}</small>
               <span>
                 <i className={state === "offline" ? "errd" : state === "working" ? "okd" : "idd"} />
                 {state}

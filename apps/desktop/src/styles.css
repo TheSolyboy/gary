@@ -868,9 +868,12 @@ h1 {
   max-height: 264px;
   z-index: 30;
 }
+/* as wide as the message box, whichever way it opens (`.pop.up` alone lets go of the right edge) */
 .pop.slash-menu.up {
   top: auto;
   bottom: calc(100% + 10px);
+  left: 0;
+  right: 0;
 }
 /* the open menu lies over what comes after the composer (Home's shortcuts) */
 .prompt:has(.slash-menu),
@@ -3149,6 +3152,16 @@ button.ab:hover:not(:disabled) {
   bottom: calc(100% + 6px);
   left: 0;
   right: auto;
+}
+/* a menu is as wide as its longest line (not as wide as the room right of where it stands, which
+   squeezed it against the window's edge), and never wider than the window: a long name wraps */
+.pop.floating {
+  width: max-content;
+  max-width: calc(100vw - 16px);
+}
+.pop.floating button > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .pop h4 {
   margin: 6px 8px 4px;
