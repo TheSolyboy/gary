@@ -48,14 +48,25 @@ xcrun simctl status_bar "$UDID" override --time 9:41 --dataNetwork wifi --wifiMo
   --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
 xcrun simctl ui "$UDID" appearance dark || true
 
+# simctl with a limit: a launch that hangs (seen once on a second simulator) is ended and tried again
+limited() {
+  local seconds=$1
+  shift
+  perl -e 'alarm shift; exec @ARGV' "$seconds" xcrun simctl "$@"
+}
+
 shot() {
   [ "$ON" = 1 ] || return 0
   local name=$1 wait=$2
   shift 2
-  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
-  xcrun simctl launch "$UDID" "$BUNDLE" "$@" >/dev/null
+  limited 30 terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+  if ! limited 90 launch "$UDID" "$BUNDLE" "$@" >/dev/null; then
+    echo "$name: the launch failed or hung, once more"
+    limited 30 terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+    limited 90 launch "$UDID" "$BUNDLE" "$@" >/dev/null
+  fi
   sleep "$wait"
-  xcrun simctl io "$UDID" screenshot --type=png "$OUT/$name.png" >/dev/null
+  limited 60 io "$UDID" screenshot --type=png "$OUT/$name.png" >/dev/null
   echo "$name $(( $(date +%s) - STARTED ))s"
 }
 

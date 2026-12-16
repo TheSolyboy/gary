@@ -124,6 +124,8 @@ jobs:
           # When the tests are done their simulator joins in (a fresh fake on 7537): the script's
           # sections are shared through a queue, so each is taken once, by whichever simulator
           # is free. A failed test fails the job at the end, after every picture is taken.
+          # (GitHub starts the script with bash -e: a failed test must not end it here.)
+          set +e
           set -uo pipefail
           APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Gary.app"
           OUT="$RUNNER_TEMP/screenshots"
@@ -134,17 +136,26 @@ jobs:
           sleep 1
           for port in 7517 7527 7537; do curl -fsS http://127.0.0.1:$port/v1/health >/dev/null || exit 1; done
           started=$(date +%s)
+          # a UI test that fails is run once more before it counts: with two simulators at work
+          # a look at the screen sometimes times out
+          (
+            xcodebuild test-without-building \
+              -project apps/ios/Gary.xcodeproj -scheme Gary \
+              -destination "id=${{ steps.sim.outputs.udid }}" \
+              -derivedDataPath "$RUNNER_TEMP/dd" \
+              -resultBundlePath "$RUNNER_TEMP/GaryTests.xcresult" \
+              -retry-tests-on-failure -test-iterations 2 \
+              CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+              > "$RUNNER_TEMP/xcodebuild-test.log" 2>&1
+            echo $? > "$RUNNER_TEMP/tests.status"
+          ) &
+          tests=$!
+          sleep 30
           GARY_FAKE_PORT=7527 bash apps/ios/ci/screenshots.sh "${{ steps.sim.outputs.shots }}" "$APP" "$OUT" \
             > "$RUNNER_TEMP/shots-1.log" 2>&1 &
           first=$!
-          xcodebuild test-without-building \
-            -project apps/ios/Gary.xcodeproj -scheme Gary \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath "$RUNNER_TEMP/dd" \
-            -resultBundlePath "$RUNNER_TEMP/GaryTests.xcresult" \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
-            > "$RUNNER_TEMP/xcodebuild-test.log" 2>&1
-          status=$?
+          wait $tests
+          status=$(cat "$RUNNER_TEMP/tests.status" 2>/dev/null || echo 1)
           echo "tests: status $status after $(( $(date +%s) - started )) s"
           GARY_FAKE_PORT=7537 bash apps/ios/ci/screenshots.sh "${{ steps.sim.outputs.udid }}" "$APP" "$OUT" \
             > "$RUNNER_TEMP/shots-2.log" 2>&1
@@ -162,7 +173,8 @@ jobs:
           grep -h "^section" "$RUNNER_TEMP/shots-1.log" | sed 's/^/second simulator: /'
           grep -h "^section" "$RUNNER_TEMP/shots-2.log" | sed "s/^/tests' simulator: /"
           tail -3 "$RUNNER_TEMP/shots-1.log"; tail -3 "$RUNNER_TEMP/shots-2.log"
-          echo "pictures: $(ls "$OUT"/*.png | wc -l)"
+          echo "pictures: $(ls "$OUT"/*.png | wc -l) of $(grep -c '^shot ' apps/ios/ci/screenshots.sh)"
+          [ "$(ls "$OUT"/*.png | wc -l)" -eq "$(grep -c '^shot ' apps/ios/ci/screenshots.sh)" ] || shots1=1
           [ "$status" -eq 0 ] && [ $shots1 -eq 0 ] && [ $shots2 -eq 0 ]
 
       - name: Upload screenshots

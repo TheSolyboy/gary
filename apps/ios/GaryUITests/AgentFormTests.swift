@@ -24,7 +24,8 @@ final class AgentFormTests: XCTestCase {
 
         // the list: an agent's row opens its form
         let row = app.buttons["agent-merlin"]
-        XCTAssertTrue(row.waitForExistence(timeout: 15), "no Merlin in Settings > Agents")
+        // the first launch of a run, on a simulator that has just started, has taken over 15 s
+        XCTAssertTrue(row.waitForExistence(timeout: 60), "no Merlin in Settings > Agents")
         let name = app.textFields["agent-name"]
         once("the agent's row opens the form", app, tap: row) { name.waitForExistence(timeout: 8) }
         if !name.exists {
