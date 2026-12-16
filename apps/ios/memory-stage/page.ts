@@ -52,7 +52,7 @@ const wantsMotion = !window.matchMedia("(prefers-reduced-motion: reduce)").match
 
 // the phone's theme, before anything reads a colour (a preview: nothing is kept in the page)
 const worn = (window as unknown as { garyTheme?: unknown }).garyTheme;
-if (worn) applyTheme("phone", worn, { preview: true });
+if (worn) applyTheme("phone", worn, { preview: true, judged: true });
 
 try {
   stage = new Stage(

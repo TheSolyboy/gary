@@ -685,9 +685,11 @@ function changed() {
 export function applyTheme(
   id: string,
   value: unknown,
-  options: { preview?: boolean; rev?: string } = {},
+  options: { preview?: boolean; rev?: string; judged?: boolean } = {},
 ): boolean {
-  const theme = checkTheme(value, id === DEFAULT_ID);
+  // `judged`: the caller has held the name rule already (the iPhone app hands its memory picture
+  // the theme it wears, Gary's own included, under one id)
+  const theme = checkTheme(value, id === DEFAULT_ID || options.judged === true);
   if (!theme) return false;
   const rev = typeof options.rev === "string" && /^[0-9a-f]{1,64}$/.test(options.rev) ? options.rev : "";
   const same = id === currentId && rev === currentRev && JSON.stringify(theme) === JSON.stringify(currentTheme);

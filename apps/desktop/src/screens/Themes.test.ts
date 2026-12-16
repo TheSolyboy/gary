@@ -58,6 +58,9 @@ describe("a theme whose name or author passes for Gary (an older daemon let it t
     expect(applyTheme("file/lookalike", { ...DEFAULT_THEME, name: LOOKALIKE, author: "someone" }, { preview: true })).toBe(false);
     expect(applyTheme("a/dusk", { ...DEFAULT_THEME, name: "Dusk", author: "Official" })).toBe(false);
     expect(activeTheme().id).toBe(before);
+    // the iPhone's memory picture is handed the theme the phone wears, already judged there
+    expect(applyTheme("phone", DEFAULT_THEME, { preview: true, judged: true })).toBe(true);
+    applyTheme("gary", DEFAULT_THEME);
   });
 
   it("is not offered in the marketplace, whether the listing or the theme's own JSON says it", () => {
