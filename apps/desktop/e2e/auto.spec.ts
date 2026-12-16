@@ -199,6 +199,9 @@ test.describe.serial("Auto", () => {
     await shot(page, info, "new-chat-auto");
     await picker.click();
     await expect(page.getByTestId("model-picker-auto")).toContainText("hands hard messages to auto-smart");
+    // the menu keeps inside the window, with a margin (its long line wraps on a phone)
+    const menu = await page.locator(".pop.floating").boundingBox();
+    expect(menu!.x + menu!.width).toBeLessThanOrEqual(page.viewportSize()!.width - 7.5);
     await shot(page, info, "chat-model-picker");
     await page.keyboard.press("Escape");
     await page.getByLabel("Message", { exact: true }).click();
@@ -222,6 +225,11 @@ test.describe.serial("Auto", () => {
     expect(seen.map((r) => r.model)).toEqual([FAST, SMART]);
     expect(seen[0].hand_over).toBe(true);
     expect(seen[1].hand_over).toBe(false);
+    // the session card says the chat is in Auto, and names the smart model under it
+    if (!phone(info)) {
+      await expect(page.getByTestId("session-model")).toHaveText("Auto");
+      await expect(page.getByTestId("session-smart-model")).toHaveText(SMART);
+    }
     await shot(page, info, "handed-over-done");
   });
 
@@ -265,10 +273,19 @@ test.describe.serial("Auto", () => {
     await signIn(page);
     await open(page, `#/chat/${chat}`);
     await expect(page.getByTestId("auto-switch")).toBeVisible();
+    // under a finger the switch is as tall as the chips next to it
+    if (phone(info)) {
+      const size = await page.getByTestId("auto-pick-smart").boundingBox();
+      expect(size!.height).toBeGreaterThanOrEqual(28);
+    }
+    const chosenAuto = await page.getByTestId("auto-pick-auto").evaluate((el) => getComputedStyle(el).color);
     // Smart: the fast model is not asked
     await forget();
     await page.getByTestId("auto-pick-smart").click();
     await expect(page.getByTestId("auto-switch")).toHaveAttribute("data-pick", "smart");
+    // the chosen one reads the same under the pointer as Auto did (orange, not a dark label)
+    const chosen = await page.getByTestId("auto-pick-smart").evaluate((el) => getComputedStyle(el).color);
+    expect(chosen).toBe(chosenAuto);
     await shot(page, info, "switch-smart");
     await say(page, "what is two plus two");
     await expect(page.getByText("Smart model: here is the careful answer to 'what is two plus two'")).toBeVisible();
@@ -369,6 +386,8 @@ test.describe.serial("Auto", () => {
       await shot(page, info, "home-model-picker");
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("auto-switch")).toBeVisible();
+      // an agent's tile says Auto when its new chats start there (Merlin's own setting)
+      await expect(page.getByTestId("agent-tile").filter({ hasText: "Merlin" })).toContainText("Auto");
       await shot(page, info, "home-auto");
     }
     // Settings > Agents: Merlin is in Auto in config.toml; Seneca is put in Auto here
@@ -378,6 +397,7 @@ test.describe.serial("Auto", () => {
     // Seneca follows the default, which is Auto now
     await expect(picker).toHaveText("Auto");
     await expect(page.getByTestId("agent-smart-picker")).toBeVisible();
+    await page.getByTestId("agent-smart-picker").scrollIntoViewIfNeeded();
     await shot(page, info, "agent-form-auto");
     await picker.click();
     await page.locator(".pop.floating button .mono", { hasText: FAST }).first().click();
@@ -422,6 +442,9 @@ test.describe.serial("Auto", () => {
     await open(page, "#/settings/auto");
     await expect(page.getByTestId("settings-auto").getByTestId("auto-usage")).toBeVisible();
     await page.getByTestId("settings-auto").getByTestId("auto-usage").scrollIntoViewIfNeeded();
+    // the dots stay the dot chart's size on a wide page (STYLE.md: cells 6px)
+    const dot = await page.getByTestId("settings-auto").locator(".autodots i").first().boundingBox();
+    expect(dot!.width).toBeLessThanOrEqual(6.5);
     await shot(page, info, "settings-auto-usage");
   });
 

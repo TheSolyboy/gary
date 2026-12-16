@@ -1236,10 +1236,23 @@ export function SessionCard({
               )}
             </div>
           )}
-          <div className="kv">
-            <span>Model</span>
-            <b>{modelLabel(session.model)}</b>
-          </div>
+          {session.auto ? (
+            <>
+              <div className="kv">
+                <span>Model</span>
+                <b data-testid="session-model">Auto</b>
+              </div>
+              <div className="kv">
+                <span>Smart model</span>
+                <b data-testid="session-smart-model">{modelLabel(session.model)}</b>
+              </div>
+            </>
+          ) : (
+            <div className="kv">
+              <span>Model</span>
+              <b data-testid="session-model">{modelLabel(session.model)}</b>
+            </div>
+          )}
           {(session.models_used ?? []).some((m) => m !== session.model) && (
             <div className="kv" data-testid="session-answered-by">
               <span>Also used</span>

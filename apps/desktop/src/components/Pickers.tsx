@@ -102,6 +102,8 @@ function Popover({
       role="menu"
       style={{
         minWidth,
+        // never past the window's edge: a long line in the menu wraps instead (a phone)
+        maxWidth: place ? Math.max(minWidth, window.innerWidth - place.left - 8) : undefined,
         visibility: place ? "visible" : "hidden",
         left: place?.left ?? 0,
         top: place?.top,

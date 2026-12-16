@@ -32,8 +32,9 @@ export function AutoSwitch({
           type="button"
           {...part("button")}
           role="radio"
+          // the chosen one is styled by aria-checked alone: with `.on` too, the pointer over it
+          // gave it the dark label of a white segment, on this orange one
           aria-checked={pick === choice.value}
-          className={pick === choice.value ? "on" : ""}
           disabled={disabled}
           title={choice.hint}
           // the box keeps the focus, so a phone's keyboard stays up

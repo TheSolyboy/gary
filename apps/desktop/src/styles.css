@@ -9357,7 +9357,8 @@ html[data-shape="square"] :is(.ab, .gen, .tb, .pill, .hold) {
 }
 .autodots {
   display: grid;
-  grid-template-columns: repeat(32, 1fr);
+  /* the dot chart's cells (6px, 3px apart), smaller only where the card is narrower than a row */
+  grid-template-columns: repeat(32, minmax(0, 6px));
   gap: 3px;
 }
 .autodots i {
@@ -9430,4 +9431,12 @@ html[data-shape="square"] :is(.ab, .gen, .tb, .pill, .hold) {
 .auto-why {
   margin: 8px 0 0;
   font-size: 11.5px;
+}
+
+/* under a finger the Auto switch is as tall as the chips beside it */
+@media (max-width: 760px) {
+  .seg.sm.auto-switch button {
+    font-size: 12px;
+    padding: 6px 10px;
+  }
 }
