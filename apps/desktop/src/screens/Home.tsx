@@ -32,6 +32,9 @@ import {
 import { AttachButtons, PendingFiles, usePendingFiles } from "../components/Attachments";
 import { MessageInput } from "../components/MessageInput";
 import { loadDraft, saveDraft } from "../lib/drafts";
+import { AUTO, AUTO_COMMANDS, hasAuto, slashRoute } from "../lib/auto";
+import { AutoSwitch } from "../components/AutoSwitch";
+import { AutoUsage } from "../components/AutoUsage";
 import { part } from "../lib/parts";
 
 type Filter = "all" | "chats" | "jobs";
@@ -51,6 +54,8 @@ export function Home({ go }: { go: (r: Route) => void }) {
     saveDraft("home", value);
   };
   const [model, setModel] = useState<string | null>(null);
+  /** Auto: where this first message goes for once. */
+  const [pick, setPick] = useState<"auto" | "smart" | "fast">("auto");
   const [sending, setSending] = useState(false);
   const sendButton = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,12 +86,27 @@ export function Home({ go }: { go: (r: Route) => void }) {
     keep,
   );
 
-  const chosenModel = model ?? (agent.model || status?.model) ?? "";
+  // Auto (API 34): picked here, or what the agent's new chats start in
+  const autoApi = hasAuto(health.api);
+  const inAuto = autoApi && (model === AUTO || (model === null && agent.auto === true));
+  const chosenModel = inAuto ? AUTO : (model ?? (agent.model || status?.model) ?? "");
   const hello = greeting();
 
   const send = async (prompt: string, withFiles = true, from: Element | null = sendButton.current) => {
-    const clean = prompt.trim();
+    let clean = prompt.trim();
     const attachments = withFiles ? pending.ready : [];
+    // Auto: "/smart ..." and "/fast ..." are the switch, written out; a bare "/smart" has no
+    // message to ask about in a chat that does not exist yet, so it stays as typed
+    let route: "smart" | "fast" | undefined;
+    if (withFiles && inAuto) {
+      const slash = slashRoute(clean);
+      if (slash && slash.route !== "again") {
+        route = slash.route;
+        clean = slash.text;
+      } else if (pick !== "auto") {
+        route = pick;
+      }
+    }
     if ((!clean && !attachments.length) || sending || (withFiles && pending.uploading)) return;
     setSending(true);
     setError(null);
@@ -96,12 +116,13 @@ export function Home({ go }: { go: (r: Route) => void }) {
         ...(model ? { model } : {}),
         ...(agent.id !== "gary" ? { agent: agent.id } : {}),
       });
-      handOff(session.id, { text: clean, attachments });
+      handOff(session.id, { text: clean, attachments, ...(route ? { route } : {}) });
       // one wave of pixels rolls out from the button: ahead of it Home, behind it the new chat
       const wave = pageWave(origin, document.querySelector<HTMLElement>(".main"));
       if (withFiles) {
         type("");
         pending.clear();
+        setPick("auto");
       }
       touch();
       go({ name: "chat", id: session.id });
@@ -146,6 +167,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                 onChange={type}
                 onFiles={canAttach ? pending.add : undefined}
                 menu="down"
+                commands={inAuto ? AUTO_COMMANDS : undefined}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
@@ -168,8 +190,18 @@ export function Home({ go }: { go: (r: Route) => void }) {
                     onManage={() => openSettings(go, "agents")}
                   />
                   {chosenModel && (
-                    <ModelPicker model={chosenModel} onPick={setModel} className="pc" up={false} />
+                    <ModelPicker
+                      model={chosenModel}
+                      onPick={(picked) => {
+                        setModel(picked);
+                        if (picked !== AUTO) setPick("auto");
+                      }}
+                      className="pc"
+                      up={false}
+                      auto={autoApi}
+                    />
                   )}
+                  {inAuto && <AutoSwitch pick={pick} onPick={setPick} />}
                   {error && <span className="row-note err">{error}</span>}
                 </div>
                 {voiceApi && (
@@ -261,6 +293,9 @@ export function Home({ go }: { go: (r: Route) => void }) {
           <section className="rcol" {...part("side-panel")}>
             {usage.data?.plan && usage.data.plan.windows.length > 0 && (
               <PlanCard windows={usage.data.plan.windows} />
+            )}
+            {autoApi && usage.data?.auto && usage.data.auto.month.turns > 0 && (
+              <AutoUsage week={usage.data.auto.week} month={usage.data.auto.month} />
             )}
             <HalfCard daily={usage.data?.daily ?? null} />
             <StatusCard

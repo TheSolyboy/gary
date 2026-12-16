@@ -47,6 +47,12 @@ export const VOICE_THREE_API = 29;
 /** Voice, fourth round: key terms, the speech to text models, kept recordings. */
 export const VOICE_FOUR_API = 31;
 
+/** Auto: "auto" as a model, `auto` on sessions, models, config, agents and usage, the `auto` and
+ * `handed_over` events, `auto` on a turn (docs/design/auto.md). Below it the apps show no trace of it. */
+export const AUTO_API = 34;
+/** What the owner may ask for one message of an Auto chat (`auto` on a turn). */
+export type AutoRoute = "smart" | "fast" | "again";
+
 /** GET /v1/voice and `voice` in /v1/config (API 25). */
 export interface VoiceSettings {
   enabled: boolean;
@@ -421,7 +427,11 @@ export interface ConfigState {
     tools?: string[] | null;
     local_tools?: { name: string; kind: string; target: string }[];
     max_steps?: number | null;
+    /** API 34: true or false as written, null follows `auto.default`. */
+    auto?: boolean | null;
   }[];
+  /** API 34: Auto's settings. */
+  auto?: AutoSettings;
   channels?: ChannelState[];
   /** The web UI on or off in the config, and whether this daemon serves it now (API 12). */
   serve?: { web: boolean; web_running: boolean };
@@ -497,6 +507,8 @@ export interface Agent {
   tools?: string[] | null;
   local_tools?: { name: string; kind: string; target: string }[];
   max_steps?: number | null;
+  /** API 34: its new chats start in Auto. */
+  auto?: boolean;
 }
 
 /** A file sent with a message, as gary serve stores it. */
@@ -620,6 +632,8 @@ export interface Usage {
   week_start: number;
   week: UsageTotals;
   by_model: (UsageTotals & { model: string })[];
+  /** API 34: what Auto answered and what it handed over, for the week and the month. */
+  auto?: { week: AutoUsage; month: AutoUsage };
   /** This calendar month (API 12): its start (unix seconds), totals, models, and every day. */
   month_start?: number;
   month?: UsageTotals;
@@ -641,7 +655,10 @@ export interface SessionSummary {
   /** The agent the session belongs to (API 6; older daemons: none, which is Gary). */
   agent?: string;
   title: string;
+  /** In an Auto chat (`auto`) this is the smart model. */
   model: string;
+  /** API 34: the chat is in Auto: a fast model answers, and hands hard messages to `model`. */
+  auto?: boolean;
   cwd: string;
   created_at: number;
   updated_at: number;
@@ -728,6 +745,10 @@ export interface MessageMeta {
   /** The model that wrote an assistant message, `provider/model` (API 30). Absent on the
    * messages of an older chat: a client then names the chat's own model. */
   model?: string;
+  /** API 34, on the message that opened a turn the owner overruled: where he sent it. */
+  route?: "smart" | "fast";
+  /** API 34: "Ask the smart model instead" (its `label`), Gary's words and not the owner's. */
+  again?: boolean;
 }
 
 /** A background process the model started (API 8). */
@@ -772,6 +793,8 @@ export interface SessionDetail extends SessionSummary {
   messages?: StoredMessage[];
   /** The models that answered in the session, first first (API 7): a fallback shows here. */
   models_used?: string[];
+  /** API 34: what Auto did in this chat (zeros for a chat never in Auto). */
+  auto_usage?: AutoUsage;
   /** API 8: a subagent's session points at its parent; a parent lists its children. */
   parent_id?: string | null;
   parent_call?: string | null;
@@ -787,10 +810,53 @@ export interface ModelGroup {
   models: string[];
 }
 
+/** What "Auto" runs on for Gary's new chats (GET /v1/models, API 34). `fast` is "" when there is
+ * no fast model: Auto cannot be picked then. `smart_effort` "" means the chat's own. */
+export interface AutoModels {
+  fast: string;
+  fast_effort: string;
+  smart: string;
+  smart_effort: string;
+  default: boolean;
+}
+
 export interface Models {
   providers: ModelGroup[];
   efforts: string[];
   default_effort: string | null;
+  auto?: AutoModels;
+}
+
+/** The Auto settings as config.toml has them ("" is automatic) and what they come to (API 34). */
+export interface AutoSettings {
+  fast: string;
+  fast_effort: string;
+  smart: string;
+  smart_effort: string;
+  default: boolean;
+  resolved: AutoModels;
+}
+
+/** One model role's tokens in the Auto turns of a window. */
+export interface AutoTokens {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  requests: number;
+}
+
+/** What Auto did in a window (GET /v1/usage `auto.week` and `auto.month`, and one chat's
+ * `auto_usage`): messages per route, the tokens of each model role, what deciding cost, and the
+ * median time of a turn per route. Spoken turns are not counted. */
+export interface AutoUsage {
+  turns: number;
+  routes: { fast?: number; handed?: number; smart?: number };
+  reasons: Record<string, number>;
+  fast: AutoTokens;
+  smart: AutoTokens;
+  handover_cost: AutoTokens;
+  median_ms: { fast: number | null; handed: number | null; smart: number | null };
 }
 
 export interface MemoryState {
@@ -1443,9 +1509,13 @@ export class GaryClient {
     step?: NextStep,
     voice = false,
     language = "",
+    route?: AutoRoute,
   ): AsyncGenerator<WireEvent> {
     const body = {
       text,
+      // Auto (API 34): this message to the smart model, kept on the fast one, or the smart model
+      // again on the last message
+      ...(route ? { auto: route } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(step ? { label: step.label, ...(step.action ? { action: step.action } : {}) } : {}),
       // spoken (API 25): the answer is read aloud, so the model answers in short sentences

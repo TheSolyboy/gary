@@ -40,6 +40,7 @@ import {
   type ConfigState,
   type ProcessInfo,
   type SessionDetail,
+  type Models,
   type VoiceSettings,
   type VoiceUsage,
   type WireEvent,
@@ -74,7 +75,8 @@ import { modelLabel, sessionTitle } from "../lib/strings";
 import {
   answerApproval,
   answerLabel,
-  answerModels,
+  autoAnswerModels,
+  writers,
   answerQuestion,
   giveSecret,
   applyEvent,
@@ -88,6 +90,9 @@ import {
 } from "../lib/transcript";
 import { part } from "../lib/parts";
 import { COMPACT_API, compactingAfter } from "../lib/threshold";
+import { AUTO, AUTO_COMMANDS, ASK_SMART, autoLine, fastAnswered, hasAuto, roleOf, slashRoute } from "../lib/auto";
+import { AutoSwitch } from "../components/AutoSwitch";
+import type { AutoRoute } from "../lib/api";
 
 /** The chats this window asked the daemon to compact, whose answer has not come back. A set of
  * ids and not a flag of the screen: another chat is not being compacted because this one is. */
@@ -124,6 +129,15 @@ export function Chat({
   const [link, setLink] = useState<Link>("ok");
   const [text, setText] = useState("");
   const [draftModel, setDraftModel] = useState<string | null>(null);
+  /** Auto: where the next message goes for once (the composer's switch); back to Auto after it. */
+  const [pick, setPick] = useState<"auto" | "smart" | "fast">("auto");
+  /** The chat is in Auto (a daemon from API 34 only): the open chat's own flag, or for a new chat
+   * what the picker says, else what its agent starts with. */
+  const autoChat =
+    hasAuto(health.api) &&
+    (id
+      ? session?.auto === true
+      : draftModel === AUTO || (draftModel === null && agentOf(agents, draftAgent).auto === true));
   const [draftEffort, setDraftEffort] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   /** A phone: the session list over the chat, opened from the top bar or by a swipe. */
@@ -327,10 +341,28 @@ export function Chat({
   // "/compress" in the box runs the same compaction as the button (set below, where it is)
   const compactNow = useRef<() => Promise<void>>(async () => {});
   const send = useCallback(
-    async (raw: string, given?: AttachmentRef[], spoken = false, language = ""): Promise<boolean> => {
-      const prompt = raw.trim();
+    async (
+      raw: string,
+      given?: AttachmentRef[],
+      spoken = false,
+      language = "",
+      handed?: AutoRoute,
+    ): Promise<boolean> => {
+      let prompt = raw.trim();
       const attachments = given ?? ready;
-      if (!prompt && !attachments.length) return false;
+      // Auto: "/smart ..." and "/fast ..." typed in an Auto chat are the switch, written out; the
+      // daemon would read them too, but the chat then shows what it will have stored
+      let route: AutoRoute | undefined = handed;
+      if (!given && !spoken && !handed && autoChat) {
+        const slash = slashRoute(prompt);
+        if (slash) {
+          route = slash.route;
+          prompt = slash.text;
+        } else if (pick !== "auto") {
+          route = pick;
+        }
+      }
+      if (!prompt && !attachments.length && route !== "again") return false;
       if (!given && uploading) return false;
       // the app's own commands (the menu under "/" lists them); "/skill" goes to the daemon
       const command = given ? "" : prompt.toLowerCase();
@@ -351,8 +383,14 @@ export function Chat({
             ...(draftEffort ? { effort: draftEffort } : {}),
             ...(draftAgent !== "gary" ? { agent: draftAgent } : {}),
           });
-          handOff(created.id, { text: prompt, attachments, ...(spoken ? { voice: true, language } : {}) });
+          handOff(created.id, {
+            text: prompt,
+            attachments,
+            ...(spoken ? { voice: true, language } : {}),
+            ...(route ? { route } : {}),
+          });
           newChat.current = created.id;
+          setPick("auto");
           if (!spoken) {
             textFlight(typedIn(box.current), prompt);
             type("");
@@ -375,15 +413,16 @@ export function Chat({
       if (box.current) box.current.style.height = "auto";
       stick.current = true;
       takeOff.current = standing(chatBox.current, jumping);
-      setT((prev) => startTurn(prev, prompt, attachments));
+      setT((prev) => startTurn(prev, route === "again" ? ASK_SMART : prompt, attachments, route));
+      setPick("auto");
       touch();
       const ids = attachments.map((a) => a.id);
-      void run(id, (signal) => client.turn(id, prompt, signal, ids, undefined, spoken, language));
+      void run(id, (signal) => client.turn(id, prompt, signal, ids, undefined, spoken, language, route));
       // The first message names the session; show the title while the turn runs.
       window.setTimeout(() => void refreshSession(), 800);
       return true;
     },
-    [id, client, draftModel, draftEffort, draftAgent, go, run, touch, refreshSession, ready, uploading, jumping, type, clearFiles],
+    [id, client, draftModel, draftEffort, draftAgent, go, run, touch, refreshSession, ready, uploading, jumping, type, clearFiles, autoChat, pick],
   );
 
   /** A next-step button under the last answer: the label is the owner's message in the chat,
@@ -483,7 +522,7 @@ export function Chat({
       } else {
         setT(fromMessages(messages, detail.children));
         watchMemory(id, false);
-        if (handed) void send(handed.text, handed.attachments ?? [], handed.voice, handed.language);
+        if (handed) void send(handed.text, handed.attachments ?? [], handed.voice, handed.language, handed.route);
       }
     })();
     return () => {
@@ -809,10 +848,12 @@ export function Chat({
   const pickModel = async (model: string) => {
     if (!id) {
       setDraftModel(model);
+      if (model !== AUTO) setPick("auto");
       return;
     }
     try {
       setSession(await client.setModel(id, model));
+      if (model !== AUTO) setPick("auto");
       touch();
     } catch (error) {
       setProblem((error as Error).message);
@@ -832,7 +873,29 @@ export function Chat({
   };
 
   const agent = agentOf(agents, id ? (session?.agent ?? session?.profile) : draftAgent);
-  const model = session?.model ?? draftModel ?? (agent.model || status?.model) ?? "";
+  const model =
+    session?.model ?? (draftModel && draftModel !== AUTO ? draftModel : null) ?? (agent.model || status?.model) ?? "";
+  // what the picker shows: Auto when the chat is in it (its `model` is then the smart one)
+  const shownModel = autoChat ? AUTO : model;
+  const [autoModels, setAutoModels] = useState<Models["auto"]>(undefined);
+  useEffect(() => {
+    if (!autoChat) return;
+    let alive = true;
+    client
+      .models()
+      .then((m) => alive && setAutoModels(m.auto))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [autoChat, client]);
+  /** Ask the smart model about the last message again ("Ask the smart model instead"). */
+  const askAgain = useCallback(() => {
+    if (!id || t.running) return;
+    stick.current = true;
+    takeOff.current = standing(chatBox.current, jumping);
+    void send("", [], false, "", "again");
+  }, [id, t.running, send, jumping]);
   // voice mode: who talks, what waits for approval (also a subagent's), who works for it
   const voiceWho = whoTalks(voiceSettings.data, health.api ?? 1, model);
   /** The voice model or effort changed in the voice panel: kept by the daemon, as Settings does. */
@@ -1016,26 +1079,44 @@ export function Chat({
               <div className="empty-chat">
                 <h2>New session</h2>
                 <p>
-                  {agent.name} answers with {model ? modelLabel(model) : "the default model"}. Type below
-                  to start.
+                  {agent.name} answers with{" "}
+                  {autoChat
+                    ? autoModels?.fast
+                      ? `Auto: ${autoLine(autoModels)}`
+                      : "Auto"
+                    : model
+                      ? modelLabel(model)
+                      : "the default model"}
+                  . Type below to start.
                 </p>
               </div>
             )}
             {blocks.map((block) =>
               block.user !== undefined ? (
-                <UserBubble key={block.key} block={block} sessionId={id} />
+                <UserBubble key={block.key} block={block} sessionId={id} smart={autoChat ? (session?.model ?? "") : ""} />
               ) : (
                 <GaryBlock
                   key={block.key}
                   agent={agent}
                   items={block.items}
                   label={answerLabel(
-                    answerModels(t, block.items).model,
+                    autoAnswerModels(t, block.items, autoChat).model,
                     session?.model ?? "",
                     t.running && block === blocks[blocks.length - 1],
                     modelLabel,
+                    autoChat,
                   )}
-                  by={answerModels(t, block.items).by}
+                  by={autoAnswerModels(t, block.items, autoChat).by}
+                  role={autoChat ? roleOf(autoAnswerModels(t, block.items, autoChat).model, session?.model ?? autoModels?.smart ?? "") : null}
+                  onAgain={
+                    autoChat &&
+                    !t.running &&
+                    block === blocks[blocks.length - 1] &&
+                    fastAnswered(writers(t, block.items), session?.model ?? "") &&
+                    block.items.some((i) => i.kind === "text")
+                      ? askAgain
+                      : undefined
+                  }
                   onAnswer={answer}
                   onQuestion={reply}
                   sessionId={id ?? null}
@@ -1048,7 +1129,15 @@ export function Chat({
                 />
               ),
             )}
-            {waitingFirst && <GaryBlock items={[]} label="now" onAnswer={answer} agent={agent} live={live} />}
+            {waitingFirst && (
+              <GaryBlock
+                items={[]}
+                label={autoChat && t.step ? `${modelLabel(t.step)} · now` : "now"}
+                onAnswer={answer}
+                agent={agent}
+                live={live}
+              />
+            )}
             {live && !liveIn && !waitingFirst && lastBlock && <LiveAlone live={live} />}
           </div>
           {(link !== "ok" || !online || problem) && (
@@ -1132,7 +1221,7 @@ export function Chat({
                 }
               }}
               onFiles={canAttach ? addFiles : undefined}
-              commands={id ? CHAT_COMMANDS : CHAT_COMMANDS.slice(0, 1)}
+              commands={[...(id ? CHAT_COMMANDS : CHAT_COMMANDS.slice(0, 1)), ...(autoChat ? AUTO_COMMANDS : [])]}
             />
             <div className="prow">
               <div className="ctools">
@@ -1166,7 +1255,16 @@ export function Chat({
                   }}
                 />
                 {canAttach && <AttachButtons onFiles={addFiles} onPaste={() => void pending.paste()} />}
-                {model && <ModelPicker model={model} onPick={pickModel} className="pill sm" up />}
+                {model && (
+                  <ModelPicker
+                    model={shownModel}
+                    onPick={pickModel}
+                    className="pill sm"
+                    up
+                    auto={hasAuto(health.api)}
+                  />
+                )}
+                {autoChat && <AutoSwitch pick={pick} onPick={setPick} disabled={t.running} />}
                 <EffortPicker
                   effort={id ? (session?.effort ?? null) : draftEffort}
                   onPick={pickEffort}
