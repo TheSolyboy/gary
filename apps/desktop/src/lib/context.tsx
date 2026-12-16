@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
-import { GaryClient, type AttachmentRef, type AutoRoute, type Connection, type Fetch, type Health, type Status } from "./api";
+import { GaryClient, type AttachmentRef, type Connection, type Fetch, type Health, type Status } from "./api";
 import { WEB } from "./target";
 
 export interface GaryState {
@@ -199,8 +199,6 @@ export interface Handoff {
   voice?: boolean;
   /** The language it was heard in (API 29). */
   language?: string;
-  /** Auto (API 34): the overrule picked for this first message. */
-  route?: AutoRoute;
 }
 
 let handoff: ({ sessionId: string } & Handoff) | null = null;
@@ -211,9 +209,9 @@ export function handOff(sessionId: string, message: Handoff): void {
 
 export function takeHandoff(sessionId: string): Handoff | null {
   if (handoff?.sessionId !== sessionId) return null;
-  const { text, attachments, voice, language, route } = handoff;
+  const { text, attachments, voice, language } = handoff;
   handoff = null;
-  return { text, attachments, voice, language, route };
+  return { text, attachments, voice, language };
 }
 
 /** The chat session opened last, for the Memory screen's "this session" filter. */

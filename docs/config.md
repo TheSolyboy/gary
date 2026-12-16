@@ -141,9 +141,7 @@ mascot = false
 |---|---|
 | `/help` | lists the commands |
 | `/new` | starts a new session |
-| `/model [name]` | switches model; without a name it opens the model picker. `/model auto` puts the chat in [Auto](#auto) |
-| `/smart [message]` | in an Auto chat: the smart model answers this message; alone, it answers your last message again, instead of the fast model |
-| `/fast message` | in an Auto chat: the fast model answers this message itself |
+| `/model [name]` | switches model; without a name it opens the model picker |
 | `/agent [name]` | talk to another agent: starts a new session with it (the current one is dropped if nothing was said in it); without a name it opens a list (`/agents` works too) |
 | `/effort [level]` | sets reasoning effort for this session: `low`, `medium`, `high`, `xhigh`, `max`, or `default` to follow `effort` in the config again; without a level it opens a list (`/reasoning` works too). Anthropic and Codex models, and OpenAI-compatible providers with `reasoning_effort = true` (see below); anywhere else it is ignored |
 | `/resume [session]` | continues an earlier session; without an id it opens a list |
@@ -310,7 +308,6 @@ model = "claude/claude-sonnet-5-5"   # default: the top-level model
 effort = "high"                      # default: the top-level effort
 prompt = "agents/merlin.md"          # a file in the Gary home, added to the system prompt
 bank = "merlin"                      # default: [memory] bank
-auto = true                          # its new chats start in Auto (default: [auto] default)
 ```
 
 A session belongs to the agent it was started with: `gary --agent merlin`, `/agent` in the chat
@@ -321,88 +318,6 @@ every `/v1/memory/...` route takes `?bank=` (`GET /v1/memory/banks` lists the ba
 them). In the terminal, `/memory-view` shows the bank of the session's agent. `GET /v1/agents` lists them with their
 state (idle, working, offline). Settings > Agents adds, edits and removes them; removing an agent
 keeps its sessions (they are answered by Gary from then on) and its prompt file.
-
-## Auto
-
-Auto is a choice wherever a model is chosen: `/model auto`, `gary -m auto`, "Auto" in the apps'
-model pickers (from API level 34), and as the default for new chats. In an Auto chat a **fast
-model** gets each message first. It answers it itself, with every tool and the approval rules any
-turn has, or it decides the message is one for the **smart model** and hands it over with the
-`hand_over` tool: before it has done anything, or in the middle of the work when it finds out it
-is out of its depth. The smart model then gets the conversation (not a summary), including what
-the fast model already did and found, works on with every tool, and its answer is the answer,
-headed with the model that wrote it. Design: [docs/design/auto.md](design/auto.md).
-
-```toml
-[auto]
-# fast = "claude/claude-haiku-5-5"   # default: the smart model's provider's small model, found
-#                                    # by name (haiku, flash, mini, nano, lite, small)
-# fast_effort = "low"                # default: low
-# smart = "claude/claude-opus-5-5"   # default: the default model (the agent's, else `model`)
-# smart_effort = "high"              # default: the chat's effort
-# default = true                     # new chats start in Auto (default: false)
-```
-
-- **Off until you pick it.** Without an `[auto]` table nothing changes. `default = true` makes a
-  new chat start in Auto when it is made without a model (the terminal, an app's new chat, a
-  Telegram or Discord chat); an agent's own `auto` wins for its chats. A chat made with a model
-  named has that model.
-- **The chat's model is the smart model.** A chat in Auto shows the smart model as its model,
-  and that is what a subagent, a review and the trust check use. A change to `[auto] smart`
-  applies to chats already in Auto from their next message. Picking any model takes a chat out
-  of Auto.
-- **You overrule it for one message.** `/smart <message>` sends it straight to the smart model,
-  and `/fast <message>` keeps it on the fast one (a hand-over is then refused and the fast model
-  answers). `/smart` alone asks the smart model to answer your last message again, after a fast
-  answer you are not happy with: it gets the conversation with the fast answer and is told that
-  answer may be wrong. These work in any app's composer too, since the daemon reads them.
-- **It starts on the smart model by itself** when the chat no longer fits the fast model's
-  context window (90 % of it), or a message has a picture or a PDF the fast model cannot read.
-  A fast model that keeps failing (overloaded, rate limited) hands over as a fallback.
-- **A spoken turn follows voice's rules**, not Auto's: the voice model, read-only by default, and
-  `delegate` for harder jobs (its subagent runs on the smart model). Jobs, subagents and reviews
-  are never in Auto; a review's fix turns run on the smart model.
-- **What it costs and saves** is in `/usage` (this week's Auto messages by who answered, each
-  model's tokens, and what the fast model spent deciding on messages that went to the smart one
-  anyway) and in `GET /v1/usage` (`auto`, the week and the month).
-- **How good its judgement is** was measured before this went in ([docs/evals.md,
-  Auto](evals.md#auto)): with Haiku 5.5 deciding for Opus 5.5 it handed over 2 of 3 hard
-  messages and none of the easy ones, and Auto's answers were right as often as Opus's (13 of 13
-  hard ones; Haiku alone 12). Easy messages cost no smart-model tokens; a hand-over costs about
-  a second for the decision. It is not a promise that every hard message reaches the smart
-  model: a third stayed on the fast one in the test (answered right there). When one matters,
-  use `/smart`.
-- **What the fast model is told.** Besides the `hand_over` tool, each message in its requests
-  ends with a short note asking it to decide first (never stored, never sent to the smart model).
-  With the rule only in the tool's description, Haiku handed over 1 of 12 hard messages.
-
-In the desktop app and the web UI (from API level 34; a Gary below it shows no trace of Auto):
-
-- **"Auto" is the first choice of every model picker**: a chat's (the composer), a new chat's
-  (Home and the composer), the default model (Settings > General) and an agent's (Settings >
-  Agents > Edit, which then also has a "Smart model" row). Its line says "Haiku 5.5 answers, hands
-  hard messages to Opus 5.5", and it is greyed with the reason when no fast model is found.
-  Picking Auto for the default is `[auto] default = true`; picking a model for it sets the model
-  and turns that off. An agent's choice is `PATCH /v1/config {"agents": {"<id>": {"auto":
-  true | false | null}}}` (null follows `[auto] default`).
-- **Settings > Auto** has the fast and the smart model, their efforts, "New chats start in Auto",
-  the line of what was measured (and on which models), and what Auto did this week and month.
-- **The switch in an Auto chat's composer** (Auto, Smart, Fast) is for the next message only and
-  goes back to Auto when it is sent. `/smart message` and `/fast message` in the box do the same
-  (the menu under `/` lists them); a bare `/smart` asks the smart model again. The message the
-  owner overruled has a small mark, "to Opus 5.5" or "kept fast".
-- **A hand-over is one line** in the transcript, "Handed to Opus 5.5: <reason>", never a tool
-  row; the fast model's own tool rows from before it stay above it. Every answer in an Auto chat
-  is headed with the model that wrote it and a chip, `fast` or `smart`. Under the last answer the
-  fast model wrote, "Ask the smart model instead" asks the smart model again (a small row in the
-  transcript, not a message of the owner's).
-- **Home's Auto card** (once there has been an Auto message this month) and Settings > Auto
-  show the week and the month: the share of messages the fast model answered alone, who
-  answered and each model's tokens, what deciding cost, and the median time per route. No prices.
-
-In the terminal the status line says `auto`, a hand-over prints "Handed to <model>: <reason>",
-and the line after an answer names the model that wrote it and, after a fast answer, that
-`/smart` asks the smart model instead.
 
 ## Channels: Telegram and Discord
 

@@ -8,7 +8,6 @@ import { Attachments } from "./Attachments";
 import { useGary } from "../lib/context";
 import { useTicker } from "../lib/hooks";
 import { ago, compactNumber, duration, homePath, modelLabel, recallText } from "../lib/strings";
-import { ASK_SMART, handoverText, routeMark, routedText } from "../lib/auto";
 import {
   answeredBy,
   failed,
@@ -45,9 +44,6 @@ export interface Block {
   user?: string;
   /** Files the user sent with the message. */
   attachments?: AttachmentRef[];
-  /** Auto: where the owner sent it for once, and whether it is "Ask the smart model instead". */
-  route?: "smart" | "fast";
-  again?: boolean;
   items: Item[];
 }
 
@@ -55,14 +51,7 @@ export function groupBlocks(items: Item[]): Block[] {
   const out: Block[] = [];
   for (const item of items) {
     if (item.kind === "user") {
-      out.push({
-        key: item.key,
-        user: item.text,
-        attachments: item.attachments,
-        route: item.route,
-        again: item.again,
-        items: [],
-      });
+      out.push({ key: item.key, user: item.text, attachments: item.attachments, items: [] });
       continue;
     }
     const last = out[out.length - 1];
@@ -76,25 +65,10 @@ export function groupBlocks(items: Item[]): Block[] {
 export function UserBubble({
   block,
   sessionId,
-  smart = "",
 }: {
   block: Block;
   sessionId: string | null;
-  /** The chat's smart model, for the mark on a message the owner sent to it (Auto). */
-  smart?: string;
 }) {
-  if (block.again) {
-    // "Ask the smart model instead": Gary's own words, so a small row and not the owner's bubble
-    return (
-      <div className="m me" data-testid="user-message" data-again="1" {...part("message", "message-user")}>
-        <div className="row-note again-row" data-testid="again-row">
-          <Icon name="refresh" small />
-          {block.user}
-        </div>
-      </div>
-    );
-  }
-  const mark = routeMark(block.route, smart);
   return (
     <div className="m me" data-testid="user-message" {...part("message", "message-user")}>
       {block.attachments?.length ? <Attachments files={block.attachments} sessionId={sessionId} /> : null}
@@ -103,11 +77,6 @@ export function UserBubble({
           {block.user}
         </div>
       ) : null}
-      {mark && (
-        <span className="route-mark" data-testid="route-mark" data-route={block.route}>
-          {mark}
-        </span>
-      )}
     </div>
   );
 }
@@ -151,15 +120,9 @@ export function GaryBlock({
   agent,
   live,
   by,
-  role,
-  onAgain,
 }: {
   items: Item[];
   label: string;
-  /** Auto: whether the fast or the smart model wrote this answer (a chip by its name). */
-  role?: "fast" | "smart" | null;
-  /** Auto: "Ask the smart model instead", under a fast answer, for the last answer only. */
-  onAgain?: () => void;
   /** The model that wrote on after the first one ("answered by"); from the items' own fallback
    * row when not given. */
   by?: string | null;
@@ -196,11 +159,6 @@ export function GaryBlock({
         <div className="gw" {...part("message-head")}>
           <b data-testid="answer-agent">{agent?.name ?? "Gary"}</b>
           <span className="mut" data-testid="answer-model">{label}</span>
-          {role && (
-            <span className="chip idle auto-role" data-testid="answer-role" data-role={role}>
-              {role}
-            </span>
-          )}
           {(by === undefined ? answeredBy(items) : by) && (
             <span className="mut" data-testid="answered-by">
               answered by {modelLabel((by === undefined ? answeredBy(items) : by) ?? "")}
@@ -211,14 +169,6 @@ export function GaryBlock({
           <Fragment key={item.key}>{renderItem(item, actions)}</Fragment>
         ))}
         {live}
-        {onAgain && (
-          <div className="next-steps" data-testid="again-steps">
-            <button {...part("button")} className="ab" onClick={onAgain} data-testid="ask-smart">
-              <Icon name="bolt" small />
-              {ASK_SMART}
-            </button>
-          </div>
-        )}
       </div>
     </div>
   );
@@ -482,20 +432,6 @@ function renderItem(item: Item, actions: TranscriptActions) {
           {item.done
             ? `${modelLabel(item.model)} did not answer at first (${shortReason(item.reason)}). Tried again ${item.attempt} ${item.attempt === 1 ? "time" : "times"}.`
             : `${modelLabel(item.model)} did not answer (${shortReason(item.reason)}). Retrying in ${item.seconds} s, try ${item.attempt} of ${item.attempts}.`}
-        </div>
-      );
-    case "handover":
-      return (
-        <div className="row-note handover-row" data-testid="handover-row" data-state={item.state} title={item.reason}>
-          <Icon name="bolt" small />
-          {handoverText(item.smart, item.reason, item.state === "done")}
-        </div>
-      );
-    case "routed":
-      return (
-        <div className="row-note" data-testid="routed-row">
-          <Icon name="bolt" small />
-          {routedText(item.reason, item.smart)}
         </div>
       );
     case "fallback":
@@ -1236,23 +1172,10 @@ export function SessionCard({
               )}
             </div>
           )}
-          {session.auto ? (
-            <>
-              <div className="kv">
-                <span>Model</span>
-                <b data-testid="session-model">Auto</b>
-              </div>
-              <div className="kv">
-                <span>Smart model</span>
-                <b data-testid="session-smart-model">{modelLabel(session.model)}</b>
-              </div>
-            </>
-          ) : (
-            <div className="kv">
-              <span>Model</span>
-              <b data-testid="session-model">{modelLabel(session.model)}</b>
-            </div>
-          )}
+          <div className="kv">
+            <span>Model</span>
+            <b>{modelLabel(session.model)}</b>
+          </div>
           {(session.models_used ?? []).some((m) => m !== session.model) && (
             <div className="kv" data-testid="session-answered-by">
               <span>Also used</span>

@@ -42,7 +42,7 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 (PATCH checks them in the daemon's words), `auto_terms` (this fake's agents and MCP servers),
 `stt_models`, `keep_clips` and `GET /v1/voice/clips` (none kept here); transcribe takes `?trace=`. `POST /v1/_fake {"api": 23}` makes it an older Gary (health says
 23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only, below 29
-no trace or fast, below 31 no key terms, kept clips or speech to text models); `{"api": 34}` puts it back. The screenshot script uses it for "needs a newer
+no trace or fast, below 31 no key terms, kept clips or speech to text models); `{"api": 33}` puts it back. The screenshot script uses it for "needs a newer
 Gary".
 
 The model that wrote an answer (API 30): each turn starts with `step_started {model}`, as the
@@ -52,18 +52,6 @@ reviewed chat carry `meta.model`; the other stored answers have none, as those o
 
 API 33: `context_compacted` may carry `notice` (why a compaction could not make enough room). The
 fake never compacts, so it sends none.
-
-API 34 (Auto, docs/design/auto.md, in the shapes of the handoff at the end of that note): "auto" as
-a model of POST /v1/sessions and POST /v1/sessions/{id}/model (a chat in Auto has `auto: true` and
-the smart model as its `model`), `auto` in /v1/models, /v1/config (PATCH `auto`), /v1/agents and
-/v1/usage, `auto` on a turn ("smart", "fast", "again"), and the `auto` and `handed_over` events. A
-message with "prove", "design", "contract" or "puzzle" in it is handed over by the fast model;
-anything else the fast model answers itself. Three stored Auto chats show the states: s-auto (a fast
-answer, with "Ask the smart model instead"), s-auto-hand (a hand-over) and s-auto-mixed (the owner's
-overrules and an "ask again"), and s-handing is a turn that is being handed over right now (a held
-stream). `POST /v1/_fake {"auto_fast": "none"}` makes the fake find no fast model (Auto refused),
-`{"auto_agents": {"merlin": true}}` makes an agent's new chats start in Auto, and `{"api": 33}` hides
-all of it (the Auto chats leave the list).
 """
 
 from __future__ import annotations
@@ -82,7 +70,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 34
+API = 33
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -110,7 +98,7 @@ def session(sid, title, agent="gary", ago=60, running=False, model="claude/claud
     return {"id": sid, "profile": "default" if agent == "gary" else agent, "agent": agent,
             "title": title, "model": model, "cwd": "/home/alex", "created_at": NOW - ago - 600,
             "updated_at": NOW - ago, "effort": None, "running": running, "system_prompt": None,
-            "pinned": False, "pinned_at": None, "job": None, "unread": False, "auto": False}
+            "pinned": False, "pinned_at": None, "job": None, "unread": False}
 
 
 SESSIONS = [
@@ -201,71 +189,6 @@ MESSAGES["s-old"] = [{"role": "user", "content": [text("Jellyfin transcoding set
                      {"role": "assistant", "content": [text("Use hardware acceleration with VA-API.")],
                       "meta": {"model": "claude/claude-haiku-5-5"}}]
 
-# --- Auto (API 34, docs/design/auto.md) ---------------------------------------------------------------
-HAIKU = "claude/claude-haiku-5-5"
-OPUS = "claude/claude-opus-5-5"
-AGAIN_LABEL = "Ask the smart model instead"
-AGAIN_PROMPT = ("Answer my last message again, yourself. The answer above came from the fast model "
-                "and may be wrong or thin.")
-HAND_OVER_WHY = "a proof with a catch"
-HARD_WORDS = ("prove", "proof", "design", "contract", "puzzle")
-AUTO_STATE = {"fast_found": True}
-
-
-def tool_call(tid, name, summary, **given):
-    return {"type": "tool_use", "id": tid, "name": name, "input": given, "summary": summary}
-
-
-def meta_model(model, **more):
-    return {"model": model, **more}
-
-
-# a fast answer, under which "Ask the smart model instead" is offered
-SESSIONS.insert(0, session("s-auto", "Which port does Jellyfin use?", ago=40, model=OPUS))
-MESSAGES["s-auto"] = [
-    {"role": "user", "content": [text("Which port does Jellyfin use?")]},
-    {"role": "assistant", "content": [text("Jellyfin listens on port 8096 for HTTP and 8920 for HTTPS.")],
-     "meta": meta_model(HAIKU)},
-]
-# the fast model handed a proof to the smart one
-SESSIONS.insert(1, session("s-auto-hand", "A proof that the square root of 2 is irrational", ago=90, model=OPUS))
-MESSAGES["s-auto-hand"] = [
-    {"role": "user", "content": [text("Prove that the square root of 2 is irrational.")]},
-    {"role": "assistant", "content": [tool_call("toolu_1", "hand_over", HAND_OVER_WHY, reason=HAND_OVER_WHY)],
-     "meta": meta_model(HAIKU)},
-    {"role": "user", "content": [tool_result("toolu_1", "Handed over. The smart model answers this message now.")]},
-    {"role": "assistant", "content": [text(
-        "Suppose the square root of 2 were p/q in lowest terms. Then p squared is 2 q squared, so p is "
-        "even, say p = 2r. Then q squared is 2 r squared, so q is even too, and p/q was not in lowest "
-        "terms. That contradiction proves it.")], "meta": meta_model(OPUS)},
-]
-# the owner's overrules, both ways, and "ask the smart model instead"; the last answer is the fast one
-SESSIONS.insert(2, session("s-auto-mixed", "Capitals and small sums", ago=150, model=OPUS))
-MESSAGES["s-auto-mixed"] = [
-    {"role": "user", "content": [text("What is the capital of Norway?")]},
-    {"role": "assistant", "content": [text("Oslo.")], "meta": meta_model(HAIKU)},
-    {"role": "user", "content": [text(AGAIN_PROMPT)],
-     "meta": {"label": AGAIN_LABEL, "route": "smart", "again": True}},
-    {"role": "assistant", "content": [text("Oslo. It has been the capital since 1814, when Norway got its own constitution.")],
-     "meta": meta_model(OPUS)},
-    {"role": "user", "content": [text("Is 91 prime?")], "meta": {"route": "smart"}},
-    {"role": "assistant", "content": [text("No. 91 = 7 x 13.")], "meta": meta_model(OPUS)},
-    {"role": "user", "content": [text("What is 12 x 12?")], "meta": {"route": "fast"}},
-    {"role": "assistant", "content": [text("144.")], "meta": meta_model(HAIKU)},
-]
-# a turn that is being handed over now: the stream is held after the hand_over call starts
-SESSIONS.insert(3, session("s-handing", "Design a schema for the invoices", ago=4000, running=True, model=OPUS))
-SESSIONS[3]["auto"] = True
-MESSAGES["s-handing"] = [{"role": "user", "content": [text("Design a database schema for the invoices.")]}]
-for _name in ("s-auto", "s-auto-hand", "s-auto-mixed"):
-    next(x for x in SESSIONS if x["id"] == _name)["auto"] = True
-HANDING = [
-    (0.0, {"type": "auto", "route": "fast", "reason": "auto", "fast": HAIKU, "smart": OPUS}),
-    (0.0, {"type": "step_started", "model": HAIKU}),
-    (0.2, {"type": "tool_started", "id": "toolu_h", "name": "hand_over", "summary": "a design with trade-offs"}),
-]
-AUTO_SESSIONS = {"s-auto", "s-auto-hand", "s-auto-mixed", "s-handing"}
-
 # The live turn of s-live: (seconds to wait first, event).
 LIVE = [
     (0.0, {"type": "step_started", "model": "claude/claude-opus-5-5"}),
@@ -337,9 +260,9 @@ CONFIG = {
     "learning": {"live": True, "dream": True, "dream_at": "03:30", "dream_model": None},
     "agents": [
         {"id": "gary", "name": "Gary", "colour": "#f2902b", "model": None, "effort": None, "bank": None,
-         "prompt_text": "", "auto": None},
+         "prompt_text": ""},
         {"id": "merlin", "name": "Merlin", "colour": "#8f78f0", "model": "claude/claude-sonnet-5-5",
-         "effort": "high", "bank": "merlin", "prompt_text": "You follow the stock market.", "auto": None}],
+         "effort": "high", "bank": "merlin", "prompt_text": "You follow the stock market."}],
     "channels": [
         {"name": "telegram", "enabled": True, "allow": ["12345678"], "agent": "gary", "token": True,
          "running": True, "connected": True, "bot": "@gary_bot", "last_error": None, "last_error_at": None},
@@ -356,8 +279,6 @@ CONFIG = {
                            {"name": "openai", "type": "openai", "access": "key"}],
                   "subscription": "claude", "claude_code_login": True},
     "restart": [], "path": "/home/alex/.gary/config.toml",
-    # API 34: [auto] as written ("" is automatic); `resolved` is added when it is sent
-    "auto": {"fast": "", "fast_effort": "", "smart": "", "smart_effort": "", "default": False},
     # API 24 and 25, as a real gary serve answers them
     "appearance": {"theme": "gary"}, "themes": {"market": "https://gary-agent.space"},
     "voice": {"enabled": False, "ready": False, "provider": "elevenlabs", "voice": "", "tts_model": "eleven_flash_v2_5",
@@ -421,12 +342,6 @@ def voice_view():
 def config_view():
     """GET /v1/config as the Gary of SHOWN_API answers it (the real shape at API 29)."""
     view = dict(CONFIG)
-    if SHOWN_API["level"] >= 34:
-        view["auto"] = {**CONFIG["auto"], "resolved": auto_resolved()}
-        view["agents"] = [{**a, "auto": a.get("auto")} for a in CONFIG["agents"]]
-    else:
-        view.pop("auto", None)
-        view["agents"] = [{k: v for k, v in a.items() if k != "auto"} for a in CONFIG["agents"]]
     if SHOWN_API["level"] < 32:
         view.pop("compression", None)
     if SHOWN_API["level"] < 25:
@@ -559,11 +474,6 @@ def merge(into, changes):
             for agent_id, fields in value.items():
                 agents = into["agents"]
                 found = next((a for a in agents if a["id"] == agent_id), None)
-                if isinstance(fields, dict) and "auto" in fields:
-                    if SHOWN_API["level"] < 34:
-                        return "an agent takes any of bank, colour, effort, model, name, prompt_text"
-                    if fields["auto"] is not None and not isinstance(fields["auto"], bool):
-                        return f"{agent_id} auto must be true or false"
                 if fields is None:
                     if agent_id == "gary":
                         return "Gary cannot be removed"
@@ -572,7 +482,7 @@ def merge(into, changes):
                     found.update(fields)
                 else:
                     agents.append({"id": agent_id, "name": agent_id, "colour": "#8f78f0", "model": None,
-                                   "effort": None, "bank": None, "prompt_text": "", "auto": None, **fields})
+                                   "effort": None, "bank": None, "prompt_text": "", **fields})
         elif key in ("channels", "mcp_servers"):
             for name, fields in value.items():
                 found = next((c for c in into[key] if c["name"] == name), None)
@@ -586,12 +496,6 @@ def merge(into, changes):
             if problem:
                 return problem
             into[key].update(value)
-        elif key == "auto":
-            problem = check_auto(value)
-            if problem:
-                return problem
-            for field, given in value.items():
-                into[key][field] = given if field == "default" else (given or "")
         elif key == "compression":
             problem = check_compression(value)
             if problem:
@@ -1164,126 +1068,7 @@ def detail(s):
     if SHOWN_API["level"] >= 32:
         out["compacting"] = s["id"] in COMPACTING
         out["compact_due"] = CONFIG["compression"]["enabled"] and tokens >= compact_at
-    if SHOWN_API["level"] >= 34:
-        # for a chat never in Auto: zeros
-        out["auto_usage"] = auto_usage()["week"] if s.get("auto") else {
-            "turns": 0, "routes": {"fast": 0, "handed": 0, "smart": 0}, "reasons": {}}
-    return view_session(out)
-
-
-def auto_resolved():
-    """What Auto runs on (`resolved` in /v1/config, `auto` in /v1/models): "" for a fast model when none is found."""
-    given = CONFIG["auto"]
-    fast = given["fast"] or (HAIKU if AUTO_STATE["fast_found"] else "")
-    return {"fast": fast, "fast_effort": given["fast_effort"] or "low",
-            "smart": given["smart"] or CONFIG["model"], "smart_effort": given["smart_effort"],
-            "default": given["default"]}
-
-
-def agent_auto(agent_id):
-    """Whether an agent's new chats start in Auto: its own `auto`, else `[auto] default`."""
-    own = next((a.get("auto") for a in CONFIG["agents"] if a["id"] == agent_id), None)
-    return CONFIG["auto"]["default"] if own is None else bool(own)
-
-
-def check_auto(value):
-    """PATCH auto the way gary/configedit.py checks it, in its words."""
-    allowed = {"fast", "fast_effort", "smart", "smart_effort", "default"}
-    if not isinstance(value, dict) or not value or set(value) - allowed:
-        return "auto takes any of default, fast, fast_effort, smart, smart_effort"
-    for key in ("fast", "smart"):
-        given = value.get(key)
-        if given in (None, ""):
-            continue
-        if not isinstance(given, str):
-            return f"auto {key} must be text, or null for automatic"
-        if "/" not in given:
-            return f"the auto {key} model must be written provider/model"
-    for key in ("fast_effort", "smart_effort"):
-        given = value.get(key)
-        if given not in (None, "") and given not in EFFORTS:
-            return f"auto {key} must be one of {', '.join(EFFORTS)}, or null"
-    if "default" in value and not isinstance(value["default"], bool):
-        return "auto default must be true or false"
-    return None
-
-
-def auto_no_fast(smart):
-    return (f"Auto has no fast model to go with {smart}. Choose one in Settings > Auto "
-            "([auto] fast in config.toml).")
-
-
-def view_session(s):
-    """A session as the Gary of SHOWN_API sends it: no `auto` below API 34."""
-    if SHOWN_API["level"] >= 34:
-        return s
-    return {k: v for k, v in s.items() if k != "auto"}
-
-
-def auto_usage():
-    """`auto` of GET /v1/usage (API 34): who answered, what each model role used, what deciding cost."""
-    def tokens(i, o, r, w, n):
-        return {"input_tokens": i, "output_tokens": o, "cache_read_tokens": r, "cache_write_tokens": w,
-                "requests": n}
-    week = {"turns": 18, "routes": {"fast": 11, "handed": 4, "smart": 3},
-            "reasons": {"auto": 15, "owner": 2, "again": 1},
-            "fast": tokens(61_000, 9_200, 310_000, 8_000, 22),
-            "smart": tokens(48_000, 14_000, 190_000, 21_000, 12),
-            "handover_cost": tokens(12_000, 1_400, 52_000, 3_000, 4),
-            "median_ms": {"fast": 1200, "handed": 6800, "smart": 4100}}
-    month = {"turns": 61, "routes": {"fast": 39, "handed": 14, "smart": 8},
-             "reasons": {"auto": 53, "owner": 6, "again": 2},
-             "fast": tokens(210_000, 31_000, 1_050_000, 24_000, 77),
-             "smart": tokens(170_000, 52_000, 720_000, 80_000, 41),
-             "handover_cost": tokens(41_000, 5_000, 190_000, 11_000, 14),
-             "median_ms": {"fast": 1300, "handed": 7200, "smart": 4600}}
-    return {"week": week, "month": month}
-
-
-def auto_turn(chat, words, pick):
-    """The turn of a chat in Auto: the events, and the messages the daemon stores (the user's with
-    its `meta`, the fast model's hand-over, the answer by the model that wrote it). `pick`: "",
-    "smart", "fast" or "again" (the owner's overrule)."""
-    given = auto_resolved()
-    fast, smart = given["fast"], given["smart"]
-    again = pick == "again"
-    route_pick = "smart" if again else pick
-    hard = any(word in words.lower() for word in HARD_WORDS)
-    start = "smart" if route_pick == "smart" else "fast"
-    handed = start == "fast" and route_pick != "fast" and hard
-    reason = "again" if again else ("owner" if route_pick else "auto")
-    meta = {"route": route_pick} if route_pick else {}
-    shown = words
-    if again:
-        meta.update({"again": True, "label": AGAIN_LABEL})
-        shown = AGAIN_PROMPT
-    user = {"role": "user", "content": [text(shown)], **({"meta": meta} if meta else {})}
-    events = [(0.0, {"type": "auto", "route": start, "reason": reason, "fast": fast, "smart": smart})]
-    stored = [user]
-    if handed:
-        call = {"id": "toolu_1", "name": "hand_over"}
-        events += [
-            (0.0, {"type": "step_started", "model": fast}),
-            (0.3, {"type": "tool_started", **call, "summary": HAND_OVER_WHY}),
-            (0.6, {"type": "tool_finished", **call, "is_error": False, "seconds": 0.0,
-                   "preview": "Handed over. The smart model answers this message now."}),
-            (0.0, {"type": "handed_over", "fast": fast, "smart": smart, "reason": HAND_OVER_WHY}),
-        ]
-        stored += [
-            {"role": "assistant", "content": [tool_call("toolu_1", "hand_over", HAND_OVER_WHY,
-                                                         reason=HAND_OVER_WHY)], "meta": meta_model(fast)},
-            {"role": "user", "content": [tool_result("toolu_1", "Handed over. The smart model answers this message now.")]},
-        ]
-    writer = smart if (handed or start == "smart") else fast
-    answer = "The smart model answered this." if writer == smart else "The fast model answered this."
-    events += [
-        (0.0, {"type": "step_started", "model": writer}),
-        (0.4, {"type": "text_delta", "text": answer}),
-        (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
-        (0.1, {"type": "stream_end"}),
-    ]
-    stored.append({"role": "assistant", "content": [text(answer)], "meta": meta_model(writer)})
-    return events, stored
+    return out
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1370,7 +1155,7 @@ class Handler(BaseHTTPRequestHandler):
     def authorized(self):
         return self.headers.get("authorization") == f"Bearer {TOKEN}"
 
-    def sse(self, script, after=0, hold=False):
+    def sse(self, script, after=0):
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.send_header("cache-control", "no-store")
@@ -1388,12 +1173,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(
                     f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
                 self.wfile.flush()
-            if hold:
-                # a turn that stays where it is (s-handing): the stream stays open for a while
-                for _ in range(24):
-                    time.sleep(5)
-                    self.wfile.write(b": keep-alive\n\n")
-                    self.wfile.flush()
             if script is LIVE:
                 # the approval waits: keep the stream open until it is answered
                 while not answered.wait(5):
@@ -1687,11 +1466,6 @@ class Handler(BaseHTTPRequestHandler):
             if "compacting" in ask:
                 COMPACTING.clear()
                 COMPACTING.update(ask["compacting"])
-            if "auto_fast" in ask:  # "none": no fast model can be found, so Auto is refused
-                AUTO_STATE["fast_found"] = ask["auto_fast"] != "none"
-            if "auto_agents" in ask:  # {"merlin": true}: that agent's own `auto` in the config
-                for agent in CONFIG["agents"]:
-                    agent["auto"] = ask["auto_agents"].get(agent["id"])
             if "voice" in ask:
                 CONFIG["voice"]["enabled"] = ask["voice"] != "off"
                 CONFIG["secrets"]["ELEVENLABS_API_KEY"] = ask["voice"] == "on"
@@ -1707,13 +1481,9 @@ class Handler(BaseHTTPRequestHandler):
                                    "skills": 14, "memory": True, "jobs": 3, "artifacts": len(ARTIFACTS),
                                    **({"compacting": sorted(COMPACTING)} if SHOWN_API["level"] >= 32 else {})})
         if rest == ["agents"]:
-            if SHOWN_API["level"] >= 34:
-                return self.send_json({"agents": [{**a, "auto": agent_auto(a["id"])} for a in AGENTS]})
             return self.send_json({"agents": AGENTS})
         if rest == ["models"]:
             # the real daemon's shape: each provider's models by their own name, no provider
-            if SHOWN_API["level"] >= 34:
-                return self.send_json({**MODELS, "auto": auto_resolved()})
             return self.send_json(MODELS)
         if rest == ["usage"]:
             return self.send_json({
@@ -1736,35 +1506,24 @@ class Handler(BaseHTTPRequestHandler):
                 "month_by_model": [{"model": "claude/claude-opus-5-5", "total_tokens": 4100000}],
                 "month_daily": month_daily(),
                 "recall": {"median_ms": 290, "answered": 40, "too_late": 1, "failed": 0},
-                "first_token_ms_median": 820, "first_token_samples": 60,
-                **({"auto": auto_usage()} if SHOWN_API["level"] >= 34 else {})})
+                "first_token_ms_median": 820, "first_token_samples": 60})
         if rest == ["sessions"] and method == "GET":
             q = query.get("q", "").lower()
             # like gary serve: a session with no messages is in no list, pinned ones come first
-            listed = [s for s in SESSIONS if MESSAGES.get(s["id"])
-                      and (SHOWN_API["level"] >= 34 or s["id"] not in AUTO_SESSIONS)]
+            listed = [s for s in SESSIONS if MESSAGES.get(s["id"])]
             listed.sort(key=lambda s: (not s.get("pinned"), -s["updated_at"]))
             found = [s for s in listed if q in s["title"].lower()] if q else listed
-            return self.send_json({"sessions": [view_session(x) for x in found[: int(query.get("limit", 30))]]})
+            return self.send_json({"sessions": found[: int(query.get("limit", 30))]})
         if rest == ["sessions"] and method == "POST":
             data = json.loads(body or b"{}")
             agent = next((a for a in AGENTS if a["id"] == (data.get("agent") or "gary")), None)
             if agent is None:
                 return self.send_json({"error": f"there is no agent '{data.get('agent')}'"}, 400)
-            asked = data.get("model") or ""
-            level = SHOWN_API["level"]
-            # "auto", or no model when the agent's new chats start in Auto (and a fast model is found)
-            auto = level >= 34 and (asked == "auto" or (not asked and agent_auto(agent["id"])))
-            if auto and not auto_resolved()["fast"]:
-                if asked == "auto":
-                    return self.send_json({"error": auto_no_fast(CONFIG["auto"]["smart"] or agent["model"])}, 400)
-                auto = False
-            model = (CONFIG["auto"]["smart"] or agent["model"]) if auto else (asked or agent["model"])
+            model = data.get("model") or agent["model"]
             problem = check_model(model) or check_effort(data.get("effort"))
             if problem:
                 return self.send_json({"error": problem}, 400)
             new = session(f"s-new-{int(time.time() * 1000)}", "", agent=agent["id"], ago=0, model=model)
-            new["auto"] = auto
             new["effort"] = data.get("effort") or None
             SESSIONS.insert(0, new)
             MESSAGES[new["id"]] = []
@@ -1786,8 +1545,6 @@ class Handler(BaseHTTPRequestHandler):
                     data["messages"] = MESSAGES.get(found["id"], [])
                 return self.send_json(data)
             if action == ["events"]:
-                if found["id"] == "s-handing":
-                    return self.sse(HANDING, int(query.get("after", 0)), hold=True)
                 if found["id"] != "s-live":
                     return self.send_json({"error": "no turn to attach to"}, 404)
                 return self.sse(LIVE, int(query.get("after", 0)))
@@ -1800,37 +1557,6 @@ class Handler(BaseHTTPRequestHandler):
                 heard = data.get("language") or ""
                 if not isinstance(heard, str) or (heard and not short_language(heard)):
                     return self.send_json({"error": "language is a short code such as en or no"}, 400)
-                if SHOWN_API["level"] >= 34:
-                    pick = data.get("auto") or ""
-                    if pick not in ("", "smart", "fast", "again"):
-                        return self.send_json({"error": "auto must be smart, fast or again"}, 400)
-                    if pick and not found.get("auto"):
-                        return self.send_json(
-                            {"error": f"auto works in a chat in Auto; this chat is on {found['model']}."}, 400)
-                    if found.get("auto") and not label:
-                        # /smart and /fast typed as the message are read by the daemon (an older app gets them free)
-                        typed = words.strip()
-                        for word in ("smart", "fast"):
-                            if typed == f"/{word}" or typed.startswith((f"/{word} ", f"/{word}\n")):
-                                rest = typed[len(word) + 1:].strip()
-                                if not rest and word == "smart":
-                                    pick, words = "again", ""
-                                elif not rest:
-                                    return self.sse([(0.0, {"type": "turn_error", "message":
-                                                            "Write the message after /fast, and the fast model answers it."}),
-                                                     (0.0, {"type": "stream_end"})])
-                                else:
-                                    pick, words = word, rest
-                        if pick == "again" and not any(m["role"] == "user" and not m.get("meta", {}).get("again")
-                                                       for m in MESSAGES.get(found["id"], [])):
-                            return self.sse([(0.0, {"type": "turn_error", "message":
-                                                    "There is no message to ask the smart model about yet."}),
-                                             (0.0, {"type": "stream_end"})])
-                        script, kept = auto_turn(found, words, pick)
-                        MESSAGES.setdefault(found["id"], []).extend(kept)
-                        if not found["title"]:
-                            found["title"] = (words or AGAIN_LABEL)[:60]
-                        return self.sse(script)
                 stored = {"role": "user", "content": [text(words)]}
                 if label:
                     stored["meta"] = {"label": label}  # the owner's words are the label
@@ -1882,17 +1608,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"enabled": True, "count": 3, "saving": 0, "last": "saved", "age": 4})
             if action == ["model"] and method == "POST":
                 model = str(json.loads(body or b"{}").get("model") or "")
-                auto = model == "auto" and SHOWN_API["level"] >= 34
-                if auto:
-                    agent = next((a for a in AGENTS if a["id"] == found["agent"]), AGENTS[0])
-                    if not auto_resolved()["fast"]:
-                        return self.send_json({"error": auto_no_fast(CONFIG["auto"]["smart"] or agent["model"])}, 400)
-                    model = CONFIG["auto"]["smart"] or agent["model"]
                 problem = check_model(model)
                 if problem:
                     return self.send_json({"error": problem}, 400)
                 found["model"] = model
-                found["auto"] = auto
                 return self.send_json(detail(found))
             if action == ["effort"] and method == "POST":
                 effort = json.loads(body or b"{}").get("effort") or None

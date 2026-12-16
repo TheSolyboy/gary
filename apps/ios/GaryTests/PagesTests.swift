@@ -125,7 +125,7 @@ struct PagesTests {
 
     @Test func settingsHasTheDesktopGroups() {
         #expect(SettingsPage.groups.map(\.title) == ["Gary", "Capabilities", "App"])
-        #expect(SettingsPage.groups[0].pages == [.general, .auto, .features, .agents, .providers])
+        #expect(SettingsPage.groups[0].pages == [.general, .features, .agents, .providers])
         #expect(SettingsPage.groups[1].pages == [.memory, .learning, .tools, .channels])
         #expect(SettingsPage.groups.flatMap(\.pages).count == SettingsPage.allCases.count)
     }

@@ -20,7 +20,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from gary.agent import auto as auto_rules
 from gary.configedit import write_atomic
 
 HELP = (
@@ -183,9 +182,7 @@ class Channel:
             return current
         agent = self.agent()
         profile = self.app.runtime.config.profile if agent.id == "gary" else agent.id
-        # a new chat starts in Auto when the agent's new chats do (docs/design/auto.md)
-        model, auto = auto_rules.new_chat(self.app.runtime.config, agent.id)
-        session = store.create_session(model=model, cwd="", profile=profile, auto=auto)
+        session = store.create_session(model=str(agent.model), cwd="", profile=profile)
         if agent.effort and agent.effort != self.app.runtime.config.effort:
             store.set_effort(session.id, agent.effort)
         self.sessions.set(key, session.id)

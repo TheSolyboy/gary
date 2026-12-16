@@ -231,21 +231,6 @@ class VoiceConfig:
 
 
 @dataclass(frozen=True)
-class AutoConfig:
-    """Auto (docs/design/auto.md): in an Auto chat a fast model answers each message and hands
-    the ones it should not answer itself to a smart model, which then answers them."""
-
-    # provider/model; empty: the smart model's provider's fast model by itself (as voice finds
-    # one: gary/agent/voice.py fast_models)
-    fast: str = ""
-    fast_effort: str = ""  # empty: low
-    smart: str = ""  # provider/model; empty: the default model (the agent's, else `model`)
-    smart_effort: str = ""  # empty: the chat's effort
-    # New chats start in Auto (an agent's own `auto` wins). Off until the owner turns it on.
-    default: bool = False
-
-
-@dataclass(frozen=True)
 class ThemesConfig:
     """The theme marketplace's website. Empty turns the marketplace off (installed themes and
     files still work)."""
@@ -431,8 +416,6 @@ class AgentConfig:
     # (Hermes' memory_mode "tools"). The phone agent pip: a recall costs seconds it can't spend
     # on a spoken answer, and its morning photo checks must not become memories.
     auto_memory: bool = True
-    # New chats with this agent start in Auto (docs/design/auto.md). None: [auto] default.
-    auto: bool | None = None
 
 
 # A local tool may only reach this machine (the loopback interface).
@@ -524,7 +507,6 @@ class Config:
     appearance: AppearanceConfig = field(default_factory=AppearanceConfig)
     themes: ThemesConfig = field(default_factory=ThemesConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
-    auto: AutoConfig = field(default_factory=AutoConfig)
     agents: dict[str, AgentConfig] = field(default_factory=dict)
     channels: dict[str, ChannelConfig] = field(default_factory=dict)
     push: PushConfig = field(default_factory=PushConfig)
@@ -551,7 +533,6 @@ class Config:
             max_steps=found.max_steps,
             local_tools=found.local_tools,
             auto_memory=found.auto_memory,
-            auto=found.auto if found.auto is not None else self.auto.default,
         )
 
     def provider(self, name: str) -> ProviderConfig:
@@ -907,27 +888,6 @@ def _voice(raw: Any) -> VoiceConfig:
     )
 
 
-def _auto(raw: Any) -> AutoConfig:
-    if not isinstance(raw, dict):
-        raise ConfigError("[auto] must be a table")
-    unknown = set(raw) - set(AutoConfig.__dataclass_fields__)
-    if unknown:
-        raise ConfigError(f"[auto] has unknown keys: {', '.join(sorted(unknown))}")
-    values: dict[str, Any] = {}
-    for key in ("fast", "smart"):
-        model = raw.get(key, "")
-        if not isinstance(model, str) or (model.strip() and "/" not in model.strip()):
-            raise ConfigError(f"[auto] {key} must be written provider/model, or empty")
-        values[key] = model.strip()
-    for key in ("fast_effort", "smart_effort"):
-        effort = raw.get(key, "")
-        if not isinstance(effort, str) or (effort.strip() and effort.strip() not in EFFORTS):
-            raise ConfigError(f"[auto] {key} must be one of {', '.join(EFFORTS)}, or empty")
-        values[key] = effort.strip()
-    values["default"] = _flag(raw.get("default", False), "[auto] default")
-    return AutoConfig(**values)
-
-
 def _timezone(value: Any) -> str:
     if not isinstance(value, str):
         raise ConfigError("timezone must be a time zone name, like Europe/Oslo")
@@ -1122,7 +1082,6 @@ def _agents(raw: Any) -> dict[str, AgentConfig]:
         "max_steps",
         "local_tools",
         "auto_memory",
-        "auto",
     }
     out: dict[str, AgentConfig] = {}
     for agent_id, entry in raw.items():
@@ -1164,7 +1123,6 @@ def _agents(raw: Any) -> dict[str, AgentConfig]:
             max_steps=_max_steps(entry.get("max_steps"), where),
             local_tools=_local_tools(entry.get("local_tools", {}), where),
             auto_memory=_flag(entry.get("auto_memory", True), f"{where} auto_memory"),
-            auto=_flag(entry["auto"], f"{where} auto") if "auto" in entry else None,
         )
     gary = out.pop(DEFAULT_AGENT, None) or AgentConfig(DEFAULT_AGENT, "Gary")
     return {DEFAULT_AGENT: gary, **out}
@@ -1415,7 +1373,6 @@ def parse_config(home: Path, text: str, *, where: str = "config.toml") -> Config
         appearance=_appearance(data.get("appearance", {})),
         themes=_themes(data.get("themes", {})),
         voice=_voice(data.get("voice", {})),
-        auto=_auto(data.get("auto", {})),
         agents=agents,
         channels=_channels(data.get("channels", {}), agents),
         push=_push(data.get("push", {})),

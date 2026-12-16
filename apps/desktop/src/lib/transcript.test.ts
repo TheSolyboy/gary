@@ -5,8 +5,6 @@ import { followTurn } from "./follow";
 import {
   answeredBy,
   answerApproval,
-  answerModels,
-  autoAnswerModels,
   applyEvent,
   approvalFailed,
   beforeRunningTurn,
@@ -747,115 +745,5 @@ describe("a turn stopped for going in circles (no progress)", () => {
     expect(beforeRunningTurn(next)).toEqual(next);
     // and while the stopped turn itself is replayed, it starts at the owner's message
     expect(beforeRunningTurn(stored)).toHaveLength(1);
-  });
-});
-
-describe("Auto: a hand-over, the owner's overrule and asking again", () => {
-  const FAST = "claude/claude-haiku-5-5";
-  const SMART = "claude/claude-opus-5-5";
-  const handedOver = (): WireEvent[] => [
-    ev("auto", { route: "fast", reason: "auto", fast: FAST, smart: SMART }),
-    ev("step_started", { model: FAST }),
-    ev("tool_started", { id: "h1", name: "hand_over", summary: "a proof with a catch" }),
-    ev("tool_finished", { id: "h1", name: "hand_over", is_error: false, seconds: 0, preview: "Handed over." }),
-    ev("handed_over", { fast: FAST, smart: SMART, reason: "a proof with a catch" }),
-    ev("step_started", { model: SMART }),
-    ev("text_delta", { text: "Proven." }),
-  ];
-
-  it("is one line and not a tool row, and the smart model's words are stamped with it", () => {
-    seq = 0;
-    let t = startTurn(emptyTranscript(), "a puzzle");
-    t = apply(t, handedOver().slice(0, 3));
-    const handing = t.items.find((i) => i.kind === "handover");
-    expect(handing).toMatchObject({ state: "handing", smart: SMART, reason: "a proof with a catch" });
-    t = apply(t, handedOver().slice(3));
-    expect(t.items.filter((i) => i.kind === "tools")).toHaveLength(0);
-    expect(t.items.find((i) => i.kind === "handover")).toMatchObject({ state: "done", smart: SMART });
-    const text = t.items.find((i) => i.kind === "text")!;
-    expect(t.models[text.key]).toBe(SMART);
-    expect(t.auto).toEqual({ fast: FAST, smart: SMART });
-  });
-
-  it("keeps the fast model's tool rows from before the hand-over", () => {
-    seq = 0;
-    let t = startTurn(emptyTranscript(), "look and think");
-    t = apply(t, [
-      ev("step_started", { model: FAST }),
-      ev("tool_started", { id: "t1", name: "terminal", summary: "ls" }),
-      ev("tool_finished", { id: "t1", name: "terminal", is_error: false, seconds: 0.1, preview: "a" }),
-      ev("tool_started", { id: "h1", name: "hand_over", summary: "hard" }),
-      ev("tool_finished", { id: "h1", name: "hand_over", is_error: false, preview: "Handed over." }),
-      ev("handed_over", { fast: FAST, smart: SMART, reason: "hard" }),
-    ]);
-    expect(t.items.map((i) => i.kind)).toEqual(["user", "tools", "handover"]);
-  });
-
-  it("takes the line away when the hand-over is refused (the owner kept it fast)", () => {
-    seq = 0;
-    let t = startTurn(emptyTranscript(), "a hard riddle", [], "fast");
-    t = apply(t, [
-      ev("tool_started", { id: "h1", name: "hand_over", summary: "" }),
-      ev("tool_finished", { id: "h1", name: "hand_over", is_error: true, preview: "Not handed over: the person asked" }),
-    ]);
-    expect(t.items.map((i) => i.kind)).toEqual(["user"]);
-    expect(t.items[0]).toMatchObject({ route: "fast" });
-  });
-
-  it("says why a turn went straight to the smart model only for a reason the owner did not give", () => {
-    seq = 0;
-    let t = apply(startTurn(emptyTranscript(), "x"), [ev("auto", { route: "smart", reason: "owner", fast: FAST, smart: SMART })]);
-    expect(t.items.some((i) => i.kind === "routed")).toBe(false);
-    t = apply(startTurn(emptyTranscript(), "x"), [ev("auto", { route: "smart", reason: "long", fast: FAST, smart: SMART })]);
-    expect(t.items.find((i) => i.kind === "routed")).toMatchObject({ reason: "long", smart: SMART });
-  });
-
-  it("starts an 'ask again' turn as a row of Gary's, and forgets the last turn's models", () => {
-    seq = 0;
-    let t = startTurn(emptyTranscript(), "hi");
-    t = apply(t, [ev("auto", { route: "fast", reason: "auto", fast: FAST, smart: SMART })]);
-    t = startTurn(t, "Ask the smart model instead", [], "again");
-    expect(t.items[t.items.length - 1]).toMatchObject({ kind: "user", again: true, text: "Ask the smart model instead" });
-    expect(t.auto).toBeNull();
-  });
-
-  it("is drawn from history the same way: the line, the marks and the row", () => {
-    const messages: StoredMessage[] = [
-      { role: "user", content: [{ type: "text", text: "explain" }], meta: { route: "smart" } },
-      {
-        role: "assistant",
-        content: [{ type: "tool_use", id: "h1", name: "hand_over", input: { reason: "r" }, summary: "a proof" }],
-        meta: { model: FAST },
-      },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: "h1", content: "Handed over. The smart model answers this message now." }] },
-      { role: "assistant", content: [{ type: "text", text: "Proven." }], meta: { model: SMART } },
-      { role: "user", content: [{ type: "text", text: "Answer my last message again." }], meta: { label: "Ask the smart model instead", route: "smart", again: true } },
-      { role: "assistant", content: [{ type: "text", text: "Again." }], meta: { model: SMART } },
-    ];
-    const t = fromMessages(messages);
-    expect(t.items.map((i) => i.kind)).toEqual(["user", "handover", "text", "user", "text"]);
-    expect(t.items[0]).toMatchObject({ route: "smart", text: "explain" });
-    expect(t.items[1]).toMatchObject({ state: "done", reason: "a proof", smart: SMART });
-    expect(t.items[3]).toMatchObject({ again: true, text: "Ask the smart model instead" });
-  });
-
-  it("draws no line for a hand-over from history that was refused", () => {
-    const t = fromMessages([
-      { role: "user", content: [{ type: "text", text: "hard" }], meta: { route: "fast" } },
-      { role: "assistant", content: [{ type: "tool_use", id: "h1", name: "hand_over", input: { reason: "r" }, summary: "" }], meta: { model: FAST } },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: "h1", content: "Not handed over: the person asked that you answer this message yourself.", is_error: true }] },
-      { role: "assistant", content: [{ type: "text", text: "Done." }], meta: { model: FAST } },
-    ]);
-    expect(t.items.map((i) => i.kind)).toEqual(["user", "text"]);
-  });
-
-  it("heads a handed-over answer with the model that wrote it, and a fast one with its own", () => {
-    seq = 0;
-    let t = startTurn(emptyTranscript(), "a puzzle");
-    t = apply(t, handedOver());
-    const items = t.items.filter((i) => i.kind !== "user");
-    expect(autoAnswerModels(t, items, true)).toEqual({ model: SMART, by: null });
-    // outside Auto the same items keep the old rule (first writer, then "answered by")
-    expect(autoAnswerModels(t, items, false)).toEqual(answerModels(t, items));
   });
 });

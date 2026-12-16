@@ -67,22 +67,7 @@ export interface ChildRow {
 export type QuestionState = "pending" | "sending" | "answered" | "stopped";
 
 export type Item =
-  | {
-      kind: "user";
-      key: string;
-      text: string;
-      attachments?: AttachmentRef[];
-      /** Auto (API 34): where the owner sent this message for once ("to Opus 5.5", "kept fast"). */
-      route?: "smart" | "fast";
-      /** Auto: "Ask the smart model instead" (`text` is its label): a small row, not his words. */
-      again?: boolean;
-    }
-  /** Auto: the fast model gave the message to the smart one. `handing` until the daemon says it
-   * is done. `smart` is "" when the transcript does not know which model took over. */
-  | { kind: "handover"; key: string; smart: string; reason: string; state: "handing" | "done" }
-  /** Auto: the turn went straight to the smart model, and why (the chat is too long for the fast
-   * one, or the message has a picture or PDF it cannot read). Live only. */
-  | { kind: "routed"; key: string; smart: string; reason: string }
+  | { kind: "user"; key: string; text: string; attachments?: AttachmentRef[] }
   | { kind: "text"; key: string; text: string }
   | { kind: "tools"; key: string; tools: ToolRow[] }
   | { kind: "recall"; key: string; ms: number; results: number; outcome: string; score?: number | null }
@@ -262,8 +247,6 @@ function sentFiles(content: unknown): AttachmentRef[] {
 /** And clarify as its question. */
 export const CLARIFY_TOOL = "clarify";
 export const DELEGATE_TOOL = "delegate";
-/** Auto's tool: the fast model calls it to give a message to the smart one. Drawn as one line. */
-export const HAND_OVER_TOOL = "hand_over";
 
 /** The model's words for an answer, as the clarify tool hands it back. */
 export function answerText(result: string): string {
@@ -347,25 +330,12 @@ export function writers(t: Pick<Transcript, "models">, items: Item[]): string[] 
   return out;
 }
 
-/** The model that wrote last in an answer, or null when none is noted (Auto: fast or smart). */
-export function lastWriter(t: Pick<Transcript, "models">, items: Item[]): string | null {
-  const wrote = writers(t, items);
-  return wrote[wrote.length - 1] ?? null;
-}
-
 /**
  * The words after "Gary" over an answer: the model that wrote it (the chat's own when the daemon
  * did not say), and while it streams "now", with the model first when it is not the chat's.
  */
-export function answerLabel(
-  writer: string | null,
-  chat: string,
-  live: boolean,
-  name: (m: string) => string,
-  /** Auto: the model is named while it writes too, since it may be either of two. */
-  always = false,
-): string {
-  if (live) return writer && (writer !== chat || always) ? `${name(writer)} · now` : "now";
+export function answerLabel(writer: string | null, chat: string, live: boolean, name: (m: string) => string): string {
+  if (live) return writer && writer !== chat ? `${name(writer)} · now` : "now";
   const model = writer ?? chat;
   return model ? name(model) : "";
 }
@@ -384,21 +354,6 @@ export function answerModels(
   const last = wrote.length > 1 ? wrote[wrote.length - 1] : null;
   const fell = answeredBy(items);
   return { model, by: last ?? (fell && fell !== model ? fell : null) };
-}
-
-/**
- * In an Auto chat an answer the fast model handed over is headed with the model that wrote its
- * words (the smart one), not "fast, answered by smart": its hand-over line says the rest.
- */
-export function autoAnswerModels(
-  t: Pick<Transcript, "models">,
-  items: Item[],
-  auto: boolean,
-): { model: string | null; by: string | null } {
-  if (auto && items.some((i) => i.kind === "handover" && i.state === "done")) {
-    return { model: lastWriter(t, items), by: null };
-  }
-  return answerModels(t, items);
 }
 
 /** Done steps and all steps of a task list. */
@@ -422,8 +377,6 @@ export interface Transcript {
   models: Record<string, string>;
   /** The model of the step that is running (step_started). */
   step: string | null;
-  /** Auto (API 34): the fast and the smart model of the running turn (the `auto` event). */
-  auto: { fast: string; smart: string } | null;
 }
 
 export function emptyTranscript(): Transcript {
@@ -436,7 +389,6 @@ export function emptyTranscript(): Transcript {
     nextKey: 0,
     models: {},
     step: null,
-    auto: null,
   };
 }
 
@@ -471,15 +423,8 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
   const rows = new Map<string, ToolRow>();
   const cards = new Map<string, ArtifactItem>();
   const questions = new Map<string, Extract<Item, { kind: "question" }>>();
-  const handovers = new Map<string, Extract<Item, { kind: "handover" }>>();
-  // the hand-overs that wait to learn which model took over: the next answer's
-  let waiting: Extract<Item, { kind: "handover" }>[] = [];
   messages.forEach((message, index) => {
     const before = t.items.length;
-    if (message.role === "assistant" && message.meta?.model && waiting.length) {
-      for (const item of waiting) item.smart = message.meta.model;
-      waiting = [];
-    }
     fromMessage(message);
     if (message.role === "assistant") stamp(t, before, message.meta?.model);
     afterMessage(t, message.meta, index === messages.length - 1);
@@ -509,15 +454,7 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
           const row = rows.get(part.tool_use_id);
           const question = questions.get(part.tool_use_id);
           const card = cards.get(part.tool_use_id);
-          const handed = handovers.get(part.tool_use_id);
-          if (handed) {
-            // a refused hand-over ("Not handed over: ...", the owner kept it fast) is no line
-            const text = resultText(part.content);
-            if (part.is_error || text.startsWith("Not handed over")) {
-              t.items = t.items.filter((i) => i !== handed);
-              waiting = waiting.filter((i) => i !== handed);
-            }
-          } else if (card) {
+          if (card) {
             finishCard(card, resultText(part.content), Boolean(part.is_error));
           } else if (row) {
             const text = resultText(part.content);
@@ -549,15 +486,7 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
       } else if (text.startsWith(SUMMARY_PREFIX)) {
         t.items.push({ kind: "summary", key: key(t), text: text.slice(SUMMARY_PREFIX.length) });
       } else if (text || files.length) {
-        const route = message.meta?.route;
-        t.items.push({
-          kind: "user",
-          key: key(t),
-          text,
-          ...(files.length ? { attachments: files } : {}),
-          ...(route === "smart" || route === "fast" ? { route } : {}),
-          ...(message.meta?.again ? { again: true } : {}),
-        });
+        t.items.push({ kind: "user", key: key(t), text, ...(files.length ? { attachments: files } : {}) });
       }
       // "/name" loaded a skill before this message: the same row the live turn showed
       for (const name of Array.isArray(message.meta?.skills) ? message.meta.skills : []) {
@@ -573,18 +502,6 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
       } else if (part.type === "tool_use" && part.name === TODO_TOOL) {
         const items = todoItems((part.input as Record<string, unknown> | undefined)?.todos);
         if (items) setTodos(t, items);
-      } else if (part.type === "tool_use" && part.name === HAND_OVER_TOOL && part.id) {
-        const input = (part.input ?? {}) as Record<string, unknown>;
-        const item: Extract<Item, { kind: "handover" }> = {
-          kind: "handover",
-          key: key(t),
-          smart: "",
-          reason: String(part.summary || input.reason || ""),
-          state: "done",
-        };
-        handovers.set(part.id, item);
-        waiting.push(item);
-        t.items.push(item);
       } else if (part.type === "tool_use" && part.name === CLARIFY_TOOL && part.id) {
         const input = (part.input ?? {}) as Record<string, unknown>;
         const item: Extract<Item, { kind: "question" }> = {
@@ -794,28 +711,14 @@ function clone(t: Transcript): Transcript {
 }
 
 /** The user sent a message: show it at once, before the server has answered. */
-export function startTurn(
-  previous: Transcript,
-  text: string,
-  attachments: AttachmentRef[] = [],
-  /** Auto: where the owner sent this message ("again": "Ask the smart model instead", `text` its label). */
-  route?: "smart" | "fast" | "again",
-): Transcript {
+export function startTurn(previous: Transcript, text: string, attachments: AttachmentRef[] = []): Transcript {
   const t = clone(previous);
   // the next-step buttons go once a new message is sent
   t.items = t.items.filter((item) => item.kind !== "steps");
-  t.items.push({
-    kind: "user",
-    key: key(t),
-    text,
-    ...(attachments.length ? { attachments } : {}),
-    ...(route === "smart" || route === "fast" ? { route } : {}),
-    ...(route === "again" ? { again: true } : {}),
-  });
+  t.items.push({ kind: "user", key: key(t), text, ...(attachments.length ? { attachments } : {}) });
   t.running = true;
   t.seq = 0;
   t.step = null;
-  t.auto = null;
   return t;
 }
 
@@ -833,32 +736,6 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
     case "step_started":
       t.step = typeof event.model === "string" && event.model ? event.model : null;
       break;
-    case "auto": {
-      // the start of an Auto turn (API 34): the models it runs on, and when it went straight to
-      // the smart one for a reason the owner did not give, why
-      t.auto = { fast: String(event.fast ?? ""), smart: String(event.smart ?? "") };
-      const why = String(event.reason ?? "");
-      if (event.route === "smart" && (why === "long" || why === "media")) {
-        t.items.push({ kind: "routed", key: key(t), smart: t.auto.smart, reason: why });
-      }
-      break;
-    }
-    case "handed_over": {
-      // the fast model gave the turn to the smart one: the line its tool call began is done
-      const smart = String(event.smart ?? "");
-      const reason = String(event.reason ?? "");
-      const open = [...t.items]
-        .reverse()
-        .find((i): i is Extract<Item, { kind: "handover" }> => i.kind === "handover" && i.state === "handing");
-      if (open) {
-        open.state = "done";
-        open.smart = smart || open.smart;
-        open.reason = reason || open.reason;
-      } else {
-        t.items.push({ kind: "handover", key: key(t), smart, reason, state: "done" });
-      }
-      break;
-    }
     case "text_delta":
       appendText(t, String(event.text ?? ""));
       break;
@@ -879,17 +756,6 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
     }
     case "tool_started":
       if (event.name === TODO_TOOL || event.name === CLARIFY_TOOL) break; // drawn as themselves
-      if (event.name === HAND_OVER_TOOL) {
-        // one line, not a tool row; a refusal ("Not handed over") takes it away again
-        t.items.push({
-          kind: "handover",
-          key: key(t),
-          smart: t.auto?.smart ?? "",
-          reason: String(event.summary ?? ""),
-          state: "handing",
-        });
-        break;
-      }
       if (event.name === ARTIFACT_TOOL) {
         const summary = String(event.summary ?? "");
         const card = findCard(t, String(event.id));
@@ -1073,10 +939,6 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
       break;
     }
     case "tool_finished": {
-      if (event.name === HAND_OVER_TOOL) {
-        if (event.is_error) t.items = t.items.filter((i) => !(i.kind === "handover" && i.state === "handing"));
-        break;
-      }
       const card = event.name === ARTIFACT_TOOL ? findCard(t, String(event.id)) : undefined;
       if (card) {
         const made = event.artifact as Record<string, unknown> | undefined;

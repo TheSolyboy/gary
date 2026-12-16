@@ -193,8 +193,6 @@ class ConfigEditor:
                 self._themes(doc, value)
             elif key == "voice":
                 self._voice(doc, value)
-            elif key == "auto":
-                self._auto(doc, value)
             elif key in self.sections:
                 self.sections[key](doc, value)
             else:
@@ -383,34 +381,6 @@ class ConfigEditor:
                 table[key] = value[key].strip()
 
     @staticmethod
-    def _auto(doc: Any, value: Any) -> None:
-        """Auto (docs/design/auto.md): the fast and the smart model ("" or null: automatic, the
-        default model), their efforts ("" or null: low for the fast one, the chat's for the smart
-        one) and whether new chats start in Auto."""
-        allowed = {"fast", "fast_effort", "smart", "smart_effort", "default"}
-        if not isinstance(value, dict) or not value or set(value) - allowed:
-            raise ChangeError(f"auto takes any of {', '.join(sorted(allowed))}")
-        table = _table(doc, "auto")
-        if "default" in value:
-            table["default"] = _bool(value["default"], "auto default")
-        for key in ("fast", "smart", "fast_effort", "smart_effort"):
-            if key not in value:
-                continue
-            given = value[key]
-            if given is None or (isinstance(given, str) and not given.strip()):
-                table.pop(key, None)
-            elif not isinstance(given, str):
-                raise ChangeError(f"auto {key} must be text, or null for automatic")
-            elif key in ("fast", "smart") and "/" not in given:
-                raise ChangeError(f"the auto {key} model must be written provider/model")
-            elif key.endswith("_effort") and given.strip() not in EFFORTS:
-                raise ChangeError(f"auto {key} must be one of {', '.join(EFFORTS)}, or null")
-            else:
-                table[key] = given.strip()
-        if not table:
-            doc.pop("auto", None)
-
-    @staticmethod
     def _themes(doc: Any, value: Any) -> None:
         """The marketplace's address; empty turns the marketplace off. The config loader checks
         the address before anything is written."""
@@ -544,12 +514,11 @@ class ConfigEditor:
         """``{id: {name, colour, model, effort, bank, prompt_text} | null}``: add or change an
         agent, or remove it with null (its sessions stay, and so does its prompt file). The
         prompt is kept as a file, ``agents/<id>.md`` in the Gary home. Gary is always there:
-        only his prompt, bank and Auto can be set here (his model and effort are the defaults).
-        ``auto``: true or false, or null to follow ``[auto] default``."""
+        only his prompt and bank can be set here (his model and effort are the defaults)."""
         if not isinstance(value, dict) or not value:
             raise ChangeError("agents takes {id: {settings} or null}")
         table = _table(doc, "agents")
-        allowed = {"name", "colour", "model", "effort", "bank", "prompt_text", "auto"}
+        allowed = {"name", "colour", "model", "effort", "bank", "prompt_text"}
         for agent_id, change in value.items():
             if not isinstance(agent_id, str) or not AGENT_ID.fullmatch(agent_id):
                 raise ChangeError("an agent id is lowercase letters, digits, - and _ (up to 32)")
@@ -560,7 +529,7 @@ class ConfigEditor:
                 continue
             if not isinstance(change, dict) or set(change) - allowed:
                 raise ChangeError(f"an agent takes any of {', '.join(sorted(allowed))}")
-            if agent_id == DEFAULT_AGENT and set(change) - {"bank", "prompt_text", "auto"}:
+            if agent_id == DEFAULT_AGENT and set(change) - {"bank", "prompt_text"}:
                 raise ChangeError("Gary's model and effort are the defaults under General")
             if agent_id not in table:
                 table[agent_id] = tomlkit.table()
@@ -574,13 +543,6 @@ class ConfigEditor:
                     raise ChangeError(f"{key} must be text")
                 else:
                     entry[key] = change[key].strip()
-            if "auto" in change:
-                # true or false: this agent's new chats start in Auto or not; null follows
-                # [auto] default (docs/design/auto.md)
-                if change["auto"] is None:
-                    entry.pop("auto", None)
-                else:
-                    entry["auto"] = _bool(change["auto"], f"{agent_id} auto")
             if "prompt_text" in change:
                 text = change["prompt_text"]
                 if text is not None and not isinstance(text, str):

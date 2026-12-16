@@ -136,8 +136,6 @@ public enum Item: Sendable, Equatable, Identifiable {
     case review(key: String, review: ReviewRound)
     /// Next steps the model offered (suggest), as buttons under the last answer only (API 20).
     case steps(key: String, steps: [NextStep])
-    /// The fast model handed the message to the smart one (Auto, API 34): one line, not a tool row.
-    case handover(key: String, hand: HandOver)
 
     public var id: String {
         switch self {
@@ -145,7 +143,7 @@ public enum Item: Sendable, Equatable, Identifiable {
             .recall(let key, _, _, _), .compacted(let key, _, _, _), .summary(let key, _),
             .skill(let key, _),
             .notice(let key, _, _), .artifact(let key, _), .sent(let key, _), .review(let key, _),
-            .steps(let key, _), .handover(let key, _):
+            .steps(let key, _):
             return key
         }
     }
@@ -165,7 +163,6 @@ public enum Item: Sendable, Equatable, Identifiable {
         case .sent: "sent"
         case .review: "review"
         case .steps: "steps"
-        case .handover: "handover"
         }
     }
 }
@@ -186,13 +183,6 @@ public struct Transcript: Sendable, Equatable {
     public var models: [String: String] = [:]
     /// The model of the step that is running (`step_started`).
     public var step: String?
-    /// The messages the owner overruled Auto for: the user item's key and "smart" or "fast"
-    /// (`meta.route` in history, the composer's choice live).
-    public var routes: [String: String] = [:]
-    /// The user items that are "ask the smart model instead", not words he wrote (`meta.again`).
-    public var agains: Set<String> = []
-    /// The smart model of the turn that runs (the `auto` event), for the hand-over line.
-    public var autoSmart: String?
     var nextKey = 0
 
     public init() {}
@@ -226,19 +216,6 @@ public struct Transcript: Sendable, Equatable {
         return (wrote.first, wrote.count > 1 ? wrote.last : nil)
     }
 
-    /// The newest answer was written by a model other than `chatModel`: in a chat in Auto (whose
-    /// model is the smart one) the fast model answered it, and "ask the smart model instead" is
-    /// offered. False while nothing was answered yet, or when the daemon did not say which model
-    /// wrote it (an older chat).
-    public func fastAnswered(chatModel: String) -> Bool {
-        guard let last = chatBlocks(items).last, last.user == nil else { return false }
-        guard last.items.contains(where: { if case .text = $0 { return true } else { return false } }) else {
-            return false
-        }
-        guard let writer = writers(of: last.items).last else { return false }
-        return writer != chatModel
-    }
-
     mutating func newKey() -> String {
         nextKey += 1
         return "k\(nextKey)"
@@ -246,40 +223,17 @@ public struct Transcript: Sendable, Equatable {
 
     // --- building ------------------------------------------------------------------------------
 
-    /// The transcript of a stored session. `smart`: the smart model of a chat in Auto, for a
-    /// hand-over line whose smart model no later message names (API 34).
-    public static func from(messages: [StoredMessage], smart: String? = nil) -> Transcript {
+    /// The transcript of a stored session.
+    public static func from(messages: [StoredMessage]) -> Transcript {
         var t = Transcript()
         var cards: Set<String> = []
-        // hand-over lines still waiting for the model that answered after them: item key, fast model
-        var waiting: [(key: String, fast: String)] = []
         for (index, message) in messages.enumerated() {
             let before = t.items.count
             t.add(message, cards: &cards)
-            if message.role == "assistant" {
-                let model = message.meta?["model"]?.stringValue ?? ""
-                t.stamp(from: before, model: model)
-                // the first answer by another model than the one that handed over names the smart one
-                if !model.isEmpty {
-                    for held in waiting where held.fast != model { t.setSmart(key: held.key, model) }
-                    waiting.removeAll { $0.fast != model }
-                }
-                for item in t.items[before...] {
-                    if case .handover(let key, let hand) = item, hand.smart.isEmpty { waiting.append((key, model)) }
-                }
-            }
+            if message.role == "assistant" { t.stamp(from: before, model: message.meta?["model"]?.stringValue) }
             t.after(message.meta, last: index == messages.count - 1)
         }
-        if let smart, !smart.isEmpty {
-            for held in waiting { t.setSmart(key: held.key, smart) }
-        }
         return t
-    }
-
-    mutating func setSmart(key: String, _ model: String) {
-        guard let at = items.firstIndex(where: { $0.id == key }), case .handover(_, var hand) = items[at] else { return }
-        hand.smart = model
-        items[at] = .handover(key: key, hand: hand)
     }
 
     /// What is drawn after a stored message: its review rounds, and on the last message the
@@ -304,11 +258,6 @@ public struct Transcript: Sendable, Equatable {
                 if part.type == "tool_result", let id = part.toolUseID {
                     let text = resultText(part.content)
                     let isError = part.isError ?? false
-                    if hasHandOver(callID: id) {
-                        // a hand_over that handed nothing over (the owner kept it fast): no line
-                        if isError { removeHandOver(callID: id) }
-                        continue
-                    }
                     if !isError, row(id: id)?.name == sendFileTool {
                         sent += sentFiles(part.content)
                     }
@@ -342,13 +291,7 @@ public struct Transcript: Sendable, Equatable {
             } else if text.hasPrefix(summaryPrefix) {
                 items.append(.summary(key: newKey(), text: String(text.dropFirst(summaryPrefix.count))))
             } else if !text.isEmpty || !files.isEmpty {
-                let key = newKey()
-                items.append(.user(key: key, text: text, attachments: files))
-                // Auto (API 34): the owner overruled it for this message, or asked the smart model again
-                if let route = message.meta?["route"]?.stringValue, route == "smart" || route == "fast" {
-                    routes[key] = route
-                }
-                if message.meta?["again"]?.boolValue == true { agains.insert(key) }
+                items.append(.user(key: newKey(), text: text, attachments: files))
             }
             // "/name" loaded a skill before this message: the same row the live turn showed
             for name in message.meta?["skills"]?.arrayValue ?? [] {
@@ -372,27 +315,10 @@ public struct Transcript: Sendable, Equatable {
                 made.status = .ok
                 cards.insert(id)
                 items.append(.artifact(key: newKey(), card: made))
-            } else if part.type == "tool_use", let id = part.id, part.name == handOverTool {
-                let reason = part.summary ?? part.input?["reason"]?.stringValue ?? ""
-                items.append(.handover(key: newKey(), hand: HandOver(callID: id, reason: reason, done: true)))
             } else if part.type == "tool_use", let id = part.id {
                 appendTool(
                     ToolRow(id: id, name: part.name ?? "tool", summary: part.summary ?? "", status: .ok))
             }
-        }
-    }
-
-    func hasHandOver(callID: String) -> Bool {
-        items.contains { item in
-            if case .handover(_, let hand) = item { return hand.callID == callID }
-            return false
-        }
-    }
-
-    mutating func removeHandOver(callID: String) {
-        items.removeAll { item in
-            if case .handover(_, let hand) = item { return hand.callID == callID }
-            return false
         }
     }
 
@@ -458,21 +384,13 @@ public struct Transcript: Sendable, Equatable {
     // --- a live turn ---------------------------------------------------------------------------
 
     /// The user sent a message: show it at once, before the server has answered.
-    /// `route` ("smart" or "fast"): the owner overruled Auto for this message. `again`: it is "ask
-    /// the smart model instead", shown as a small row with `text` as its label.
-    public mutating func startTurn(
-        text: String, attachments: [AttachmentRef] = [], route: String? = nil, again: Bool = false
-    ) {
+    public mutating func startTurn(text: String, attachments: [AttachmentRef] = []) {
         // the next-step buttons go once a new message is sent
         items.removeAll { $0.kind == "steps" }
-        let key = newKey()
-        items.append(.user(key: key, text: text, attachments: attachments))
-        if let route, route == "smart" || route == "fast" { routes[key] = route }
-        if again { agains.insert(key) }
+        items.append(.user(key: newKey(), text: text, attachments: attachments))
         running = true
         seq = 0
         step = nil
-        autoSmart = nil
     }
 
     /// One event from the stream. Events at or below the last applied number are ignored, so a
@@ -486,36 +404,6 @@ public struct Transcript: Sendable, Equatable {
         case "step_started":
             let model = event.string("model")
             step = model.isEmpty ? nil : model
-        case "auto":
-            // an Auto turn begins (API 34): which model a hand-over would go to
-            let smart = event.string("smart")
-            autoSmart = smart.isEmpty ? nil : smart
-        case "tool_started" where event.string("name") == handOverTool:
-            // the fast model hands the message over: a line, not a tool row
-            items.append(
-                .handover(
-                    key: newKey(),
-                    hand: HandOver(
-                        callID: event.string("id"), smart: autoSmart ?? "", reason: event.string("summary"))))
-        case "tool_finished" where event.string("name") == handOverTool:
-            // an error means nothing was handed over (the owner kept it fast): the line goes
-            if event.bool("is_error") { removeHandOver(callID: event.string("id")) }
-        case "handed_over":
-            let smart = event.string("smart")
-            let reason = event.string("reason")
-            if let at = items.lastIndex(where: { item in
-                if case .handover(_, let hand) = item { return !hand.done }
-                return false
-            }), case .handover(let key, var hand) = items[at] {
-                hand.done = true
-                if !smart.isEmpty { hand.smart = smart }
-                if !reason.isEmpty { hand.reason = reason }
-                items[at] = .handover(key: key, hand: hand)
-            } else {
-                items.append(
-                    .handover(
-                        key: newKey(), hand: HandOver(callID: "", smart: smart, reason: reason, done: true)))
-            }
         case "text_delta":
             appendText(event.string("text"))
         case "tool_writing":
@@ -681,11 +569,6 @@ public struct Transcript: Sendable, Equatable {
     }
 
     mutating func stopRunning() {
-        // a hand-over that never finished is no hand-over
-        items.removeAll { item in
-            if case .handover(_, let hand) = item { return !hand.done }
-            return false
-        }
         for index in items.indices {
             if case .review(let key, var review) = items[index], review.verdict == "checking" {
                 review.verdict = "stopped"

@@ -14,7 +14,6 @@ import { GARY_COLOUR } from "../lib/quiff";
 import { useGary } from "../lib/context";
 import { useDismiss } from "../lib/hooks";
 import { modelLabel } from "../lib/strings";
-import { AUTO, autoLine, autoReady } from "../lib/auto";
 import { Icon } from "./Icons";
 import { Quiff } from "./Quiff";
 import { part } from "../lib/parts";
@@ -102,8 +101,6 @@ function Popover({
       role="menu"
       style={{
         minWidth,
-        // never past the window's edge: a long line in the menu wraps instead (a phone)
-        maxWidth: place ? Math.max(minWidth, window.innerWidth - place.left - 8) : undefined,
         visibility: place ? "visible" : "hidden",
         left: place?.left ?? 0,
         top: place?.top,
@@ -125,10 +122,8 @@ export function ModelPicker({
   label,
   unset,
   choices,
-  auto,
   testId = "model-picker",
 }: {
-  /** "auto" when the chat (or the default) is in Auto. */
   model: string;
   onPick: (model: string) => void;
   className?: string;
@@ -141,9 +136,6 @@ export function ModelPicker({
   /** Choices before the models that are not a model ("Automatic", "Same as the chat"): picking
    * one calls `onPick(value)`; a `model` equal to a value shows its label on the button. */
   choices?: { value: string; label: string; hint?: string; testId?: string }[];
-  /** Offer "Auto" first (the daemon has it, API 34): picking it calls `onPick("auto")`. Its line
-   * says which models it runs on; it is disabled, with why, when there is no fast model. */
-  auto?: boolean;
   testId?: string;
 }) {
   const { client } = useGary();
@@ -166,7 +158,6 @@ export function ModelPicker({
   return (
     <div className="pop-wrap" ref={ref}>
       <button
-        type="button"
         className={className}
         {...part("picker")}
         onClick={toggle}
@@ -174,10 +165,7 @@ export function ModelPicker({
         data-testid={testId}
       >
         <i className="cd o" />
-        {label ??
-          (auto && model === AUTO ? "Auto" : undefined) ??
-          choices?.find((c) => c.value === model)?.label ??
-          (model || !unset ? modelLabel(model) : unset)}
+        {label ?? choices?.find((c) => c.value === model)?.label ?? (model || !unset ? modelLabel(model) : unset)}
       </button>
       {open && (
         <Popover anchor={ref} panel={panel} up={up}>
@@ -185,24 +173,6 @@ export function ModelPicker({
             <div className="none">Asking the providers…</div>
           )}
           {error && <div className="none">{error}</div>}
-          {auto && models && (
-            <button
-              className={`choice${model === AUTO ? " cur" : ""}`}
-              disabled={!autoReady(models.auto)}
-              onClick={() => {
-                setOpen(false);
-                if (model !== AUTO) onPick(AUTO);
-              }}
-              data-testid={`${testId}-auto`}
-              title={autoLine(models.auto)}
-            >
-              <span>
-                Auto
-                <small className="fine"> {autoLine(models.auto)}</small>
-              </span>
-              {model === AUTO && <em>current</em>}
-            </button>
-          )}
           {choices?.map((choice) => (
             <button
               key={`choice:${choice.value}`}
@@ -296,7 +266,6 @@ export function EffortPicker({
   return (
     <div className="pop-wrap" ref={ref}>
       <button
-        type="button"
         className={className}
         {...part("picker")}
         onClick={toggle}
@@ -475,7 +444,6 @@ export function AgentPicker({
   return (
     <div className="pop-wrap" ref={ref}>
       <button
-        type="button"
         className={className}
         {...part("picker")}
         onClick={() => setOpen(!open)}

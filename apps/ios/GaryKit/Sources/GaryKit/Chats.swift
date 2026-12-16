@@ -51,20 +51,17 @@ public struct ChatChoice: Equatable, Sendable {
     public var agent: String
     public var model: String?
     public var effort: String?
-    /// The chat starts in Auto (API 34); `model` is then not sent.
-    public var auto: Bool
 
-    public init(agent: String = "gary", model: String? = nil, effort: String? = nil, auto: Bool = false) {
+    public init(agent: String = "gary", model: String? = nil, effort: String? = nil) {
         self.agent = agent
         self.model = model
         self.effort = effort
-        self.auto = auto
     }
 }
 
 extension GaryClient {
     /// The session a new chat's first message goes to, started with the choice made before it.
     public func startSession(_ choice: ChatChoice) async throws -> SessionDetail {
-        try await createSession(model: choice.model, effort: choice.effort, agent: choice.agent, auto: choice.auto)
+        try await createSession(model: choice.model, effort: choice.effort, agent: choice.agent)
     }
 }

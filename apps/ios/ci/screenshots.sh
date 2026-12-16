@@ -129,39 +129,7 @@ shot 138-context-compaction-off 6 "${GARY[@]}" -garySession s-long -garyDemo con
 fake POST /v1/_fake '{"compression": {"enabled": true}}'
 fake POST /v1/_fake '{"api": 31}'
 shot 139-context-older-daemon 6 "${GARY[@]}" -garySession s-long -garyDemo context
-fake POST /v1/_fake '{"api": 34}'
-# Auto (API 34): a fast model answers and hands hard messages to a smart one. The chip, the picker's
-# Auto row (and greyed out when no fast model can be found), Settings > Auto and Settings > General,
-# the switch over the message box (Auto, Smart, Fast), a fast answer with "Ask the smart model
-# instead", a hand-over (done, and while it happens), the owner's overrules and the small row of
-# asking again, the usage card on Home, an agent that starts in Auto, and a Gary without Auto.
-shot 160-auto-picker-fixed-chat 6 "${GARY[@]}" -garySession s-tools -garyDemo picker
-shot 161-auto-picker-auto-chat 6 "${GARY[@]}" -garySession s-auto -garyDemo picker
-shot 162-auto-chat-fast-answer 5 "${GARY[@]}" -garySession s-auto
-shot 163-auto-composer-smart 5 "${GARY[@]}" -garySession s-auto -garyDemo auto-smart
-shot 164-auto-hand-over 5 "${GARY[@]}" -garySession s-auto-hand
-shot 165-auto-handing-over 4 "${GARY[@]}" -garySession s-handing
-shot 166-auto-overrules-and-ask-again 5 "${GARY[@]}" -garySession s-auto-mixed
-shot 167-settings-with-auto 5 "${GARY[@]}" -garyPage settings
-shot 168-settings-auto 5 "${GARY[@]}" -garyPage settings-auto
-shot 169-home-auto-usage 5 "${GARY[@]}" -garyPage home
-fake POST /v1/_fake '{"auto_agents": {"merlin": true}}'
-shot 170-settings-agents-auto 5 "${GARY[@]}" -garyPage settings-agents
-fake POST /v1/_fake '{"auto_agents": {}}'
-fake PATCH /v1/config '{"auto": {"default": true}}'
-shot 171-new-chat-in-auto 6 "${GARY[@]}"
-shot 172-settings-general-auto 5 "${GARY[@]}" -garyPage settings-general
-shot 173-settings-with-auto-default 5 "${GARY[@]}" -garyPage settings
-fake PATCH /v1/config '{"auto": {"default": false}}'
-fake POST /v1/_fake '{"auto_fast": "none"}'
-shot 174-auto-picker-no-fast-model 6 "${GARY[@]}" -garySession s-tools -garyDemo picker
-shot 175-settings-auto-no-fast-model 5 "${GARY[@]}" -garyPage settings-auto
-fake POST /v1/_fake '{"auto_fast": "found"}'
 fake POST /v1/_fake '{"api": 33}'
-shot 176-auto-older-daemon-picker 6 "${GARY[@]}" -garySession s-tools -garyDemo picker
-shot 177-auto-older-daemon-settings 5 "${GARY[@]}" -garyPage settings
-shot 178-auto-older-daemon-home 5 "${GARY[@]}" -garyPage home
-fake POST /v1/_fake '{"api": 34}'
 # A gary:// link that names a server asks first (the app is handed the link at start, -garyOpen,
 # which goes the way a link from the system does): not connected yet, connected (the question says
 # what it replaces), in the middle of a turn, an address that is not encrypted, and one with a
@@ -184,12 +152,6 @@ shot 57-paper-themes 6 "${GARY[@]}" -garyPage themes
 shot 58-paper-artifacts 5 "${GARY[@]}" -garyPage artifacts
 shot 140-paper-context-dragging 6 "${GARY[@]}" -garySession s-long -garyDemo context-drag
 shot 141-paper-context-sheet 6 "${GARY[@]}" -garySession s-tools -garyDemo context
-# Auto in a light theme: the fast answer with its button, a hand-over, the switch on Smart, Settings > Auto
-shot 184-paper-auto-fast-answer 5 "${GARY[@]}" -garySession s-auto
-shot 185-paper-auto-hand-over 5 "${GARY[@]}" -garySession s-auto-hand
-shot 186-paper-auto-composer-smart 5 "${GARY[@]}" -garySession s-auto -garyDemo auto-smart
-shot 187-paper-settings-auto 5 "${GARY[@]}" -garyPage settings-auto
-shot 188-paper-home-auto-usage 5 "${GARY[@]}" -garyPage home
 shot 75-paper-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 shot 76-paper-voice-listening 5 "${GARY[@]}" -garyDemo voice-listening
 fake POST /v1/themes/install '{"id": "gary-themes/terminal"}'
@@ -252,7 +214,7 @@ fake PATCH /v1/config '{"voice": {"model": null}}'
 fake POST /v1/_fake '{"api": 28}'
 shot 120-voice-api-28 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 shot 121-settings-voice-api-28 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 34}'
+fake POST /v1/_fake '{"api": 33}'
 # Voice, fourth round (API 31): while he is heard, Send now sends what was heard (a tap on the
 # light does too); Settings > Voice's "Hearing you" (hearing model, key terms, kept recordings)
 # is below the fold: the UI test VoiceFourTests scrolls to it and keeps a picture (ui-tests/)
@@ -271,8 +233,6 @@ fake POST /v1/themes/install '{"id": "gary-themes/folio"}'
 fake PUT /v1/themes/active '{"id": "gary-themes/folio"}'
 shot 122-folio-talk-ready 6 "${GARY[@]}"
 shot 123-folio-voice-approval-once 10 "${GARY[@]}" -garySession s-live -garyDemo voice-waiting
-shot 179-folio-auto-overrules 6 "${GARY[@]}" -garySession s-auto-mixed
-shot 180-folio-settings-auto 6 "${GARY[@]}" -garyPage settings-auto
 fake POST /v1/_fake '{"voice": "off"}'
 shot 124-folio-talk-dimmed 6 "${GARY[@]}"
 shot 125-folio-talk-dimmed-home 6 "${GARY[@]}" -garyPage home
@@ -287,7 +247,7 @@ shot 108-talk-too-old-home 6 "${GARY[@]}" -garyPage home
 shot 109-settings-voice-too-old 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 27}'
 shot 110-settings-voice-api-27 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 34}'
+fake POST /v1/_fake '{"api": 33}'
 
 # Dynamic Type at a large accessibility size
 xcrun simctl ui "$UDID" content_size accessibility-extra-large
@@ -297,8 +257,6 @@ shot 19-large-type-sidebar 5 "${GARY[@]}" -garyPage sidebar
 shot 39-large-type-approval 9 "${GARY[@]}" -garySession s-live
 shot 62-large-type-themes 6 "${GARY[@]}" -garyPage themes
 shot 63-large-type-settings-appearance 5 "${GARY[@]}" -garyPage settings-appearance
-shot 181-large-type-auto-chat 5 "${GARY[@]}" -garySession s-auto-mixed
-shot 182-large-type-settings-auto 5 "${GARY[@]}" -garyPage settings-auto
 shot 78-large-type-voice-speaking 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 fake POST /v1/_fake '{"voice": "on"}'
 shot 79-large-type-settings-voice 6 "${GARY[@]}" -garyPage settings-voice

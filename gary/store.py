@@ -14,7 +14,7 @@ import re
 import secrets
 import sqlite3
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -65,9 +65,6 @@ class Session:
     job_id: str | None = None
     delivered_at: float | None = None
     seen_at: float | None = None
-    # Auto (docs/design/auto.md): a fast model answers each message and hands the hard ones to
-    # the smart model, which is then this session's ``model``
-    auto: bool = False
 
     @property
     def unread(self) -> bool:
@@ -81,8 +78,6 @@ class ContextRow:
     id: int | None
     role: str
     content: list[dict[str, Any]]
-    # the model that wrote an assistant message (``meta.model``), "" when it was not kept
-    model: str = ""
 
 
 @dataclass(frozen=True)
@@ -222,9 +217,7 @@ class Store:
 
     # sessions -------------------------------------------------------------------------------
 
-    def create_session(
-        self, *, model: str, cwd: str = "", profile: str = "default", auto: bool = False
-    ) -> Session:
+    def create_session(self, *, model: str, cwd: str = "", profile: str = "default") -> Session:
         self.prune_empty_sessions()  # chats that were opened and closed without a word
         now = time.time()
         session = Session(
@@ -235,12 +228,11 @@ class Store:
             cwd=cwd,
             created_at=now,
             updated_at=now,
-            auto=auto,
         )
         self.conn.execute(
-            "INSERT INTO sessions (id, profile, title, model, cwd, created_at, updated_at, auto)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (session.id, profile, "", model, cwd, now, now, int(auto)),
+            "INSERT INTO sessions (id, profile, title, model, cwd, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (session.id, profile, "", model, cwd, now, now),
         )
         return session
 
@@ -392,9 +384,6 @@ class Store:
                 self.conn.execute(
                     "UPDATE trust_log SET session_id = NULL WHERE session_id = ?", (sid,)
                 )
-                self.conn.execute(
-                    "UPDATE auto_turns SET session_id = NULL WHERE session_id = ?", (sid,)
-                )
                 # the gate log quotes the start of each message: it goes with the chat
                 self.conn.execute("DELETE FROM recall_gates WHERE session_id = ?", (sid,))
             # children first, so no row points at a parent that is gone
@@ -415,9 +404,6 @@ class Store:
 
     def set_model(self, session_id: str, model: str) -> None:
         self.conn.execute("UPDATE sessions SET model = ? WHERE id = ?", (model, session_id))
-
-    def set_auto(self, session_id: str, auto: bool) -> None:
-        self.conn.execute("UPDATE sessions SET auto = ? WHERE id = ?", (int(auto), session_id))
 
     def set_effort(self, session_id: str, effort: str | None) -> None:
         self.conn.execute("UPDATE sessions SET effort = ? WHERE id = ?", (effort, session_id))
@@ -674,9 +660,7 @@ class Store:
         keeps that turn's opening message (``kept_id``) from among them, just before the summary.
         """
         rows = self.conn.execute(
-            "SELECT id, role, content, context,"
-            " CASE WHEN json_valid(meta) THEN json_extract(meta, '$.model') END AS model"
-            " FROM messages WHERE session_id = ? ORDER BY id",
+            "SELECT id, role, content, context FROM messages WHERE session_id = ? ORDER BY id",
             (session_id,),
         ).fetchall()
         compaction = self.latest_compaction(session_id, with_summary=True)
@@ -702,12 +686,7 @@ class Store:
                 out.append(summary)
                 summary_placed = True
             out.append(
-                ContextRow(
-                    row["id"],
-                    row["role"],
-                    json.loads(row["context"] or row["content"]),
-                    row["model"] if isinstance(row["model"], str) else "",
-                )
+                ContextRow(row["id"], row["role"], json.loads(row["context"] or row["content"]))
             )
         if not summary_placed and summary:
             out.append(summary)
@@ -1093,91 +1072,6 @@ class Store:
         ).fetchall()
         return [(r[0], UsageTotals(*(int(v) for v in r[1:]))) for r in rows]
 
-    def record_auto_turn(
-        self,
-        *,
-        session_id: str,
-        route: str,
-        reason: str,
-        fast_model: str,
-        smart_model: str,
-        fast: UsageTotals,
-        smart: UsageTotals,
-        ms: int,
-    ) -> None:
-        """One Auto turn (docs/design/auto.md): ``route`` fast (the fast model answered), handed
-        (it handed over) or smart (it started on the smart model), why, and each model's share."""
-        self.conn.execute(
-            "INSERT INTO auto_turns (session_id, ts, route, reason, fast_model, smart_model,"
-            " fast_requests, fast_input, fast_output, fast_cache_read, fast_cache_write,"
-            " smart_requests, smart_input, smart_output, smart_cache_read, smart_cache_write, ms)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                session_id,
-                time.time(),
-                route,
-                reason,
-                fast_model,
-                smart_model,
-                fast.requests,
-                fast.input_tokens,
-                fast.output_tokens,
-                fast.cache_read_tokens,
-                fast.cache_write_tokens,
-                smart.requests,
-                smart.input_tokens,
-                smart.output_tokens,
-                smart.cache_read_tokens,
-                smart.cache_write_tokens,
-                ms,
-            ),
-        )
-
-    def auto_since(self, since: float, session_id: str | None = None) -> dict[str, Any]:
-        """What Auto did since ``since`` (of one session, or of all): turns per route and why,
-        each model role's tokens, the hand-over's own cost (the fast model's tokens in turns that
-        went to the smart model anyway) and the median time of a turn per route."""
-        where, params = "ts >= ?", (since,)
-        if session_id is not None:
-            where, params = "ts >= ? AND session_id = ?", (since, session_id)
-        rows = self.conn.execute(
-            f"SELECT * FROM auto_turns WHERE {where} ORDER BY id", params
-        ).fetchall()
-        routes = {"fast": 0, "handed": 0, "smart": 0}
-        reasons: dict[str, int] = {}
-        roles = {role: [0, 0, 0, 0, 0] for role in ("fast", "smart")}
-        overhead = [0, 0, 0, 0, 0]
-        times: dict[str, list[int]] = {"fast": [], "handed": [], "smart": []}
-        for row in rows:
-            routes[row["route"]] = routes.get(row["route"], 0) + 1
-            reasons[row["reason"]] = reasons.get(row["reason"], 0) + 1
-            times.setdefault(row["route"], []).append(int(row["ms"]))
-            for role in ("fast", "smart"):
-                values = [
-                    row[f"{role}_input"],
-                    row[f"{role}_output"],
-                    row[f"{role}_cache_read"],
-                    row[f"{role}_cache_write"],
-                    row[f"{role}_requests"],
-                ]
-                roles[role] = [a + int(b) for a, b in zip(roles[role], values, strict=True)]
-                if role == "fast" and row["route"] != "fast":
-                    overhead = [a + int(b) for a, b in zip(overhead, values, strict=True)]
-
-        def median(values: list[int]) -> int | None:
-            ordered = sorted(values)
-            return ordered[len(ordered) // 2] if ordered else None
-
-        return {
-            "turns": len(rows),
-            "routes": routes,
-            "reasons": reasons,
-            "fast": asdict(UsageTotals(*roles["fast"])),
-            "smart": asdict(UsageTotals(*roles["smart"])),
-            "handover_cost": asdict(UsageTotals(*overhead)),
-            "median_ms": {route: median(values) for route, values in times.items()},
-        }
-
     def record_recall(
         self,
         *,
@@ -1290,7 +1184,6 @@ def _session(row: sqlite3.Row) -> Session:
         job_id=row["job_id"],
         delivered_at=row["delivered_at"],
         seen_at=row["seen_at"],
-        auto=bool(row["auto"]),
     )
 
 

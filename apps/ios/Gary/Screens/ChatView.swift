@@ -87,8 +87,8 @@ struct ChatScreen: View {
                 ForEach(blocks) { block in
                     if case .user(_, let text, let files)? = block.user {
                         // what was typed lands on the newest message as pixels
-                        UserRow(
-                            chat: chat, key: block.id, text: text, attachments: files,
+                        UserBubble(
+                            text: text, attachments: files, session: chat.session?.id,
                             landing: block.id == newest ? chat : nil)
                     } else {
                         // the newest answer has the live Quiff under it instead of a portrait
@@ -104,8 +104,7 @@ struct ChatScreen: View {
                             onReply: { row, answer in Task { await chat.reply(row, answer: answer) } },
                             onOpenArtifact: { ref in openArtifact(ref) },
                             session: chat.session?.id,
-                            onStep: block.id == stepsIn ? { step in chat.sendStep(step) } : nil,
-                            onAskSmart: block.id == stepsIn && chat.canAskSmart ? { chat.askSmart() } : nil)
+                            onStep: block.id == stepsIn ? { step in chat.sendStep(step) } : nil)
                     }
                 }
                 if chat.loading {
@@ -283,8 +282,6 @@ struct ChatScreen: View {
             chat.voiceBlocked = nil
             // a screenshot: Talk with Gary over a draft
             if app.launch.demo == "draft" { chat.text = "Remind me to call the garage tomorrow" }
-            // a screenshot: the switch over the message box set to Smart
-            if app.launch.demo == "auto-smart" { chat.pick = .smart }
             // Home's talk button opened this chat for voice mode
             if app.takeVoiceRequest() { app.voice.open(in: chat, app: app) }
             voiceDemo()
@@ -403,15 +400,14 @@ struct ChoiceChip: View {
         // the bar has a fixed height: the chip stops growing at the largest normal size
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityLabel(
-            "\(chat.agent.name), \(chat.isAuto ? "Auto" : modelLabel(chat.currentModel)), effort \(chat.currentEffort ?? "default")")
+            "\(chat.agent.name), \(modelLabel(chat.currentModel)), effort \(chat.currentEffort ?? "default")")
         .accessibilityHint("Change agent, model or effort")
         .accessibilityIdentifier("choice-chip")
     }
 
     private var chipText: String {
         var parts = [chat.agent.name]
-        // a chat in Auto says Auto: its model is the smart one, and the fast one answers first
-        let model = chat.isAuto ? "Auto" : modelLabel(chat.currentModel)
+        let model = modelLabel(chat.currentModel)
         if !model.isEmpty { parts.append(model) }
         parts.append(chat.currentEffort ?? "default")
         return parts.joined(separator: " · ")
@@ -438,7 +434,6 @@ struct ChoiceSheet: View {
                             .accessibilityIdentifier("choice-problem")
                     }
                     agents
-                    if app.canAuto { autoChoice }
                     models
                     efforts
                     if !chat.isNew { ContextSection(chat: chat) }
@@ -480,8 +475,7 @@ struct ChoiceSheet: View {
                         Circle().fill(Palette.agent(agent)).frame(width: 9, height: 9)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(agent.name).font(Typeface.callout)
-                            Text(app.canAuto && agent.auto ? "Auto" : modelLabel(agent.model))
-                                .font(Typeface.chip).foregroundStyle(Palette.dim)
+                            Text(modelLabel(agent.model)).font(Typeface.chip).foregroundStyle(Palette.dim)
                         }
                         Spacer()
                         if agent.id == chat.agent.id { check }
@@ -495,44 +489,6 @@ struct ChoiceSheet: View {
             Text("Agent")
         } footer: {
             Text(chat.isNew ? "Who answers this chat." : "A chat belongs to its agent: another agent starts a new chat.")
-        }
-        .listRowBackground(Palette.hi.opacity(0.05))
-    }
-
-    /// "Auto" first among the models (API 34): the fast model answers and hands hard messages to the
-    /// smart one. Greyed out, with the reason, when there is no fast model.
-    private var autoChoice: some View {
-        let setup = app.models?.auto
-        let usable = setup?.hasFast ?? false
-        return Section {
-            Button {
-                pick("auto") { await chat.setAuto() }
-            } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Auto").font(Typeface.callout)
-                        Text(setup?.line ?? "Reading what Auto runs on…").font(Typeface.chip).foregroundStyle(Palette.dim)
-                    }
-                    Spacer()
-                    if busy == "auto" {
-                        ProgressView().tint(Palette.orange)
-                    } else if chat.isAuto {
-                        check
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!usable || busy != nil || chat.transcript.running)
-            .opacity(usable ? 1 : 0.5)
-            .accessibilityAddTraits(chat.isAuto ? .isSelected : [])
-            .accessibilityIdentifier("model-auto")
-        } header: {
-            Text("Mode")
-        } footer: {
-            Text(chat.isAuto
-                ? "The effort below is the smart model's. Overrule one message from the switch over the message box, or with /smart and /fast."
-                : "A fast model answers each message and hands the hard ones to a smart one.")
         }
         .listRowBackground(Palette.hi.opacity(0.05))
     }
@@ -572,7 +528,7 @@ struct ChoiceSheet: View {
     }
 
     private func modelRow(_ spec: String) -> some View {
-        let current = spec == chat.currentModel && !chat.isAuto
+        let current = spec == chat.currentModel
         return Button {
             pick(spec) { await chat.setModel(spec) }
         } label: {
@@ -812,9 +768,9 @@ struct Composer: View {
                 .transition(.opacity)
             }
             // "/" lists what the chat can do itself and the skills; a tap fills the name in
-            SlashMenu(text: $chat.text, commands: chat.slashCommands)
-            // Auto: who answers this one message (back to Auto after sending)
-            if chat.isAuto { AutoSwitch(chat: chat) }
+            SlashMenu(
+                text: $chat.text,
+                commands: chat.id == nil ? [] : ChatModel.commands)
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: chat)
                 ComposerField(

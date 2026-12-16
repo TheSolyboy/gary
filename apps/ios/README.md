@@ -68,7 +68,7 @@ ignores every one, so nothing handed to the process can point the app at a serve
 | `-garyPage memory` | open over the chat: `sidebar`, `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `themes`, `settings-<page>` (`settings-features`, `settings-voice`, `settings-appearance`, ...) |
 | `-garySpeech nb-NO` | start with this speech language for voice input |
 | `-garySession s-live` | open this session instead of a new chat |
-| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not), `voice-handover` (a subagent works for the voice model), `draft` and `home-draft` (a draft typed in the composer, to show Talk over it), `auto-smart` (an Auto chat with the switch over the message box set to Smart), and the chat's sheet scrolled to its Context part: `context` (at rest), `context-drag` (a finger on the meter at 35 %, not let go) and `context-save` (the mark moved to 30 % and saved through the daemon) |
+| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not), `voice-handover` (a subagent works for the voice model), `draft` and `home-draft` (a draft typed in the composer, to show Talk over it), and the chat's sheet scrolled to its Context part: `context` (at rest), `context-drag` (a finger on the meter at 35 %, not let go) and `context-save` (the mark moved to 30 % and saved through the daemon) |
 | `-gary.voice.visualizer columns` | voice mode's visualizer: `ember`, `columns`, `trace` |
 | `-garyMotion reduced` | full, system, reduced |
 | `-garyOpen 'gary://connect?url=...&token=...'` | hand the app a link at start, as if the system had opened it (`AppModel.handle`): what a stranger's link does, in every state |
@@ -303,29 +303,3 @@ itself) wherever the iPhone has it for the language, which downloads the languag
 time; otherwise the older `SFSpeechRecognizer` by Apple's servers. Settings > Voice says which
 one a language gets. Automatic is the phone's first language (Settings > General > Language),
 not the app's own, which is English only.
-
-## Auto (API 34)
-
-Auto is a chat mode: a fast model answers, and hands a message it judges hard to the smart one
-(docs/design/auto.md). The phone draws it only when the daemon says API 34 or more (`AppModel.canAuto`);
-below that no control, row or word of Auto is shown.
-
-Where it is in the app:
-
-- A chat's chip (top of the chat) > the sheet > Mode > Auto. A new chat only changes its draft; a
-  chat that has started changes its session. The chip then says Auto.
-- A chat in Auto has a switch over the message box (Auto, Smart, Fast) for the next message only; it
-  goes back to Auto after sending. `/smart text` and `/fast text` do the same from the keyboard, and
-  the slash menu lists them. A bare `/smart` asks the smart model to answer the last message again.
-- Under the newest answer the fast model wrote: Ask the smart model instead.
-- The hand-over is one line in the answer (live: `handed_over`; stored: the `hand_over` tool pair),
-  and a message the owner overruled Auto for has a small mark ("to Opus 5.5", "kept fast").
-- Settings > Auto: the fast and the smart model with their efforts, and "New chats start in Auto".
-  Settings > General's default model has Auto first; Settings > Agents > an agent > Auto sets
-  whether that agent's new chats start in Auto. Home has a usage card split by fast and smart.
-
-The words on the Settings page promise what docs/evals.md measured and no more (`autoSettingsText`).
-Logic and tests: GaryKit `Auto.swift`, `GaryTests/AutoTests.swift`; the real app against the fake
-daemon: `GaryUITests/AutoTests.swift`. The fake has stored Auto chats (`s-auto`, `s-auto-hand`,
-`s-auto-mixed`, and `s-handing`, a message being handed over right now) and `/v1/_fake` keys
-`auto_fast` (`none`: no fast model can be found) and `auto_agents`.

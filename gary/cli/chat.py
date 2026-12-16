@@ -23,15 +23,12 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from gary import __version__
-from gary.agent import auto as auto_rules
 from gary.agent.compression import CompactionResult, context_window
 from gary.agent.events import (
     ApprovalNeeded,
-    AutoRoute,
     ClarifyNeeded,
     ContextCompacted,
     Event,
-    HandedOver,
     MemoryRecalled,
     ModelFallback,
     ProcessNote,
@@ -42,7 +39,6 @@ from gary.agent.events import (
     SecretNeeded,
     SkillChanged,
     SkillLoaded,
-    StepStarted,
     StepUsage,
     SubagentFinished,
     SubagentStarted,
@@ -535,44 +531,23 @@ async def render_turn(
     *,
     interactive: bool,
     stream: AsyncIterator[Event] | None = None,
-    route: str = "",
 ) -> bool:
     """Run one turn and print it, or print ``stream`` (a turn that is already running).
-    ``route``: in an Auto chat, who answers this one (``/smart``, ``/fast``). Returns False if
-    the turn ended in an error."""
+    Returns False if the turn ended in an error."""
     ok = True
     interrupted = False
     usage = [0, 0, 0]  # input, output, cached
     first_token: int | None = None
     answered_by: str | None = None  # a fallback model, when one took over
-    auto: AutoRoute | None = None  # an Auto turn: where it started, and its two models
-    writer = ""  # the model of the last step
     if stream is None:
-        stream = (
-            backend.run_turn(session_id, text, Path.cwd(), route=route)
-            if route
-            else backend.run_turn(session_id, text, Path.cwd())
-        )
+        stream = backend.run_turn(session_id, text, Path.cwd())
     finish = getattr(console, "finish", None)  # Quiff's done or error, before the status goes
     console.begin_turn()
     try:
         async for event in stream:
             if isinstance(event, TextDelta):
                 console.text(event.text)
-            elif isinstance(event, StepStarted):
-                writer = event.model
-            elif isinstance(event, AutoRoute):
-                auto = event
-                if event.route == auto_rules.SMART:
-                    why = t(f"cli.auto_why_{event.reason}")
-                    console.stats(t("cli.auto_smart", model=_short_model(event.smart), why=why))
-            elif isinstance(event, HandedOver):
-                console.notice(
-                    t("cli.auto_handed", model=_short_model(event.smart), reason=event.reason)
-                )
             elif isinstance(event, ToolStarted):
-                if event.name == auto_rules.HAND_OVER:
-                    continue  # the line about the hand-over says it
                 console.tool_started(event)
             elif isinstance(event, ApprovalNeeded):
                 if not interactive:
@@ -624,8 +599,6 @@ async def render_turn(
             elif isinstance(event, Suggestions):
                 console.suggestions(event)
             elif isinstance(event, ToolFinished):
-                if event.name == auto_rules.HAND_OVER:
-                    continue
                 console.tool_finished(event)
             elif isinstance(event, StepUsage):
                 usage[0] += event.usage.input_tokens + event.usage.cache_write_tokens
@@ -697,52 +670,8 @@ async def render_turn(
             stats += t("cli.turn_stats_cache", cached=number(usage[2]))
         if answered_by:
             stats += " · " + t("cli.answered_by", model=answered_by)
-        elif auto is not None and writer:
-            # an Auto chat says which model wrote the answer, and how to ask the other one
-            stats += " · " + t("cli.auto_by", model=_short_model(writer))
-            if writer == auto.fast and ok:
-                stats += " · " + t("cli.auto_ask_smart", model=_short_model(auto.smart))
         console.stats(stats)
     return ok
-
-
-def auto_text(auto: dict[str, Any]) -> list[str]:
-    """/usage's lines about Auto this week: who answered, and each model role's tokens."""
-    routes = auto.get("routes") or {}
-
-    def tokens(role: str) -> int:
-        totals = auto.get(role) or {}
-        return sum(
-            int(totals.get(key) or 0)
-            for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
-        )
-
-    return [
-        t(
-            "usage.auto",
-            turns=auto.get("turns", 0),
-            fast=routes.get("fast", 0),
-            handed=routes.get("handed", 0),
-            smart=routes.get("smart", 0),
-        ),
-        t(
-            "usage.auto_tokens",
-            fast_tokens=number(tokens("fast")),
-            smart_tokens=number(tokens("smart")),
-            overhead=number(tokens("handover_cost")),
-        ),
-    ]
-
-
-def _on_model(session: Session, model: str) -> bool:
-    """Whether the chat is on ``model`` already ("auto": in Auto)."""
-    if model == auto_rules.AUTO:
-        return session.auto
-    return session.model == model and not session.auto
-
-
-def _short_model(spec: str) -> str:
-    return spec.partition("/")[2] or spec
 
 
 def session_agent(session: Session) -> str:
@@ -862,7 +791,7 @@ def wants_style(stream: TextIO, env: Any = os.environ) -> bool:
 
 def run_chat(args: argparse.Namespace) -> int:
     config = load_config()
-    if args.model and args.model != auto_rules.AUTO:
+    if args.model:
         parse_model(args.model)
 
     prompt = args.prompt
@@ -902,7 +831,7 @@ def run_chat(args: argparse.Namespace) -> int:
                 session = runner.run(_pick_session(args, backend))
                 if session is None:
                     return 1
-                if args.model and not _on_model(session, args.model):
+                if args.model and session.model != args.model:
                     session = runner.run(backend.set_model(session.id, args.model))
                 if getattr(args, "effort", None) and session.effort != args.effort:
                     session = runner.run(backend.set_effort(session.id, args.effort))
@@ -992,9 +921,6 @@ class Chat:
             (session.model.partition("/")[2], "m"),
             (theme.access_label(self._access()), "d"),
         ]
-        if session.auto:
-            # Auto: the fast model answers, the smart one (the session's model) when it hands over
-            self.prompt.left.insert(0, (t("cli.auto_status"), "o2"))
         # another agent than Gary: its name first
         agent = self.config.agent(session.profile)
         if agent.id != "gary":
@@ -1003,8 +929,6 @@ class Chat:
         if effort:
             self.prompt.left.append((effort, "m"))
         self.prompt.menu.model = session.model
-        self.prompt.menu.auto = session.auto
-        self.prompt.menu.auto_about = self._auto_about(agent.id)
         self.prompt.menu.session_id = session.id
         self.prompt.menu.effort = session.effort or ""
         self.prompt.menu.agent = agent.id
@@ -1013,15 +937,6 @@ class Chat:
             for a in (self.config.agents or {"gary": agent}).values()
         ]
         self.prompt.menu.config_effort = self.config.effort or ""
-
-    def _auto_about(self, agent_id: str) -> str:
-        """The Auto row of the model menu: what it runs on, or "" when it has no fast model."""
-        about = auto_rules.describe(self.config, agent_id)
-        if not about["fast"]:
-            return ""
-        return t(
-            "cli.auto_set", fast=_short_model(about["fast"]), smart=_short_model(about["smart"])
-        )
 
     def _refresh(self) -> None:
         """What changes with every turn: the week's tokens and the list of sessions."""
@@ -1156,7 +1071,7 @@ class Chat:
             parts += [("·", "d"), (t("cli.notify_waiting"), "o2")]
         self.prompt.set_notes(parts)
 
-    def _run_turn(self, text: str, stream: Any = None, route: str = "") -> None:
+    def _run_turn(self, text: str, stream: Any = None) -> None:
         self._in_turn = True
         self._waiting_turn = False
         self.console.last_steps = []
@@ -1169,7 +1084,6 @@ class Chat:
                     self.console,
                     interactive=True,
                     stream=stream,
-                    route=route,
                 )
             )
         finally:
@@ -1513,38 +1427,14 @@ class Chat:
             with contextlib.suppress(Exception):
                 run(backend.discard_if_empty(self.session.id))
             agent = None if self.session.profile in ("", "default") else self.session.profile
-            model = auto_rules.AUTO if self.session.auto else self.session.model
-            self._switch(run(backend.create_session(model, str(Path.cwd()), agent)))
+            self._switch(run(backend.create_session(self.session.model, str(Path.cwd()), agent)))
             console.notice(t("cli.new_session", session=self.session.id))
         elif name == "/model":
-            if rest == auto_rules.AUTO:
-                self._switch(run(backend.set_model(self.session.id, rest)))
-                about = auto_rules.describe(self.config, self.config.agent(self.session.profile).id)
-                console.notice(
-                    t(
-                        "cli.auto_set",
-                        fast=_short_model(about["fast"]),
-                        smart=_short_model(self.session.model),
-                    )
-                )
-            elif rest:
+            if rest:
                 self._switch(run(backend.set_model(self.session.id, rest)))
                 console.notice(t("cli.model_set", model=rest))
-            elif self.session.auto:
-                console.info(t("cli.auto_status") + f" ({self.session.model})")
             else:
                 console.info(t("cli.model_is", model=self.session.model))
-        elif name in ("/smart", "/fast"):
-            word = name[1:]
-            if not self.session.auto:
-                console.error(t("auto.not_auto", word=word))
-            elif word == auto_rules.FAST and not rest:
-                console.error(t("auto.fast_alone"))
-            elif not rest:
-                # /smart alone: the smart model answers the last message again
-                self._run_turn(t("auto.again_label"), route=auto_rules.AGAIN)
-            else:
-                self._run_turn(rest, route=word)
         elif name == "/effort":
             self._effort(rest.strip().lower())
         elif name == "/agent":
@@ -1575,9 +1465,6 @@ class Chat:
                 t("usage.session", line=usage_line(in_session)),
                 t("usage.week", start=start, line=usage_line(in_week)),
             ]
-            auto = run(backend.auto_usage())
-            if auto.get("turns"):
-                lines += auto_text(auto)
             plan = run(backend.plan_usage())
             if plan:
                 lines.append(plan_text(plan))

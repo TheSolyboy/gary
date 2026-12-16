@@ -77,8 +77,6 @@ import { AUTO_EFFORT, SAME_AS_CHAT, voiceModelChoices } from "../lib/voiceWho";
 import { playClip } from "../lib/voiceAudio";
 import { ConnectionForm } from "./ConnectionForm";
 import { part } from "../lib/parts";
-import { AUTO, AUTO_MEASURED, AUTO_MEASURED_ON, autoLine, hasAuto } from "../lib/auto";
-import { AutoUsage } from "../components/AutoUsage";
 import { KEEP_CLIPS_HINT, KEEP_CLIPS_LABEL, hearingModelHint, hearingModelName, keyTerms, keyTermsHint, keyTermsText } from "../lib/voiceHearing";
 
 // The iPhone app's pairing code (and its QR library) only in the app: the web UI has no token.
@@ -175,8 +173,6 @@ type Page = { id: string; label: string; needsConfig?: boolean };
 export function settingsGroups(
   editable: boolean,
   web: boolean,
-  /** The daemon has Auto (API 34): its page is listed. Below that there is no trace of it. */
-  auto = false,
 ): { title: string; pages: Page[] }[] {
   const config = (id: string, label: string): Page => ({
     id,
@@ -189,7 +185,6 @@ export function settingsGroups(
       pages: editable
         ? [
             config("general", "General"),
-            ...(auto ? [config("auto", "Auto")] : []),
             config("features", "Features"),
             config("agents", "Agents"),
             config("providers", "Providers"),
@@ -292,7 +287,7 @@ export function Settings({
     [client],
   );
 
-  const groups = settingsGroups(editable, WEB, hasAuto(api));
+  const groups = settingsGroups(editable, WEB);
   const pages = groups.flatMap((group) => group.pages);
   const page = pages.find((p) => p.id === section) ?? pages[0];
 
@@ -305,12 +300,6 @@ export function Settings({
     );
   } else if (config && page.id === "general") {
     body = <GeneralSection config={config} change={change} />;
-  } else if (config && page.id === "auto") {
-    body = config.auto ? (
-      <AutoSection config={config} change={change} busy={busy} />
-    ) : (
-      <TooOld id="auto" title="Auto" />
-    );
   } else if (config && page.id === "features") {
     body = <FeaturesSection config={config} change={change} busy={busy} />;
   } else if (config && page.id === "agents") {
@@ -632,9 +621,6 @@ function GeneralSection({
   config: ConfigState;
   change: (changes: Record<string, unknown>) => Promise<void>;
 }) {
-  const { health } = useGary();
-  const autoApi = hasAuto(health.api);
-  const defaultAuto = autoApi && config.auto?.default === true;
   return (
     <Section
       id="general"
@@ -642,23 +628,11 @@ function GeneralSection({
       intro="What a new chat starts with."
       info="A session can change its own model and effort; this is where a new one starts."
     >
-      <Row
-        label="Default model"
-        hint={defaultAuto ? `Auto: ${autoLine(config.auto?.resolved)}. Settings > Auto changes them.` : undefined}
-      >
+      <Row label="Default model">
         <ModelPicker
           key={config.providers?.subscription ?? "-"}
-          model={defaultAuto ? AUTO : config.model}
-          auto={autoApi && Boolean(config.auto)}
-          testId="default-model-picker"
-          onPick={(model) =>
-            // Auto is "new chats start in Auto"; the default model itself stays what it was
-            void change(
-              model === AUTO
-                ? { auto: { default: true } }
-                : { model, ...(defaultAuto ? { auto: { default: false } } : {}) },
-            ).then(forgetModels)
-          }
+          model={config.model}
+          onPick={(model) => void change({ model })}
         />
       </Row>
       <Row label="Default effort" hint="How hard the model thinks first.">
@@ -777,106 +751,6 @@ const VOICE_LANGUAGES: [string, string][] = [
   ["ja", "Japanese"],
   ["zh", "Chinese"],
 ];
-
-/** Settings > Auto: which models answer in Auto, and what it did. The line says only what
- * docs/evals.md measured. */
-function AutoSection({
-  config,
-  change,
-  busy,
-}: {
-  config: ConfigState;
-  change: (changes: Record<string, unknown>) => Promise<void>;
-  busy: boolean;
-}) {
-  const { client } = useGary();
-  const auto = config.auto!;
-  const now = auto.resolved;
-  const usage = useCached(cacheKey(client, "auto:usage"), () => client.usage(7), [client, auto.fast, auto.smart], 20_000);
-  const used = usage.data?.auto;
-  // the pickers read "Auto"'s line from the model list: it is read again after a change
-  const send = (changes: Record<string, unknown>) => void change({ auto: changes }).then(forgetModels);
-  return (
-    <Section
-      id="auto"
-      title="Auto"
-      intro="Pick Auto where you pick a model. A fast model answers each message, and hands the ones it judges hard to a smart model."
-    >
-      <p className="fine auto-measured" data-testid="auto-measured">
-        {AUTO_MEASURED}
-      </p>
-      <p className="fine auto-measured" data-testid="auto-measured-on">
-        {AUTO_MEASURED_ON}
-      </p>
-      <h3 className="ssub">Who answers</h3>
-      <Row
-        label="Fast model"
-        wide
-        hint={
-          auto.fast
-            ? "Answers first, and decides whether the message is for the smart model."
-            : now.fast
-              ? `Automatic: ${modelLabel(now.fast)}, the small model of the smart model's provider.`
-              : "Automatic finds none for this provider. Choose one, or Auto cannot be picked."
-        }
-      >
-        <ModelPicker
-          model={auto.fast}
-          choices={[{ value: "", label: now.fast ? `Automatic (${modelLabel(now.fast)})` : "Automatic" }]}
-          testId="auto-fast-picker"
-          onPick={(picked) => send({ fast: picked })}
-        />
-      </Row>
-      <Row label="Fast model effort" hint="Lower is faster. Low unless you say otherwise.">
-        <EffortPicker
-          effort={auto.fast_effort || null}
-          unset={`Automatic (${now.fast_effort || "low"})`}
-          testId="auto-fast-effort"
-          onPick={(picked) => send({ fast_effort: picked ?? "" })}
-        />
-      </Row>
-      <Row
-        label="Smart model"
-        wide
-        hint={
-          auto.smart
-            ? "Answers what the fast model hands over, and the messages you send to it."
-            : `The default model, ${modelLabel(config.model)}, answers what the fast model hands over.`
-        }
-      >
-        <ModelPicker
-          model={auto.smart}
-          choices={[{ value: "", label: `Default model (${modelLabel(config.model)})` }]}
-          testId="auto-smart-picker"
-          onPick={(picked) => send({ smart: picked })}
-        />
-      </Row>
-      <Row label="Smart model effort" hint="How hard it thinks once a message is handed over.">
-        <EffortPicker
-          effort={auto.smart_effort || null}
-          unset="Same as the chat"
-          testId="auto-smart-effort"
-          onPick={(picked) => send({ smart_effort: picked ?? "" })}
-        />
-      </Row>
-      <Row label="New chats start in Auto" hint="Off: a new chat uses the default model, as before.">
-        <Switch
-          on={auto.default}
-          disabled={busy || !now.fast}
-          label="New chats start in Auto"
-          onChange={(on) => send({ default: on })}
-          testId="auto-default"
-        />
-      </Row>
-      {used && (
-        <>
-          <h3 className="ssub">What it did</h3>
-          <AutoUsage week={used.week} month={used.month} bare />
-        </>
-      )}
-    </Section>
-  );
-}
 
 /** Settings > Voice: on or off, the ElevenLabs key, the voice, the language, how it looks. */
 function VoiceSection({
@@ -1642,7 +1516,6 @@ function AgentsSection({
   change: (changes: Record<string, unknown>) => Promise<void>;
 }) {
   const agents = config.agents ?? [];
-  const { health } = useGary();
   const [editing, setEditing] = useState<AgentRow | "new" | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   return (
@@ -1675,9 +1548,6 @@ function AgentsSection({
               <b>{agent.name}</b> <span className="fine mono">{agent.id}</span>
               <br />
               <span className="fine">
-                {hasAuto(health.api) && (agent.auto ?? config.auto?.default) === true && agent.id !== "gary"
-                  ? "Auto · "
-                  : ""}
                 {agent.model
                   ? modelLabel(agent.model)
                   : `${modelLabel(config.model)} (default)`}
@@ -1787,15 +1657,9 @@ function AgentForm({
   const [name, setName] = useState(agent?.name ?? "");
   const [colour, setColour] = useState(agent?.colour ?? SWATCHES[0]);
   const [model, setModel] = useState<string | null>(agent?.model ?? null);
-  const { health } = useGary();
-  const autoApi = hasAuto(health.api) && defaults.auto !== undefined;
-  // true: this agent's new chats start in Auto; false: they do not; null: they follow the default
-  const [auto, setAuto] = useState<boolean | null>(agent?.auto ?? null);
   const [effort, setEffort] = useState<string | null>(agent?.effort ?? null);
   const [bank, setBank] = useState(agent?.bank ?? "");
   const [prompt, setPrompt] = useState(agent?.prompt_text ?? "");
-  // Auto is on for this agent: its own setting, else what new chats start in
-  const agentAuto = autoApi && (auto ?? defaults.auto?.default === true);
   const id = agent?.id ?? slug(name);
   const clash = !agent && taken.includes(id);
   const valid =
@@ -1817,7 +1681,6 @@ function AgentForm({
               name: name.trim(),
               colour: colour.toLowerCase(),
               model,
-              ...(autoApi ? { auto } : {}),
               effort,
               bank: bank.trim() || null,
               prompt_text: prompt,
@@ -1888,49 +1751,18 @@ function AgentForm({
             }
           >
             <div className="btns">
-              <ModelPicker
-                model={agentAuto ? AUTO : (model ?? defaults.model)}
-                auto={autoApi}
-                testId="agent-model-picker"
-                onPick={(picked) => {
-                  if (picked === AUTO) {
-                    setAuto(true);
-                    return;
-                  }
-                  setModel(picked);
-                  setAuto(defaults.auto?.default ? false : null);
-                }}
-              />
-              {(model || auto !== null) && (
+              <ModelPicker model={model ?? defaults.model} onPick={setModel} />
+              {model && (
                 <button
                   type="button"
                   {...part("button")} className="ab"
-                  onClick={() => {
-                    setModel(null);
-                    setAuto(null);
-                  }}
+                  onClick={() => setModel(null)}
                 >
                   Use the default
                 </button>
               )}
             </div>
           </Row>
-          {agentAuto && (
-            <Row
-              label="Smart model"
-              hint={
-                defaults.auto?.smart
-                  ? `Auto's smart model, ${modelLabel(defaults.auto.smart)} (Settings > Auto), is used before this.`
-                  : "What Auto hands hard messages to for this agent."
-              }
-            >
-              <ModelPicker
-                model={model ?? defaults.model}
-                testId="agent-smart-picker"
-                onPick={setModel}
-              />
-            </Row>
-          )}
           <Row label="Effort">
             <EffortPicker effort={effort} onPick={setEffort} />
           </Row>

@@ -15,7 +15,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from gary.agent import auto as auto_rules
 from gary.agent.compression import CompactionResult
 from gary.agent.events import (
     ApprovalNeeded,
@@ -67,13 +66,10 @@ class LocalBackend:
             known = ", ".join(self.config.agents)
             raise ConfigError(t("cli.no_agent", agent=agent_id, known=known))
         chosen = self.config.agent(agent_id)
-        # "auto", or no model when the agent's new chats start in Auto (docs/design/auto.md)
-        model, auto = auto_rules.new_chat(self.config, agent_id, model or "")
         session = self.store.create_session(
-            model=model,
+            model=model or str(chosen.model),
             cwd=cwd,
             profile=self.config.profile if agent_id == DEFAULT_AGENT else agent_id,
-            auto=auto,
         )
         if chosen.effort and chosen.effort != self.config.effort:
             self.store.set_effort(session.id, chosen.effort)
@@ -127,17 +123,9 @@ class LocalBackend:
         return Catalog(self.config).refresh()
 
     async def set_model(self, session_id: str, model: str) -> Session:
-        """A model for the chat, or "auto" (the smart model is then its model)."""
-        auto = model == auto_rules.AUTO
-        if auto:
-            found = self.store.get_session(session_id)
-            agent_id = self.config.agent(found.profile if found else None).id
-            model, _ = auto_rules.new_chat(self.config, agent_id, auto_rules.AUTO)
-            self.runtime.providers.resolve(auto_rules.fast_model(self.config, model))
         parse_model(model)
         self.runtime.providers.resolve(model)
         self.store.set_model(session_id, model)
-        self.store.set_auto(session_id, auto)
         session = self.store.get_session(session_id)
         assert session is not None
         return session
@@ -148,12 +136,6 @@ class LocalBackend:
         session = self.store.get_session(session_id)
         assert session is not None
         return session
-
-    async def auto_usage(self) -> dict[str, Any]:
-        """What Auto did this week (``GET /v1/usage``'s ``auto.week``)."""
-        from gary.store import week_start
-
-        return self.store.auto_since(week_start().timestamp())
 
     async def usage(self, session_id: str) -> tuple[UsageTotals, UsageTotals, float]:
         from gary.store import week_start
@@ -175,14 +157,11 @@ class LocalBackend:
         preface: list[str] | None = None,
         step: dict[str, str] | None = None,
         voice: bool = False,
-        route: str = "",
     ) -> AsyncIterator[Event]:
         """``attachments``: ids from ``upload``, sent with this message. ``preface``: texts put
         before it (skills the caller loads; never the speaker's words). ``step``: a next step
         the owner picked (``{label, prompt, action}``): its prompt is sent, its label shown.
-        ``voice``: the message was spoken and the answer will be read aloud. ``route``: in an
-        Auto chat, who answers this one (smart, fast, or again: the smart model, about the last
-        message)."""
+        ``voice``: the message was spoken and the answer will be read aloud."""
         session = self.store.get_session(session_id)
         agent = self.runtime.agent_for(session.profile if session else None)
         blocks = self._claim(session_id, attachments) if attachments else None
@@ -202,7 +181,6 @@ class LocalBackend:
             preface=before,
             label=label,
             voice=voice,
-            route=route,
         )
 
     async def upload(self, name: str, data: bytes, media_type: str | None = None) -> str:
@@ -479,7 +457,6 @@ class RemoteBackend:
             todos=data.get("todos"),
             context_files=data.get("context_files"),
             pinned_at=data.get("pinned_at"),
-            auto=bool(data.get("auto")),  # an older daemon has no Auto
         )
 
     async def create_session(
@@ -566,10 +543,6 @@ class RemoteBackend:
 
         return totals(session["usage"]), totals(week["week"]), float(week["week_start"])
 
-    async def auto_usage(self) -> dict[str, Any]:
-        data = await self._json("GET", "/v1/usage", params={"days": 1})
-        return dict((data.get("auto") or {}).get("week") or {})
-
     async def upload(self, name: str, data: bytes, media_type: str | None = None) -> str:
         """``POST /v1/uploads``: the file waits in the daemon for the next message. Its id."""
         from urllib.parse import quote
@@ -590,7 +563,6 @@ class RemoteBackend:
         preface: list[str] | None = None,
         step: dict[str, str] | None = None,
         voice: bool = False,
-        route: str = "",
     ) -> AsyncIterator[Event]:
         """Send a message and stream the turn. When the daemon is busy with a turn of its own
         in this session (a background process ended and Gary looks at it), that turn is shown
@@ -599,7 +571,7 @@ class RemoteBackend:
         for _ in range(3):
             busy = False
             async for event in self._post_turn(
-                session_id, text, cwd, attachments, preface, step, voice, route
+                session_id, text, cwd, attachments, preface, step, voice
             ):
                 if isinstance(event, TurnError) and event.message.startswith(BUSY):
                     busy = True
@@ -625,7 +597,6 @@ class RemoteBackend:
         preface: list[str] | None = None,
         step: dict[str, str] | None = None,
         voice: bool = False,
-        route: str = "",
     ) -> AsyncIterator[Event]:
         body: dict[str, Any] = {"text": text, "cwd": str(cwd)}
         if step is not None:
@@ -639,8 +610,6 @@ class RemoteBackend:
             body["preface"] = list(preface)
         if voice:
             body["voice"] = True
-        if route:
-            body["auto"] = route
         async for event in self._stream("POST", f"/v1/sessions/{session_id}/turns", body):
             yield event
 
