@@ -35,7 +35,7 @@ LAUNCHER = Path(sandbox.__file__).with_name("launcher.py")
 held = pytest.mark.skipif(
     not sandbox.can_read_only(), reason="needs Linux with Landlock on x86_64 or aarch64"
 )
-# the phase's own ports (docs/PROMPT-themes-voice.md, phase 11): fakes that must hear nothing
+# the phase's own ports (docs/config.md, Voice): fakes that must hear nothing
 TCP_PORT, UDP_PORT = 7608, 7609
 CANARY = "FAKE-SECRET-41c9aa"
 

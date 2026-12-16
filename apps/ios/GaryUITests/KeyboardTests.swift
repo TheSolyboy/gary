@@ -95,7 +95,10 @@ final class KeyboardTests: XCTestCase {
     }
 
     @MainActor
-    private func waitForNoKeyboard(_ app: XCUIApplication, timeout: TimeInterval = 3) -> Bool {
+    /// Ten seconds, not three: on a loaded CI simulator one look at the screen can take seconds,
+    /// and three made this fail in most runs with the keyboard on its way out. A keyboard that
+    /// really stays up is still there after ten.
+    private func waitForNoKeyboard(_ app: XCUIApplication, timeout: TimeInterval = 10) -> Bool {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
         return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
     }

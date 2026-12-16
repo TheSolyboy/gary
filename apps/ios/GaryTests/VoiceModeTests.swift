@@ -490,7 +490,7 @@ struct VoiceDriverTests {
         #expect(r.driver.state.phase == .listening)
     }
 
-    // Voice round four, from the phone's trace (docs/PROMPT-themes-voice.md): what he says while a
+    // Voice round four, from the phone's trace: what he says while a
     // clip is on its way is heard, and a room that stays louder after him does not keep it hearing.
 
     @Test func theTraceAFaintSoundIsSentAndHisSentenceThatStartsMeanwhileIsKept() async {

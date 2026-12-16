@@ -1,4 +1,4 @@
-"""Voice, fourth round (docs/PROMPT-themes-voice.md, phase 17): hearing him on a real phone.
+"""Voice, fourth round (docs/config.md, Voice): hearing him on a real phone.
 
 Speech to text is scribe_v2 by default and gets key terms with every clip (his own, then this
 home's names); kept recordings (off by default, the newest 20, gone when switched off); the

@@ -4,7 +4,7 @@ tests). Each case is a room and a voice as levels, one per 20 ms frame, with the
 detector gives (from gary/voice/ending.py) and what must hold for it: when he stopped talking,
 and how soon after that the message must have ended.
 
-The cases come from the phone's trace of voice round four (docs/PROMPT-themes-voice.md): a faint
+The cases come from the phone's trace of voice round four: a faint
 sound, a sentence that starts while the one before is being sent, a room that gets louder and
 stays so, a pause mid-sentence, music under speech, a steady noise that starts mid-sentence, the
 phone's gain rising after he stops.
