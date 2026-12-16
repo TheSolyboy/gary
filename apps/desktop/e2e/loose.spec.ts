@@ -104,6 +104,41 @@ for (const [width, height] of [
       await page.screenshot({ path: join(SHOTS, `model-menu-${width}.png`) });
     });
 
+    test("a theme that passes for Gary is listed without its name, and its card keeps inside the window", async ({ page }) => {
+      const headers = { Authorization: `Bearer ${TOKEN}` };
+      const list = await (await fetch(`${URL}/v1/themes`, { headers })).json();
+      const own = list.themes.find((t: { id: string }) => t.id === "gary").theme;
+      const lookalike = { ...own, name: "G\u0430ry", author: "someone" };
+      await page.route((u) => u.href.startsWith(URL) && u.pathname === "/v1/themes", (route) => {
+        if (route.request().method() !== "GET") return route.continue();
+        return route.fulfill({ json: { ...list, themes: [...list.themes, { id: "file/lookalike", source: "file", theme: lookalike }] } });
+      });
+      const base = { path: "", sha: "a".repeat(40), url: "", description: "Warm glass.", version: "1.0", installs: 3, created_at: "", updated_at: "", installed: false, update: false, has_css: false };
+      const themes = [
+        { ...base, id: "someone/own-look", repo: "someone/own-look", name: "Gary's own look", author: "someone", theme: { ...own, name: "Gary's own look", author: "someone" } },
+        { ...base, id: "someone/dusk", repo: "someone/dusk", name: "Dusk", author: "someone", theme: { ...own, name: "Dusk", author: "someone" } },
+      ];
+      await page.route((u) => u.href.startsWith(URL) && u.pathname === "/v1/themes/market", (route) => route.fulfill({ json: { themes, total: 2 } }));
+      await open(page, "/#/themes");
+      const installed = page.locator('[data-testid="theme-card"][data-id="file/lookalike"]');
+      await expect(installed.getByTestId("theme-problem")).toContainText("may not pass for Gary");
+      await expect(installed.getByTestId("theme-name")).toHaveText("a theme");
+      const refused = page.locator('[data-testid="market-card"][data-id="someone/own-look"]');
+      await expect(refused.getByTestId("theme-name")).toHaveText("A theme with a hidden name");
+      await expect(refused.getByTestId("theme-problem")).toContainText("may not pass for Gary");
+      await expect(refused.getByTestId("theme-install")).toHaveCount(0);
+      for (const card of [installed, refused]) {
+        const box = (await card.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+        expect(await card.evaluate((el) => el.scrollWidth > el.clientWidth + 1), "nothing runs out of the card").toBe(false);
+      }
+      await installed.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(SHOTS, `themes-refused-installed-${width}.png`) });
+      await refused.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(SHOTS, `themes-refused-market-${width}.png`) });
+    });
+
     test("Home's agent tile has no dash where a model's name would be", async ({ page }) => {
       // an agent whose model Gary does not name (it runs on the default one)
       await page.route(
