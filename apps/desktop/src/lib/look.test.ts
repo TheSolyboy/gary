@@ -174,6 +174,7 @@ const PACKAGE = {
   ...DEFAULT_THEME,
   gary_theme: 2,
   name: "Dusk",
+  author: "someone",
   background: { image: "bg.webp", fit: "tile", dim: 0.35, blur: 4 },
   layout: { messages: "plain", density: "compact" },
   buttons: { style: "outline", shape: "pill" },
@@ -202,7 +203,7 @@ describe("schema 2 in the app", () => {
   });
 
   it("a schema 2 theme with Gary's own everything is Gary's own look, colour for colour", () => {
-    const own = checkTheme({ ...DEFAULT_THEME, gary_theme: 2, ...DEFAULT_LOOK })!;
+    const own = checkTheme({ ...DEFAULT_THEME, gary_theme: 2, ...DEFAULT_LOOK }, true)!;
     expect(palette(own)).toEqual(palette(DEFAULT_THEME));
     expect(cssVariables(own)).toEqual(cssVariables(DEFAULT_THEME));
     expect(rootAttributes(own)).toEqual({});

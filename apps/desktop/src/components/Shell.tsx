@@ -428,7 +428,8 @@ function WayBackBar() {
   const active = list.data?.themes.find((t) => t.id === list.data?.active);
   // a theme is shown as a theme (its name in quotes, with its id), never in words that read as
   // Gary's own look
-  const theme = active && active.id !== DEFAULT_ID ? active : null;
+  // (one that cannot be worn, a problem or a name that passes for Gary, is not offered again)
+  const theme = active && active.id !== DEFAULT_ID && usable(active) ? active : null;
   const name = theme ? themeName(usable(theme)?.name) : null;
   const useOwn = async () => {
     setBusy(true);

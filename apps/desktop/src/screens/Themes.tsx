@@ -21,6 +21,9 @@ import {
   activeTheme,
   applyTheme,
   checkTheme,
+  entryProblem,
+  isOwn,
+  usable,
   endPreview,
   hasFiles,
   type Theme,
@@ -28,6 +31,7 @@ import {
   type ThemeList,
 } from "../lib/theme";
 import { OWN_LOOK, themeLabel, themeName } from "../lib/themeLabel";
+import { REFUSED_THEME_NAME, themeNameProblem } from "../lib/themeNames";
 import { hasThemes, themesKey, tookList, useThemeList, useWorn } from "../lib/themes";
 import { goPlain, useLook } from "../lib/look";
 import { part } from "../lib/parts";
@@ -64,7 +68,15 @@ export function nameOf(entry: ThemeEntry): string {
 /** How an installed entry is named on the screen: Gary's own look by the app's own words, any
  * other as a theme (its name in quotes, and its id beside it). */
 export function shownName(entry: ThemeEntry): string {
-  return entry.id === DEFAULT_ID ? OWN_LOOK : themeName(entry.theme?.name);
+  return entry.id === DEFAULT_ID ? OWN_LOOK : themeName(usable(entry)?.name);
+}
+
+/** Why a marketplace theme is not offered: its name or author, as listed or in its own JSON,
+ * passes for Gary or his own look. It then shows under the app's words and cannot be previewed
+ * or installed from here (GaryKit `MarketTheme.refusal` on the phone). */
+export function marketRefusal(t: MarketTheme): string | null {
+  const own = (t.theme ?? {}) as { name?: unknown; author?: unknown };
+  return themeNameProblem(t.name, t.author) ?? themeNameProblem(own.name, own.author);
 }
 
 /** Where a market answer that failed still carries the list from before (502 with `stale`). */
@@ -193,7 +205,7 @@ export function Themes() {
       put(themesKey(client), next, { persist: true });
       invalidate(themesKey(client));
       const entry = next.themes.find((t) => t.id === theme.id);
-      const checked = checkTheme(entry?.theme);
+      const checked = usable(entry);
       if (entry && checked && then) {
         if (then === "try") onlyForPreview.current = entry.id;
         preview(entry.id, checked, entry.rev);
@@ -206,7 +218,7 @@ export function Themes() {
       const yes = await askGary({
         title: "Remove this theme from Gary?",
         lines: [
-          entry ? (id === DEFAULT_ID ? OWN_LOOK : themeLabel(entry.theme?.name, id)) : id,
+          entry ? (id === DEFAULT_ID ? OWN_LOOK : themeLabel(usable(entry)?.name, id)) : id,
           entry?.source === "file" ? "Its file and the files in its folder are deleted for good." : "It can be installed again from the marketplace.",
         ],
         yes: "Remove",
@@ -325,7 +337,8 @@ export function Themes() {
           )}
           <div className="thm-grid">
             {installed.map((entry) => {
-              const theme = entry.problem ? null : checkTheme(entry.theme);
+              const theme = usable(entry);
+              const problem = entryProblem(entry);
               const active = list.data?.active === entry.id;
               const link = entry.source === "market" ? repoLink(entry.repo, entry.path, entry.sha) : null;
               return (
@@ -335,7 +348,7 @@ export function Themes() {
                   data-testid="theme-card"
                   data-id={entry.id}
                 >
-                  <ThemePreview theme={theme} name={shownName(entry)} />
+                  <ThemePreview theme={theme} name={shownName(entry)} own={isOwn(entry)} />
                   <div className="thm-body">
                     <div className="thm-name">
                       <b data-testid="theme-name">{shownName(entry)}</b>
@@ -385,9 +398,9 @@ export function Themes() {
                           </span>
                         ))}
                     </p>
-                    {entry.problem && (
+                    {problem && (
                       <p className="thm-problem" role="alert" data-testid="theme-problem">
-                        Can't be used: {entry.problem}
+                        Can't be used: {problem}
                       </p>
                     )}
                     <CardProblem problem={problems[entry.id]} />
@@ -579,12 +592,14 @@ function MarketCard({
   onPreview: () => void;
 }) {
   const link = typeof t.url === "string" && t.url.startsWith("https://github.com/") ? t.url : repoLink(t.repo, t.path, t.sha);
+  const refusal = marketRefusal(t);
+  const name = refusal ? REFUSED_THEME_NAME : themeName(t.name);
   return (
     <article className={`thm-card glass${previewed ? " pv" : ""}`} data-testid="market-card" data-id={t.id}>
-      <ThemePreview theme={t.theme} name={themeName(t.name)} />
+      <ThemePreview theme={refusal ? null : t.theme} name={name} />
       <div className="thm-body">
         <div className="thm-name">
-          <b data-testid="theme-name">{themeName(t.name)}</b>
+          <b data-testid="theme-name">{name}</b>
           {t.installed && !t.update && <i className="chip idle">installed</i>}
           {t.update && <i className="chip run">update</i>}
           {t.has_css && (
@@ -594,9 +609,9 @@ function MarketCard({
           )}
         </div>
         <p className="thm-by">
-          by {themeName(t.author)} · v{t.version} · {t.theme?.scheme}
+          {refusal ? "" : `by ${themeName(t.author)} · `}v{t.version} · {t.theme?.scheme}
         </p>
-        {t.description && <p className="thm-desc">{t.description}</p>}
+        {t.description && !refusal && <p className="thm-desc">{t.description}</p>}
         <p className="thm-meta mono">
           {installsText(t.installs)}
           {link ? (
@@ -616,6 +631,11 @@ function MarketCard({
             </span>
           )}
         </p>
+        {refusal && (
+          <p className="thm-problem" role="alert" data-testid="theme-problem">
+            Can't be installed: {refusal}
+          </p>
+        )}
         <CardProblem problem={problem} />
         {done && (
           <p className="thm-done" data-testid="theme-installed">
@@ -623,17 +643,17 @@ function MarketCard({
           </p>
         )}
         <div className="thm-acts">
-          {!t.installed && (
+          {!t.installed && !refusal && (
             <button {...part("button", "button-primary")} className="ab sm use" disabled={busy !== null} onClick={onInstall} data-testid="theme-install">
               {busy === t.id ? <Spinner /> : null} Install
             </button>
           )}
-          {t.update && (
+          {t.update && !refusal && (
             <button {...part("button", "button-primary")} className="ab sm use" disabled={busy !== null} onClick={onInstall} data-testid="theme-update">
               {busy === t.id ? <Spinner /> : null} Update
             </button>
           )}
-          {!previewed && (
+          {!previewed && !refusal && (
             <button {...part("button")} className="ab sm" onClick={onPreview} data-testid="market-preview">
               Preview
             </button>

@@ -23,6 +23,8 @@
  * the iPhone's memory stage can bundle it.
  */
 
+import { themeNameProblem } from "./themeNames";
+
 export type RGB = [number, number, number];
 
 export interface ThemeColors {
@@ -207,9 +209,9 @@ const text = (value: unknown, most: number): string | null =>
 /**
  * A theme as the daemon sends it, checked for shape: every colour a hex colour, every number a
  * finite number in its range, every font from the list. Returns a clean copy with nothing else
- * in it, or null.
+ * in it, or null. `own` for Gary's own theme, the only one that may carry his name.
  */
-export function checkTheme(value: unknown): Theme | null {
+export function checkTheme(value: unknown, own = false): Theme | null {
   if (!isObject(value) || (value.gary_theme !== 1 && value.gary_theme !== 2)) return null;
   const look = value.gary_theme === 2 ? checkLook(value) : null;
   if (value.gary_theme === 2 && !look) return null;
@@ -218,6 +220,9 @@ export function checkTheme(value: unknown): Theme | null {
   const description = text(value.description ?? "", 140);
   const version = text(value.version ?? "1.0", 14);
   if (!name || author === null || description === null || version === null) return null;
+  // a name or an author that passes for Gary is the daemon's to refuse; one it let through (an
+  // older daemon, a file changed under it) is still not worn or shown here. Gary's own may.
+  if (!own && themeNameProblem(name, author)) return null;
   if (value.scheme !== "dark" && value.scheme !== "light") return null;
   const colors = value.colors;
   const fonts = value.fonts;
@@ -264,7 +269,20 @@ export function checkTheme(value: unknown): Theme | null {
 /** The theme of a list entry that can be applied, or null (a `problem`, or a bad shape). */
 export function usable(entry: ThemeEntry | undefined | null): Theme | null {
   if (!entry || entry.problem) return null;
-  return checkTheme(entry.theme);
+  return checkTheme(entry.theme, isOwn(entry));
+}
+
+/** Gary's own theme as the daemon lists it. */
+export function isOwn(entry: ThemeEntry): boolean {
+  return entry.id === DEFAULT_ID && entry.source === "builtin";
+}
+
+/** Why an entry may not be used or shown under its own name: the daemon's `problem`, or its name
+ * or author passes for Gary or his own look (the daemon's rule, held here as well). */
+export function entryProblem(entry: ThemeEntry): string | null {
+  if (entry.problem) return entry.problem;
+  if (isOwn(entry) || !isObject(entry.theme)) return null;
+  return themeNameProblem(entry.theme.name, entry.theme.author);
 }
 
 // --- colours -------------------------------------------------------------------------------------
@@ -669,7 +687,7 @@ export function applyTheme(
   value: unknown,
   options: { preview?: boolean; rev?: string } = {},
 ): boolean {
-  const theme = checkTheme(value);
+  const theme = checkTheme(value, id === DEFAULT_ID);
   if (!theme) return false;
   const rev = typeof options.rev === "string" && /^[0-9a-f]{1,64}$/.test(options.rev) ? options.rev : "";
   const same = id === currentId && rev === currentRev && JSON.stringify(theme) === JSON.stringify(currentTheme);
@@ -721,7 +739,7 @@ export function restoreTheme(): void {
     const raw = storage()?.getItem(STORE_KEY);
     if (!raw) return;
     const stored = JSON.parse(raw) as Partial<Stored>;
-    const theme = checkTheme(stored.theme);
+    const theme = checkTheme(stored.theme, stored.id === DEFAULT_ID);
     if (!theme || typeof stored.id !== "string") return;
     currentId = stored.id;
     currentRev = typeof stored.rev === "string" ? stored.rev : "";

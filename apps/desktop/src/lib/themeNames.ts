@@ -120,3 +120,19 @@ export function passesForGary(text: string): string {
   }
   return mixed(text);
 }
+
+/** The sentence for a theme whose name or author is refused, or null when both are fine: what the
+ * app shows where the daemon's `problem` would be (GaryKit `themeNameProblem` on the phone). */
+export function themeNameProblem(name: unknown, author: unknown): string | null {
+  for (const [what, text] of [
+    ["name", name],
+    ["author", author],
+  ] as const) {
+    const why = typeof text === "string" ? passesForGary(text) : "";
+    if (why) return `The ${what} may not pass for Gary or his own look: ${why}.`;
+  }
+  return null;
+}
+
+/** What a theme is called where its own name may not be shown. */
+export const REFUSED_THEME_NAME = "A theme with a hidden name";

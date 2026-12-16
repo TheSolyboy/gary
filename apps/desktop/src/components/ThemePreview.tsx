@@ -48,9 +48,9 @@ export function previewVariables(theme: Theme): Record<string, string> {
   return vars;
 }
 
-export function ThemePreview({ theme, name, small }: { theme: unknown; name: string; small?: boolean }) {
+export function ThemePreview({ theme, name, small, own }: { theme: unknown; name: string; small?: boolean; own?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const checked = checkTheme(theme);
+  const checked = checkTheme(theme, own);
   const key = checked ? JSON.stringify(checked) : "";
   useLayoutEffect(() => {
     const el = ref.current;

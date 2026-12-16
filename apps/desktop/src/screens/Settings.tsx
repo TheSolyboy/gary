@@ -3197,7 +3197,7 @@ function AppearanceSection() {
       info="A theme changes the colours, the fonts and the corners, and can change the layout too. Pick one on the Themes screen, or make your own. Ctrl Shift 0 wears Gary's own look in this window whatever the theme."
     >
       <div className="set-theme" data-testid="appearance-theme">
-        <ThemePreview theme={worn.theme} name={worn.id === DEFAULT_ID ? OWN_LOOK : themeName(worn.theme.name)} small />
+        <ThemePreview theme={worn.theme} name={worn.id === DEFAULT_ID ? OWN_LOOK : themeName(worn.theme.name)} small own={worn.id === DEFAULT_ID} />
         <div className="set-theme-text">
           <b data-testid="appearance-theme-name">{worn.id === DEFAULT_ID ? OWN_LOOK : themeName(worn.theme.name)}</b>
           <span className="fine">

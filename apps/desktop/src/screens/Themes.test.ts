@@ -2,13 +2,73 @@ import { describe, expect, it } from "vitest";
 import { previewVariables } from "../components/ThemePreview";
 import { ApiError } from "../lib/api";
 import { DEFAULT_THEME, type ThemeEntry } from "../lib/theme";
-import { installErrors, installsText, orderInstalled, repoLink, staleList } from "./Themes";
+import { applyTheme, activeTheme, checkTheme, entryProblem, usable } from "../lib/theme";
+import type { MarketTheme } from "../lib/api";
+import { installErrors, installsText, marketRefusal, orderInstalled, repoLink, shownName, staleList } from "./Themes";
 
 const entry = (id: string, name: string, problem?: string): ThemeEntry => ({
   id,
   source: id === "gary" ? "builtin" : "market",
   theme: problem ? null : { ...DEFAULT_THEME, name },
   ...(problem ? { problem } : {}),
+});
+
+describe("a theme whose name or author passes for Gary (an older daemon let it through)", () => {
+  // a Cyrillic a in Gary, the built-in look's own words, and a fine name by an author who is not
+  const LOOKALIKE = "G\u0430ry";
+  const cases: [string, string, string][] = [
+    [LOOKALIKE, "someone", "name"],
+    ["Gary's own look", "someone", "name"],
+    ["The default theme", "someone", "name"],
+    ["Dusk", "Official", "author"],
+    ["Dusk", "gary", "author"],
+  ];
+
+  it("is no theme to the app, unless it is Gary's own", () => {
+    for (const [name, author] of cases) {
+      expect(checkTheme({ ...DEFAULT_THEME, name, author }), `${name} by ${author}`).toBeNull();
+    }
+    expect(checkTheme({ ...DEFAULT_THEME, name: "Dusk", author: "someone" })).not.toBeNull();
+    expect(checkTheme(DEFAULT_THEME)).toBeNull();
+    expect(checkTheme(DEFAULT_THEME, true)).not.toBeNull();
+  });
+
+  it("is listed without its name, with the reason, and cannot be used", () => {
+    for (const [name, author, what] of cases) {
+      const listed: ThemeEntry = { id: "file/lookalike", source: "file", theme: { ...DEFAULT_THEME, name, author } };
+      expect(usable(listed)).toBeNull();
+      expect(shownName(listed)).toBe("a theme");
+      expect(entryProblem(listed)).toMatch(new RegExp(`^The ${what} may not pass for Gary or his own look: `));
+      expect(entryProblem(listed)).not.toContain(LOOKALIKE);
+    }
+    const own: ThemeEntry = { id: "gary", source: "builtin", theme: DEFAULT_THEME };
+    expect(usable(own)).not.toBeNull();
+    expect(entryProblem(own)).toBeNull();
+    expect(shownName(own)).toBe("Gary's own look");
+    // the id "gary" on a theme that is not the built-in one earns nothing
+    const posing: ThemeEntry = { id: "gary", source: "file", theme: DEFAULT_THEME };
+    expect(usable(posing)).toBeNull();
+    const fine: ThemeEntry = { id: "a/dusk", source: "market", theme: { ...DEFAULT_THEME, name: "Dusk", author: "someone" } };
+    expect(entryProblem(fine)).toBeNull();
+    expect(shownName(fine)).toBe("\u201cDusk\u201d");
+  });
+
+  it("is never worn, as a preview or for good", () => {
+    const before = activeTheme().id;
+    expect(applyTheme("file/lookalike", { ...DEFAULT_THEME, name: LOOKALIKE, author: "someone" }, { preview: true })).toBe(false);
+    expect(applyTheme("a/dusk", { ...DEFAULT_THEME, name: "Dusk", author: "Official" })).toBe(false);
+    expect(activeTheme().id).toBe(before);
+  });
+
+  it("is not offered in the marketplace, whether the listing or the theme's own JSON says it", () => {
+    const market = (name: string, author: string, own: Partial<typeof DEFAULT_THEME> = {}) =>
+      ({ id: "x/y", name, author, theme: { ...DEFAULT_THEME, name: "Dusk", author: "someone", ...own } }) as MarketTheme;
+    expect(marketRefusal(market("Dusk", "someone"))).toBeNull();
+    expect(marketRefusal(market("Gary's own look", "someone"))).toMatch(/^The name may not pass for Gary/);
+    expect(marketRefusal(market("Dusk", "Official"))).toMatch(/^The author may not pass for Gary/);
+    expect(marketRefusal(market("Dusk", "someone", { name: LOOKALIKE }))).toMatch(/^The name may not pass for Gary/);
+    expect(marketRefusal(market("Dusk", "someone", { author: "default" }))).toMatch(/^The author may not pass for Gary/);
+  });
 });
 
 describe("the Themes screen", () => {

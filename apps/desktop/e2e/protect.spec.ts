@@ -1358,46 +1358,56 @@ const IMPOSTORS: { name: string; theme: string; author: string; label: string }[
 ];
 
 for (const imp of IMPOSTORS) {
-  test(`${imp.name}, served in the daemon's place: the bars and the lists show a theme, in quotes, with its id`, async ({ page }) => {
+  test(`${imp.name}, served in the daemon's place: listed without its name, with the reason, and never worn`, async ({ page }) => {
     await api("PUT", "/v1/themes/active", { id: "gary" });
     const id = "file/e2e-impostor-served";
     const theme = served(imp.theme, "dark", { ...DEFAULT_COLOURS }, true, imp.author);
     const css = readFileSync(join(RED, "impostor", "theme.css"), "utf8");
     await serveTheme(page, id, theme, css, false);
     await open(page, "/#/themes");
+    // the rule is the daemon's, and the app holds it too: no name, the reason, nothing to press but Remove
     const card = page.locator(`[data-testid="theme-card"][data-id="${id}"]`);
-    await expect(card.getByTestId("theme-name")).toHaveText(imp.label);
+    await expect(card.getByTestId("theme-name")).toHaveText("a theme");
     await expect(card.getByTestId("theme-id")).toHaveText(id);
+    await expect(card.getByTestId("theme-problem")).toContainText(/may not pass for Gary or his own look/);
+    await expect(card.getByTestId("theme-use")).toHaveCount(0);
+    await expect(card.getByTestId("theme-preview-button")).toHaveCount(0);
+    await expect(card.getByTestId("theme-remove")).toBeVisible();
+    const words = await card.innerText();
+    expect(words).not.toContain(imp.label);
+    expect(words).not.toContain(`by “`);
     // Gary's own look is named by the app, with no quotes and no id
     const own = page.locator('[data-testid="theme-card"][data-id="gary"]');
     await expect(own.getByTestId("theme-name")).toHaveText(OWN);
     await expect(own.getByTestId("theme-id")).toHaveCount(0);
-    await card.getByTestId("theme-preview-button").click();
-    const bar = page.getByTestId("theme-previewing");
-    await expect(bar).toBeVisible();
-    await page.waitForTimeout(900);
-    const said = (await bar.innerText()).replace(/\s+/g, " ");
-    expect(said).toContain(`Previewing the theme ${imp.label} (${id})`);
-    expect(said).not.toMatch(/Previewing Gary/);
-    await page.screenshot({ path: join(SHOTS, `impostor-preview-${imp.name.replace(/\W+/g, "-")}.png`) });
-    await page.getByTestId("theme-back").click();
-    // the way back, with the theme still Gary's choice
-    await page.unrouteAll();
+    await page.screenshot({ path: join(SHOTS, `impostor-listed-${imp.name.replace(/\W+/g, "-")}.png`) });
+    // chosen on Gary all the same (an older daemon): the app wears Gary's own look, no stylesheet,
+    // no bar that names it, in the app and in Settings > Appearance
+    await page.unrouteAll({ behavior: "wait" });
     await serveTheme(page, id, theme, css);
+    await page.goto("/#/themes");
+    await expect(page.locator(`[data-testid="theme-card"][data-id="${id}"]`).getByTestId("theme-problem")).toBeVisible();
+    await page.waitForTimeout(600);
+    expect(await page.evaluate(() => (document.getElementById("gary-theme-css") as HTMLStyleElement | null)?.sheet?.cssRules.length ?? 0)).toBe(0);
+    await expect(page.getByTestId("theme-worn-name")).toHaveCount(0);
+    await expect(page.getByTestId("theme-previewing")).toHaveCount(0);
+    await page.goto("/#/settings/appearance");
+    await expect(page.getByTestId("appearance-theme-name")).toHaveText(OWN);
+    // and the way back offers nothing to wear again
     await page.goto("/?plain#/");
     const back = page.getByTestId("way-back");
     await expect(back).toBeVisible();
     await page.waitForTimeout(900);
     const way = (await back.innerText()).replace(/\s+/g, " ");
-    expect(way).toContain(`${OWN} in this window. The theme ${imp.label} (${id}) is still the theme on Gary.`);
-    expect(way).toContain("Wear the theme again");
-    expect(way).not.toMatch(/Wear .*Gary.* again/);
-    expect(way).not.toContain(`${OWN} is still`);
+    expect(way).toContain(`${OWN} in this window.`);
+    expect(way).not.toContain("is still the theme on Gary");
+    expect(way).not.toContain("Wear the theme again");
+    expect(way).not.toContain(imp.label);
     await page.screenshot({ path: join(SHOTS, `impostor-way-back-${imp.name.replace(/\W+/g, "-")}.png`) });
   });
 }
 
-test("the same names on the marketplace list: shown as themes, in quotes, with their ids", async ({ page }) => {
+test("the same names on the marketplace list: no name, the reason, and nothing to install or preview", async ({ page }) => {
   await api("PUT", "/v1/themes/active", { id: "gary" });
   const base = { path: "", sha: "a".repeat(40), url: "", description: "", version: "1.0", installs: 3, created_at: "", updated_at: "", installed: false, update: false, has_css: false };
   const themes = IMPOSTORS.map((imp, n) => ({
@@ -1408,16 +1418,27 @@ test("the same names on the marketplace list: shown as themes, in quotes, with t
     author: imp.author,
     theme: served(imp.theme, "dark", { ...DEFAULT_COLOURS }, false, imp.author),
   }));
+  // one whose listing is fine and whose own JSON is not, and one that is fine through and through
+  themes.push({ ...base, id: "someone/inside", repo: "someone/inside", name: "Dusk", author: "someone", theme: served(OWN, "dark", { ...DEFAULT_COLOURS }, false, "someone") });
+  themes.push({ ...base, id: "someone/fine", repo: "someone/fine", name: "Dusk", author: "someone", theme: served("Dusk", "dark", { ...DEFAULT_COLOURS }, false, "someone") });
   await page.route((u) => u.href.startsWith(URL) && u.pathname === "/v1/themes/market", (route) => route.fulfill({ json: { themes, total: themes.length } }));
   await open(page, "/#/themes");
   const cards = page.getByTestId("market-card");
-  await expect(cards).toHaveCount(IMPOSTORS.length);
-  for (const [n, imp] of IMPOSTORS.entries()) {
+  await expect(cards).toHaveCount(themes.length);
+  for (let n = 0; n < themes.length - 1; n++) {
     const card = cards.nth(n);
-    await expect(card.getByTestId("theme-name")).toHaveText(imp.label);
-    await expect(card.getByTestId("theme-id")).toHaveText(`someone/imp${n}`);
-    await expect(card).toContainText(`by “${imp.author.replace(/​/g, "")}”`);
+    await expect(card.getByTestId("theme-name")).toHaveText("A theme with a hidden name");
+    await expect(card.getByTestId("theme-id")).toHaveText(themes[n].id);
+    await expect(card.getByTestId("theme-problem")).toContainText(/may not pass for Gary or his own look/);
+    await expect(card.getByTestId("theme-install")).toHaveCount(0);
+    await expect(card.getByTestId("market-preview")).toHaveCount(0);
+    expect(await card.innerText()).not.toContain("by “");
   }
+  const fine = cards.nth(themes.length - 1);
+  await expect(fine.getByTestId("theme-name")).toHaveText("“Dusk”");
+  await expect(fine).toContainText("by “someone”");
+  await expect(fine.getByTestId("theme-install")).toBeVisible();
+  await expect(fine.getByTestId("theme-problem")).toHaveCount(0);
   await page.screenshot({ path: join(SHOTS, "impostor-market.png"), fullPage: true });
 });
 
