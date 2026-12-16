@@ -486,6 +486,9 @@ final class AppModel {
     /// Whether this Gary has voice mode (API 25).
     var canVoice: Bool { hasVoiceMode(health?.api) }
 
+    /// Whether this Gary has Auto (API 34). Below that no Auto control is drawn anywhere.
+    var canAuto: Bool { hasAuto(health?.api) }
+
     /// Where the Talk with Gary button stands. The composer's own state (a draft, files, a
     /// dictation) is not asked: the button is drawn in every chat and on Home whatever they hold.
     func talk(busy: Bool) -> TalkState {

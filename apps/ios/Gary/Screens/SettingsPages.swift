@@ -22,7 +22,7 @@ struct SettingsPageView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             if page.needsConfig { await app.loadConfig() }
-            if page == .general || page == .agents || page == .tools { await app.loadModels() }
+            if page == .general || page == .auto || page == .agents || page == .tools { await app.loadModels() }
         }
         .refreshable { if page.needsConfig { await app.loadConfig() } }
     }
@@ -62,6 +62,7 @@ struct SettingsPageView: View {
         } else {
             switch page {
             case .general: GeneralPage(config: app.config!)
+            case .auto: AutoPage(config: app.config!)
             case .features: FeaturesPage(config: app.config!)
             case .agents: AgentsPage(config: app.config!)
             case .providers: ProvidersPage(config: app.config!)
@@ -305,8 +306,12 @@ struct GeneralPage: View {
 
     var body: some View {
         Section {
-            ModelChoice(title: "Default model", selection: config.model) { model in
-                if let model { Task { await app.changeConfig(["model": .string(model)]) } }
+            if app.canAuto, let auto = config.auto {
+                DefaultModelChoice(config: config, auto: auto)
+            } else {
+                ModelChoice(title: "Default model", selection: config.model) { model in
+                    if let model { Task { await app.changeConfig(["model": .string(model)]) } }
+                }
             }
             Picker(selection: Binding(
                 get: { config.effort ?? "" },
@@ -371,6 +376,170 @@ struct GeneralPage: View {
 
     private func save(_ list: [String]) {
         Task { await app.changeConfig(["fallback": .array(list.map { .string($0) })]) }
+    }
+}
+
+/// Settings > General's default model with "Auto" first (API 34): picking Auto makes new chats
+/// start in Auto (`[auto] default`), picking a model makes them start on it.
+struct DefaultModelChoice: View {
+    let config: ConfigState
+    let auto: AutoConfig
+    @Environment(AppModel.self) private var app
+
+    private var usable: Bool { auto.resolved?.hasFast ?? false }
+
+    var body: some View {
+        Picker(selection: Binding(get: { auto.isDefault ? autoModelWord : config.model }, set: choose)) {
+            if usable || auto.isDefault { Text("Auto").tag(autoModelWord) }
+            ForEach(options, id: \.self) { spec in
+                Text(modelLabel(spec)).tag(spec)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Default model").font(Typeface.callout)
+                if auto.isDefault {
+                    Text(auto.resolved?.line ?? "").font(Typeface.small).foregroundStyle(Palette.muted)
+                }
+            }
+        }
+        .pickerStyle(.navigationLink)
+        .accessibilityIdentifier("default-model")
+        if app.models == nil, let problem = app.modelsProblem {
+            Text("Could not read the models: \(problem)").font(Typeface.small).foregroundStyle(Palette.error)
+        }
+    }
+
+    private var options: [String] {
+        var list = app.models?.all ?? []
+        if !list.contains(config.model) { list.insert(config.model, at: 0) }
+        return list
+    }
+
+    private func choose(_ value: String) {
+        if value == autoModelWord {
+            Task { await app.changeConfig(["auto": .object(["default": .bool(true)])]) }
+        } else {
+            Task {
+                await app.changeConfig(["model": .string(value), "auto": .object(["default": .bool(false)])])
+            }
+        }
+    }
+}
+
+/// Settings > Auto (API 34): the fast and the smart model and their efforts, and whether new chats
+/// start in Auto. What the text says is only what docs/evals.md measured (`autoSettingsText`).
+struct AutoPage: View {
+    let config: ConfigState
+    @Environment(AppModel.self) private var app
+
+    private var auto: AutoConfig? { config.auto }
+    private var resolved: AutoSetup? { auto?.resolved ?? app.models?.auto }
+    private var efforts: [String] { config.efforts.isEmpty ? app.models?.efforts ?? [] : config.efforts }
+
+    var body: some View {
+        if let auto {
+            Section {
+                Text(autoSettingsText)
+                    .font(Typeface.small)
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityIdentifier("auto-text")
+            } header: {
+                Text("What Auto is")
+            }
+            .listRowBackground(dim)
+            fastSection(auto)
+            smartSection(auto)
+            startSection(auto)
+        }
+    }
+
+    private func fastSection(_ auto: AutoConfig) -> some View {
+        let effort = resolved?.fastEffort ?? ""
+        return Section {
+            modelRow(
+                "Model", key: "fast", value: auto.fast, automatic: "Automatic" + named(resolved?.fast),
+                id: "auto-fast")
+            effortRow(
+                "Effort", key: "fast_effort", value: auto.fastEffort,
+                automatic: "Automatic (" + (effort.isEmpty ? "low" : effort) + ")", id: "auto-fast-effort")
+        } header: {
+            Text("Fast model")
+        } footer: {
+            Text(resolved?.hasFast == false
+                ? autoNeedsFast
+                : "It answers each message, or hands it over. Automatic is the fast model of the smart model's provider.")
+        }
+        .listRowBackground(dim)
+    }
+
+    private func smartSection(_ auto: AutoConfig) -> some View {
+        Section {
+            modelRow(
+                "Model", key: "smart", value: auto.smart, automatic: "Default model" + named(config.model),
+                id: "auto-smart")
+            effortRow(
+                "Effort", key: "smart_effort", value: auto.smartEffort, automatic: "Same as the chat",
+                id: "auto-smart-effort")
+        } header: {
+            Text("Smart model")
+        } footer: {
+            Text("It gets the whole conversation when the fast model hands over, and its answer is the answer.")
+        }
+        .listRowBackground(dim)
+    }
+
+    private func startSection(_ auto: AutoConfig) -> some View {
+        let blocked = resolved?.hasFast == false && !auto.isDefault
+        return Section {
+            SettingToggle(
+                title: "New chats start in Auto",
+                hint: "Fixed models stay as they are. A chat can pick its own from the chip at the top.",
+                on: auto.isDefault, disabled: blocked
+            ) { on in
+                Task { await app.changeConfig(["auto": .object(["default": .bool(on)])]) }
+            }
+            .accessibilityIdentifier("auto-default")
+        }
+        .listRowBackground(dim)
+        .disabled(app.savingConfig)
+    }
+
+    private func named(_ spec: String?) -> String {
+        guard let spec, !spec.isEmpty else { return "" }
+        return " (" + modelLabel(spec) + ")"
+    }
+
+    /// A model setting: "" is automatic, else a model as provider/model.
+    private func modelRow(_ title: String, key: String, value: String, automatic: String, id: String) -> some View {
+        var list = app.models?.all ?? []
+        if !value.isEmpty, !list.contains(value) { list.insert(value, at: 0) }
+        return Picker(selection: Binding(get: { value }, set: { save(key, $0) })) {
+            Text(automatic).tag("")
+            ForEach(list, id: \.self) { spec in
+                Text(modelLabel(spec)).tag(spec)
+            }
+        } label: {
+            Text(title).font(Typeface.callout)
+        }
+        .pickerStyle(.navigationLink)
+        .accessibilityIdentifier(id)
+    }
+
+    private func effortRow(_ title: String, key: String, value: String, automatic: String, id: String) -> some View {
+        Picker(selection: Binding(get: { value }, set: { save(key, $0) })) {
+            Text(automatic).tag("")
+            ForEach(efforts, id: \.self) { effort in
+                Text(effort.capitalized).tag(effort)
+            }
+        } label: {
+            Text(title).font(Typeface.callout)
+        }
+        .pickerStyle(.navigationLink)
+        .accessibilityIdentifier(id)
+    }
+
+    private func save(_ key: String, _ value: String) {
+        Task { await app.changeConfig(["auto": .object([key: value.isEmpty ? .null : .string(value)])]) }
     }
 }
 
@@ -482,6 +651,8 @@ struct AgentsPage: View {
 
     private func line(_ agent: ConfigState.AgentConfig) -> String {
         var parts = [agent.model.map(modelLabel) ?? "\(modelLabel(config.model)) (default)"]
+        // its new chats start in Auto (its own setting, else the one for new chats)
+        if app.canAuto, agent.auto ?? config.auto?.isDefault ?? false { parts[0] = "Auto" }
         if let effort = agent.effort { parts.append(effort) }
         if let bank = agent.bank, bank != config.memory?.bank { parts.append("bank \(bank)") }
         if !agent.promptText.isEmpty { parts.append("own instructions") }
@@ -504,6 +675,7 @@ struct AgentForm: View {
     @State private var colour = swatches[0]
     @State private var model: String?
     @State private var effort: String?
+    @State private var auto: Bool?
     @State private var bank = ""
     @State private var prompt = ""
     @State private var saving = false
@@ -540,6 +712,9 @@ struct AgentForm: View {
                         }
                     }
                     .listRowBackground(dim)
+                }
+                if app.canAuto, let setup = config.auto {
+                    AgentAutoSection(auto: $auto, follows: setup.isDefault)
                 }
                 Section {
                     TextField(config.memory?.bank ?? "gary", text: $bank)
@@ -584,6 +759,7 @@ struct AgentForm: View {
             colour = agent.colour
             model = agent.model
             effort = agent.effort
+            auto = agent.auto
             bank = agent.bank ?? ""
             prompt = agent.promptText
         }
@@ -623,7 +799,42 @@ struct AgentForm: View {
             fields["model"] = model.map { .string($0) } ?? .null
             fields["effort"] = effort.map { .string($0) } ?? .null
         }
+        if app.canAuto { fields["auto"] = auto.map { .bool($0) } ?? .null }
         if await app.changeConfig(["agents": .object([id: .object(fields)])]) { dismiss() }
+    }
+}
+
+/// Whether an agent's new chats start in Auto: follow the setting for new chats, or on, or off.
+struct AgentAutoSection: View {
+    @Binding var auto: Bool?
+    let follows: Bool
+
+    private var followText: String {
+        let now = follows ? "Auto" : "a model"
+        return "Follow the setting (\(now))"
+    }
+
+    private var choice: Binding<String> {
+        Binding(
+            get: { auto.map { $0 ? "on" : "off" } ?? "follow" },
+            set: { auto = $0 == "follow" ? nil : $0 == "on" }
+        )
+    }
+
+    var body: some View {
+        Section {
+            Picker("New chats", selection: choice) {
+                Text(followText).tag("follow")
+                Text("Start in Auto").tag("on")
+                Text("Start on a model").tag("off")
+            }
+            .accessibilityIdentifier("agent-auto")
+        } header: {
+            Text("Auto")
+        } footer: {
+            Text("Auto lets a fast model answer and hand hard messages to a smart one.")
+        }
+        .listRowBackground(dim)
     }
 }
 

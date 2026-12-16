@@ -134,7 +134,7 @@ public func blockedBy(_ feature: Feature, _ config: ConfigState) -> Feature? {
 /// sense on a phone: no keyboard shortcuts and no app updates (TestFlight does those), and
 /// Voice is the phone's own.
 public enum SettingsPage: String, Sendable, CaseIterable, Identifiable, Hashable {
-    case general, features, agents, providers
+    case general, auto, features, agents, providers
     case memory, learning, tools, channels
     case appearance, voice, notifications, connection, about
 
@@ -143,6 +143,7 @@ public enum SettingsPage: String, Sendable, CaseIterable, Identifiable, Hashable
     public var title: String {
         switch self {
         case .general: "General"
+        case .auto: "Auto"
         case .features: "Features"
         case .agents: "Agents"
         case .providers: "Providers"
@@ -162,6 +163,7 @@ public enum SettingsPage: String, Sendable, CaseIterable, Identifiable, Hashable
     public var line: String {
         switch self {
         case .general: "Default model, effort and fallbacks"
+        case .auto: "A fast model that hands hard messages to a smart one"
         case .features: "Switch parts of Gary on and off"
         case .agents: "Names, colours, models and memory banks"
         case .providers: "The Claude plan and API keys"
@@ -182,16 +184,22 @@ public enum SettingsPage: String, Sendable, CaseIterable, Identifiable, Hashable
         self == .voice && hasVoiceMode(api) ? "Voice mode, and the mic's speech language" : line
     }
 
+    /// Whether a Gary at `api` has this page: Auto's needs API 34 (docs/design/auto.md); the others
+    /// are in every Gary the app talks to.
+    public func available(api: Int?) -> Bool {
+        self == .auto ? hasAuto(api) : true
+    }
+
     /// Pages that edit gary serve's config.toml (they need GET /v1/config).
     public var needsConfig: Bool {
         switch self {
-        case .general, .features, .agents, .providers, .memory, .learning, .tools, .channels: true
+        case .general, .auto, .features, .agents, .providers, .memory, .learning, .tools, .channels: true
         default: false
         }
     }
 
     public static let groups: [(title: String, pages: [SettingsPage])] = [
-        ("Gary", [.general, .features, .agents, .providers]),
+        ("Gary", [.general, .auto, .features, .agents, .providers]),
         ("Capabilities", [.memory, .learning, .tools, .channels]),
         ("App", [.appearance, .voice, .notifications, .connection, .about]),
     ]

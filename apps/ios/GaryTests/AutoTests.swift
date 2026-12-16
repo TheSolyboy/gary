@@ -480,3 +480,40 @@ struct AutoAskAgainTests {
         #expect(t.fastAnswered(chatModel: opus))
     }
 }
+
+@Suite("Auto: its page and the agents")
+struct AutoPageTests {
+    @Test func theSettingsPageIsOnlyThereFromApi34() {
+        #expect(SettingsPage.auto.available(api: 34))
+        #expect(!SettingsPage.auto.available(api: 33))
+        #expect(!SettingsPage.auto.available(api: nil))
+        // every other page is in every Gary
+        for page in SettingsPage.allCases where page != .auto {
+            #expect(page.available(api: 33) && page.available(api: nil))
+        }
+    }
+
+    @Test func theAutoPageSitsRightAfterGeneralAndNeedsTheConfig() {
+        let gary = SettingsPage.groups[0].pages
+        #expect(gary.first == .general && gary[1] == .auto)
+        #expect(SettingsPage.auto.needsConfig)
+        #expect(SettingsPage.auto.title == "Auto")
+    }
+
+    @Test func anAgentSaysWhetherItsNewChatsStartInAuto() throws {
+        let json = #"""
+        {"model": "m", "efforts": [], "restart": [],
+         "auto": {"fast": "", "fast_effort": "", "smart": "", "smart_effort": "", "default": false,
+                  "resolved": {"fast": "claude/claude-haiku-5-5", "fast_effort": "low",
+                               "smart": "claude/claude-opus-5-5", "smart_effort": "", "default": false}},
+         "agents": [{"id": "gary", "name": "Gary", "colour": "#f2902b", "prompt_text": "", "auto": null},
+                    {"id": "merlin", "name": "Merlin", "colour": "#8f78f0", "prompt_text": "", "auto": true},
+                    {"id": "old", "name": "Old", "colour": "#8f78f0", "prompt_text": ""}]}
+        """#
+        let config = try JSONDecoder().decode(ConfigState.self, from: Data(json.utf8))
+        let agents = try #require(config.agents)
+        #expect(agents.map(\.auto) == [nil, true, nil])
+        #expect(config.auto?.isDefault == false)
+        #expect(config.auto?.resolved?.smart == "claude/claude-opus-5-5")
+    }
+}

@@ -26,6 +26,7 @@ struct HomeView: View {
                     PlanCard(windows: windows)
                 }
                 HalfCard(usage: usage)
+                if app.canAuto, let auto = usage?.auto { AutoUsageCard(usage: auto) }
                 statusCard
                 recent
             }

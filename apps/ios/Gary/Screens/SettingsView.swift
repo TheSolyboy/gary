@@ -22,7 +22,7 @@ struct SettingsView: View {
             ForEach(SettingsPage.groups.indices, id: \.self) { index in
                 let group = SettingsPage.groups[index]
                 Section(group.title) {
-                    ForEach(group.pages) { page in
+                    ForEach(group.pages.filter { $0.available(api: app.health?.api) }) { page in
                         NavigationLink(value: AppPage.setting(page)) {
                             SettingsPageRow(page: page, summary: summary(page))
                         }
@@ -69,7 +69,12 @@ struct SettingsView: View {
         let config = app.config
         switch page {
         case .general:
+            if app.canAuto, config?.auto?.isDefault == true { return "Auto" + (config?.effort.map { " · \($0)" } ?? "") }
             return config.map { modelLabel($0.model) + ($0.effort.map { " · \($0)" } ?? "") }
+        case .auto:
+            guard let auto = config?.auto else { return nil }
+            if auto.resolved?.hasFast == false { return "no fast model" }
+            return auto.isDefault ? "new chats" : nil
         case .features:
             guard let config else { return nil }
             let shown = features.compactMap { $0.read(config) }
@@ -136,6 +141,7 @@ struct SettingsPageRow: View {
     private var icon: String {
         switch page {
         case .general: "slider.horizontal.3"
+        case .auto: "bolt"
         case .features: "switch.2"
         case .agents: "person.2"
         case .providers: "key"

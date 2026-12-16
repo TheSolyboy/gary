@@ -81,8 +81,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         public var effort: String?
         public var bank: String?
         public var promptText: String
-        /// Its new chats start in Auto (API 34, read only: config.toml sets it); nil follows
-        /// `[auto] default`.
+        /// Its new chats start in Auto (API 34); nil follows `[auto] default`.
         public var auto: Bool?
 
         enum CodingKeys: String, CodingKey {

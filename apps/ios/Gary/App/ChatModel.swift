@@ -170,6 +170,11 @@ final class ChatModel: FileTray {
     var draftAgent: String
     var draftModel: String? = nil
     var draftEffort: String? = nil
+    /// Auto was picked for the new chat (API 34): its first message sends the model "auto".
+    var draftAuto = false
+    /// Who answers the next message in an Auto chat: the composer's switch, back to Auto after
+    /// sending.
+    var pick: AutoPick = .auto
 
     // for Quiff and haptics
     /// How the last turn ended, shown once (done or error) and then dropped.
@@ -227,6 +232,26 @@ final class ChatModel: FileTray {
         return app?.status?.model ?? ""
     }
 
+    /// The chat is in Auto: a fast model answers, and hands hard messages to the smart one (the
+    /// chat's `currentModel`). A new chat is when Auto was picked for it, or nothing was and its
+    /// agent's new chats start in Auto. Never on a Gary below API 34.
+    var isAuto: Bool {
+        guard app?.canAuto == true else { return false }
+        if let session { return session.summary.isAuto }
+        return draftAuto || (draftModel == nil && agent.auto)
+    }
+
+    /// "ask the smart model instead" is offered: an Auto chat whose newest answer the fast model
+    /// wrote, while no turn runs.
+    var canAskSmart: Bool {
+        isAuto && !transcript.running && transcript.fastAnswered(chatModel: currentModel)
+    }
+
+    /// What the menu under "/" lists for this chat: its own commands, and /smart and /fast in Auto.
+    var slashCommands: [SlashRow] {
+        (id == nil ? [] : ChatModel.commands) + (isAuto ? autoSlashRows : [])
+    }
+
     /// The effort picked for this chat; nil is the default.
     var currentEffort: String? { isNew ? draftEffort : session?.summary.effort }
 
@@ -281,7 +306,8 @@ final class ChatModel: FileTray {
             watchProcesses()
             if compactionWatch == nil { watchCompaction() }
             if detail.running {
-                var t = Transcript.from(messages: Transcript.beforeRunningTurn(detail.messages))
+                var t = Transcript.from(
+                    messages: Transcript.beforeRunningTurn(detail.messages), smart: autoSmart(detail))
                 t.running = true
                 joinedTurn = true
                 transcript = t
@@ -292,7 +318,7 @@ final class ChatModel: FileTray {
                 // no turn runs: a stream still open from before the app was away is stale
                 following?.cancel()
                 link = .ok
-                transcript = Transcript.from(messages: detail.messages)
+                transcript = Transcript.from(messages: detail.messages, smart: autoSmart(detail))
                 watchMemory(news: false)
                 loads += 1
             }
@@ -300,6 +326,11 @@ final class ChatModel: FileTray {
             problem = message(error)
             app?.noteFailure(error)
         }
+    }
+
+    /// The smart model of a chat in Auto (its model), for a hand-over line no answer names.
+    private func autoSmart(_ detail: SessionDetail) -> String? {
+        detail.summary.isAuto ? detail.summary.model : nil
     }
 
     /// The app came back to the foreground, or the network did: attach again from the last
@@ -380,7 +411,7 @@ final class ChatModel: FileTray {
         if id == nil {
             do {
                 let created = try await client.startSession(
-                    ChatChoice(agent: draftAgent, model: draftModel, effort: draftEffort))
+                    ChatChoice(agent: draftAgent, model: draftModel, effort: draftEffort, auto: draftAuto))
                 // the same chat goes on with the new session: no new screen, so nothing is lost
                 id = created.id
                 session = created
@@ -392,18 +423,29 @@ final class ChatModel: FileTray {
         }
         guard let id else { return }
         Drafts().save(drafted, "")
+        // Auto: the composer's switch or /smart and /fast overrule it for this message only
+        let overrule = autoOverrule(prompt)
+        pick = .auto
         // anything a recording still has to say stays out of the emptied composer
         voiceTake += 1
         sentRect = nil
-        if fly, let from = fieldRect, !prompt.isEmpty, prompt.count <= 600 {
-            sentFlight = SentFlight(text: prompt, from: from)
+        // what lands on the new message is what it shows: the words after /smart, not the command
+        let typed = overrule.route == "again" ? "" : overrule.text
+        if fly, let from = fieldRect, !typed.isEmpty, typed.count <= 600 {
+            sentFlight = SentFlight(text: typed, from: from)
         } else {
             sentFlight = nil
         }
         text = ""
         files = []
-        show(prompt, attachments: attachments)
-        follow(client.turn(id, text: prompt, attachments: attachments.map(\.id)), after: 0)
+        if overrule.route == "again" {
+            show(askSmartLabel, attachments: [], route: "smart", again: true)
+        } else {
+            show(overrule.text, attachments: attachments, route: overrule.route)
+        }
+        follow(
+            client.turn(id, text: overrule.text, attachments: attachments.map(\.id), auto: overrule.route),
+            after: 0)
         // The first message names the session; show the title while the turn runs.
         Task {
             try? await Task.sleep(for: .milliseconds(900))
@@ -422,7 +464,7 @@ final class ChatModel: FileTray {
         if id == nil {
             do {
                 let created = try await client.startSession(
-                    ChatChoice(agent: draftAgent, model: draftModel, effort: draftEffort))
+                    ChatChoice(agent: draftAgent, model: draftModel, effort: draftEffort, auto: draftAuto))
                 // the same chat goes on with the new session
                 id = created.id
                 session = created
@@ -453,8 +495,27 @@ final class ChatModel: FileTray {
         follow(client.turn(id, text: step.prompt, step: step), after: 0)
     }
 
+    /// What goes to the daemon for `prompt` in this chat: its text and `auto`. `/smart ...` and
+    /// `/fast ...` typed in an Auto chat are read here, as the daemon would read them, so the
+    /// message shows as he meant it; otherwise the composer's switch decides.
+    func autoOverrule(_ prompt: String) -> (text: String, route: String?) {
+        guard isAuto else { return (prompt, nil) }
+        if let slash = autoSlash(prompt), id != nil || slash.route != "again" {
+            return (slash.text, slash.route)
+        }
+        return (prompt, pick.route)
+    }
+
+    /// "Ask the smart model instead" under a fast answer: the smart model answers the last message
+    /// again (API 34). The chat shows it as a small row.
+    func askSmart() {
+        guard let id, let client, canAskSmart else { return }
+        show(askSmartLabel, attachments: [], route: "smart", again: true)
+        follow(client.turn(id, text: "", auto: "again"), after: 0)
+    }
+
     /// The message just sent, at once, with Quiff on its way to it.
-    private func show(_ shown: String, attachments: [AttachmentRef]) {
+    private func show(_ shown: String, attachments: [AttachmentRef], route: String? = nil, again: Bool = false) {
         problem = nil
         ending = nil
         // Quiff jumps out of the composer (the first message) or hops down to the new message
@@ -464,7 +525,7 @@ final class ChatModel: FileTray {
         }
         turnStartedAt = Date()
         joinedTurn = false
-        transcript.startTurn(text: shown, attachments: attachments)
+        transcript.startTurn(text: shown, attachments: attachments, route: route, again: again)
         tellVoice()
     }
 
@@ -727,6 +788,7 @@ final class ChatModel: FileTray {
     func setModel(_ model: String) async -> Bool {
         guard let id, let client else {
             draftModel = model
+            draftAuto = false
             return true
         }
         do {
@@ -735,6 +797,27 @@ final class ChatModel: FileTray {
             return true
         } catch {
             problem = "Could not switch to \(modelLabel(model)): \(message(error))"
+            errors += 1
+            app?.noteFailure(error)
+            return false
+        }
+    }
+
+    /// Pick Auto (API 34), the same way as a model: a draft on a new chat, a change of the
+    /// session otherwise. Taken out of Auto again by picking any model.
+    @discardableResult
+    func setAuto() async -> Bool {
+        guard let id, let client else {
+            draftAuto = true
+            draftModel = nil
+            return true
+        }
+        do {
+            session = try await client.setModel(id, model: autoModelWord)
+            problem = nil
+            return true
+        } catch {
+            problem = "Could not switch to Auto: \(message(error))"
             errors += 1
             app?.noteFailure(error)
             return false
@@ -764,7 +847,10 @@ final class ChatModel: FileTray {
     /// agent); a chat that has started belongs to its agent, so another agent starts a new chat.
     func chooseAgent(_ agent: String) {
         if isNew {
-            if agent != draftAgent { draftModel = nil }
+            if agent != draftAgent {
+                draftModel = nil
+                draftAuto = false
+            }
             draftAgent = agent
         } else if agent != session?.summary.agentID {
             app?.newChat(agent: agent)

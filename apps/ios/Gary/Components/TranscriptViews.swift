@@ -71,6 +71,9 @@ struct AgentBlock: View {
     /// Send a next step the owner tapped. Given only for the last answer while no turn runs:
     /// without it the step buttons are not drawn.
     var onStep: ((NextStep) -> Void)? = nil
+    /// "Ask the smart model instead" (Auto, API 34). Given only under the newest answer when the
+    /// fast model wrote it, while no turn runs.
+    var onAskSmart: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -89,6 +92,9 @@ struct AgentBlock: View {
             }
             ForEach(items) { item in
                 row(item)
+            }
+            if let onAskSmart {
+                AskSmartButton(action: onAskSmart)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -122,9 +128,92 @@ struct AgentBlock: View {
             ReviewCardView(review: review)
         case .steps(_, let steps):
             if let onStep { NextStepsView(steps: steps, onStep: onStep) }
+        case .handover(_, let hand):
+            HandOverRow(hand: hand)
         case .user:
             EmptyView()
         }
+    }
+}
+
+/// The fast model handing a message to the smart one (Auto): one line in the answer, not a tool
+/// row. While it happens a small spinner stands for the icon.
+struct HandOverRow: View {
+    let hand: HandOver
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if hand.done {
+                Image(systemName: "arrow.right.circle").font(.system(size: 12))
+            } else {
+                ProgressView().controlSize(.mini).tint(Palette.orange)
+            }
+            Text(hand.words).font(Typeface.small)
+        }
+        .foregroundStyle(Palette.muted)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("hand-over")
+    }
+}
+
+/// "Ask the smart model instead" under an answer the fast model wrote: the smart model answers the
+/// last message again.
+struct AskSmartButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold))
+                Text(askSmartLabel)
+            }
+        }
+        .buttonStyle(GaryButtonStyle(kind: .quiet))
+        .accessibilityIdentifier("ask-smart")
+        .accessibilityHint("The smart model answers your last message again. The answer above stays in the chat.")
+    }
+}
+
+/// What the owner sent (UserBubble), with the small mark when he overruled Auto for it ("to Opus
+/// 5.5", "kept fast"); or, for "Ask the smart model instead", a small row that is Gary's own
+/// words and not his.
+struct UserRow: View {
+    let chat: ChatModel
+    let key: String
+    let text: String
+    let attachments: [AttachmentRef]
+    var landing: ChatModel? = nil
+
+    var body: some View {
+        if chat.transcript.agains.contains(key) {
+            AskedAgainRow(label: text)
+        } else {
+            let mark = routeMark(route: chat.transcript.routes[key], smart: chat.currentModel)
+            VStack(alignment: plainMessages(Look.shared.paint.theme) ? .leading : .trailing, spacing: 4) {
+                UserBubble(text: text, attachments: attachments, session: chat.session?.id, landing: landing)
+                if let mark {
+                    Text(mark).font(Typeface.chip).foregroundStyle(Palette.dim)
+                        .accessibilityIdentifier("route-mark")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: plainMessages(Look.shared.paint.theme) ? .leading : .trailing)
+        }
+    }
+}
+
+/// The owner asked the smart model instead: one small row on his side of the chat.
+struct AskedAgainRow: View {
+    let label: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Spacer(minLength: 0)
+            Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
+            Text(label).font(Typeface.small)
+        }
+        .foregroundStyle(Palette.muted)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("asked-again")
     }
 }
 
