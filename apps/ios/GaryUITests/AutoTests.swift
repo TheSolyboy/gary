@@ -116,7 +116,17 @@ final class AutoTests: XCTestCase {
         let merlin = app.buttons["agent-merlin"]
         XCTAssertTrue(merlin.waitForExistence(timeout: 20), "no agent in the list")
         merlin.tap()
-        XCTAssertTrue(element(app, "agent-save").waitForExistence(timeout: 15), "the agent form did not open")
+        // the form is open when its name field is there (a toolbar button's identifier is not
+        // always in the tree); a tap that came while the page was still settling is made again
+        let name = element(app, "agent-name")
+        if !name.waitForExistence(timeout: 8) {
+            keep(app, "agent-form-not-open-after-first-tap")
+            merlin.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        }
+        if !name.waitForExistence(timeout: 10) {
+            keep(app, "agent-form-not-open")
+            XCTFail("the agent form did not open: " + String(app.debugDescription.prefix(6000)))
+        }
         let picker = element(app, "agent-auto")
         if !picker.waitForExistence(timeout: 10) { app.swipeUp() }
         if !picker.waitForExistence(timeout: 10) { keep(app, "agent-form-without-auto") }
