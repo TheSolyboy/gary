@@ -34,7 +34,7 @@ struct RootView: View {
             case .connect:
                 ConnectView()
             case .ready:
-                MainShell()
+                MainShell().overlay(alignment: .topLeading) { KeyboardProbeMark() }
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.phase)
@@ -49,6 +49,24 @@ struct RootView: View {
         .preferredColorScheme(Look.shared.paint.scheme)
         .environment(\.garyMotion, model.motion.allows(systemReduced: reduceMotion))
         .environment(\.garyBigMotion, model.bigMotion && model.motion.allows(systemReduced: reduceMotion))
+    }
+}
+
+/// Where KeyboardTests reads the keyboard's own clock (`KeyboardProbe`): one point large, drawn in
+/// no colour, and only there when the app was started with `-garyDemo keyboard-probe`.
+struct KeyboardProbeMark: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if let probe = app.keyboardProbe {
+            Text(probe.line)
+                .font(.system(size: 1))
+                .foregroundStyle(.clear)
+                .frame(width: 1, height: 1)
+                .clipped()
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("keyboard-probe")
+        }
     }
 }
 

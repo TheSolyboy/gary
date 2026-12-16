@@ -67,6 +67,47 @@ final class KeyboardTests: XCTestCase {
         XCTAssertTrue(waitForNoKeyboard(app), "the keyboard stayed up under the picker")
     }
 
+    /// Measured, not guessed: how long the keyboard takes to go when the side bar opens and a
+    /// page is pushed, on the app's own clock (`KeyboardProbe`, read from the element
+    /// "keyboard-probe") and on this test's clock, for every page and with motion on and still.
+    @MainActor
+    func testHowLongTheKeyboardTakesToGo() throws {
+        let ms = { (a: Date, b: Date) in Int(b.timeIntervalSince(a) * 1000) }
+        for motion in ["full", "reduced"] {
+            let app = XCUIApplication()
+            app.launchArguments = [
+                "-garyURL", "http://127.0.0.1:7517", "-garyToken", "ci-fake-token", "-garyDemo", "keyboard-probe",
+                "-garyMotion", motion,
+            ]
+            app.launch()
+            let composer = composerField(app)
+            XCTAssertTrue(composer.waitForExistence(timeout: 15))
+            let probe = app.descendants(matching: .any).matching(identifier: "keyboard-probe").firstMatch
+            for page in ["sidebar-jobs", "sidebar-settings", "sidebar-skills", "sidebar-home", "sidebar-jobs"] {
+                composer.tap()
+                XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+                let t0 = Date()
+                app.buttons["sidebar"].tap()
+                let t1 = Date()
+                let row = app.buttons[page].firstMatch
+                XCTAssertTrue(row.waitForExistence(timeout: 10), "no \(page) in the side bar")
+                row.tap()
+                let t2 = Date()
+                let up = app.keyboards.firstMatch.exists
+                let t3 = Date()
+                let gone = waitForNoKeyboard(app)
+                let t4 = Date()
+                let line = probe.exists ? probe.label : "no probe"
+                print(
+                    "Test timing keyboard motion=\(motion) page=\(page) sidebarTap=\(ms(t0, t1))ms rowTap=\(ms(t1, t2))ms "
+                        + "look=\(ms(t2, t3))ms upAtFirstLook=\(up) goneAfter=\(ms(t3, t4))ms gone=\(gone) app=[\(line)]")
+                app.navigationBars.buttons.element(boundBy: 0).tap()
+                XCTAssertTrue(composer.waitForExistence(timeout: 10))
+            }
+            app.terminate()
+        }
+    }
+
     // --- helpers -------------------------------------------------------------------------------
 
     @MainActor

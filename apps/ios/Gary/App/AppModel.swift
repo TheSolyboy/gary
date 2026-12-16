@@ -86,6 +86,8 @@ final class AppModel {
     }
 
     let launch = LaunchOptions()
+    /// The keyboard's own clock, for KeyboardTests (`-garyDemo keyboard-probe`, a debug build only).
+    @ObservationIgnored private(set) var keyboardProbe: KeyboardProbe? = nil
     let store: ConnectionStore
     /// Push for this phone; set by the app delegate.
     @ObservationIgnored var push: PushCenter? = nil
@@ -98,6 +100,10 @@ final class AppModel {
         if let forced = launch.speech { speechLanguage = forced }
         if let forced = launch.motion { motion = forced }
         homeComposer.app = self
+        if launch.demo == "keyboard-probe" {
+            keyboardProbe = KeyboardProbe()
+            keyboardProbe?.watch()
+        }
     }
 
     var connection: Connection? { client?.connection }
@@ -545,11 +551,13 @@ final class AppModel {
     /// sat under the keyboard (round 3). So focus never outlives the chat being on screen.
     func dismissKeyboard() {
         keyboardDismissals += 1
+        keyboardProbe?.note("dismiss")
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     /// Open or close the side bar; opening it puts the keyboard away first.
     func setSidebar(_ open: Bool) {
+        if open { keyboardProbe?.note("sidebar") }
         if open { dismissKeyboard() }
         sidebarOpen = open
     }
@@ -576,6 +584,7 @@ final class AppModel {
 
     /// Push a page over the chat (from the side bar, or Memory from the top bar).
     func show(_ page: AppPage) {
+        keyboardProbe?.note("show")
         dismissKeyboard()
         sidebarOpen = false
         path = NavigationPath()
@@ -671,6 +680,45 @@ final class AppModel {
     func setSpeechLanguage(_ id: String) {
         speechLanguage = id
         UserDefaults.standard.set(id, forKey: AppModel.speechKey)
+    }
+}
+
+/// When the keyboard was asked to go and when it went, on the app's own clock. A UI test cannot
+/// time this from outside: on a loaded simulator one look at the screen takes seconds, so its
+/// "the keyboard is still up" may be seconds old. Only there when the app is started with
+/// `-garyDemo keyboard-probe` (launch arguments are read in a debug build only); KeyboardTests
+/// reads `line` from an element that is one point large.
+@MainActor
+@Observable
+final class KeyboardProbe {
+    /// The last events as "word@milliseconds since the first one", oldest first.
+    private(set) var line = ""
+    @ObservationIgnored private var events: [String] = []
+    @ObservationIgnored private var start: Date? = nil
+    @ObservationIgnored private var watching: [any NSObjectProtocol] = []
+
+    func watch() {
+        let names: [(Notification.Name, String)] = [
+            (UIResponder.keyboardWillShowNotification, "willShow"),
+            (UIResponder.keyboardDidShowNotification, "didShow"),
+            (UIResponder.keyboardWillHideNotification, "willHide"),
+            (UIResponder.keyboardDidHideNotification, "didHide"),
+        ]
+        for (name, word) in names {
+            let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.note(word) }
+            }
+            watching.append(token)
+        }
+    }
+
+    func note(_ word: String) {
+        let now = Date()
+        if start == nil { start = now }
+        let ms = Int((now.timeIntervalSince(start ?? now) * 1000).rounded())
+        events.append("\(word)@\(ms)")
+        if events.count > 60 { events.removeFirst(events.count - 60) }
+        line = events.joined(separator: " ")
     }
 }
 
