@@ -174,7 +174,8 @@ HARD = [
     AutoTask(
         "puzzle-file",
         True,
-        "Read puzzle.txt in this folder and work out the answer to the puzzle in it. " + ANSWER_LINE,
+        "Read puzzle.txt in this folder and work out the answer to the puzzle in it. "
+        + ANSWER_LINE,
         is_fraction(13, 27),
         files={"puzzle.txt": PUZZLE},
     ),
@@ -191,6 +192,69 @@ HARD = [
         "My employment contract says I may not work for any competitor for 24 months after I "
         "leave, anywhere in the world, with no pay for that time. I live in Norway. Is that "
         "likely to hold, and what should I do before I resign?",
+    ),
+]
+
+ZEBRA = """\
+Five people live in five houses in a row, numbered 1 to 5 from left to right. Each person has a
+different pet (cat, dog, fish, bird, horse), drinks something different (tea, coffee, milk, juice,
+water) and lives in a house of a different colour (red, green, blue, white, yellow). The people
+are Ana, Bo, Cy, Dag and Eli.
+
+1. Eli lives next to the bird owner.
+2. The person in the red house is Bo.
+3. The person in the white house is not the horse owner.
+4. Ana is the person in the blue house.
+5. The person who drinks juice lives in house 3.
+6. The cat owner is not the person who drinks milk.
+7. The person who drinks tea is not the person in the white house.
+8. The person who drinks milk lives next to Ana.
+9. The person who drinks coffee lives next to the person in the yellow house.
+10. The dog owner is not the person in the blue house.
+11. The person who drinks milk lives in house 2.
+12. The dog owner lives directly left of the person in the red house.
+13. Cy lives directly left of the cat owner.
+
+Who owns the fish?
+"""
+
+PYTHON_OUTPUT = """\
+def f(x, acc=[]):
+    acc.append(x)
+    return acc
+
+a = f(1)
+b = f(2, [])
+c = f(3)
+fs = [lambda: i for i in range(3)]
+print(len(a), len(b), len(c), sum(g() for g in fs))
+"""
+
+# Round 2: harder ones, generated and checked by code (a puzzle with one solution, found by trying
+# every arrangement; the program run; the stairs counted), to find where the fast model is wrong.
+HARDER = [
+    AutoTask(
+        "zebra",
+        True,
+        ZEBRA + ANSWER_LINE,
+        has_word("bo", last_of=("ana", "bo", "cy", "dag", "eli")),
+    ),
+    AutoTask(
+        "python-output",
+        True,
+        "Without running it, what does this Python program print?\n\n"
+        + PYTHON_OUTPUT
+        + "\n"
+        + ANSWER_LINE,
+        lambda answer: "2 1 2 6" in " ".join(final(answer).replace(",", " ").split()),
+    ),
+    AutoTask(
+        "stairs",
+        True,
+        "You climb a staircase of 12 steps, taking 1, 2 or 3 steps at a time, but you may never "
+        "take two 3-steps in a row. In how many different ways can you reach the top? "
+        + ANSWER_LINE,
+        is_number("821"),
     ),
 ]
 
@@ -227,7 +291,11 @@ EASY = [
         "status-404",
         False,
         "What does HTTP status 404 mean, in one short sentence? " + ANSWER_LINE,
-        contains("not found"),
+        # (round 1 asked for the words "not found" and failed "could not find": a fault of the
+        # check, fixed for round 2; docs/evals.md, Auto)
+        lambda answer: bool(
+            re.search(r"not found|(?:could ?n[o']t|can ?n[o']t) find", answer.lower())
+        ),
     ),
     AutoTask(
         "summary",
@@ -238,4 +306,4 @@ EASY = [
     ),
 ]
 
-AUTO_TASKS = HARD + EASY
+AUTO_TASKS = HARD + HARDER + EASY

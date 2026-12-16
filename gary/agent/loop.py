@@ -1043,6 +1043,7 @@ class Agent:
                                         spec,
                                         plan=plan,
                                         role=role,
+                                        decide=role == auto_rules.FAST and route != auto_rules.FAST,
                                         handed_before=handed_before,
                                         voice=voice,
                                         read_only=read_only,
@@ -1457,6 +1458,7 @@ class Agent:
         *,
         plan: auto_rules.Models | None,
         role: str,
+        decide: bool,
         handed_before: bool,
         voice: bool,
         read_only: bool,
@@ -1471,7 +1473,12 @@ class Agent:
             return auto_rules.without_hand_overs(sent) if handed_before else sent
         if plan is not None:
             return auto_rules.view(
-                messages, writers, spec, smart=plan.smart, hand_overs=role == auto_rules.FAST
+                messages,
+                writers,
+                spec,
+                smart=plan.smart,
+                hand_overs=role == auto_rules.FAST,
+                decide=decide,
             )
         return auto_rules.without_hand_overs(messages) if handed_before else messages
 
