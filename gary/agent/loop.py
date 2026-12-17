@@ -1684,6 +1684,9 @@ class Agent:
         child.parent_interactive = self.interactive or self.parent_interactive
         child.vault = self.vault
         child.computer = self.computer
+        # one tracker for the daemon: a subagent's session is shown as compacting like any
+        # other, and is never compacted twice at once
+        child.compressor.tracker = self.compressor.tracker
         return child
 
     def _lessons(self, session: Any) -> list[learned.Lesson]:

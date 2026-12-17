@@ -1,4 +1,4 @@
-"""Where compaction meets the other parts: the trust check and spoken turns.
+"""Where compaction meets the other parts: the trust check, spoken turns and subagents.
 
 Each test here failed before its fix.
 """
@@ -159,3 +159,11 @@ async def test_a_typed_turn_summarizes_after_a_spoken_turn_only_trimmed(config, 
     typed = [e async for e in agent.run_turn(session.id, "go on")]
     assert any(isinstance(e, ContextCompacted) and e.summarized for e in typed)
     assert provider.requests[1]["system"] == SUMMARIZER_SYSTEM
+
+
+def test_a_subagent_compaction_is_tracked_with_its_parents(config, store):
+    # One tracker for a daemon: a subagent's session being compacted is in `compacting` like any
+    # other, and is never compacted twice at once (the owner can press Compact on it).
+    agent = make_agent(config, store, FakeProvider())
+    child = agent.for_child()
+    assert child.compressor.tracker is agent.compressor.tracker
