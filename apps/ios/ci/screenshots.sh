@@ -72,10 +72,13 @@ shot() {
   echo "$name $(( $(date +%s) - STARTED ))s"
 }
 
-# The first launch on a simulator that has never run the app takes longer than any wait below
-# (01-connect came out as an empty ground): start it once, give it time, and only then begin.
-limited 120 launch "$UDID" "$BUNDLE" >/dev/null || true
-sleep 20
+# The first launch on a simulator that has never run the app, and its first web view (the memory
+# picture), take longer than any wait below: 01-connect came out as an empty ground, and
+# 12-memory once without its picture. So the app is started once on the Memory page, given time,
+# and only then does the run begin. Nothing is written to the fake by this, and a connection
+# from launch arguments is not kept (the UI tests ran before 01-connect in the old layout).
+limited 120 launch "$UDID" "$BUNDLE" "${GARY[@]}" -garyPage memory >/dev/null || true
+sleep 30
 limited 30 terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
 
 section screens
