@@ -899,7 +899,8 @@ to be written again from that point. After a summary, nothing sent before change
 compaction, and every request in between can be read from the cache. Shortening alone is only the
 fallback: when the helper model fails `max_attempts` times, when its summary would not make the
 session smaller, or when there is too little between head and tail to be worth a summary. Such a
-compaction is recorded as `summary_failed`, `no_gain` or `prune`. An older Gary also recorded
+compaction is recorded as `summary_failed`, `no_gain` or `prune` (a spoken turn's, below, as
+`trim`). An older Gary also recorded
 `prune` when shortening was enough; those records are still read as they are.
 
 ```toml
@@ -960,7 +961,8 @@ the agent fewer tools, to get more room.
 
 A spoken turn never waits for a summary. When a compaction is due, it is left to the next typed
 turn. Only when the session is past 90% of the window does a spoken turn compact, and then it
-shortens old tool output, which needs no model call.
+shortens old tool output, which needs no model call. The next typed turn then compacts with a
+summary as soon as the chat is over the threshold, however much the trim left.
 
 How full the context is comes from the chat's own model requests. The trust check and the
 summaries are counted in what the chat cost, not in its context size.

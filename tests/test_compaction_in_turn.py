@@ -520,7 +520,7 @@ async def test_a_spoken_turn_past_the_hard_limit_trims_without_a_model_call(conf
     compacted = next(e for e in spoken if isinstance(e, ContextCompacted))
     assert not compacted.summarized and compacted.tokens_after < compacted.tokens_before
     assert [r["system"] != SUMMARIZER_SYSTEM for r in provider.requests] == [True]
-    assert store.latest_compaction(session.id).reason == "prune"
+    assert store.latest_compaction(session.id).reason == "trim"
 
 
 # the owner's record ----------------------------------------------------------------------------

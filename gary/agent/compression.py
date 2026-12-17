@@ -75,6 +75,9 @@ RENDER_RESULT_CHARS = 2_000
 # but never past this share of the window.
 MIN_ROOM = 0.25
 HARD_LIMIT = 0.9
+# The recorded reason of a spoken turn's trim. No summary was asked for, so it says nothing
+# about how much room a compaction can make: the next typed turn compacts at the trigger.
+TRIM = "trim"
 
 
 # Claude models with a 1M-token window. Other Claude models have 200K.
@@ -478,6 +481,8 @@ class Compressor:
         past ``HARD_LIMIT`` of the window). So a compaction never comes back a few tool calls
         after the last one."""
         last = self.store.latest_compaction(session.id)
+        if last is not None and last.reason == TRIM:
+            return self.trigger_tokens(session.model)
         return self._due_after(session.model, last.tokens_after if last else 0)
 
     def _due_after(self, model_spec: str, tokens_after: int) -> int:
@@ -587,8 +592,9 @@ class Compressor:
         if not summarize or (not force and middle_tokens < min(MIN_MIDDLE_TOKENS, trigger // 10)):
             # A summary of this little cannot save anything worth a model call.
             if after_prune < tokens_before:
+                reason = "prune" if summarize else TRIM
                 self._record(
-                    session, previous, overrides, None, tokens_before, after_prune, 0, "prune"
+                    session, previous, overrides, None, tokens_before, after_prune, 0, reason
                 )
                 return CompactionResult(tokens_before, after_prune, False, 0, len(rows), len(rows))
             return None
