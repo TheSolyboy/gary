@@ -72,6 +72,12 @@ shot() {
   echo "$name $(( $(date +%s) - STARTED ))s"
 }
 
+# The first launch on a simulator that has never run the app takes longer than any wait below
+# (01-connect came out as an empty ground): start it once, give it time, and only then begin.
+limited 120 launch "$UDID" "$BUNDLE" >/dev/null || true
+sleep 20
+limited 30 terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+
 section screens
 shot 01-connect 4
 shot 02-new-chat 5 "${GARY[@]}"
