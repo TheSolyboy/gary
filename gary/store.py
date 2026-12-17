@@ -692,6 +692,20 @@ class Store:
             out.append(summary)
         return out
 
+    def summarized_outside(self, session_id: str) -> list[list[dict[str, Any]]]:
+        """The stored messages the summary stands in for that may hold outside content (a data
+        block, an attached file), as they were stored. The summary says what they said, so a
+        chat stays marked by them after they have left the context (the trust check)."""
+        compaction = self.latest_compaction(session_id, with_summary=True)
+        if compaction is None:
+            return []
+        rows = self.conn.execute(
+            "SELECT content FROM messages WHERE session_id = ? AND id > ? AND id < ?"
+            " AND (content LIKE '%untrusted_data%' OR content LIKE '%\"kind\"%') ORDER BY id",
+            (session_id, compaction.head_last_id, compaction.tail_first_id),
+        ).fetchall()
+        return [json.loads(row["content"]) for row in rows]
+
     def context(self, session_id: str) -> list[dict[str, Any]]:
         return [{"role": r.role, "content": r.content} for r in self.context_rows(session_id)]
 

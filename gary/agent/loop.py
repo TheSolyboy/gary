@@ -766,7 +766,15 @@ class Agent:
             interactive=self.interactive,
             processes=self.processes,
             agent=self,
-            state={"tainted": tainted or _has_outside_content(messages, attached)},
+            state={
+                "tainted": tainted
+                or _has_outside_content(messages, attached)
+                # a page that went into a summary is still in the chat: the summary says
+                # what it said, so what follows is checked as before the compaction
+                or _has_outside_content(
+                    [{"content": content} for content in store.summarized_outside(session_id)]
+                )
+            },
         )
         if voice:
             context.state["voice"] = True  # delegate: the child runs on the chat's model

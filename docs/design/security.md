@@ -252,7 +252,10 @@ and 4.5 model requests per task, and a median of 2.4 s per check. Checking every
 add about 6.5 s (+46 %) and 2.7 requests (+60 %) to an ordinary coding task. **Decision: no.**
 Commands are checked when they hit an approval rule, and every non-read-only call is checked once
 outside content (a data block, an attached file) is in the turn (the "tainted" rule in
-`Agent._checked`). The harness tasks made 0 checks with that rule; the injection tasks made 1-2.
+`Agent._checked`). A chat stays marked when a compaction puts that content into its summary: the
+summary says what the page said, so the stored messages it stands in for count as well as the
+ones still in the context. The harness tasks made 0 checks with that rule; the injection tasks
+made 1-2.
 Open: a command that fetches a page itself (`curl`) doesn't taint the turn, because its output is
 workspace output (§2).
 
