@@ -789,3 +789,58 @@ def test_a_failed_step_on_the_computer_counts_like_any_failure():
         for _ in range(3)
     ]
     assert kinds == [NEW, REPEAT, REPEAT]
+
+
+# found in review: real work that reruns the same check after each step ----------------------
+
+
+def test_editing_a_file_step_by_step_with_the_same_green_run_after_each_is_not_a_loop():
+    watch = ProgressWatch(3, 8)
+    green = "collected 40 items\n" + "." * 40 + "\n40 passed in 1.2s\n" + "x" * 200
+    for step in range(20):
+        assert (
+            watch.observe("patch_file", {"path": "app.py", "old": f"a{step}"}, "Patched app.py.")
+            == NEW
+        )
+        watch.observe("terminal", {"command": "pytest -q"}, green)
+        assert watch.verdict() == ""
+
+
+def test_a_failed_change_is_not_progress():
+    watch = ProgressWatch(3, 8)
+    out = "error: old text not found in app.py"
+    kinds = [
+        watch.observe("patch_file", {"path": "app.py", "old": "zz"}, out, True) for _ in range(3)
+    ]
+    assert kinds == [NEW, REPEAT, REPEAT]
+
+
+def test_rereading_without_changing_anything_is_still_caught():
+    watch = ProgressWatch(3, 8)
+    log = "journal " * 50
+    verdicts = []
+    for i in range(12):
+        watch.observe("terminal", {"command": f"journalctl -n {100 + i}"}, log)
+        verdicts.append(watch.verdict())
+    assert NUDGE in verdicts and STOP in verdicts
+
+
+def test_an_older_gary_reads_the_compactions_table():
+    """Rolling back to a Gary before migration 20 reads `compactions` with SELECT * into a fixed
+    set of fields; a column added there broke every compacted chat after a rollback."""
+    from gary.store import Store
+
+    store = Store(":memory:")
+    columns = {row[1] for row in store.conn.execute("PRAGMA table_info(compactions)")}
+    assert columns == {
+        "id",
+        "session_id",
+        "created_at",
+        "head_last_id",
+        "tail_first_id",
+        "summary",
+        "tokens_before",
+        "tokens_after",
+        "attempts",
+        "reason",
+    }

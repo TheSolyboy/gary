@@ -50,6 +50,9 @@ NUDGE, STOP = "nudge", "stop"
 
 # Tools that organise the turn itself: never a sign of progress or of its lack.
 NEUTRAL_TOOLS = frozenset({"todo", "suggest", "clarify"})
+# Tools that change a file. A change that worked is progress, and the results seen before it
+# are forgotten: the same green test run after each step of an edit is not a loop.
+CHANGES = frozenset({"write_file", "patch_file"})
 TERMINAL = "terminal"
 PROCESS = "process"
 POLL_ACTIONS = frozenset({"wait", "read", "list"})
@@ -185,6 +188,13 @@ class ProgressWatch:
         """Note one call's result; returns new, repeat or neutral."""
         if name in NEUTRAL_TOOLS or (acts(name, args) and not is_error):
             return NEUTRAL
+        if name in CHANGES and not is_error:
+            # A file was changed: what the same test run or check says next is news again, even
+            # word for word what it said before (a step of an edit that keeps the tests green).
+            self._seen.clear()
+            self.score = self.repeats = 0
+            self.nudged_in = None
+            return NEW
         text = normalize(output)
         pictures = _pictures(attachments)
         if pictures:
