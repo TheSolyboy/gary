@@ -645,9 +645,11 @@ class Store:
     def latest_compaction(
         self, session_id: str, *, with_summary: bool = False
     ) -> Compaction | None:
-        where = " AND summary IS NOT NULL" if with_summary else ""
+        where = " AND c.summary IS NOT NULL" if with_summary else ""
         row = self.conn.execute(
-            f"SELECT * FROM compactions WHERE session_id = ?{where} ORDER BY id DESC LIMIT 1",
+            "SELECT c.*, k.kept_id FROM compactions c"
+            " LEFT JOIN compaction_kept k ON k.compaction_id = c.id"
+            f" WHERE c.session_id = ?{where} ORDER BY c.id DESC LIMIT 1",
             (session_id,),
         ).fetchone()
         return Compaction(**dict(row)) if row else None
@@ -736,8 +738,8 @@ class Store:
                 )
             cur = self.conn.execute(
                 "INSERT INTO compactions (session_id, created_at, head_last_id, tail_first_id,"
-                " summary, tokens_before, tokens_after, attempts, reason, kept_id)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " summary, tokens_before, tokens_after, attempts, reason)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     session_id,
                     now,
@@ -748,9 +750,13 @@ class Store:
                     tokens_after,
                     attempts,
                     reason,
-                    kept_id,
                 ),
             )
+            if kept_id is not None:
+                self.conn.execute(
+                    "INSERT INTO compaction_kept (compaction_id, kept_id) VALUES (?, ?)",
+                    (cur.lastrowid, kept_id),
+                )
         return Compaction(
             int(cur.lastrowid or 0),
             session_id,

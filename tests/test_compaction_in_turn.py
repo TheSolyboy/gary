@@ -152,7 +152,8 @@ def rewrites(requests: list[dict]) -> int:
 
 def compactions(store: Store, session_id: str) -> list[tuple[str, bool, int | None]]:
     rows = store.conn.execute(
-        "SELECT reason, summary IS NOT NULL, kept_id FROM compactions WHERE session_id = ?"
+        "SELECT reason, summary IS NOT NULL, k.kept_id FROM compactions c"
+        " LEFT JOIN compaction_kept k ON k.compaction_id = c.id WHERE c.session_id = ?"
         " ORDER BY id",
         (session_id,),
     ).fetchall()

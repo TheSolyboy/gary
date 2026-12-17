@@ -367,9 +367,14 @@ MIGRATIONS: list[str] = [
     ALTER TABLE usage ADD COLUMN side INTEGER NOT NULL DEFAULT 0;
     """,
     # 20: a compaction inside a long turn keeps the user's message that opened the turn, word
-    # for word, although it lies in the stretch the summary stands in for. NULL: none kept.
+    # for word, although it lies in the stretch the summary stands in for. In a table of its own,
+    # not a column of `compactions`: an older Gary reads that table with SELECT * into a fixed set
+    # of fields, so a new column there would break every compacted chat after a rollback.
     """
-    ALTER TABLE compactions ADD COLUMN kept_id INTEGER;
+    CREATE TABLE compaction_kept (
+        compaction_id INTEGER PRIMARY KEY REFERENCES compactions (id) ON DELETE CASCADE,
+        kept_id       INTEGER NOT NULL
+    );
     """,
 ]
 
