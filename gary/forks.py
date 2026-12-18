@@ -33,6 +33,15 @@ def is_answer(message: dict[str, Any]) -> bool:
     return not any(isinstance(b, dict) and b.get("type") == "tool_use" for b in content)
 
 
+def answer_back(messages: list[dict[str, Any]], back: int = 0) -> int | None:
+    """The index of the last answer in ``messages`` (``back`` = 0), or of the one ``back``
+    answers before it; None when there is none that far back (the terminal's ``/fork N``)."""
+    answers = [i for i, m in enumerate(messages) if is_answer(m)]
+    if back < 0 or back >= len(answers):
+        return None
+    return answers[-1 - back]
+
+
 def fork_title(title: str) -> str:
     """The original's title with `` (fork)`` after it (once, however often it is forked)."""
     base = title.strip()

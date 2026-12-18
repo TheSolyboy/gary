@@ -146,6 +146,7 @@ mascot = false
 | `/effort [level]` | sets reasoning effort for this session: `low`, `medium`, `high`, `xhigh`, `max`, or `default` to follow `effort` in the config again; without a level it opens a list (`/reasoning` works too). Anthropic and Codex models, and OpenAI-compatible providers with `reasoning_effort = true` (see below); anywhere else it is ignored |
 | `/resume [session]` | continues an earlier session; without an id it opens a list |
 | `/compress` | compacts the session now |
+| `/fork [n]` | forks the chat: a new chat with a copy of this one up to the last answer, or `n` answers further back, and goes on there; the original stays as it was (`/branch` works too, as in Claude Code). See [docs/design/fork.md](design/fork.md) |
 | `/usage` | tokens in this session and this week |
 | `/sessions` | the latest sessions |
 | `/memory-view` | draws the memory bank as a cloud of memories (`/memory` works too); see below |

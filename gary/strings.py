@@ -295,6 +295,13 @@ EN: dict[str, str] = {
     "cli.interrupted": "Stopped.",
     "cli.exit_hint": "Press Ctrl+D or type /exit to quit.",
     "cli.new_session": "New session {session}.",
+    "cli.forked": (
+        'Forked into {session}, "{title}" ({count} messages). '
+        "The original stays as it was: /resume {original}"
+    ),
+    "cli.fork_back": "Give how many answers back to fork from, as a number (0 is the last).",
+    "cli.fork_none": "There is no answer that far back to fork from.",
+    "cli.fork_old": "This Gary is too old to fork a chat (it needs API 34).",
     "cli.model_is": "Model: {model}",
     "cli.model_set": "Switched to {model}.",
     "cli.effort_set": "Effort is now {effort}.",
@@ -381,6 +388,8 @@ EN: dict[str, str] = {
     "cmd.arg_agent": "[name]",
     "cmd.resume": "Resume an earlier session",
     "cmd.compress": "Compact the session now",
+    "cmd.fork": "Fork this chat into a new one, from the last answer or one further back",
+    "cmd.arg_fork": "[answers back]",
     "cmd.usage": "Tokens in this session and this week",
     "cmd.sessions": "Recent sessions",
     "cmd.memory_view": "Browse what is in memory",

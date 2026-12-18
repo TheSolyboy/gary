@@ -1450,6 +1450,27 @@ class Chat:
             self._switch(found)
             count = run(backend.message_count(found.id))
             console.notice(t("cli.resumed", title=found.title, count=count))
+        elif name == "/fork":
+            word = rest.strip()
+            if word and not word.isdigit():
+                console.error(t("cli.fork_back"))
+                return
+            original = self.session
+            forked = run(backend.fork(original.id, int(word or 0)))
+            if forked is None:
+                console.error(t("cli.fork_none"))
+                return
+            self._switch(forked)
+            count = run(backend.message_count(forked.id))
+            console.notice(
+                t(
+                    "cli.forked",
+                    session=forked.id,
+                    title=forked.title,
+                    count=count,
+                    original=original.id,
+                )
+            )
         elif name == "/compress":
             result = run(backend.compact(self.session.id))
             if result is None:

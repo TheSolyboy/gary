@@ -97,6 +97,23 @@ class LocalBackend:
             self.runtime.agent.uploads.remove_session(sid)
         return deleted
 
+    async def fork(self, session_id: str, back: int = 0) -> Session | None:
+        """Fork the chat from its last answer, or ``back`` answers before it
+        (docs/design/fork.md). None when there is no such answer."""
+        from gary import forks
+
+        session = self.store.get_session(session_id)
+        if session is None:
+            return None
+        messages = self.store.messages(session_id)
+        index = forks.answer_back(messages, back)
+        if index is None:
+            return None
+        try:
+            return forks.fork(self.store, self.runtime.agent.uploads, session, index)
+        except forks.ForkError as exc:
+            raise ConfigError(str(exc)) from exc
+
     async def set_pinned(self, session_id: str, pinned: bool) -> Session:
         self.store.set_pinned(session_id, pinned)
         session = self.store.get_session(session_id)
@@ -489,6 +506,20 @@ class RemoteBackend:
     async def delete_session(self, session_id: str) -> list[str]:
         data = await self._json("DELETE", f"/v1/sessions/{session_id}")
         return list(data.get("deleted") or [])
+
+    async def fork(self, session_id: str, back: int = 0) -> Session | None:
+        """As LocalBackend.fork, through POST /v1/sessions/{id}/fork (API 34)."""
+        from gary import forks
+
+        health = await self._json("GET", "/v1/health")
+        if int(health.get("api") or 0) < 34:
+            raise ConfigError(t("cli.fork_old"))
+        data = await self._json("GET", f"/v1/sessions/{session_id}", params={"messages": 1})
+        index = forks.answer_back(list(data.get("messages") or []), back)
+        if index is None:
+            return None
+        made = await self._json("POST", f"/v1/sessions/{session_id}/fork", json={"message": index})
+        return self._session(made)
 
     async def set_pinned(self, session_id: str, pinned: bool) -> Session:
         return self._session(

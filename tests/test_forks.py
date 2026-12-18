@@ -449,3 +449,55 @@ def test_an_older_gary_reads_the_table(table):
     store = Store(":memory:")
     columns = {row[1] for row in store.conn.execute(f"PRAGMA table_info({table})")}
     assert columns == OLDER_READS[table]
+
+
+# the terminal ------------------------------------------------------------------------------------
+
+
+def test_fork_in_the_terminal(home, monkeypatch, capsys):
+    from gary.cli import chat
+    from gary.cli.main import main
+    from gary.providers import registry
+    from tests.conftest import FakeProvider
+    from tests.test_cli import CONFIG
+
+    home.mkdir(parents=True)
+    (home / "config.toml").write_text(CONFIG, encoding="utf-8")
+    provider = FakeProvider([text_turn("Svar en."), text_turn("Svar to."), text_turn("Ny vei.")])
+    monkeypatch.setitem(registry.PROVIDER_TYPES, "fake", lambda config: provider)
+    monkeypatch.setattr(chat.sys.stdin, "isatty", lambda: True, raising=False)
+    typed = iter(["første spørsmål her", "andre spørsmål her", "/fork 1", "/fork x", "/branch 9",
+                  "en annen vei", "/exit"])  # fmt: skip
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(typed))
+    assert main([]) == 0
+    out = capsys.readouterr().out
+    store = Store(home / "gary.db")
+    try:
+        listed = store.list_sessions(10)
+        assert len(listed) == 2
+        fork, original = listed  # the fork was written in last
+        assert store.forked_from(fork.id)["id"] == original.id
+        said = [m["content"][0]["text"] for m in store.messages(fork.id)]
+        assert said == ["første spørsmål her", "Svar en.", "en annen vei", "Ny vei."]
+        assert len(store.messages(original.id)) == 4
+    finally:
+        store.close()
+    assert f"Forked into {fork.id}" in out and f"/resume {original.id}" in out
+    assert "as a number" in out and "no answer that far back" in out
+
+
+def test_fork_in_the_terminal_through_the_daemon(api, daemon, provider, capsys, monkeypatch):
+    from gary.cli import chat
+    from gary.cli.main import main
+
+    provider.turns = [text_turn("Svar en."), text_turn("Ny vei.")]
+    typed = iter(["første spørsmål her", "/fork", "videre her", "/exit"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(typed))
+    monkeypatch.setattr(chat.sys.stdin, "isatty", lambda: True, raising=False)
+    assert main([]) == 0
+    out = capsys.readouterr().out
+    sessions = api.get("/v1/sessions").json()["sessions"]
+    assert len(sessions) == 2 and "Forked into" in out
+    fork = api.get(f"/v1/sessions/{sessions[0]['id']}?messages=1").json()
+    assert fork["forked_from"]["id"] == sessions[1]["id"]
+    assert [m["content"][0]["text"] for m in fork["messages"]][-2:] == ["videre her", "Ny vei."]
