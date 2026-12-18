@@ -274,6 +274,10 @@ async def test_a_fork_of_a_chat_compacted_inside_a_turn_sends_the_same_history(c
     done = compactions(store, session.id)
     assert done and all(kept is not None for _, _, kept in done)  # inside the turn
     fork = forks.fork(store, agent.uploads, store.get_session(session.id))
+    # usage is not copied (no tokens were spent), but the fork knows how full the context was
+    assert store.usage_for_session(session.id).requests > 0
+    assert store.usage_for_session(fork.id).requests == 0
+    assert store.context_tokens(fork.id) == store.context_tokens(session.id)
     assert compactions(store, fork.id) == [
         (reason, summarized, store.message_ids(fork.id)[store.message_ids(session.id).index(k)])
         for reason, summarized, k in done
