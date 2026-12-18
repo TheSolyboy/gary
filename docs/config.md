@@ -1045,20 +1045,27 @@ the tool results (marked `progress`), so the apps show the results but not the n
 
 ## Session titles
 
-Off by default. A new chat is named after the first line of its first message. With a model
-set, that model writes a short title (two to six words, in the language of the message) in the
-background as soon as the first message is stored; the chat keeps the first line until the
-title arrives, and the apps show the new title at once. A small, cheap model is enough.
+Off by default. A new chat is named after the first line of its first message: the line
+itself when it fits in 60 characters, else its first words in quotes with an ellipsis
+(`“Can you look at why the backup job…”`), so a cut line never looks like a title. With
+a model set, that model writes a short title (two to six words, in the language of the message)
+in the background, and the apps show it at once. A small, cheap model is enough.
 
 ```toml
 [titles]
 model = ""        # provider/model, like anthropic/claude-haiku-5-5; empty: the first line
 ```
 
-Settings > General ("Session titles") and `gary setup` set it. The call never holds up the turn,
-gives up after 20 seconds, and on any failure the first-line title simply stays. A chat you
-renamed meanwhile keeps your name. Scheduled jobs, subagents and dreams are never named this way.
-Its tokens count in the month's usage, not in the chat's own.
+Settings > General ("Session titles") and `gary setup` set it. The call never holds up the turn.
+The model reads the start and the end of the first message (a question after a pasted log is
+seen) and the names of its files. A message that says too little to name (only files, only a
+slash command, a word or two) is named once the first answer is there, from both; so is a chat
+whose first try failed. A request that fails for a passing reason (a timeout of 30 seconds, a
+rate limit, an overloaded server, a dropped connection) is tried again, three times in all. When
+no title can be had the first-line title stays, and the daemon's log (the journal) gets one
+line with the reason, never the message. A title is set once: a chat you renamed keeps your
+name, and a model title is not changed later. Scheduled jobs, subagents and dreams are never
+named this way. Its tokens count in the month's usage, not in the chat's own.
 
 ## Next steps as buttons
 

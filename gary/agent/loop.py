@@ -93,6 +93,8 @@ NO_ANSWER = "answer"
 # `meta.auto` of a tool round whose results carry the note that the turn makes no progress
 # (gary/agent/progress.py): the results show as always, the note is hidden by clients
 NO_PROGRESS = "progress"
+# where the first turn leaves the future the titles model's second question waits on
+TITLE_ANSWER = "title_answer"
 CUT_OFF = (
     "The tool input was cut off because the response hit the output limit. It was not run. "
     "Try again with a smaller input, for example by writing a large file in several parts."
@@ -457,6 +459,9 @@ class Agent:
                 yield event
         finally:
             await turn.aclose()
+            waiting = shared.get(TITLE_ANSWER)
+            if waiting is not None and not waiting.done():
+                waiting.set_result(str(shared.get("answer") or ""))
             if shared.get("foreign") and shared.get("spoken_from"):
                 # a spoken turn on another model: its signed thinking never reaches the chat's
                 # model (the stored originals stay)
@@ -755,7 +760,13 @@ class Agent:
             auto_title = title_from_text(typed if typed.strip() else names)
             store.set_title(session_id, auto_title)
             if titles.wanted(self.config.titles.model, session, speaker):
-                self._name_later(session_id, said, auto_title)
+                # the second question waits for the answer: run_turn gives it when it ends
+                answer: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+                if shared is not None:
+                    shared[TITLE_ANSWER] = answer
+                else:
+                    answer.set_result("")
+                self._name_later(session_id, said, auto_title, answer, titles.thin(typed))
 
         work_dir = cwd or (Path(session.cwd) if session.cwd else Path.cwd())
         context = ToolContext(
@@ -1644,8 +1655,17 @@ class Agent:
         except Exception as exc:  # a broken tool must not take the turn down
             return ToolResult(f"The tool failed: {type(exc).__name__}: {exc}", True)
 
-    def _name_later(self, session_id: str, message: str, auto_title: str) -> None:
-        """The titles model names the session in the background (gary/agent/titles.py)."""
+    def _name_later(
+        self,
+        session_id: str,
+        message: str,
+        auto_title: str,
+        answer: asyncio.Future[str],
+        skip_first: bool,
+    ) -> None:
+        """The titles model names the session in the background (gary/agent/titles.py):
+        from the message at once, and from the message and ``answer`` (the first answer, once
+        the turn has ended) when that failed or the message says too little."""
         titles.spawn(
             titles.name_session(
                 store=self.store,
@@ -1655,6 +1675,8 @@ class Agent:
                 message=message,
                 auto_title=auto_title,
                 on_title=self.on_title,
+                answer=answer,
+                skip_first=skip_first,
             )
         )
 

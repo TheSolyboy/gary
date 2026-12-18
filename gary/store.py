@@ -148,13 +148,16 @@ def new_session_id(now: float | None = None) -> str:
 
 
 def title_from_text(text: str) -> str:
-    """A session title from the first thing the user wrote: first line, trimmed at a word."""
+    """A session title from the first thing the user wrote: its first line when that fits.
+    A longer line is not cut into a half sentence that looks like a title: its first words go
+    in quotes with an ellipsis, so it reads as a quote of what was written."""
     line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
     line = re.sub(r"\s+", " ", line)
     if len(line) <= TITLE_MAX:
         return line
-    cut = line[:TITLE_MAX].rsplit(" ", 1)[0] or line[:TITLE_MAX]
-    return cut.rstrip(" ,.;:") + "..."
+    room = TITLE_MAX - 3  # the quotes and the ellipsis
+    cut = line[:room].rsplit(" ", 1)[0] or line[:room]
+    return "\u201c" + cut.rstrip(" ,.;:") + "\u2026\u201d"
 
 
 def blocks_to_text(content: list[dict[str, Any]]) -> str:

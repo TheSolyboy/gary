@@ -4,6 +4,7 @@ itself beside the first turn, and the event the daemon sends the clients."""
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import replace
 from typing import Any
 
@@ -26,7 +27,9 @@ TITLER = "titler/small-1"
 
 
 class Titler:
-    """The titles model: answers ``answer``, after ``delay`` seconds, or raises ``fail``."""
+    """The titles model: answers ``answer``, after ``delay`` seconds, or raises ``fail``.
+    ``script``: what the next requests get instead, in turn: an answer, (answer, stop reason)
+    or an exception."""
 
     name = "titler"
 
@@ -34,18 +37,28 @@ class Titler:
         self.answer = answer
         self.delay = delay
         self.fail: Exception | None = None
+        self.script: list[Any] = []
         self.requests: list[dict[str, Any]] = []
 
     async def stream(self, **request: Any):
         self.requests.append(request)
         if self.delay:
             await asyncio.sleep(self.delay)
-        if self.fail is not None:
+        answer, stop = self.answer, "end_turn"
+        if self.script:
+            step = self.script.pop(0)
+            if isinstance(step, Exception):
+                raise step
+            answer, stop = step if isinstance(step, tuple) else (step, "end_turn")
+        elif self.fail is not None:
             raise self.fail
-        yield TextDelta(self.answer)
-        yield Completed(
-            [{"type": "text", "text": self.answer}], "end_turn", Usage(40, 6), "small-1"
-        )
+        if answer:
+            yield TextDelta(answer)
+        yield Completed([{"type": "text", "text": answer}], stop, Usage(40, 6), "small-1")
+
+    def read(self, index: int = 0) -> str:
+        """What request ``index`` gave the model to read."""
+        return self.requests[index]["messages"][0]["content"][0]["text"]
 
     async def aclose(self) -> None:
         pass
@@ -87,8 +100,14 @@ async def owner_turn(agent: Agent, session_id: str, text: str) -> list[Any]:
 
 
 async def settle() -> None:
-    if titles.running:
+    while titles.running:
         await asyncio.gather(*list(titles.running))
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    """No real waits between tries."""
+    monkeypatch.setattr(titles, "BACKOFF", (0.01, 0.01))
 
 
 # the config -------------------------------------------------------------------------------------
@@ -264,6 +283,186 @@ def test_who_gets_a_title():
     assert not titles.wanted(TITLER, S(), "job:j1")
 
 
+# why titles were not written (TASK 5, A) --------------------------------------------------------
+#
+# Each test below failed on eb2754d: the title stayed the cut first line.
+
+LOG = "x" * 80 + "\n"
+PASTED = "Here is the log:\n" + LOG * 60 + "Why does the backup job fail every night?"
+
+
+async def test_a_passing_failure_is_tried_again(config, store):
+    """An overloaded or rate-limited model, a dropped connection, a slow answer: the title
+    request was sent once, and any failure kept the first line."""
+    from gary.providers.base import ProviderError
+
+    main = FakeProvider([text_turn("Sure.")])
+    titler = Titler()
+    titler.script = [
+        ProviderError("overloaded", status=529),
+        ProviderError("rate limited", status=429, retry_after=0.01),
+        "Paris weekend plans",
+    ]
+    agent = agent_with(config, store, main, titler)
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    await owner_turn(agent, session.id, "plan a weekend in Paris with the kids")
+    await settle()
+    assert store.get_session(session.id).title == "Paris weekend plans"
+    assert len(titler.requests) == 3
+
+
+async def test_a_slow_answer_is_waited_for_and_tried_again(config, store, monkeypatch):
+    monkeypatch.setattr(titles, "TIMEOUT", 0.05)
+
+    class SlowOnce(Titler):
+        async def stream(self, **request: Any):
+            self.delay = 1.0 if not self.requests else 0.0
+            async for item in super().stream(**request):
+                yield item
+
+    main = FakeProvider([text_turn("Sure.")])
+    titler = SlowOnce()
+    agent = agent_with(config, store, main, titler)
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    await owner_turn(agent, session.id, "plan a weekend in Paris with the kids")
+    await settle()
+    assert store.get_session(session.id).title == "Paris weekend plans"
+    assert len(titler.requests) == 2
+
+
+async def test_the_question_after_a_pasted_block_is_read(config, store):
+    """A long first message: the model read its first 2000 characters only, so a question
+    after a pasted log or file never reached it."""
+    main = FakeProvider([text_turn("The disk is full.")])
+    titler = Titler("Nightly backup failure")
+    agent = agent_with(config, store, main, titler)
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    await owner_turn(agent, session.id, PASTED)
+    await settle()
+    read = titler.read()
+    assert "Why does the backup job fail every night?" in read and "Here is the log:" in read
+    assert len(read) < 2400
+    assert store.get_session(session.id).title == "Nightly backup failure"
+
+
+async def test_a_reply_instead_of_a_title_is_not_taken(config, store):
+    """A long message with instructions in it: the model answered it instead of naming it.
+    Cut off at the token limit, that is no title; the answer of the turn helps the next try."""
+    main = FakeProvider([text_turn("I checked the backup log: the disk is full.")])
+    titler = Titler()
+    titler.script = [
+        ("```bash\ndf -h /backup\n", "max_tokens"),
+        "Backup disk full",
+    ]
+    agent = agent_with(config, store, main, titler)
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    await owner_turn(agent, session.id, PASTED)
+    await settle()
+    assert store.get_session(session.id).title == "Backup disk full"
+    assert "do not answer it" in titler.requests[0]["system"]
+    assert "<conversation>" in titler.read(0)
+    assert "the disk is full" in titler.read(1)
+
+
+async def test_a_model_that_thinks_past_the_limit_is_not_a_failure_for_good(config, store):
+    """A model that spends its few tokens before any text (64 were allowed) gave nothing."""
+    main = FakeProvider([text_turn("Here is a plan for Paris.")])
+    titler = Titler()
+    titler.script = [("", "max_tokens"), "Paris weekend plans"]
+    agent = agent_with(config, store, main, titler)
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    await owner_turn(agent, session.id, "plan a weekend in Paris with the kids")
+    await settle()
+    assert titler.requests[0]["max_tokens"] >= 200
+    assert store.get_session(session.id).title == "Paris weekend plans"
+
+
+@pytest.mark.parametrize(
+    "raw, title",
+    [
+        ("```\nBackup fails nightly\n```", "Backup fails nightly"),
+        ("Title:\nBackup fails nightly", "Backup fails nightly"),
+        ("**Title:** Fixing the parser", "Fixing the parser"),
+        ("Here is a title: Backup fails nightly", "Backup fails nightly"),
+        ("---\n# Backup fails nightly", "Backup fails nightly"),
+    ],
+)
+def test_an_answer_with_a_fence_or_a_label_line_gives_its_title(raw, title):
+    """These came out empty (no title) or as the label."""
+    assert titles.clean(raw) == title
+
+
+@pytest.mark.parametrize("text", ["hei", "/standup", "", "  ", "/review it"])
+def test_a_message_that_says_too_little_waits_for_the_answer(text):
+    assert titles.thin(text)
+
+
+@pytest.mark.parametrize("text", ["plan a weekend", "/review the pull request now"])
+def test_a_message_with_words_is_named_at_once(text):
+    assert not titles.thin(text)
+
+
+async def test_a_short_message_is_named_from_the_answer_too(config, store):
+    """\"hei\" or a file alone: the model had nothing to name, and named it \"Greeting\"."""
+    main = FakeProvider([text_turn("Hei! Vil du at jeg ser på backupen fra i natt?")])
+    titler = Titler("Backup fra i natt")
+    agent = agent_with(config, store, main, titler)
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    await owner_turn(agent, session.id, "hei")
+    await settle()
+    assert len(titler.requests) == 1
+    assert "<person>\nhei\n</person>" in titler.read() and "backupen" in titler.read()
+    assert store.get_session(session.id).title == "Backup fra i natt"
+
+
+async def test_no_title_shows_no_half_sentence_and_says_why_in_the_log(config, store, caplog):
+    from gary.providers.base import ProviderError
+
+    main = FakeProvider([text_turn("The disk is full.")])
+    titler = Titler()
+    titler.fail = ProviderError("HTTP 401", status=401)
+    agent = agent_with(config, store, main, titler)
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    with caplog.at_level("WARNING", logger="gary.agent.titles"):
+        await owner_turn(agent, session.id, PASTED.replace("\n", " ", 1))
+        await settle()
+    title = store.get_session(session.id).title
+    assert title.startswith("\u201c") and title.endswith("\u2026\u201d") and len(title) <= 60
+    lines = [r.getMessage() for r in caplog.records if r.name == "gary.agent.titles"]
+    assert lines == [f"session title for {session.id} not written: HTTP 401"]
+    assert len(titler.requests) == 2  # no retry for a 401: once at once, once after the answer
+    assert "backup" not in lines[0]
+
+
+async def test_a_rename_before_the_answer_stops_the_second_question(config, store):
+    main = FakeProvider([text_turn("Hei!")])
+    titler = Titler()
+    agent = agent_with(config, store, main, titler)
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    turn = agent.run_turn(session.id, "hei", speaker="owner")
+    async for event in turn:
+        if type(event).__name__ == "TextDelta":
+            store.set_title(session.id, "Mine")
+    await settle()
+    assert titler.requests == [] and store.get_session(session.id).title == "Mine"
+
+
+async def test_a_voice_turn_is_named(config, store):
+    main = FakeProvider([text_turn("Det blir sol i morgen.")])
+    titler = Titler("V\u00e6ret i morgen")
+    agent = agent_with(config, store, main, titler)
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    events = [
+        e
+        async for e in agent.run_turn(
+            session.id, "hvordan blir været i morgen", speaker="owner", voice=True
+        )
+    ]
+    assert events
+    await settle()
+    assert store.get_session(session.id).title == "V\u00e6ret i morgen"
+
+
 # through gary serve ------------------------------------------------------------------------------
 
 
@@ -319,3 +518,35 @@ def test_load_config_reads_the_titles_table(home):
     home.mkdir(parents=True)
     (home / "config.toml").write_text('[titles]\nmodel = "fake/small"\n', encoding="utf-8")
     assert load_config(home).titles.model == "fake/small"
+
+
+def test_the_apps_way_of_starting_a_chat_gets_a_title(titled_api, titled_provider):
+    """The desktop, Home, the web UI and the iPhone all start a chat the same way: POST
+    /v1/sessions, an upload or none, then the first turn (text, files, or spoken)."""
+    api = titled_api
+    cases = [
+        {"text": PASTED},
+        {"text": "what is in this file please"},
+        {"text": "", "file": True},
+        {"text": "hvordan blir været i morgen", "voice": True},
+    ]
+    for case in cases:
+        titled_provider.turns.append(text_turn("Done."))
+        session_id = serve.new_session(api)
+        body: dict[str, Any] = {}
+        if case.get("file"):
+            up = api.post(
+                "/v1/uploads", content=b"hello\n", headers={"X-Gary-Filename": "notes.txt"}
+            )
+            assert up.status_code == 201, up.text
+            body["attachments"] = [up.json()["id"]]
+        if case.get("voice"):
+            body["voice"] = True
+        serve.run_turn(api, session_id, case["text"], **body)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            title = api.get(f"/v1/sessions/{session_id}").json()["title"]
+            if title == "Paris weekend plans":
+                break
+            time.sleep(0.05)
+        assert title == "Paris weekend plans", case

@@ -141,7 +141,10 @@ def test_title_from_text():
     assert title_from_text("  \n  Hva er klokka?\nmer") == "Hva er klokka?"
     long = "Kan du se på hvorfor backup-jobben på serveren feiler hver natt klokka tre"
     title = title_from_text(long)
-    assert len(title) <= 63 and title.endswith("...") and long.startswith(title[:-3])
+    # a cut line is a quote of what was written, never a half sentence that looks like a title
+    assert len(title) <= 60 and title[0] == "\u201c" and title.endswith("\u2026\u201d")
+    assert long.startswith(title[1:-2])
+    assert title_from_text("x" * 60) == "x" * 60
     assert title_from_text("") == ""
 
 
