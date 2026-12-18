@@ -45,8 +45,15 @@ Without a chosen message (the terminal's `/fork`) the fork goes up to the last a
 - Compaction state: every compaction the original had made by the time its next message was
   stored (one made between tool rounds of the chosen answer's turn, and one made at the start of
   the next turn, before its message), with its summary and the message it kept, its ids mapped to
-  the fork's. So the fork's next request sends the provider exactly the history the original's
-  next request sent, the new message aside.
+  the fork's. A compaction made later in the original also changed what earlier messages send
+  (shortened tool results, thinking taken out); what it replaced is kept (`compaction_undo`,
+  migration 21), and the copy gets the messages as they were sent at the answer. The fork also
+  knows how full the original's context was then (`session_forks.context_tokens`), so it
+  compacts at its next message exactly when the original would have. So the fork's next request
+  sends the provider exactly the history the original's next request sent, the new message
+  aside, and but for one thing: an attached file is read from the fork's own copy, so its path
+  in the message names the fork's folder. (A compaction made by a Gary before migration 21 kept
+  no such record; a fork from before it gets the messages as they are sent now.)
 - The chat's model, effort, agent (profile), working directory, system prompt (word for word: the
   prompt cache and thinking blocks depend on it), the project files read into it and the lessons
   in its prompt.
@@ -59,7 +66,7 @@ Without a chosen message (the terminal's `/fork`) the fork goes up to the last a
   does not rename a fork (it names a chat only at its first message).
 
 Where the fork came from is kept in a table of its own (`session_forks`, migration 21): the
-fork's id, the original's id, the original message's id and when. No column is added to any
+fork's id, the original's id, the original message's id, when, and the context size. No column is added to any
 table an older Gary reads with `SELECT *` (sessions, messages, compactions): a rollback to an
 older Gary opens every chat, forks included (it simply does not know they are forks). The
 original's id stays in the row when the original is deleted.

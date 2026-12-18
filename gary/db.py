@@ -376,6 +376,30 @@ MIGRATIONS: list[str] = [
         kept_id       INTEGER NOT NULL
     );
     """,
+    # 21: forks (docs/design/fork.md): where a forked chat came from. A table of its own, for the
+    # same reason as 20: no new column on a table an older Gary reads with SELECT *. The
+    # original's id stays when the original is deleted (no foreign key on it).
+    """
+    CREATE TABLE session_forks (
+        session_id      TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+        source_id       TEXT NOT NULL,
+        source_message  INTEGER NOT NULL,
+        created_at      REAL NOT NULL,
+        -- how full the original's context was at that answer, the fork's own count until its
+        -- first request (usage is not copied: no tokens were spent by forking)
+        context_tokens  INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX session_forks_source ON session_forks (source_id);
+
+    -- what a compaction's overrides replaced in `messages.context` (NULL: the content was sent
+    -- as stored), so a fork from before that compaction sends what the original sent then
+    CREATE TABLE compaction_undo (
+        compaction_id  INTEGER NOT NULL REFERENCES compactions (id) ON DELETE CASCADE,
+        message_id     INTEGER NOT NULL,
+        context        TEXT,
+        PRIMARY KEY (compaction_id, message_id)
+    );
+    """,
 ]
 
 

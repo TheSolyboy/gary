@@ -22,6 +22,7 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import os
 import re
 import secrets
 import shutil
@@ -240,6 +241,15 @@ def estimate_tokens(block: dict[str, Any]) -> int:
     return 60
 
 
+def _link_or_copy(source: str, target: str) -> str:
+    """A hard link to ``source`` at ``target``, or a copy where links do not work."""
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copy2(source, target)
+    return target
+
+
 def describe(block: dict[str, Any]) -> str:
     """One line for text-only places: titles, search, summaries, memory."""
     return f"[attached {block.get('kind', 'file')}: {block.get('name', 'file')}]"
@@ -374,6 +384,25 @@ class Uploads:
         if meta is None or not (folder / meta.name).is_file():
             return None
         return meta, folder / meta.name
+
+    def copy_to(self, source_id: str, target_id: str, ids: list[str]) -> int:
+        """Give ``target_id`` its own copy of files sent in ``source_id`` (a fork): hard links
+        where the file system allows, else copies, so deleting either session's folder never
+        takes the other's files. Ids that are not there are skipped. Returns how many."""
+        if not (_SESSION.match(source_id) and _SESSION.match(target_id)):
+            raise AttachmentError("bad session id")
+        copied = 0
+        for attachment_id in dict.fromkeys(ids):
+            if not _ID.match(attachment_id):
+                continue
+            folder = self.root / source_id / attachment_id
+            target = self.root / target_id / attachment_id
+            if _read_meta(folder) is None or target.exists():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(folder, target, copy_function=_link_or_copy)
+            copied += 1
+        return copied
 
     def remove_session(self, session_id: str) -> bool:
         """Delete every file sent in a session (when the session is deleted). True when there

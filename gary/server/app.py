@@ -18,6 +18,12 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   memories made from it stay in the bank
     POST /v1/sessions/{id}/pin                    {pinned}: keep it at the top of the lists
     POST /v1/sessions/{id}/title                  {title}: rename it (1-200 characters)
+    POST /v1/sessions/{id}/fork                   {message?}: a new chat with a copy of this one
+                                                  up to the answer at that index of its
+                                                  messages (none: the last answer; 409 while a
+                                                  turn runs) -> 201, the new session, which says
+                                                  `forked_from` {id, title, message}
+                                                  (docs/design/fork.md)
     POST /v1/sessions/{id}/model                  {model}
     POST /v1/sessions/{id}/effort                 {effort}: low ... max, or null for the config's
     POST /v1/sessions/{id}/turns                  {text, cwd?, attachments?: [upload id],
@@ -472,7 +478,10 @@ USAGE_DAYS_MAX = 366
 # 33: `notice` on `context_compacted`: why a compaction could not make enough room, when it could
 #     not (docs/config.md, Compaction of long sessions). Absent from older daemons; an older app
 #     ignores it. A compaction may now also come inside a long turn, between tool rounds.
-API_LEVEL = 33
+# 34: forks (docs/design/fork.md): POST /v1/sessions/{id}/fork {message?} -> 201 and the new
+#     session; `forked_from` {id, title, message} on a fork's GET /v1/sessions/{id}. An app shows
+#     its fork control only against 34 or later.
+API_LEVEL = 34
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -1707,6 +1716,16 @@ class App:
         )
         if session.run_state:
             data["run_state"] = self._run_state(session)
+        origin = self.store.forked_from(session.id)
+        if origin is not None:
+            found = self.store.get_session(origin["id"])
+            ids = self.store.message_ids(origin["id"]) if found else []
+            data["forked_from"] = {
+                "id": origin["id"],
+                "title": found.title if found else None,  # None: the original was deleted
+                # the answer's index in the original's messages (None when it is gone)
+                "message": ids.index(origin["message"]) if origin["message"] in ids else None,
+            }
         if messages:
             data["messages"] = [self._with_summaries(m) for m in self.store.messages(session.id)]
         return data
@@ -1806,6 +1825,23 @@ class App:
                 raise HttpError(400, "the title is longer than 200 characters")
             store.set_title(session.id, title)
             return Response(200, self._describe(self._session(session.id)))
+        if method == "POST" and action == ["fork"]:
+            from gary import forks
+
+            body = request.json() if request.body else {}
+            if not isinstance(body, dict):
+                raise HttpError(400, "send {message} or nothing")
+            try:
+                forked = forks.fork(
+                    store,
+                    self.runtime.agent.uploads,
+                    session,
+                    body.get("message"),
+                    running=self.hub.running(session.id) is not None,
+                )
+            except forks.ForkError as exc:
+                raise HttpError(exc.status, str(exc)) from exc
+            return Response(201, self._describe(forked))
         if method == "POST" and action == ["model"]:
             model = str(request.json().get("model") or "")
             self._check_model(model)

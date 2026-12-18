@@ -394,6 +394,167 @@ class Store:
                 self.conn.execute("DELETE FROM sessions WHERE id = ?", (sid,))
         return ids
 
+    # forks (docs/design/fork.md) ---------------------------------------------------------------
+
+    def fork_session(
+        self,
+        source_id: str,
+        through_id: int,
+        *,
+        title: str,
+        todos: list[dict[str, str]] | None,
+    ) -> Session:
+        """A new chat with a copy of ``source_id`` up to and including message ``through_id``:
+        the messages (new ids, same order, searchable), the compactions the original had made
+        by the time its next message was stored (ids mapped), and the chat's settings. Nothing
+        in the original changes. The caller checks the point and copies the files."""
+        source = self.get_session(source_id)
+        if source is None:
+            raise KeyError(source_id)
+        now = time.time()
+        fork_id = new_session_id(now)
+        while self.get_session(fork_id) is not None:
+            fork_id = new_session_id(now)
+        with self.conn:
+            self.conn.execute("BEGIN")
+            self.conn.execute(
+                "INSERT INTO sessions (id, profile, title, model, cwd, created_at, updated_at,"
+                " system_prompt, effort, todos, context_files, lessons)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    fork_id,
+                    source.profile,
+                    title,
+                    source.model,
+                    source.cwd,
+                    now,
+                    now,
+                    source.system_prompt,
+                    source.effort,
+                    json.dumps(todos, ensure_ascii=False) if todos else None,
+                    json.dumps(source.context_files, ensure_ascii=False)
+                    if source.context_files
+                    else None,
+                    json.dumps(source.lessons) if source.lessons else None,
+                ),
+            )
+            rows = self.conn.execute(
+                "SELECT id, role, content, context, created_at, speaker, said, meta"
+                " FROM messages WHERE session_id = ? AND id <= ? ORDER BY id",
+                (source_id, through_id),
+            ).fetchall()
+            following = self.conn.execute(
+                "SELECT created_at FROM messages WHERE session_id = ? AND id > ?"
+                " ORDER BY id LIMIT 1",
+                (source_id, through_id),
+            ).fetchone()
+            until = following[0] if following else float("inf")
+            # what was sent then: a compaction made after the fork point changed `context` of
+            # earlier messages; undo those changes, the latest first
+            sent: dict[int, str | None] = {int(r["id"]): r["context"] for r in rows}
+            for undo in self.conn.execute(
+                "SELECT u.message_id, u.context FROM compaction_undo u"
+                " JOIN compactions c ON c.id = u.compaction_id"
+                " WHERE c.session_id = ? AND c.created_at >= ? AND u.message_id <= ?"
+                " ORDER BY c.id DESC",
+                (source_id, until, through_id),
+            ):
+                sent[int(undo["message_id"])] = undo["context"]
+            mapped: list[tuple[int, int]] = []  # (original id, fork id), in order
+            for row in rows:
+                cur = self.conn.execute(
+                    "INSERT INTO messages (session_id, role, content, context, created_at,"
+                    " speaker, said, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        fork_id,
+                        row["role"],
+                        row["content"],
+                        sent[int(row["id"])],
+                        row["created_at"],
+                        row["speaker"],
+                        row["said"],
+                        row["meta"],
+                    ),
+                )
+                new_id = int(cur.lastrowid or 0)
+                mapped.append((int(row["id"]), new_id))
+                body = blocks_to_text(json.loads(row["content"]))
+                if body:
+                    self.conn.execute(
+                        "INSERT INTO messages_fts (body, session_id, message_id) VALUES (?, ?, ?)",
+                        (body, fork_id, new_id),
+                    )
+            compactions = self.conn.execute(
+                "SELECT c.*, k.kept_id FROM compactions c"
+                " LEFT JOIN compaction_kept k ON k.compaction_id = c.id"
+                " WHERE c.session_id = ? AND c.created_at < ? AND c.head_last_id <= ?"
+                " ORDER BY c.id",
+                (source_id, until, through_id),
+            ).fetchall()
+            for c in compactions:
+                kept = c["kept_id"]
+                if kept is not None and not any(old == kept for old, _ in mapped):
+                    continue  # it kept a message the copy does not have: not this history
+                cur = self.conn.execute(
+                    "INSERT INTO compactions (session_id, created_at, head_last_id, tail_first_id,"
+                    " summary, tokens_before, tokens_after, attempts, reason)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        fork_id,
+                        c["created_at"],
+                        _map_below(mapped, c["head_last_id"]),
+                        _map_above(mapped, c["tail_first_id"]),
+                        c["summary"],
+                        c["tokens_before"],
+                        c["tokens_after"],
+                        c["attempts"],
+                        c["reason"],
+                    ),
+                )
+                if kept is not None:
+                    self.conn.execute(
+                        "INSERT INTO compaction_kept (compaction_id, kept_id) VALUES (?, ?)",
+                        (cur.lastrowid, dict(mapped)[kept]),
+                    )
+            # how full the original's context was then: its last request before the next
+            # message, or the last of those compactions when that is newer
+            last = self.conn.execute(
+                "SELECT ts, input_tokens + output_tokens + cache_read_tokens + cache_write_tokens"
+                " FROM usage WHERE session_id = ? AND side = 0 AND ts < ? ORDER BY id DESC LIMIT 1",
+                (source_id, until),
+            ).fetchone()
+            counts = [(float(last[0]), int(last[1]))] if last else []
+            counts += [(float(c["created_at"]), int(c["tokens_after"])) for c in compactions]
+            size = max(counts)[1] if counts else 0
+            self.conn.execute(
+                "INSERT INTO session_forks (session_id, source_id, source_message, created_at,"
+                " context_tokens) VALUES (?, ?, ?, ?, ?)",
+                (fork_id, source_id, through_id, now, size),
+            )
+        fork = self.get_session(fork_id)
+        assert fork is not None
+        return fork
+
+    def forked_from(self, session_id: str) -> dict[str, Any] | None:
+        """Where a fork came from: {id, message} (the original's id and message id), or None
+        for a chat that is not a fork."""
+        row = self.conn.execute(
+            "SELECT source_id, source_message FROM session_forks WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return {"id": row["source_id"], "message": int(row["source_message"])}
+
+    def message_ids(self, session_id: str) -> list[int]:
+        """The ids of a session's messages, oldest first: the n-th is the n-th of ``messages``."""
+        return [
+            int(r[0])
+            for r in self.conn.execute(
+                "SELECT id FROM messages WHERE session_id = ? ORDER BY id", (session_id,)
+            )
+        ]
+
     def set_title(self, session_id: str, title: str) -> None:
         self.conn.execute("UPDATE sessions SET title = ? WHERE id = ?", (title, session_id))
 
@@ -734,11 +895,6 @@ class Store:
         now = time.time()
         with self.conn:
             self.conn.execute("BEGIN")
-            for message_id, content in overrides.items():
-                self.conn.execute(
-                    "UPDATE messages SET context = ? WHERE id = ? AND session_id = ?",
-                    (json.dumps(content, ensure_ascii=False), message_id, session_id),
-                )
             cur = self.conn.execute(
                 "INSERT INTO compactions (session_id, created_at, head_last_id, tail_first_id,"
                 " summary, tokens_before, tokens_after, attempts, reason)"
@@ -755,6 +911,17 @@ class Store:
                     reason,
                 ),
             )
+            for message_id, content in overrides.items():
+                # what it sent before, for a fork from before this compaction (fork_session)
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO compaction_undo (compaction_id, message_id, context)"
+                    " SELECT ?, id, context FROM messages WHERE id = ? AND session_id = ?",
+                    (cur.lastrowid, message_id, session_id),
+                )
+                self.conn.execute(
+                    "UPDATE messages SET context = ? WHERE id = ? AND session_id = ?",
+                    (json.dumps(content, ensure_ascii=False), message_id, session_id),
+                )
             if kept_id is not None:
                 self.conn.execute(
                     "INSERT INTO compaction_kept (compaction_id, kept_id) VALUES (?, ?)",
@@ -845,9 +1012,17 @@ class Store:
             (session_id,),
         ).fetchone()
         compaction = self.latest_compaction(session_id)
-        if compaction and (usage is None or compaction.created_at >= usage[0]):
-            return compaction.tokens_after
-        return int(usage[1]) if usage else 0
+        counts = [(compaction.created_at, compaction.tokens_after)] if compaction else []
+        if usage:
+            counts.append((float(usage[0]), int(usage[1])))
+        fork = self.conn.execute(
+            "SELECT created_at, context_tokens FROM session_forks WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if fork:  # the original's count at the answer, until the fork has one of its own
+            counts.append((float(fork[0]), int(fork[1])))
+        # the newest; on a tie the first (a compaction over a request), as before
+        return max(counts, key=lambda c: c[0])[1] if counts else 0
 
     def messages_since(self, session_id: str, since: float) -> int:
         row = self.conn.execute(
@@ -1208,6 +1383,28 @@ def _session(row: sqlite3.Row) -> Session:
         delivered_at=row["delivered_at"],
         seen_at=row["seen_at"],
     )
+
+
+def _map_below(mapped: list[tuple[int, int]], old: int) -> int:
+    """A fork's id for a lower bound (``head_last_id``): the fork id of the last copied
+    message at or before ``old``, 0 when there is none."""
+    found = 0
+    for original, new in mapped:
+        if original > old:
+            break
+        found = new
+    return found
+
+
+def _map_above(mapped: list[tuple[int, int]], old: int) -> int:
+    """A fork's id for an upper bound (``tail_first_id``): the fork id of the first copied
+    message at or after ``old``, or one past the last when there is none (0 stays 0)."""
+    if old <= 0:
+        return old
+    for original, new in mapped:
+        if original >= old:
+            return new
+    return (mapped[-1][1] + 1) if mapped else 0
 
 
 def _json_list(raw: str | None) -> list[Any]:
