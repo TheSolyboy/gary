@@ -34,6 +34,7 @@ import {
   AGENTIC_API,
   ApiError,
   ATTACH_API,
+  FORK_API,
   type AttachmentRef,
   type MemoryState,
   type NextStep,
@@ -87,6 +88,7 @@ import {
   type Transcript,
 } from "../lib/transcript";
 import { part } from "../lib/parts";
+import { canFork, forkIndex } from "../lib/fork";
 import { COMPACT_API, compactingAfter } from "../lib/threshold";
 
 /** The chats this window asked the daemon to compact, whose answer has not come back. A set of
@@ -625,6 +627,29 @@ export function Chat({
 
   const openSession = (sessionId: string) => go({ name: "chat", id: sessionId });
   const child = Boolean(session?.parent_id);
+  // Fork from an answer (API 34, docs/design/fork.md): the stored chat says which message the
+  // pressed block ends with, then the new chat opens.
+  const forkable = (health.api ?? 1) >= FORK_API && Boolean(id) && !child;
+  const [forking, setForking] = useState(false);
+  const forkFrom = async (ordinal: number) => {
+    if (!id || forking) return;
+    setForking(true);
+    try {
+      const detail = await client.session(id, true);
+      const at = forkIndex(detail.messages ?? [], ordinal);
+      if (at === null) {
+        setProblem("This answer cannot be forked: it has no words of Gary's yet.");
+        return;
+      }
+      const made = await client.forkSession(id, at);
+      invalidate(cacheKey(client, "sessions"));
+      go({ name: "chat", id: made.id });
+    } catch (error) {
+      setProblem((error as Error).message);
+    } finally {
+      setForking(false);
+    }
+  };
   const waiting = useMemo(() => (sheetOn ? waitingIn(t) : []), [sheetOn, t]);
 
   // --- voice mode (lib/voice.ts): it takes the composer's place --------------------------------
@@ -1021,6 +1046,23 @@ export function Chat({
                 </p>
               </div>
             )}
+            {session?.forked_from && (
+              <div className="row-note fork-note" data-testid="forked-from">
+                <Icon name="fork" small />
+                Forked from{" "}
+                {session.forked_from.title !== null ? (
+                  <button
+                    className="kopen"
+                    onClick={() => openSession(session.forked_from!.id)}
+                    data-testid="fork-origin"
+                  >
+                    {sessionTitle(session.forked_from.title, session.forked_from.id)}
+                  </button>
+                ) : (
+                  "a chat that was deleted"
+                )}
+              </div>
+            )}
             {blocks.map((block) =>
               block.user !== undefined ? (
                 <UserBubble key={block.key} block={block} sessionId={id} />
@@ -1044,6 +1086,11 @@ export function Chat({
                   openArtifact={(artifactId, version) => setPanel({ id: artifactId, version: version ?? null })}
                   shownArtifact={panel?.id ?? null}
                   onStep={!t.running && block === blocks[blocks.length - 1] ? sendStep : undefined}
+                  onFork={
+                    forkable && canFork(block.items) && !(t.running && block === blocks[blocks.length - 1])
+                      ? () => void forkFrom(blocks.filter((b) => b.user === undefined).indexOf(block))
+                      : undefined
+                  }
                   live={block.key === liveIn ? live : undefined}
                 />
               ),

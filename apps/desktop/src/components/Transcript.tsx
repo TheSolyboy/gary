@@ -120,9 +120,12 @@ export function GaryBlock({
   agent,
   live,
   by,
+  onFork,
 }: {
   items: Item[];
   label: string;
+  /** Fork the chat from this answer (API 34): without it no Fork button is drawn. */
+  onFork?: () => void;
   /** The model that wrote on after the first one ("answered by"); from the items' own fallback
    * row when not given. */
   by?: string | null;
@@ -168,6 +171,19 @@ export function GaryBlock({
         {items.map((item) => (
           <Fragment key={item.key}>{renderItem(item, actions)}</Fragment>
         ))}
+        {onFork && (
+          <div className="gacts" {...part("message-actions")}>
+            <button
+              className="gact"
+              onClick={onFork}
+              data-testid="fork-answer"
+              title="Go on in a new chat from this answer. This chat stays as it is."
+            >
+              <Icon name="fork" small />
+              Fork from here
+            </button>
+          </div>
+        )}
         {live}
       </div>
     </div>

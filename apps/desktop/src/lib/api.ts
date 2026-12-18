@@ -46,6 +46,8 @@ export const VOICE_MODEL_API = 28;
 export const VOICE_THREE_API = 29;
 /** Voice, fourth round: key terms, the speech to text models, kept recordings. */
 export const VOICE_FOUR_API = 31;
+/** Forks (docs/design/fork.md): POST /v1/sessions/{id}/fork, `forked_from` on a session. */
+export const FORK_API = 34;
 
 /** GET /v1/voice and `voice` in /v1/config (API 25). */
 export interface VoiceSettings {
@@ -779,6 +781,9 @@ export interface SessionDetail extends SessionSummary {
   children?: ChildSession[];
   processes?: ProcessInfo[];
   skill_changes?: { name: string; action: string; file: string; at: number }[] | null;
+  /** API 34: a fork says where it came from: the original (its title null once it was
+   * deleted) and the answer's index in its messages (null when it is gone). */
+  forked_from?: { id: string; title: string | null; message: number | null } | null;
 }
 
 export interface ModelGroup {
@@ -1242,6 +1247,15 @@ export class GaryClient {
   }
   pinSession(id: string, pinned: boolean) {
     return this.request<SessionDetail>("POST", `/v1/sessions/${enc(id)}/pin`, { pinned });
+  }
+  /** Fork a session from the answer at index `message` of its messages, or from its last answer
+   * (API 34): a new chat with a copy of it up to there. */
+  forkSession(id: string, message?: number) {
+    return this.request<SessionDetail>(
+      "POST",
+      `/v1/sessions/${enc(id)}/fork`,
+      message === undefined ? {} : { message },
+    );
   }
   /** Rename a session (API 21). */
   renameSession(id: string, title: string) {

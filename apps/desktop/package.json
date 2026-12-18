@@ -13,6 +13,7 @@
     "e2e": "playwright test",
     "e2e:web": "playwright test -c playwright.web.config.ts",
     "e2e:compaction": "playwright test -c playwright.compaction.config.ts",
+    "e2e:fork": "playwright test -c playwright.fork.config.ts",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -2179,6 +2179,45 @@ button.tr:hover {
 .gw b {
   font-weight: 600;
 }
+/* what can be done with an answer (Fork from here): quiet, shown on hover or focus, always on
+   a touch screen */
+.gacts {
+  display: flex;
+  gap: 6px;
+  margin-top: -4px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.m.gary:hover .gacts,
+.gacts:focus-within {
+  opacity: 1;
+}
+@media (hover: none) {
+  .gacts {
+    opacity: 1;
+  }
+}
+.gact {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: calc(7px * var(--rk));
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.gact:hover {
+  color: var(--o2);
+  border-color: var(--line2);
+  background: rgba(var(--hi-rgb), 0.03);
+}
+.fork-note {
+  margin-bottom: 4px;
+}
 .gw span {
   font-size: 11.5px;
 }

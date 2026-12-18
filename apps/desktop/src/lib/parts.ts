@@ -40,6 +40,7 @@ export const PARTS = {
   "message-user": "Your message.",
   "message-gary": "Gary's answer (the portrait and the words).",
   "message-head": "The name and the model above an answer.",
+  "message-actions": "What can be done with an answer, under it (Fork from here).",
   bubble: "The bubble your words are in.",
   avatar: "Gary's portrait beside an answer.",
   live: "Gary at work, under the newest answer: the mascot and what he is doing.",

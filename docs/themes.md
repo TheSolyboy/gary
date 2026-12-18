@@ -213,6 +213,7 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `message-user` | Your message. |
 | `message-gary` | Gary's answer (the portrait and the words). |
 | `message-head` | The name and the model above an answer. |
+| `message-actions` | What can be done with an answer, under it (Fork from here). |
 | `bubble` | The bubble your words are in. |
 | `avatar` | Gary's portrait beside an answer. |
 | `live` | Gary at work, under the newest answer: the mascot and what he is doing. |
@@ -448,6 +449,7 @@ that nothing reaches the daemon before the answer or after Cancel.
 | Chat | Send, Home's quick actions | words to the model | none needed: the owner types the words, or the action is fixed and harmless. Only commands on the dangerous list (`gary/agent/approval.py`) ask for approval afterwards; a plain `git push`, a message or a file write does not, which is why the two rows above are protected |
 | Chat, Home | agent and model pickers | which agent and model answer | none needed: agents differ in tools and steps, never in approvals or the sandbox (global, in Settings); every model is one configured in Settings |
 | Chat | Compact now, `/compress` | summarises the model's working context | none needed: the messages stay in the database |
+| Chat | Fork from here (under an answer), `/fork` | makes a new chat with a copy of this one up to that answer and opens it | none needed: nothing is sent to a model and the original stays as it was |
 | Chat, Home, the palette, Ctrl Shift Space | Talk with Gary (voice mode) | turns the microphone on; what is said goes as the owner's messages | asks (click): the browser's permission prompt comes only once, so it protects nothing after a first use; while it listens, a bar of the zone says so, with End |
 | Chat, Home | the paste button (a phone) | reads a picture off the clipboard into the message | asks (click): the clipboard's permission is also asked once; nothing goes to the model before Send |
 | Chat, Home | attach | a file into the message | none needed: the browser's own file picker, drawn by the system, every time; nothing goes to the model before Send |
