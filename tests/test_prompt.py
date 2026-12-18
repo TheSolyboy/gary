@@ -98,7 +98,7 @@ def test_the_menu_state_follows_what_is_typed(keys):
     prompt.menu = context()
 
     prompt.buffer.text = "/"
-    assert prompt.menu_open and prompt.kind == commands.COMMAND and len(prompt.rows) == 16
+    assert prompt.menu_open and prompt.kind == commands.COMMAND and len(prompt.rows) == 17
     assert prompt.selected.label == "/help"
 
     prompt.buffer.text = "/mo"
