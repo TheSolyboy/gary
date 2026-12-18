@@ -360,11 +360,14 @@ public struct SessionDetail: Decodable, Sendable, Equatable {
     /// a daemon that does not say.
     public var compactDue: Bool?
     public var messages: [StoredMessage]
+    /// A fork says where it came from (API 34); nil for any other chat and an older daemon.
+    public var forkedFrom: ForkOrigin?
 
     public var id: String { summary.id }
 
     enum CodingKeys: String, CodingKey {
         case running, messages
+        case forkedFrom = "forked_from"
         case messageCount = "message_count"
         case contextTokens = "context_tokens"
         case contextWindow = "context_window"
@@ -384,6 +387,7 @@ public struct SessionDetail: Decodable, Sendable, Equatable {
         compacting = try c.decodeIfPresent(Bool.self, forKey: .compacting) ?? false
         compactDue = try c.decodeIfPresent(Bool.self, forKey: .compactDue)
         messages = try c.decodeIfPresent([StoredMessage].self, forKey: .messages) ?? []
+        forkedFrom = try c.decodeIfPresent(ForkOrigin.self, forKey: .forkedFrom)
     }
 }
 

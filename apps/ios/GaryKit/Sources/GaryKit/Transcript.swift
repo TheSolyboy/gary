@@ -183,6 +183,9 @@ public struct Transcript: Sendable, Equatable {
     public var models: [String: String] = [:]
     /// The model of the step that is running (`step_started`).
     public var step: String?
+    /// The stored message each text of Gary's ends, by item id, when it is an answer a fork can
+    /// start from (API 34, Forks.swift). Only in a transcript drawn from stored messages.
+    public var forkPoints: [String: Int] = [:]
     var nextKey = 0
 
     public init() {}
@@ -231,6 +234,9 @@ public struct Transcript: Sendable, Equatable {
             let before = t.items.count
             t.add(message, cards: &cards)
             if message.role == "assistant" { t.stamp(from: before, model: message.meta?["model"]?.stringValue) }
+            if t.items.count > before, isAnswer(message), case .text(let key, _)? = t.items.last {
+                t.forkPoints[key] = index
+            }
             t.after(message.meta, last: index == messages.count - 1)
         }
         return t

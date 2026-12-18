@@ -112,6 +112,8 @@ def fork(
         if index < 0:
             raise ForkError("there is no answer in this chat to fork from")
     else:
+        if isinstance(message, float) and message.is_integer():
+            message = int(message)  # a client whose JSON has only one kind of number
         if isinstance(message, bool) or not isinstance(message, int):
             raise ForkError("message is the index of an answer in the chat's messages")
         if not 0 <= message < len(messages):

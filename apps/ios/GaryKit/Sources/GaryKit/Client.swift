@@ -420,6 +420,14 @@ public final class GaryClient: Sendable {
         try await call("POST", "/v1/sessions/\(percentEncode(id))/pin", ["pinned": .bool(pinned)])
     }
 
+    /// Fork a session from the answer at index `message` of its messages, or from its last answer
+    /// (API 34): a new chat with a copy of it up to there.
+    public func forkSession(_ id: String, message: Int? = nil) async throws -> SessionDetail {
+        var body: [String: JSONValue] = [:]
+        if let message { body["message"] = .number(Double(message)) }
+        return try await call("POST", "/v1/sessions/\(percentEncode(id))/fork", body)
+    }
+
     /// Rename a session (API 21).
     public func renameSession(_ id: String, title: String) async throws -> SessionDetail {
         try await call("POST", "/v1/sessions/\(percentEncode(id))/title", ["title": .string(title)])

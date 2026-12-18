@@ -40,6 +40,10 @@ struct ChatView: View {
     /// The states the screenshots show (see apps/ios/ci/screenshots.sh).
     private func demo(_ model: ChatModel) {
         switch app.launch.demo {
+        case "fork":
+            // Fork from here on the first answer (screenshots.sh); the fork it opens does not
+            // fork again
+            if model.session?.forkedFrom == nil { Task { await model.fork(ordinal: 0) } }
         case "attachments":
             model.text = "Compare these two, please."
             model.files = [
@@ -84,6 +88,9 @@ struct ChatScreen: View {
                 if chat.isNew && chat.transcript.items.isEmpty {
                     NewChatHeader(chat: chat)
                 }
+                if let origin = chat.session?.forkedFrom {
+                    ForkedFromRow(origin: origin) { id in app.open(session: id) }
+                }
                 ForEach(blocks) { block in
                     if case .user(_, let text, let files)? = block.user {
                         // what was typed lands on the newest message as pixels
@@ -104,7 +111,8 @@ struct ChatScreen: View {
                             onReply: { row, answer in Task { await chat.reply(row, answer: answer) } },
                             onOpenArtifact: { ref in openArtifact(ref) },
                             session: chat.session?.id,
-                            onStep: block.id == stepsIn ? { step in chat.sendStep(step) } : nil)
+                            onStep: block.id == stepsIn ? { step in chat.sendStep(step) } : nil,
+                            onFork: forkAction(block, in: blocks))
                     }
                 }
                 if chat.loading {
@@ -168,6 +176,15 @@ struct ChatScreen: View {
         .environment(\.cardArea, readArea)
         // voice mode's panel holds the approval card while it is open (and has not failed)
         .environment(\.approvalInPanel, app.voice.isOpen(in: chat) && app.voice.state.failure == nil)
+    }
+
+    /// Fork from here under a block of Gary's: with words of his, in a stored chat on a daemon
+    /// that knows forks, and not under the answer a turn is still writing.
+    private func forkAction(_ block: ChatBlock, in blocks: [ChatBlock]) -> (() -> Void)? {
+        guard chat.canForkHere, canFork(block.items) else { return nil }
+        if chat.transcript.running && block.id == blocks.last?.id { return nil }
+        let ordinal = blocks.filter { $0.user == nil }.firstIndex { $0.id == block.id } ?? 0
+        return { Task { await chat.fork(ordinal: ordinal) } }
     }
 
     var body: some View {

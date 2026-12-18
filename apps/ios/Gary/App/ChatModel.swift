@@ -119,6 +119,8 @@ final class ChatModel: FileTray {
     }
 
     private(set) var id: String? = nil
+    /// A fork is being made (Fork from here): a second press waits for it.
+    private(set) var forking = false
     private(set) var session: SessionDetail? = nil
     var transcript = Transcript()
     var link: Link = .ok
@@ -551,6 +553,32 @@ final class ChatModel: FileTray {
         Task { await refreshSession() }
         watchMemory()
         Task { await app?.refreshAgents() }
+    }
+
+    /// Fork the chat from the answer that ends Gary's `ordinal`-th block (API 34,
+    /// docs/design/fork.md): the stored chat says which message that is; the new chat opens.
+    func fork(ordinal: Int) async {
+        guard let id, let client, !forking else { return }
+        forking = true
+        defer { forking = false }
+        do {
+            let detail = try await client.session(id, messages: true)
+            guard let at = forkIndex(messages: detail.messages, ordinal: ordinal) else {
+                problem = "This answer cannot be forked: it has no words of Gary's yet."
+                return
+            }
+            let made = try await client.forkSession(id, message: at)
+            app?.forget("/v1/sessions")
+            app?.open(session: made.id)
+        } catch {
+            problem = message(error)
+        }
+    }
+
+    /// Whether Fork from here is offered: a daemon that knows forks, and a chat that is stored
+    /// (a subagent's session, which the phone does not open, the daemon refuses itself).
+    var canForkHere: Bool {
+        id != nil && hasForks(app?.health?.api)
     }
 
     func refreshSession() async {

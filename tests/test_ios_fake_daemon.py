@@ -1003,7 +1003,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
 def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
-    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 33
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 34
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (
@@ -1144,4 +1144,35 @@ def test_the_fake_can_say_a_chat_is_compacting_for_a_screenshot(fake):
     call(fake, "POST", "/v1/_fake", {"api": 31})
     assert "compression" not in call(fake, "GET", "/v1/config")[1]
     assert "compacting" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
+    call(fake, "POST", "/v1/_fake", {"api": 34})
+
+
+def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
+    """API 34: POST /v1/sessions/{id}/fork {message} from one of Gary's answers: the messages up to
+    it, the title with " (fork)" after it, `forked_from` on the new chat; anything else is a 400."""
+    provider.turns = [text_turn("First answer."), text_turn("Second answer.")]
+    real = new_session(api)
+    run_turn(api, real, "first question here")
+    run_turn(api, real, "second question here")
+    api.post(f"/v1/sessions/{real}/title", json={"title": "Backups"})
+    # the daemon
+    assert api.post(f"/v1/sessions/{real}/fork", json={"message": 0}).status_code == 400
+    answer = api.post(f"/v1/sessions/{real}/fork", json={"message": 1})
+    assert answer.status_code == 201
+    daemon_fork = answer.json()
+    # the fake, on s-tools, whose answer is message 3
+    assert call(fake, "POST", "/v1/sessions/s-tools/fork", {"message": 0})[0] == 400
+    assert call(fake, "POST", "/v1/sessions/s-tools/fork", {"message": 1})[0] == 400  # a tool call
+    status, fake_fork = call(fake, "POST", "/v1/sessions/s-tools/fork", {"message": 3})
+    assert status == 201
+    for made, source, at in ((daemon_fork, real, 1), (fake_fork, "s-tools", 3)):
+        assert made["title"].endswith(" (fork)")
+        assert set(made["forked_from"]) == {"id", "title", "message"}
+        assert made["forked_from"]["id"] == source and made["forked_from"]["message"] == at
+    assert len(call(fake, "GET", f"/v1/sessions/{fake_fork['id']}?messages=1")[1]["messages"]) == 4
+    # an older Gary has no forks
     call(fake, "POST", "/v1/_fake", {"api": 33})
+    assert call(fake, "POST", "/v1/sessions/s-tools/fork", {"message": 3})[0] != 201
+    assert "forked_from" not in call(fake, "GET", f"/v1/sessions/{fake_fork['id']}")[1]
+    call(fake, "POST", "/v1/_fake", {"api": 34})
+    call(fake, "DELETE", f"/v1/sessions/{fake_fork['id']}")

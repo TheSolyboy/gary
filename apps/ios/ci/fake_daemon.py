@@ -42,7 +42,7 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 (PATCH checks them in the daemon's words), `auto_terms` (this fake's agents and MCP servers),
 `stt_models`, `keep_clips` and `GET /v1/voice/clips` (none kept here); transcribe takes `?trace=`. `POST /v1/_fake {"api": 23}` makes it an older Gary (health says
 23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only, below 29
-no trace or fast, below 31 no key terms, kept clips or speech to text models); `{"api": 33}` puts it back. The screenshot script uses it for "needs a newer
+no trace or fast, below 31 no key terms, kept clips or speech to text models, below 34 no forks); `{"api": 34}` puts it back. The screenshot script uses it for "needs a newer
 Gary".
 
 The model that wrote an answer (API 30): each turn starts with `step_started {model}`, as the
@@ -70,13 +70,14 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 33
+API = 34
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
 # they are there. API 32 (compaction): `compacting` and `compact_due` on a session, `compacting` in
 # /v1/status, `compression` in /v1/config (PATCH compression: {threshold}), the session's /watch
-# stream, and a compact that takes a moment.
+# stream, and a compact that takes a moment. API 34 (forks): POST /v1/sessions/{id}/fork {message}
+# makes a new chat with the messages up to that answer, and a fork's session says `forked_from`.
 SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.
@@ -1068,6 +1069,10 @@ def detail(s):
     if SHOWN_API["level"] >= 32:
         out["compacting"] = s["id"] in COMPACTING
         out["compact_due"] = CONFIG["compression"]["enabled"] and tokens >= compact_at
+    origin = out.pop("forked_from", None)
+    if origin and SHOWN_API["level"] >= 34:
+        source = next((x for x in SESSIONS if x["id"] == origin["id"]), None)
+        out["forked_from"] = {**origin, "title": source["title"] if source else None}
     return out
 
 
@@ -1627,6 +1632,26 @@ class Handler(BaseHTTPRequestHandler):
                 found["pinned"] = pinned
                 found["pinned_at"] = time.time() if pinned else None
                 return self.send_json(detail(found))
+            if action == ["fork"] and method == "POST" and SHOWN_API["level"] >= 34:
+                # as gary/forks.py: from one of Gary's answers (no tool call in it), the messages
+                # up to it, the title with " (fork)" after it
+                at = json.loads(body or b"{}").get("message")
+                stored = MESSAGES.get(found["id"], [])
+                if at is None:
+                    at = max((i for i, m in enumerate(stored) if m["role"] == "assistant"), default=-1)
+                if (
+                    not isinstance(at, (int, float)) or at != int(at) or not 0 <= at < len(stored)
+                    or stored[int(at)]["role"] != "assistant"
+                    or any(b.get("type") == "tool_use" for b in stored[int(at)]["content"])
+                ):
+                    return self.send_json({"error": "a fork is made from one of Gary's answers"}, 400)
+                at = int(at)
+                new = session(f"s-fork-{int(time.time() * 1000)}", f"{found['title']} (fork)",
+                              agent=found["agent"], ago=0, model=found["model"])
+                new["forked_from"] = {"id": found["id"], "message": at}
+                SESSIONS.insert(0, new)
+                MESSAGES[new["id"]] = json.loads(json.dumps(stored[: at + 1]))
+                return self.send_json(detail(new), 201)
             if action == ["title"] and method == "POST":
                 title = json.loads(body or b"{}").get("title")
                 if not isinstance(title, str) or not " ".join(title.split()):

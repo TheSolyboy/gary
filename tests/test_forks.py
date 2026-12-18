@@ -355,7 +355,13 @@ def test_the_fork_endpoint(api, provider):
     gone = api.get(f"/v1/sessions/{fork['id']}").json()["forked_from"]
     assert gone == {"id": session_id, "title": None, "message": None}
 
-    for body, status in (({"message": 0}, 400), ({"message": "x"}, 400), ([1], 400)):
+    assert api.post(f"/v1/sessions/{fork['id']}/fork", json={"message": 1.0}).status_code == 201
+    for body, status in (
+        ({"message": 0}, 400),
+        ({"message": "x"}, 400),
+        ([1], 400),
+        ({"message": 1.5}, 400),
+    ):
         assert api.post(f"/v1/sessions/{fork['id']}/fork", json=body).status_code == status
     assert api.post("/v1/sessions/nope/fork", json={}).status_code == 404
 
