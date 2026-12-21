@@ -598,7 +598,40 @@ EN: dict[str, str] = {
         "The memory engine could not be reinstalled. Run: gary memory install --upgrade"
     ),
     "update.restarted": "Restarted gary serve.",
-    "update.restart_yourself": "If gary serve is running, restart it to use the new version.",
+    "update.rollback_help": (
+        "put back the Gary, config.toml and gary.db of the newest update backup"
+    ),
+    "update.backup": "Backed up config.toml and gary.db to {path}",
+    "update.backup_failed": (
+        "Could not back up config.toml and gary.db, so nothing was changed: {error}"
+    ),
+    "update.waiting": "Waiting for gary serve to answer at {url} ...",
+    "update.no_answer": (
+        "Gary {commit} did not answer after the restart (it failed to start, or its database "
+        "update failed). Putting the old Gary back."
+    ),
+    "update.rolling_back": "Installing the old Gary {commit} again ...",
+    "update.rollback_unknown": (
+        "Which Gary was installed before is not known, so it cannot be installed again. "
+        "Put it back with gary update --ref <commit>."
+    ),
+    "update.restored": "Put config.toml and gary.db back from {path}",
+    "update.rolled_back": (
+        "Gary {commit} is back and answers. The backup stays in {path}. The update was not kept."
+    ),
+    "update.rollback_no_answer": (
+        "gary serve does not answer after putting the old Gary back either. The backup is in "
+        "{path}; see its log (journalctl --user -u gary.service, or ~/Library/Logs on a Mac)."
+    ),
+    "update.no_backup": "There is no update backup in {path}.",
+    "update.rollback_done": "Put the Gary of {path} back, and gary serve answers.",
+    "update.rollback_restart": (
+        "Put the Gary of {path} back. If gary serve is running, restart it."
+    ),
+    "update.restart_yourself": (
+        "If gary serve is running, restart it to use the new version. If the new version does "
+        "not start, gary update --rollback puts the old one back."
+    ),
     "update.restart_failed": "Could not restart gary serve: {error}",
     "update.done_from": "Updated Gary from {old} to {new} ({count} changes):",
     "update.done": "Gary is now {new} ({date}).",
