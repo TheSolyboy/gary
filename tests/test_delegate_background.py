@@ -351,3 +351,20 @@ def _child_approval_in_new_turn(api: httpx2.Client, session: str) -> dict[str, A
 
 def test_api_level_35(api):
     assert api.get("/v1/health").json()["api"] == 35
+
+
+def test_the_terminal_names_whose_reports_a_delegate_turn_brings():
+    from gary.agent.events import SubagentsReported, from_wire, to_wire
+    from gary.cli.chat import subagents_reported_text
+
+    event = SubagentsReported(
+        "d1",
+        [
+            {"child_id": "c1", "name": "alpha", "state": "done"},
+            {"name": "beta", "state": "stopped"},
+        ],
+    )
+    assert from_wire(to_wire(event)) == event
+    assert subagents_reported_text(event) == "Subagents reported: alpha, beta (stopped)"
+    cut = SubagentsReported("d1", [{"name": "alpha", "state": "stopped"}], True)
+    assert subagents_reported_text(cut) == "Subagents cut off by a restart: alpha (stopped)"

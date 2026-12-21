@@ -362,6 +362,8 @@ EN: dict[str, str] = {
     "cli.notify_waiting": "a turn waits; it shows after your message",
     "cli.turn_elsewhere": "A message from another app is being answered here.",
     "cli.subagent_started": "subagent {name}: {goal}",
+    "cli.subagents_reported": "Subagents reported: {names}",
+    "cli.subagents_interrupted": "Subagents cut off by a restart: {names}",
     "cli.subagent_done": "{name} done in {seconds} s, {steps} requests",
     "cli.subagent_failed": "{name} {state} after {seconds} s: {error}",
     "subagent.done": "done",
