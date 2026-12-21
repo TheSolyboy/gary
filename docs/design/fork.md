@@ -27,6 +27,26 @@ last; the working directory's files are not copied (they are not the chat's).
 Gary leaves: Claude Code's background `/fork` (a running copy beside the original) and code
 checkpoints (Gary has none); forking from the person's own prompt (see the next section).
 
+## Where a fork is made
+
+- The apps (desktop, web UI, iPhone): **Fork** in a chat's menu in the list of chats, beside Pin
+  (desktop and web: the row's ... button or a right-click; iPhone: a long press on the row, or a
+  swipe to the right). It forks the whole chat, from its last answer, opens the new chat and puts
+  it at the top of the list. The item is not there for a session that cannot be forked (a
+  subagent's or a dream's; the lists hold none of those today) nor against a daemon older than
+  API 34. It is there but disabled, with the reason under it (and as the tooltip on the desktop),
+  while a turn runs in that chat ("A turn is running. Fork when it ends.", the 409 below) and
+  while the chat has no answer of Gary's yet ("No answer to fork from yet."). The lists say the
+  second with `answered` on each session (API 35); against a daemon of API 34, which does not
+  say it, the item is offered and the daemon's refusal is shown.
+- The terminal: `/fork` (from the last answer), `/fork N` (N answers further back) and `/branch`
+  (the same as `/fork`).
+
+Until December 2026 the apps had "Fork from here" under each of Gary's answers (and on the phone
+a long press on the answer's name row). The owner asked for Fork where a chat is pinned instead:
+one place, beside the chat's other actions, and no control under every answer. Forking from an
+earlier answer stays in the terminal and in the API.
+
 ## From which message
 
 From an answer: a message of Gary's that ends a step of the conversation (an assistant message
@@ -35,7 +55,8 @@ history is whole (no tool call without its result) and the next message in the f
 turn, exactly as the next message in the original would have. Forking at a person's message
 would leave a question without its answer, which the fork's first turn would answer again; to
 "try a message again differently", fork from the answer before it and send the new message.
-Without a chosen message (the terminal's `/fork`) the fork goes up to the last answer.
+Without a chosen message (the apps' Fork, the terminal's `/fork`) the fork goes up to the last
+answer.
 
 ## What is copied
 
@@ -100,4 +121,8 @@ original's id stays in the row when the original is deleted.
 session's `messages` list (as `GET /v1/sessions/{id}?messages=1` returns it). It answers 201 with
 the new session (as `GET /v1/sessions/{id}`), which also says `forked_from` {id, title, message}.
 The fork appears in the session lists and has its own `/watch` like any new chat. An app older
-than 34 never sends it; an app on 34 shows no fork control against an older daemon.
+than 34 never sends it; an app on 34 or later shows no fork control against an older daemon.
+
+`answered` (API 35) on each session of `GET /v1/sessions` (the list and its search) and on
+`GET /v1/sessions/{id}`: whether the chat holds an answer of Gary's, by the same rule as above,
+so whether a fork without `message` can be made. An older app ignores it.
