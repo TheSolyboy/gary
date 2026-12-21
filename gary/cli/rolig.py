@@ -35,6 +35,7 @@ from gary.agent.events import (
     ReviewStarted,
     StepUsage,
     SubagentFinished,
+    SubagentsReported,
     SubagentStarted,
     SubagentUpdate,
     Suggestions,
@@ -1016,6 +1017,11 @@ class RoligConsole:
                 command=event.command,
             )
         self._note(text, "o2", "•")
+
+    def subagents_reported(self, event: SubagentsReported) -> None:
+        from gary.cli.chat import subagents_reported_text
+
+        self._note(subagents_reported_text(event), "o2", "•")
 
     def review_started(self, event: ReviewStarted) -> None:
         from gary.cli.chat import review_started_text

@@ -41,8 +41,9 @@ the config all live in `~/.gary/` on your machine, not in somebody's cloud.
 Gary reads, writes and patches files, runs commands, searches the web and fetches pages, and
 talks to any **MCP** server (stdio or HTTP). Calls in a row fold into one line ("Ran 2 commands,
 read 1 file, edited 1 file") that opens when you want the details. It can start background
-processes, hand self-contained parts of a job to **subagents** that work at the same time, keep a
-todo list, and ask you a question with choices when it really can't decide alone.
+processes, hand self-contained parts of a job to **subagents** that work at the same time in the
+background while you keep talking to Gary (their reports come back to the chat when they are
+done), keep a todo list, and ask you a question with choices when it really can't decide alone.
 
 Skills use the `SKILL.md` format: only the name and one line sit in the prompt, the rest loads
 when it's needed. Gary can write new skills for itself when it works out a procedure worth keeping.

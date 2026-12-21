@@ -41,6 +41,7 @@ from gary.agent.events import (
     SkillLoaded,
     StepUsage,
     SubagentFinished,
+    SubagentsReported,
     SubagentStarted,
     SubagentUpdate,
     Suggestions,
@@ -213,6 +214,9 @@ class Console:
     def process_note(self, event: ProcessNote) -> None:
         self.line(process_note_text(event), ACCENT)
 
+    def subagents_reported(self, event: SubagentsReported) -> None:
+        self.line(subagents_reported_text(event), ACCENT)
+
     def review_started(self, event: ReviewStarted) -> None:
         self.line(f"  {review_started_text(event)}")
 
@@ -296,6 +300,18 @@ def pick_step(line: str, steps: list[dict[str, str]]) -> dict[str, str] | None:
     if text in ("1", "2", "3") and int(text) <= len(steps):
         return steps[int(text) - 1]
     return None
+
+
+def subagents_reported_text(event: SubagentsReported) -> str:
+    """A delegate turn's first line: whose reports it brings (API 36)."""
+    names = ", ".join(
+        f"{c.get('name')} ({t('subagent.' + str(c.get('state')))})"
+        if c.get("state") != "done"
+        else str(c.get("name"))
+        for c in event.children
+    )
+    key = "cli.subagents_interrupted" if event.interrupted else "cli.subagents_reported"
+    return t(key, names=names)
 
 
 def process_note_text(event: ProcessNote) -> str:
@@ -592,6 +608,8 @@ async def render_turn(
                 console.stats(t("cli.skill_loaded", name=event.name))
             elif isinstance(event, ProcessNote):
                 console.process_note(event)
+            elif isinstance(event, SubagentsReported):
+                console.subagents_reported(event)
             elif isinstance(event, ReviewStarted):
                 console.review_started(event)
             elif isinstance(event, ReviewFinished):

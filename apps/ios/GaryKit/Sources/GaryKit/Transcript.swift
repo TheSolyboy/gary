@@ -89,6 +89,10 @@ public struct ToolRow: Sendable, Equatable, Identifiable {
     public var question: Question?
     /// When the row started, by the phone's clock, for the running timer.
     public var startedAt: Date?
+    /// A delegate call's subagents (API 36: they may work on after the call returned).
+    public var children: [ChildRow] = []
+    /// The approval a subagent waits for, shown as a row of its own (no tool call of this chat).
+    public var childApproval = false
 
     public init(
         id: String, name: String, summary: String = "", status: ToolStatus, seconds: Double? = nil,
@@ -110,12 +114,13 @@ public struct ToolRow: Sendable, Equatable, Identifiable {
     /// A call that must not hide: it runs, waits for an answer, or failed.
     public var mustShow: Bool {
         status == .running || status == .waiting || failed || approval?.state == .pending
-            || question?.state == .pending
+            || question?.state == .pending || children.contains(where: \.working)
     }
 }
 
 public enum NoticeTone: String, Sendable, Equatable {
-    case error, muted
+    /// `note`: what Gary tells about the chat (a delegate turn's subagents, API 36)
+    case error, muted, note
 }
 
 public enum Item: Sendable, Equatable, Identifiable {
@@ -224,7 +229,7 @@ public struct Transcript: Sendable, Equatable {
     // --- building ------------------------------------------------------------------------------
 
     /// The transcript of a stored session.
-    public static func from(messages: [StoredMessage]) -> Transcript {
+    public static func from(messages: [StoredMessage], children: [ChildSession] = []) -> Transcript {
         var t = Transcript()
         var cards: Set<String> = []
         for (index, message) in messages.enumerated() {
@@ -233,7 +238,24 @@ public struct Transcript: Sendable, Equatable {
             if message.role == "assistant" { t.stamp(from: before, model: message.meta?["model"]?.stringValue) }
             t.after(message.meta, last: index == messages.count - 1)
         }
+        if !children.isEmpty { t.attach(children) }
         return t
+    }
+
+    /// The subagents of each stored delegate call, under its row (API 36).
+    mutating func attach(_ children: [ChildSession]) {
+        for index in items.indices {
+            guard case .tools(let key, var rows) = items[index] else { continue }
+            var changed = false
+            for at in rows.indices where rows[at].name == "delegate" {
+                let mine = children.filter { $0.parentCall == rows[at].id }
+                if !mine.isEmpty {
+                    rows[at].children = mine.map { ChildRow(session: $0) }
+                    changed = true
+                }
+            }
+            if changed { items[index] = .tools(key: key, rows: rows) }
+        }
     }
 
     /// What is drawn after a stored message: its review rounds, and on the last message the
@@ -277,7 +299,9 @@ public struct Transcript: Sendable, Equatable {
                     // what recall added to the message: a recall row, not words the user wrote
                     recalled = text.split(separator: "\n").filter { $0.hasPrefix("- ") }.count
                 } else if part.type == "text", let text = part.text, text.hasPrefix(notePrefix) {
-                    continue  // a note from Gary, not the user's words
+                    // a note from Gary, not the user's words; a delegate turn's is drawn as one
+                    if let line = delegateNoteLine(text) { items.append(.notice(key: newKey(), tone: .note, text: line)) }
+                    continue
                 } else if part.type == "text", let text = part.text, !text.isEmpty {
                     texts.append(text)
                 } else if let file = part.attachment {
@@ -439,6 +463,57 @@ public struct Transcript: Sendable, Equatable {
                 ToolRow(
                     id: event.string("id"), name: event.optionalString("name") ?? "tool",
                     summary: event.string("summary"), status: .running, startedAt: now))
+        case "approval_needed" where !event.string("child_id").isEmpty:
+            // a subagent waits (API 36: also after the turn that made it): a row of its own
+            // with the usual card, answered through the chat
+            let id = event.string("id")
+            let approval = Approval(reason: "\(event.string("child")) asks. \(event.string("reason"))", state: .pending)
+            updateChild(id: event.string("child_id")) { child in
+                child.doing = "waiting for approval"
+                child.approvalID = id
+            }
+            if row(id: id) == nil {
+                var asked = ToolRow(
+                    id: id, name: event.optionalString("name") ?? "tool", summary: event.string("summary"),
+                    status: .waiting, approval: approval, startedAt: now)
+                asked.childApproval = true
+                appendTool(asked)
+            } else {
+                updateRow(id: id) { row in
+                    if row.approval?.state == .pending || row.approval == nil {
+                        row.status = .waiting
+                        row.approval = approval
+                    }
+                }
+            }
+        case "subagent_started":
+            let child = ChildRow(id: event.string("child_id"), name: event.string("name"), state: "queued")
+            updateRow(id: event.string("call_id")) { row in row.children.append(child) }
+        case "subagent_update":
+            let doing = event.string("doing")
+            var settled: String? = nil
+            updateChild(id: event.string("child_id")) { child in
+                child.state = "running"
+                child.doing = doing
+                if doing != "waiting for approval", let asked = child.approvalID {
+                    settled = asked
+                    child.approvalID = nil
+                }
+            }
+            if let settled { settleApproval(id: settled, approved: true) }
+        case "subagent_finished":
+            let state = event.string("state")
+            var settled: String? = nil
+            updateChild(id: event.string("child_id")) { child in
+                child.state = state.isEmpty ? "done" : state
+                child.doing = ""
+                settled = child.approvalID
+                child.approvalID = nil
+            }
+            if let settled { settleApproval(id: settled, approved: false) }
+        case "subagents_reported":
+            let text = subagentsNote(event)
+            if !noteSinceUser(text) { items.append(.notice(key: newKey(), tone: .note, text: text)) }
         case "approval_needed":
             let reason = event.string("reason")
             if row(id: event.string("id")) == nil, card(callID: event.string("id")) != nil {
@@ -584,11 +659,54 @@ public struct Transcript: Sendable, Equatable {
             guard case .tools(let key, var rows) = items[index] else { continue }
             var changed = false
             for at in rows.indices where rows[at].status == .running || rows[at].status == .waiting {
-                rows[at].status = .stopped
+                if rows[at].childApproval, rows[at].approval?.state == .approved {
+                    // a subagent's approval that was given: the subagent goes on, not this turn
+                    rows[at].status = .ok
+                } else {
+                    rows[at].status = .stopped
+                }
+                // a call that was still open when its turn ended (not one that returned while its
+                // subagents work in the background): its subagents ended with it
+                for child in rows[at].children.indices where rows[at].children[child].working {
+                    rows[at].children[child].state = "stopped"
+                }
                 changed = true
             }
             if changed { items[index] = .tools(key: key, rows: rows) }
         }
+    }
+
+    /// Change the subagent with this session id, under whichever delegate row it is.
+    mutating func updateChild(id: String, _ change: (inout ChildRow) -> Void) {
+        for index in items.indices.reversed() {
+            guard case .tools(let key, var rows) = items[index] else { continue }
+            for at in rows.indices {
+                if let child = rows[at].children.firstIndex(where: { $0.id == id }) {
+                    change(&rows[at].children[child])
+                    items[index] = .tools(key: key, rows: rows)
+                    return
+                }
+            }
+        }
+    }
+
+    /// A subagent's approval row, once it moved on (approved) or ended (no longer waiting).
+    mutating func settleApproval(id: String, approved: Bool) {
+        updateRow(id: id) { row in
+            if row.approval?.state == .pending || row.approval?.state == .sending {
+                row.approval?.state = approved ? .approved : .denied
+            }
+            row.status = row.approval?.state == .approved ? .ok : .denied
+        }
+    }
+
+    /// The same note was drawn since the last message of the user (a turn followed again).
+    func noteSinceUser(_ text: String) -> Bool {
+        for item in items.reversed() {
+            if case .user = item { return false }
+            if case .notice(_, _, let drawn) = item, drawn == text { return true }
+        }
+        return false
     }
 
     /// The user pressed Approve or Deny; the request is on its way.

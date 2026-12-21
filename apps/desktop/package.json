@@ -14,6 +14,7 @@
     "e2e:web": "playwright test -c playwright.web.config.ts",
     "e2e:compaction": "playwright test -c playwright.compaction.config.ts",
     "e2e:fork": "playwright test -c playwright.fork.config.ts",
+    "e2e:delegate": "playwright test -c playwright.delegate.config.ts",
     "tauri": "tauri"
   },
   "dependencies": {

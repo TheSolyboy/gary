@@ -99,8 +99,22 @@ is allowed from the web UI (it can only end work, never start it).
 
 **Model side.** `delegate {tasks: [{goal, context?, name?, model?}]}`, at most 6 tasks per call;
 they run at the same time, at most `[delegate] max_children` (default 3) at once, the rest queued.
-The call returns when all are done, with each child's final answer only (8 kB each), its state
-and time.
+
+*In a chat* (the daemon, a turn someone is in) the call returns at once (December 2026, API 36):
+"Started 2 subagent(s) in the background: ...; their reports come to this chat as a message". The
+turn goes on and ends; the owner can talk to Gary while the children work, by text or by voice.
+When the last child of the call is done, a *delegate turn* starts in the chat with their reports
+(each child's final answer only, 8 kB each, its state and time) as a note from Gary, and Gary
+reports them. One delegate turn per call, never one per child. The owner's complaint that led
+here: the chat was stuck while subagents worked, a prompt rule to delegate less did not help, and
+in voice mode the conversation stopped.
+
+*Where nobody is talking* (scheduled jobs, `gary -p`, any turn whose agent is not interactive)
+and in the standalone terminal (no daemon to run children after the call or to start a turn
+later) the call waits for the children and returns their reports, as before. A job's turn is
+the only place its answer can go: it is delivered as one message when the run ends, and a
+report that came later would land in a chat nobody reads. Children of a non-interactive parent
+have their approvals refused by policy, so waiting cannot hang on a person.
 
 **A child** is an `Agent` built from the parent: the same tools minus `delegate` and `clarify`, the
 same approval policy, no memory recall or saving, the parent's model unless the task names one,
@@ -108,6 +122,43 @@ the parent's working directory, `[delegate] max_steps` (default 100) and `timeou
 of active time). Its session has `parent_id` and `parent_call`, a title `Subagent: <name>`, and a
 system prompt with a short "You are a subagent" section (nobody can answer you; finish with a
 short report: what you did, what you found, files changed).
+
+**Background runs** (`gary/agent/delegations.py`, one `Delegations` per daemon). A call that
+runs in the background is a `Run`: the chat, the call id, its children, the task that runs them
+and the approvals its children wait for. The call is noted in `delegate_runs` (migration 22, a
+table of its own: no column was added to a table an older Gary reads with `SELECT *`) until its
+report is handed over. The report waits while a turn runs in the chat, like a process note, and
+starts the moment the chat is idle (`TurnHub.after_turn`: reports first, then a held approval,
+then process notes). The turn's first event is `subagents_reported {call_id, children: [{child_id,
+name, state}], interrupted}`; its stored message starts with `[Gary note] The subagents you
+delegated to are done: alpha (done), beta (stopped).`, so the apps draw it as a note row.
+
+**Where a background child's events go.** While a turn runs in the chat (the owner's, a notify
+turn, another delegate turn) they are put into it, so the apps that follow it update the cards
+as before. With no turn running, progress and ends go to the chat's `/watch` (`subagent_update`,
+`subagent_finished`): an app that watches the chat keeps the cards live; one that does not sees
+the states when it loads the chat (`children[].run_state`, which may now be `queued`).
+
+**Approvals of a background child.** The child waits for them as before and its clock stops.
+How the owner sees one, with the approval flow as it is: while a turn runs in the chat, the
+approval goes into that turn (it is not kept in that turn's own list, so the end of the turn
+does not refuse it); while the chat is idle, the daemon starts a *hold* turn (source `delegate`)
+whose only events are the approvals the chat's children wait for. Every app already follows a
+turn that Gary starts (through `/watch`), draws an approval with `child_id` under its child's
+row wherever that row is in the chat, sends a push for it, and answers it with `POST
+.../approvals/{id}`; that route now also finds the approvals of the chat's background children.
+The hold turn ends when none is waiting (answered, or its child ended). An approval still waiting
+when the owner's turn ends is held the same way. Never by voice: a hold turn is not spoken, and a
+spoken turn's own read-only rules are unchanged. While a hold turn runs the chat is busy, as with
+a notify turn: the owner answers first (or stops it). Stopping a hold turn stops the chat's
+children.
+
+**Stopping.** `POST /v1/sessions/{child}/interrupt` (Stop on a child's card) stops that child; the
+others go on. `POST /v1/sessions/{chat}/interrupt` stops the running turn as before, and with no
+turn running stops every child the chat has working (`{"interrupted": true, "stopped": n}`). A
+stopped child still counts: the call's delegate turn comes when the rest are done, and its report
+says which were stopped and what each was doing. A chat with children working cannot be deleted
+(409), as a chat with a running turn.
 
 **Events.** The delegate tool emits `subagent_started {call_id, child_id, name, goal, model}`,
 `subagent_update {child_id, doing}` (the child's current tool call, or "writing"; throttled to
@@ -119,9 +170,11 @@ a child while it runs follows it live.
 
 **Lifecycle and failures.**
 
-- *Stop the parent:* cancelling the parent turn cancels the delegate tool, which cancels every
-  child (also queued ones that had not started) and waits for them before re-raising; children end
-  as `stopped`, their pending approvals are refused.
+- *Stop the parent:* in a chat the turn that delegated has ended; the chat's Stop (with no turn
+  running) or a child's own Stop stop them (above). Where the call waits, cancelling the parent
+  turn cancels the delegate tool, which cancels every child (also queued ones that had not
+  started) and waits for them before re-raising; children end as `stopped`, their pending
+  approvals are refused.
 - *A child that hangs:* a watchdog stops a child when its active time passes the budget (time
   spent waiting for an approval does not count); its result says it timed out and keeps the text
   it had. A child that hits `max_steps` ends `failed` with its partial answer.
@@ -129,16 +182,23 @@ a child while it runs follows it live.
   approval under its row. In the standalone terminal the question is `input()`, which pauses the
   whole process, so the other children pause too until it is answered; with the daemon (the normal
   setup) they do not. Known limit, said here rather than hidden.
-- *Daemon restart mid-run:* the parent's open delegate call is answered as interrupted on its next
-  turn (existing open-call repair); children left `running` are marked `stopped` when the daemon
-  starts.
+- *Daemon restart mid-run:* children left `running` are marked `stopped` when the daemon starts.
+  A background call still open in `delegate_runs` gets a delegate turn in its chat at start,
+  with `interrupted: true` and the note "Gary restarted while subagents you delegated to were
+  working: ...", with whatever each had written; the row is closed, so it is told once. Where
+  the call waited, the parent's open delegate call is answered as interrupted on its next turn
+  (existing open-call repair).
 - *Non-interactive parent* (`-p`, jobs): child approvals are refused by policy like the parent's.
 
 **UIs.** Terminal: under the `delegate` row, one live row per child (name, what it does now,
-seconds), turned into done or failed with its time; a child's approval box names the child.
-Desktop and web: the delegate tool row holds a child list (name, doing, state, time, Open), and a
-child's approval card sits under its child (buttons in the desktop only, as for every approval).
-Open goes to the child's session, which shows "Subagent of <parent>" with a link back.
+seconds), turned into done or failed with its time; a child's approval box names the child. A
+delegate turn is drawn like a notify turn (it starts by itself between prompts), with a note row
+for its `subagents_reported`. Desktop and web: the delegate tool row holds a child list (name,
+doing, state, time, Open, and Stop while it works), and a child's approval card sits under its
+child (buttons in the desktop only, as for every approval). The chat's Stop button shows while
+children work with no turn running, and stops them. The cards follow `/watch` while the chat is
+idle. Open goes to the child's session, which shows "Subagent of <parent>" with a link back.
+iPhone: the same card states, Stop on a working child, the note row of a delegate turn.
 
 ## 3. Asking the user (`clarify`)
 

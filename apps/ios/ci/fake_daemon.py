@@ -42,7 +42,8 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 (PATCH checks them in the daemon's words), `auto_terms` (this fake's agents and MCP servers),
 `stt_models`, `keep_clips` and `GET /v1/voice/clips` (none kept here); transcribe takes `?trace=`. `POST /v1/_fake {"api": 23}` makes it an older Gary (health says
 23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only, below 29
-no trace or fast, below 31 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`); `{"api": 35}` puts it back. The screenshot script uses it for "needs a newer
+no trace or fast, below 31 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`, below 36 no background delegation); `{"api": 36}` puts it back (36: delegation in the background, see
+`s-deleg`, whose two subagents of a delegate call work on after its turn). The screenshot script uses it for "needs a newer
 Gary".
 
 The model that wrote an answer (API 30): each turn starts with `step_started {model}`, as the
@@ -70,7 +71,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 35
+API = 36
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -116,6 +117,16 @@ SESSIONS = [
     session("s-compacting", "Summarise the quarterly report", ago=1800),
 ]
 SESSIONS[1].update(pinned=True, pinned_at=NOW - 3000)  # the side bar's Pinned group
+# API 36: a chat whose delegate call returned at once; one subagent works on, one is done
+SESSIONS.append(session("s-deleg", "Check both servers", ago=40))
+CHILDREN = {
+    "s-deleg": [
+        {"id": "s-deleg-c1", "title": "Subagent: web", "parent_call": "d1", "run_state": "running",
+         "model": "claude/claude-opus-5-5"},
+        {"id": "s-deleg-c2", "title": "Subagent: db", "parent_call": "d1", "run_state": "done",
+         "model": "claude/claude-opus-5-5"},
+    ],
+}
 
 
 def text(t):
@@ -1077,6 +1088,21 @@ def listed_row(s):
     return row
 
 
+def deleg_messages():
+    return [
+        {"role": "user", "content": [text("Check both servers for disk space.")]},
+        {"role": "assistant", "content": [text("I'll hand each server to a subagent."), {
+            "type": "tool_use", "id": "d1", "name": "delegate",
+            "input": {"tasks": [{"goal": "web server disk", "name": "web"},
+                                {"goal": "db server disk", "name": "db"}]}}]},
+        {"role": "user", "content": [tool_result("d1", "Started 2 subagent(s) in the background: web, db.")]},
+        {"role": "assistant", "content": [text("Both are on it. Ask me anything meanwhile.")]},
+    ]
+
+
+MESSAGES["s-deleg"] = deleg_messages()
+
+
 def detail(s):
     messages = MESSAGES.get(s["id"], [])
     tokens = CONTEXT.get(s["id"], 18_400)
@@ -1090,6 +1116,7 @@ def detail(s):
         out["compact_due"] = CONFIG["compression"]["enabled"] and tokens >= compact_at
     if SHOWN_API["level"] >= 35:
         out["answered"] = has_answer(s["id"])
+    out["children"] = CHILDREN.get(s["id"], []) if SHOWN_API["level"] >= 36 else []
     origin = out.pop("forked_from", None)
     if origin and SHOWN_API["level"] >= 34:
         source = next((x for x in SESSIONS if x["id"] == origin["id"]), None)

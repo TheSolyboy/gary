@@ -253,9 +253,13 @@ def test_one_spoken_turn_starts_where_the_last_one_ended(api, provider, tmp_path
 
 
 def test_a_spoken_turn_hands_over_to_a_subagent_on_the_chats_model(api, provider, tmp_path):
-    """The voice model says it hands over, delegates (asking for its own model, which is
-    ignored), the child runs on the chat's model and effort with every tool, its approval
-    reaches the client, and the outcome comes back to the voice model to say."""
+    """The voice model says it hands over and delegates (asking for its own model, which is
+    ignored). The call returns at once, so the spoken turn ends and the conversation goes on
+    (API 36). The child runs on the chat's model and effort with every tool, its approval reaches
+    the client on screen (a delegate turn holds it: the chat is idle by then), and its report
+    comes back in a turn of its own, typed, on the chat's model."""
+    from tests.test_serve_agentic import _child_approval, _last_answer, _slow, _wait_for
+
     set_voice(api, model="fake/voice-1", effort="low")
     target = tmp_path / "scratch"
     target.mkdir()
@@ -263,9 +267,12 @@ def test_a_spoken_turn_hands_over_to_a_subagent_on_the_chats_model(api, provider
     task = {"goal": "wipe the scratch folder", "name": "wiper", "model": "fake/voice-1"}
     provider.turns = [
         said_then("I'll hand that to a helper.", ("d1", "delegate", {"tasks": [task]})),
-        tool_turn(("a1", "terminal", {"command": f"rm -rf {target}"})),
-        text_turn("Wiped the scratch folder."),
+        text_turn("A helper is on it."),
         text_turn("Done. The scratch folder is gone."),
+    ]
+    provider.child_turns = [
+        [_slow(1.0), *tool_turn(("a1", "terminal", {"command": f"rm -rf {target}"}))],
+        text_turn("Wiped the scratch folder."),
     ]
     session = new_session(api)
     assert api.post(f"/v1/sessions/{session}/effort", json={"effort": "high"}).status_code == 200
@@ -275,48 +282,52 @@ def test_a_spoken_turn_hands_over_to_a_subagent_on_the_chats_model(api, provider
         f"/v1/sessions/{session}/turns",
         json={"text": "tøm scratch", "voice": True, "cwd": str(tmp_path)},
     ) as r:
-        for event in events(r):
-            seen.append(event)
-            if event["type"] == "approval_needed":
-                assert event["child"] == "wiper"
-                answer = api.post(
-                    f"/v1/sessions/{session}/approvals/{event['id']}", json={"approved": True}
-                )
-                assert answer.status_code == 200
+        seen = list(events(r))
     kinds = [e["type"] for e in seen]
-    # said first, then handed over, asked on screen, finished, and the outcome said
+    # said first, then handed over, and the spoken turn ended without waiting
     assert kinds.index("text_delta") < kinds.index("subagent_started")
-    assert kinds.index("subagent_started") < kinds.index("approval_needed")
-    assert kinds.index("approval_needed") < kinds.index("subagent_finished")
-    assert seen[-1]["type"] == "stream_end"
-    assert not target.exists()
+    assert "subagent_finished" not in kinds and seen[-1]["type"] == "stream_end"
+    assert target.exists()
     started = next(e for e in seen if e["type"] == "subagent_started")
     assert started["model"] == "fake/fake-1"
-    voice_first, child_first, child_second, voice_last = provider.requests
+    # asked on screen, in the chat, while it is idle
+    approval = _wait_for(lambda: _child_approval(api, session))
+    assert approval["child"] == "wiper"
+    answer = api.post(f"/v1/sessions/{session}/approvals/{approval['id']}", json={"approved": True})
+    assert answer.status_code == 200
+    _wait_for(lambda: _last_answer(api, session) == "Done. The scratch folder is gone.")
+    assert not target.exists()
+    child_requests = [q for q in provider.requests if "## You are a subagent" in str(q["system"])]
+    chat_requests = [q for q in provider.requests if q not in child_requests]
+    voice_first, voice_second, report = chat_requests
     assert (voice_first["model"], voice_first["effort"]) == ("voice-1", "low")
-    assert (child_first["model"], child_first["effort"]) == ("fake-1", "high")
-    assert (child_second["model"], child_second["effort"]) == ("fake-1", "high")
+    assert voice_second["model"] == "voice-1"
+    assert all((q["model"], q["effort"]) == ("fake-1", "high") for q in child_requests)
     # the child is a normal child: no voice notes, every tool
-    assert NOTE not in texts(child_first) and READ_ONLY not in texts(child_first)
-    assert {s["name"] for s in child_first["tools"]} >= {"terminal", "write_file"}
-    # the outcome reached the voice model, which said it
-    assert voice_last["model"] == "voice-1"
-    report = results(voice_last)[-1]
-    assert "Wiped the scratch folder." in report["content"]
+    assert NOTE not in texts(child_requests[0]) and READ_ONLY not in texts(child_requests[0])
+    assert {s["name"] for s in child_requests[0]["tools"]} >= {"terminal", "write_file"}
+    # the report came as a typed turn on the chat's model
+    assert (report["model"], report["effort"]) == ("fake-1", "high")
+    assert "Wiped the scratch folder." in str(report["messages"][-1])
     child = api.get(f"/v1/sessions/{started['child_id']}").json()
     assert child["model"] == "fake/fake-1" and child["run_state"] == "done"
 
 
 def test_a_typed_turn_s_delegate_still_takes_the_model_it_asks_for(api, provider):
+    from tests.test_serve_agentic import _last_answer, _wait_for
+
     task = {"goal": "look", "name": "looker", "model": "fake/voice-1"}
     provider.turns = [
         tool_turn(("d1", "delegate", {"tasks": [task]})),
-        text_turn("Looked."),
+        text_turn("Handed off."),
         text_turn("It looked."),
     ]
+    provider.child_turns = [text_turn("Looked.")]
     session = new_session(api)
     run_turn(api, session, "se")
-    assert provider.requests[1]["model"] == "voice-1"
+    _wait_for(lambda: _last_answer(api, session) == "It looked.")
+    child = [q for q in provider.requests if "## You are a subagent" in str(q["system"])]
+    assert child[0]["model"] == "voice-1"
 
 
 # thinking with two models in one chat --------------------------------------------------------

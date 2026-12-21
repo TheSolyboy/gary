@@ -113,7 +113,8 @@ struct ChatScreen: View {
                             onReply: { row, answer in Task { await chat.reply(row, answer: answer) } },
                             onOpenArtifact: { ref in openArtifact(ref) },
                             session: chat.session?.id,
-                            onStep: block.id == stepsIn ? { step in chat.sendStep(step) } : nil)
+                            onStep: block.id == stepsIn ? { step in chat.sendStep(step) } : nil,
+                            onStopChild: stopChild)
                     }
                 }
                 if chat.loading {
@@ -177,6 +178,13 @@ struct ChatScreen: View {
         .environment(\.cardArea, readArea)
         // voice mode's panel holds the approval card while it is open (and has not failed)
         .environment(\.approvalInPanel, app.voice.isOpen(in: chat) && app.voice.state.failure == nil)
+    }
+
+    /// Stop on a subagent that works (API 36); nil against an older daemon.
+    private var stopChild: ((String) -> Void)? {
+        guard hasBackgroundDelegation(app.health?.api) else { return nil }
+        let model = chat
+        return { child in Task { await model.stopChild(child) } }
     }
 
     var body: some View {

@@ -2608,7 +2608,7 @@ button.ab:hover:not(:disabled) {
 }
 .kid {
   display: grid;
-  grid-template-columns: 20px minmax(70px, max-content) minmax(0, 1fr) auto auto;
+  grid-template-columns: 20px minmax(70px, max-content) minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: 10px;
   padding: 6px 12px 6px 44px;
@@ -2665,6 +2665,20 @@ button.ab:hover:not(:disabled) {
 .kopen:hover {
   color: var(--hi);
   text-decoration: underline;
+}
+/* Stop on a subagent that works (API 36): quiet until pointed at, then the colour of danger */
+.kopen.kstop {
+  color: var(--dim);
+}
+.kopen.kstop:hover {
+  color: var(--err-text);
+}
+.kid.kall {
+  grid-template-columns: 1fr;
+  justify-items: end;
+}
+.kid.kall::before {
+  display: none;
 }
 .approval.kid-ap {
   padding-left: 68px;

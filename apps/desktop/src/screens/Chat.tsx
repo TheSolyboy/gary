@@ -34,6 +34,7 @@ import {
   AGENTIC_API,
   ApiError,
   ATTACH_API,
+  DELEGATE_BG_API,
   type AttachmentRef,
   type MemoryState,
   type NextStep,
@@ -500,7 +501,14 @@ export function Chat({
     if (!id || runningNow.current) return;
     try {
       const detail = await client.session(id, true);
-      if (runningNow.current || !detail.running) return;
+      if (runningNow.current) return;
+      if (!detail.running) {
+        // it ended before this window could follow it (a short delegate or notify turn): what
+        // is stored has it all
+        setSession(detail);
+        setT(fromMessages(detail.messages ?? [], detail.children));
+        return;
+      }
       setSession(detail);
       setT({ ...fromMessages(beforeRunningTurn(detail.messages ?? []), detail.children), running: true });
       void run(id, (signal) => client.attach(id, 0, signal));
@@ -527,6 +535,11 @@ export function Chat({
             }
             if (event.type === "turn_started" || (event.type === "hello" && event.running)) {
               void followElsewhere();
+            }
+            // a subagent working in the background while no turn runs here (API 36): its card
+            if (event.type === "subagent_update" || event.type === "subagent_finished") {
+              // the watch stream counts its own events: not the turn's sequence
+              setT((prev) => applyEvent(prev, { ...event, seq: 0 }));
             }
             if (event.type === "memory_saved") flowEvent.current(event);
             if (event.type === "session_title") titled(id, event);
@@ -624,6 +637,24 @@ export function Chat({
   };
 
   const openSession = (sessionId: string) => go({ name: "chat", id: sessionId });
+  // Stop on a subagent's card, and Stop all while no turn runs (API 36): the daemon stops the
+  // subagent, or every one of this chat; their report turn says which were stopped
+  const backgroundApi = (health.api ?? 1) >= DELEGATE_BG_API;
+  const stopChild = async (childId: string) => {
+    try {
+      await client.interrupt(childId);
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  };
+  const stopChildren = async () => {
+    if (!id) return;
+    try {
+      await client.interrupt(id);
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+  };
   const child = Boolean(session?.parent_id);
   const waiting = useMemo(() => (sheetOn ? waitingIn(t) : []), [sheetOn, t]);
 
@@ -1061,6 +1092,8 @@ export function Chat({
                   openArtifact={(artifactId, version) => setPanel({ id: artifactId, version: version ?? null })}
                   shownArtifact={panel?.id ?? null}
                   onStep={!t.running && block === blocks[blocks.length - 1] ? sendStep : undefined}
+                  stopChild={backgroundApi ? (childId) => void stopChild(childId) : undefined}
+                  stopChildren={backgroundApi && !t.running ? () => void stopChildren() : undefined}
                   live={block.key === liveIn ? live : undefined}
                 />
               ),

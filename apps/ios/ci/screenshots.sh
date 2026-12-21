@@ -183,7 +183,11 @@ shot 138-context-compaction-off 6 "${GARY[@]}" -garySession s-long -garyDemo con
 fake POST /v1/_fake '{"compression": {"enabled": true}}'
 fake POST /v1/_fake '{"api": 31}'
 shot 139-context-older-daemon 6 "${GARY[@]}" -garySession s-long -garyDemo context
-fake POST /v1/_fake '{"api": 35}'
+fake POST /v1/_fake '{"api": 36}'
+section delegate
+# Delegation in the background (API 36, docs/design/agentic.md): the delegate call returned at
+# once and Gary answered; under its row one subagent works on (with Stop) and one is done.
+shot 166-delegate-working 5 "${GARY[@]}" -garySession s-deleg
 section forks
 # Forks (docs/design/fork.md): Fork is in a chat's menu in the side bar, beside Pin (a long press
 # on the chat; a launch argument cannot open that menu, so GaryUITests/ForkMenuTests keeps its
@@ -282,7 +286,7 @@ fake PATCH /v1/config '{"voice": {"model": null}}'
 fake POST /v1/_fake '{"api": 28}'
 shot 120-voice-api-28 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 shot 121-settings-voice-api-28 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 35}'
+fake POST /v1/_fake '{"api": 36}'
 # Voice, fourth round (API 31): while he is heard, Send now sends what was heard (a tap on the
 # light does too); Settings > Voice's "Hearing you" (hearing model, key terms, kept recordings)
 # is below the fold: the UI test VoiceFourTests scrolls to it and keeps a picture (the artifact ios-ui-test-pictures)
@@ -316,7 +320,7 @@ shot 108-talk-too-old-home 6 "${GARY[@]}" -garyPage home
 shot 109-settings-voice-too-old 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 27}'
 shot 110-settings-voice-api-27 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 35}'
+fake POST /v1/_fake '{"api": 36}'
 
 section large-type
 # Dynamic Type at a large accessibility size

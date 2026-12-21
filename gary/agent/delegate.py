@@ -2,9 +2,13 @@
 
 Each child is an agent of its own (``Agent.for_child``) in a session of its own that points at
 the parent. It has the parent's tools except delegate and clarify, the parent's approvals (asked
-through the parent's turn, marked with the child), its working directory, a step budget and a
-clock. The parent gets each child's final answer and nothing else. See
-``docs/design/agentic.md``.
+through the parent's chat, marked with the child), its working directory, a step budget and a
+clock. The parent gets each child's final answer and nothing else.
+
+In a chat someone is in (the daemon, an interactive turn) the call returns at once and the
+children run on in the background (gary/agent/delegations.py): their reports come back as a turn
+of their own when the last one is done. Where nobody is talking (jobs, the standalone terminal,
+``-p``) the call waits for them as before. See ``docs/design/agentic.md``.
 """
 
 from __future__ import annotations
@@ -60,6 +64,8 @@ class _Child:
     steps: int = 0
     doing: str = ""  # the last tool it ran
     left_running: list[str] = field(default_factory=list)
+    # the task that runs it (also while it waits for its turn): cancelling it stops this child
+    task: asyncio.Task[None] | None = field(default=None, repr=False, compare=False)
 
 
 def _tasks(raw: Any) -> list[dict[str, Any]] | str:
@@ -143,28 +149,58 @@ async def run_delegate(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         child.session_id = session.id
         ctx.send(SubagentStarted(ctx.call_id, session.id, child.name, child.goal, child.model))
 
+    delegations = getattr(parent_agent, "delegations", None)
+    if delegations is not None and ctx.interactive and parent.parent_id is None:
+        # someone is in this chat: the children run on, and this turn ends now
+        delegations.start(parent.id, ctx, children, settings)
+        return ToolResult(_started(children))
+    await run_children(children, ctx, settings)
+    return ToolResult(_report(children, store), all(c.state != DONE for c in children))
+
+
+def _started(children: list[_Child]) -> str:
+    names = ", ".join(child.name for child in children)
+    return t("delegate.started", count=len(children), names=names)
+
+
+async def run_children(children: list[_Child], ctx: ToolContext, settings: Any) -> None:
+    """Run the children, at most ``max_children`` at once. A child whose own task is cancelled
+    (Stop on its card) ends ``stopped`` and the others go on; cancelling this call stops them
+    all and is raised again."""
     gate = asyncio.Semaphore(settings.max_children)
 
     async def one(child: _Child) -> None:
         async with gate:
             await _run_child(child, ctx, settings.timeout)
 
-    runs = [asyncio.create_task(one(child)) for child in children]
+    runs = []
+    for child in children:
+        child.task = asyncio.create_task(one(child))
+        runs.append(child.task)
     try:
-        await asyncio.gather(*runs)
+        await asyncio.gather(*runs, return_exceptions=True)
     except BaseException:
         for run in runs:
             run.cancel()
         with contextlib.suppress(BaseException):
             await asyncio.wait_for(asyncio.gather(*runs, return_exceptions=True), 15)
-        for child in children:
-            if child.state in ("queued", "running"):
-                child.state = STOPPED
-                store.set_run_state(child.session_id, STOPPED)
-                ctx.send(SubagentFinished(child.session_id, STOPPED, child.seconds, child.steps))
+        _settle(children, ctx)
         raise
+    _settle(children, ctx)
 
-    return ToolResult(_report(children, store), all(c.state != DONE for c in children))
+
+def _settle(children: list[_Child], ctx: ToolContext) -> None:
+    """A child stopped before it started (still queued) has not said so itself."""
+    for child in children:
+        if child.state in ("queued", "running"):
+            child.state = STOPPED
+            ctx.store.set_run_state(child.session_id, STOPPED)
+            ctx.send(SubagentFinished(child.session_id, STOPPED, child.seconds, child.steps))
+
+
+def report(children: list[_Child], store: Any) -> str:
+    """Each child's state, time and final answer: what the parent model gets."""
+    return _report(children, store)
 
 
 def _report(children: list[_Child], store: Any) -> str:
@@ -302,11 +338,11 @@ def _summary(args: dict[str, Any]) -> str:
 DELEGATE = Tool(
     name=DELEGATE_TOOL,
     description=(
-        "Hand self-contained tasks to subagents that work at the same time, each with your "
-        "tools (except delegate and clarify) in your working directory. Give each a goal and "
-        "the context it needs: it knows nothing of this conversation. You get only each one's "
-        f"final report. Up to {MAX_TASKS} tasks; use it for parts of a bigger job that do not "
-        "depend on each other, not for one quick step."
+        "Hand self-contained tasks to subagents that work at the same time with your tools "
+        "(except delegate and clarify). Give each a goal and the context it needs: it knows "
+        "nothing of this chat. In a chat they work in the background: say you handed it off "
+        "and carry on; their final reports come later as a message. Up to "
+        f"{MAX_TASKS} tasks, for parts of a job that do not depend on each other."
     ),
     input_schema={
         "type": "object",

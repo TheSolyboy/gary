@@ -447,7 +447,7 @@ def test_a_fork_while_a_turn_runs(api, provider):
 
 def test_the_lists_say_whether_gary_has_answered(api, provider, home):
     """API 35: `answered` on each session of GET /v1/sessions, of its search and of GET one."""
-    assert api.get("/v1/health").json()["api"] == 35
+    assert api.get("/v1/health").json()["api"] >= 35
     provider.turns = [text_turn("Here are the backup plans.")]
     done = serve.new_session(api)
     serve.run_turn(api, done, "tell me about the backup plans")

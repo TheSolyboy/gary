@@ -1003,7 +1003,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
 def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
-    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 35
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 36
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (
@@ -1144,7 +1144,7 @@ def test_the_fake_can_say_a_chat_is_compacting_for_a_screenshot(fake):
     call(fake, "POST", "/v1/_fake", {"api": 31})
     assert "compression" not in call(fake, "GET", "/v1/config")[1]
     assert "compacting" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 35})
+    call(fake, "POST", "/v1/_fake", {"api": 36})
 
 
 def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
@@ -1174,7 +1174,7 @@ def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
     call(fake, "POST", "/v1/_fake", {"api": 33})
     assert call(fake, "POST", "/v1/sessions/s-tools/fork", {"message": 3})[0] != 201
     assert "forked_from" not in call(fake, "GET", f"/v1/sessions/{fake_fork['id']}")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 35})
+    call(fake, "POST", "/v1/_fake", {"api": 36})
     call(fake, "DELETE", f"/v1/sessions/{fake_fork['id']}")
 
 
@@ -1219,7 +1219,7 @@ def test_the_fake_says_answered_and_refuses_a_fork_while_a_turn_runs_like_the_da
     call(fake, "POST", "/v1/_fake", {"api": 34})
     assert all("answered" not in s for s in call(fake, "GET", "/v1/sessions")[1]["sessions"])
     assert "answered" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 35})
+    call(fake, "POST", "/v1/_fake", {"api": 36})
 
 
 def test_the_live_turn_streams_and_waits_for_its_approval(fake):
@@ -1234,3 +1234,24 @@ def test_the_live_turn_streams_and_waits_for_its_approval(fake):
             assert line, f"the stream ended early: {seen[-300:]!r}"
             seen += line
     assert b"event: step_started" in seen
+
+
+def test_the_fake_has_a_chat_whose_subagents_work_in_the_background(fake, api, provider):
+    """API 36: s-deleg's delegate call returned at once; its subagents are listed as the daemon
+    lists a chat's children (one running, one done)."""
+    from tests.conftest import tool_turn
+
+    provider.turns = [
+        tool_turn(("d1", "delegate", {"tasks": [{"goal": "look", "name": "looker"}]})),
+        text_turn("Handed off."),
+    ]
+    provider.child_turns = [text_turn("Looked.")]
+    real = new_session(api)
+    run_turn(api, real, "look at it")
+    daemon_child = api.get(f"/v1/sessions/{real}").json()["children"][0]
+    status, found = call(fake, "GET", "/v1/sessions/s-deleg?messages=1")
+    assert status == 200
+    assert [c["run_state"] for c in found["children"]] == ["running", "done"]
+    assert set(found["children"][0]) == set(daemon_child)
+    calls = [b for m in found["messages"] for b in m["content"] if b.get("type") == "tool_use"]
+    assert calls[0]["name"] == "delegate" and calls[0]["id"] == found["children"][0]["parent_call"]

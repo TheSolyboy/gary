@@ -250,6 +250,24 @@ EN: dict[str, str] = {
         "user as plain text: what you found, what you tried, and what is still open."
     ),
     "delegate.was_doing": "Last thing it was doing: {doing}",
+    # for the model: what a delegate call that runs in the background answers at once, and the
+    # message its reports come back in (a delegate turn, gary/agent/delegations.py)
+    "delegate.started": (
+        "Started {count} subagent(s) in the background: {names}. They work on their own; you "
+        "do not wait for them and cannot check on them. When all are done, their reports come "
+        "to this chat as a message and you report them then. Now tell the person in a short "
+        "sentence that you handed the work off, and carry on with anything else they ask."
+    ),
+    "delegate.done": "The subagents you delegated to are done: {names}.",
+    "delegate.interrupted": (
+        "Gary restarted while subagents you delegated to were working: {names}. Their work "
+        "was cut off and they are gone."
+    ),
+    "delegate.cut_off": "cut off by the restart",
+    "delegate.report_ask": (
+        "This note comes from Gary, not from the user. Report it to the person now: what each "
+        "subagent found or did, which were stopped or failed, and what is left to do."
+    ),
     # review after build (gary/agent/review.py) and next steps as buttons
     "review.bad_model": "The review model {model} cannot be used: {error}",
     "review.timeout": "The review took longer than {seconds} s and was stopped.",
@@ -344,6 +362,8 @@ EN: dict[str, str] = {
     "cli.notify_waiting": "a turn waits; it shows after your message",
     "cli.turn_elsewhere": "A message from another app is being answered here.",
     "cli.subagent_started": "subagent {name}: {goal}",
+    "cli.subagents_reported": "Subagents reported: {names}",
+    "cli.subagents_interrupted": "Subagents cut off by a restart: {names}",
     "cli.subagent_done": "{name} done in {seconds} s, {steps} requests",
     "cli.subagent_failed": "{name} {state} after {seconds} s: {error}",
     "subagent.done": "done",
@@ -784,7 +804,8 @@ EN: dict[str, str] = {
         "that needs more than a quick look, call delegate with a clear goal and the context it "
         "needs: a subagent on the chat's own model does it with every tool, and the person "
         "approves on screen what needs approval. Before you call it, say in one short sentence "
-        "that you are handing it over. When it is back, say the outcome in a sentence or two.]"
+        "that you are handing it over. It works in the background; its report comes later as "
+        "a message of its own.]"
     ),
     "voice.refused": (
         "Refused: this is a spoken turn, and voice may only read. {what} Do not try to reach the "

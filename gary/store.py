@@ -715,6 +715,38 @@ class Store:
             closed.append(row["id"])
         return closed
 
+    # delegation in the background (gary/agent/delegations.py) ------------------------------------
+
+    def open_delegation(self, call_id: str, session_id: str) -> None:
+        """A delegate call's children run on after its turn: noted until their result is given."""
+        self.conn.execute(
+            "INSERT OR REPLACE INTO delegate_runs (call_id, session_id, started_at, ended_at)"
+            " VALUES (?, ?, ?, NULL)",
+            (call_id, session_id, time.time()),
+        )
+
+    def close_delegation(self, call_id: str) -> None:
+        self.conn.execute(
+            "UPDATE delegate_runs SET ended_at = ? WHERE call_id = ?", (time.time(), call_id)
+        )
+
+    def open_delegations(self) -> list[tuple[str, str]]:
+        """(call id, chat id) of background delegations that never gave their result: a
+        restart cut them off. Oldest first."""
+        rows = self.conn.execute(
+            "SELECT call_id, session_id FROM delegate_runs WHERE ended_at IS NULL"
+            " ORDER BY started_at, rowid"
+        ).fetchall()
+        return [(str(r[0]), str(r[1])) for r in rows]
+
+    def children_of_call(self, session_id: str, call_id: str) -> list[Session]:
+        """The subagents one delegate call of a chat made, in the order they were made."""
+        rows = self.conn.execute(
+            "SELECT * FROM sessions WHERE parent_id = ? AND parent_call = ? ORDER BY rowid",
+            (session_id, call_id),
+        ).fetchall()
+        return [_session(r) for r in rows]
+
     def stop_stale_children(self) -> int:
         """Subagents that were running when Gary stopped: they are not any more."""
         cursor = self.conn.execute(
