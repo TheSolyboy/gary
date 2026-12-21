@@ -39,10 +39,11 @@ final class OrchestratorUITests: XCTestCase {
         for _ in 0..<6 where !(main.exists && main.isHittable) { app.swipeUp() }
         XCTAssertTrue(main.waitForExistence(timeout: 10), "no orchestrator on Home")
         app.swipeUp()
-        let other = app.staticTexts["Clean up the old Docker images"].firstMatch
-        XCTAssertTrue(other.waitForExistence(timeout: 10), "no other session on Home")
         keep(app, "home-sessions")
-        XCTAssertLessThan(main.frame.minY, other.frame.minY, "it is not first")
+        // the pinned chat comes next; its title is on Continue, above the list, too
+        let pinned = app.staticTexts.matching(NSPredicate(format: "label == %@", "Why is the backup job slow?"))
+        let lowest = pinned.allElementsBoundByIndex.map(\.frame.minY).max() ?? 0
+        XCTAssertLessThan(main.frame.minY, lowest, "it is not first")
     }
 
     @MainActor
