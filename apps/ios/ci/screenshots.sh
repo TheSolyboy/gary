@@ -185,17 +185,13 @@ fake POST /v1/_fake '{"api": 31}'
 shot 139-context-older-daemon 6 "${GARY[@]}" -garySession s-long -garyDemo context
 fake POST /v1/_fake '{"api": 35}'
 section forks
-# Forks (API 34, docs/design/fork.md): Fork from here under each answer of Gary's (the menu on a
-# long press of the answer's head says the same); -garyDemo fork presses it on the first answer, so
-# the app forks through the fake and opens the new chat, which says where it came from. An older
-# Gary has no fork control. Paper: the same in a light theme.
-shot 161-fork-button 5 "${GARY[@]}" -garySession s-tools
+# Forks (docs/design/fork.md): Fork is in a chat's menu in the side bar, beside Pin (a long press
+# on the chat; a launch argument cannot open that menu, so GaryUITests/ForkMenuTests keeps its
+# pictures). -garyDemo fork forks the open chat as that item does, so the new chat opens and says
+# where it came from. The answers have no fork control of their own. Paper: the same in a light
+# theme.
 shot 162-forked-chat 8 "${GARY[@]}" -garySession s-tools -garyDemo fork
-fake POST /v1/_fake '{"api": 33}'
-shot 163-fork-older-daemon 5 "${GARY[@]}" -garySession s-tools
-fake POST /v1/_fake '{"api": 35}'
 fake PUT /v1/themes/active '{"id": "gary-themes/paper"}'
-shot 164-paper-fork-button 6 "${GARY[@]}" -garySession s-tools
 shot 165-paper-forked-chat 9 "${GARY[@]}" -garySession s-tools -garyDemo fork
 fake PUT /v1/themes/active '{"id": "gary"}'
 section links

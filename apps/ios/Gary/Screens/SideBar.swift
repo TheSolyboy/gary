@@ -2,8 +2,8 @@ import GaryKit
 import SwiftUI
 
 /// The side bar: search and New chat, the desktop rail's pages (Home, Jobs, Skills, Learning,
-/// Memory, Artifacts), every chat (Pinned, Today, Yesterday, Earlier; swipe to pin or delete), and at the
-/// bottom Settings, the connection and the Claude plan.
+/// Memory, Artifacts), every chat (Pinned, Today, Yesterday, Earlier; swipe to pin, fork or delete,
+/// or a long press for its menu), and at the bottom Settings, the connection and the Claude plan.
 struct SideBar: View {
     /// How much of the pixel-wave edge shows: 1 while the bar is out, 0 once it is closed, so
     /// the edge leaves with the bar instead of staying over the chat.
@@ -272,6 +272,15 @@ struct SideBar: View {
                 Label(session.pinned == true ? "Unpin" : "Pin", systemImage: session.pinned == true ? "pin.slash" : "pin")
             }
             .tint(Palette.orange)
+            // a swipe offers Fork only when it can be pressed; the menu says why when it cannot
+            if let offer = forkOffer(session, api: app.health?.api), offer.why == nil {
+                Button {
+                    Task { await fork(session) }
+                } label: {
+                    Label("Fork", systemImage: "arrow.triangle.branch")
+                }
+                .tint(Palette.planned)
+            }
         }
         .contextMenu {
             if (app.health?.api ?? 1) >= 21 {
@@ -287,6 +296,7 @@ struct SideBar: View {
             } label: {
                 Label(session.pinned == true ? "Unpin" : "Pin", systemImage: session.pinned == true ? "pin.slash" : "pin")
             }
+            forkItem(session)
             Button(role: .destructive) {
                 deleting = session
             } label: {
@@ -294,6 +304,31 @@ struct SideBar: View {
             }
         }
         .accessibilityAddTraits(current ? .isSelected : [])
+    }
+
+    /// Fork in a chat's menu (docs/design/fork.md): the whole chat into a new one, which opens.
+    /// Not there for a session the daemon will not fork or an older daemon; disabled, with the
+    /// reason under it, while a turn runs or before any answer.
+    @ViewBuilder
+    private func forkItem(_ session: SessionSummary) -> some View {
+        if let offer = forkOffer(session, api: app.health?.api) {
+            if let why = offer.why {
+                Button {} label: {
+                    Text("Fork")
+                    Text(why)
+                    Image(systemName: "arrow.triangle.branch")
+                }
+                .disabled(true)
+                .accessibilityIdentifier("session-fork")
+            } else {
+                Button {
+                    Task { await fork(session) }
+                } label: {
+                    Label("Fork", systemImage: "arrow.triangle.branch")
+                }
+                .accessibilityIdentifier("session-fork")
+            }
+        }
     }
 
     private var footer: some View {
@@ -377,6 +412,13 @@ struct SideBar: View {
             await load()
         } catch {
             problem = (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+
+    private func fork(_ session: SessionSummary) async {
+        if let failed = await app.fork(session: session.id) {
+            problem = failed
+            await load()
         }
     }
 

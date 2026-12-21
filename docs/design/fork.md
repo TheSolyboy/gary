@@ -30,8 +30,8 @@ checkpoints (Gary has none); forking from the person's own prompt (see the next 
 ## Where a fork is made
 
 - The apps (desktop, web UI, iPhone): **Fork** in a chat's menu in the list of chats, beside Pin
-  (desktop and web: the row's ... button or a right-click; iPhone: a long press on the row, or a
-  swipe to the right). It forks the whole chat, from its last answer, opens the new chat and puts
+  (desktop and web: the row's ... button or a right-click; iPhone: a long press on the row; a
+  swipe to the right also shows it, only while it can be pressed). It forks the whole chat, from its last answer, opens the new chat and puts
   it at the top of the list. The item is not there for a session that cannot be forked (a
   subagent's or a dream's; the lists hold none of those today) nor against a daemon older than
   API 34. It is there but disabled, with the reason under it (and as the tooltip on the desktop),

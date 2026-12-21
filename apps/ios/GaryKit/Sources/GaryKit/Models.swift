@@ -163,6 +163,12 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
     public var pinned: Bool?
     /// The job whose runs this chat holds (API 17); nil for an ordinary chat.
     public var job: String?
+    /// Gary has answered in it, so there is an answer to fork from (API 35); nil from an older
+    /// daemon.
+    public var answered: Bool?
+    /// A subagent's session names its parent; a dream's or a job's has a kind.
+    public var parentID: String?
+    public var kind: String?
 
     /// A job's chat: it belongs on the Jobs page, not in the chat list.
     public var isJob: Bool { (job ?? "").isEmpty == false || isJobSession(title) }
@@ -186,7 +192,8 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, profile, agent, title, model, cwd, effort, running, snippet, pinned, job
+        case id, profile, agent, title, model, cwd, effort, running, snippet, pinned, job, answered, kind
+        case parentID = "parent_id"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -206,6 +213,9 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
         snippet = try c.decodeIfPresent(String.self, forKey: .snippet)
         pinned = try? c.decodeIfPresent(Bool.self, forKey: .pinned)
         job = try? c.decodeIfPresent(String.self, forKey: .job)
+        answered = try? c.decodeIfPresent(Bool.self, forKey: .answered)
+        parentID = try? c.decodeIfPresent(String.self, forKey: .parentID)
+        kind = try? c.decodeIfPresent(String.self, forKey: .kind)
     }
 
     /// The agent the session belongs to: `agent`, or its profile for an older daemon.

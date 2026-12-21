@@ -71,9 +71,6 @@ struct AgentBlock: View {
     /// Send a next step the owner tapped. Given only for the last answer while no turn runs:
     /// without it the step buttons are not drawn.
     var onStep: ((NextStep) -> Void)? = nil
-    /// Fork the chat from this answer (API 34): a quiet button under it, and a long press on its
-    /// head. Without it neither is there.
-    var onFork: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -90,17 +87,8 @@ struct AgentBlock: View {
                         .accessibilityIdentifier("answered-by")
                 }
             }
-            .contentShape(Rectangle())
-            .contextMenu {
-                if let onFork {
-                    Button("Fork from here", systemImage: "arrow.triangle.branch", action: onFork)
-                }
-            }
             ForEach(items) { item in
                 row(item)
-            }
-            if let onFork {
-                ForkButton(action: onFork)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -137,27 +125,6 @@ struct AgentBlock: View {
         case .user:
             EmptyView()
         }
-    }
-}
-
-/// Under an answer: go on in a new chat from it (API 34). Quiet, like the other notes.
-struct ForkButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label {
-                Text("Fork from here").font(Typeface.small)
-            } icon: {
-                Image(systemName: "arrow.triangle.branch").font(.system(size: 12))
-            }
-            .foregroundStyle(Palette.dim)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Goes on in a new chat from this answer. This chat stays as it is.")
-        .accessibilityIdentifier("fork-answer")
     }
 }
 

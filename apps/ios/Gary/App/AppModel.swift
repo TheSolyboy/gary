@@ -573,6 +573,21 @@ final class AppModel {
         sidebarOpen = false
     }
 
+    /// Fork a chat from its menu in the side bar (docs/design/fork.md): the whole chat, from its
+    /// last answer; the new chat opens, at the top of the list. Says what went wrong, or nil.
+    func fork(session id: String) async -> String? {
+        guard let client else { return nil }
+        do {
+            let made = try await client.forkSession(id)
+            forget("/v1/sessions")
+            open(session: made.id)
+            return nil
+        } catch {
+            let failure = error as? ApiError
+            return failure?.status == 409 ? forkRunning : (failure?.message ?? error.localizedDescription)
+        }
+    }
+
     /// A fresh new chat; nothing is stored until its first message.
     func newChat(agent: String? = nil) {
         dismissKeyboard()

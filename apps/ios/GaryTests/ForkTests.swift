@@ -2,42 +2,61 @@ import Foundation
 import GaryKit
 import Testing
 
-// Forks on the phone (API 34, docs/design/fork.md): which answer a block of Gary's ends with, and
-// what the daemon says of a fork. The JSON is what gary serve (gary/server/app.py) sends.
+// Forks on the phone (docs/design/fork.md): Fork in a chat's menu in the side bar, from what the
+// list says of the chat (API 35 `answered`), and what the daemon says of a fork. The JSON is what
+// gary serve (gary/server/app.py) sends.
 
-@Suite("Forks: from which answer, and where a fork came from")
+@Suite("Forks: Fork in a chat's menu, and where a fork came from")
 struct ForkTests {
-    static func text(_ role: String, _ words: String) -> StoredMessage {
-        StoredMessage(role: role, text: words)
+    /// A chat as GET /v1/sessions lists it.
+    static func row(answered: String = "true") -> SessionSummary {
+        let json = #"{"id": "s1", "profile": "default", "agent": "gary", "title": "Backups", "model": "fake/fake-1", "cwd": "", "created_at": 1, "updated_at": 2, "effort": null, "running": false, "pinned": false, "parent_id": null, "kind": null, "answered": "# + answered + "}"
+        return try! JSONDecoder().decode(SessionSummary.self, from: Data(json.utf8))
     }
 
-    /// A question, a tool round, the answer; a second question and its answer.
-    static let chat: [StoredMessage] = [
-        text("user", "first question"),
-        StoredMessage(role: "assistant", content: [
-            ContentBlock(type: "tool_use", id: "t1", name: "terminal", input: .object(["command": .string("ls")]))
-        ]),
-        StoredMessage(role: "user", content: [ContentBlock(type: "tool_result", toolUseID: "t1", content: .string("a b"))]),
-        text("assistant", "first answer"),
-        text("user", "second question"),
-        text("assistant", "second answer"),
-    ]
-
-    @Test func answersAreGarysMessagesWithoutAToolCall() {
-        #expect(Self.chat.map(isAnswer) == [false, false, false, true, false, true])
+    @Test func theListSaysWhetherGaryHasAnswered() throws {
+        #expect(Self.row().answered == true)
+        #expect(Self.row(answered: "false").answered == false)
+        let older = #"{"id": "s1", "profile": "default", "title": "x", "model": "m", "cwd": "", "created_at": 1, "updated_at": 2, "effort": null}"#
+        let summary = try JSONDecoder().decode(SessionSummary.self, from: Data(older.utf8))
+        #expect(summary.answered == nil && summary.parentID == nil && summary.kind == nil)
     }
 
-    @Test func eachBlockOfGarysForksFromItsLastAnswer() {
-        #expect(forkIndex(messages: Self.chat, ordinal: 0) == 3)
-        #expect(forkIndex(messages: Self.chat, ordinal: 1) == 5)
-        #expect(forkIndex(messages: Self.chat, ordinal: 2) == nil)
-        #expect(forkIndex(messages: Self.chat, ordinal: -1) == nil)
+    @Test func forkIsOfferedForAnAnsweredChatAndAJobsChat() {
+        #expect(forkOffer(Self.row(), api: 35) == ForkOffer(why: nil))
+        var job = Self.row()
+        job.kind = "job"
+        #expect(forkOffer(job, api: 35) == ForkOffer(why: nil))
     }
 
-    @Test func aBlockWithoutWordsHasNoFork() {
-        let working = Transcript.from(messages: Array(Self.chat.prefix(3))).items
-        #expect(!canFork(working))
-        #expect(canFork(Transcript.from(messages: Self.chat).items))
+    @Test func forkIsDisabledWithItsReasonWhileATurnRunsAndBeforeAnyAnswer() {
+        var running = Self.row()
+        running.running = true
+        #expect(forkOffer(running, api: 35) == ForkOffer(why: forkRunning))
+        var unanswered = Self.row()
+        unanswered.answered = false
+        #expect(forkOffer(unanswered, api: 35) == ForkOffer(why: forkUnanswered))
+        unanswered.running = true
+        #expect(forkOffer(unanswered, api: 35)?.why == forkRunning)
+        #expect(forkRunning == "A turn is running. Fork when it ends.")
+        #expect(forkUnanswered == "No answer to fork from yet.")
+    }
+
+    @Test func forkIsNotThereForASessionTheDaemonWillNotForkNorOnAnOlderDaemon() {
+        var child = Self.row()
+        child.parentID = "s0"
+        #expect(forkOffer(child, api: 35) == nil)
+        var dream = Self.row()
+        dream.kind = "dream"
+        #expect(forkOffer(dream, api: 35) == nil)
+        #expect(forkOffer(Self.row(), api: 33) == nil)
+        #expect(forkOffer(Self.row(), api: nil) == nil)
+    }
+
+    @Test func aDaemonThatDoesNotSayAnsweredStillOffersFork() {
+        var older = Self.row()
+        older.answered = nil
+        #expect(forkOffer(older, api: 34) == ForkOffer(why: nil))
     }
 
     @Test func aForkSaysWhereItCameFrom() throws {

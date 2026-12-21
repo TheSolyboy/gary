@@ -1,13 +1,42 @@
 import Foundation
 
-// Forking a chat from one of Gary's answers (docs/design/fork.md): POST
-// /v1/sessions/{id}/fork {message} makes a new chat with this one up to that answer (API 34),
-// and a fork's session says where it came from (`forked_from`).
+// Forking a chat (docs/design/fork.md): Fork in a chat's menu in the side bar makes a new chat
+// with the whole chat, from its last answer (POST /v1/sessions/{id}/fork, API 34), and a fork's
+// session says where it came from (`forked_from`). From API 35 the list says whether Gary has
+// answered in a chat (`answered`).
 
 public let forkAPI = 34
 
 public func hasForks(_ api: Int?) -> Bool {
     (api ?? 1) >= forkAPI
+}
+
+/// Why Fork is there but cannot be pressed: a turn runs (the daemon answers 409), or there is no
+/// answer to fork from yet. Shown under the item, in the same words as the desktop's.
+public let forkRunning = "A turn is running. Fork when it ends."
+public let forkUnanswered = "No answer to fork from yet."
+
+/// What a chat's menu offers for Fork.
+public struct ForkOffer: Sendable, Equatable {
+    /// Why it is disabled; nil when it can be pressed.
+    public var why: String?
+
+    public init(why: String?) {
+        self.why = why
+    }
+}
+
+/// Fork in a chat's menu: nil against a daemon without forks and for a session the daemon will
+/// not fork (a subagent's or a dream's: 400), else the item, with the reason it is disabled when
+/// it is. A daemon before 35 does not say `answered`: Fork is offered and the daemon's own
+/// refusal is shown if there is nothing to fork from.
+public func forkOffer(_ session: SessionSummary, api: Int?) -> ForkOffer? {
+    guard hasForks(api) else { return nil }
+    if let parent = session.parentID, !parent.isEmpty { return nil }
+    if let kind = session.kind, !kind.isEmpty, kind != "job" { return nil }
+    if session.running == true { return ForkOffer(why: forkRunning) }
+    if session.answered == false { return ForkOffer(why: forkUnanswered) }
+    return ForkOffer(why: nil)
 }
 
 /// Where a fork came from: the original (its title nil once it was deleted) and the answer's
@@ -22,35 +51,4 @@ public struct ForkOrigin: Decodable, Sendable, Equatable {
         self.title = title
         self.message = message
     }
-}
-
-/// One of Gary's messages with no tool call in it: it ends a step, so a fork can start from it
-/// (gary/forks.py `is_answer`).
-public func isAnswer(_ message: StoredMessage) -> Bool {
-    message.role == "assistant" && !message.content.contains { $0.type == "tool_use" }
-}
-
-/// Whether a block of Gary's can be forked from: it has words of his.
-public func canFork(_ items: [Item]) -> Bool {
-    items.contains { item in
-        if case .text(_, let text) = item {
-            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        return false
-    }
-}
-
-/// The index in `messages` of the answer that ends Gary's `ordinal`-th block (counted from 0)
-/// as the stored chat draws it, or nil. A live transcript draws the same blocks in the same
-/// order, so the block the person pressed on is found again in what is stored.
-public func forkIndex(messages: [StoredMessage], ordinal: Int) -> Int? {
-    let transcript = Transcript.from(messages: messages)
-    let garys = chatBlocks(transcript.items).filter { $0.user == nil }
-    guard ordinal >= 0, ordinal < garys.count else { return nil }
-    for item in garys[ordinal].items.reversed() {
-        if case .text(let key, _) = item, let at = transcript.forkPoints[key] {
-            return at
-        }
-    }
-    return nil
 }
