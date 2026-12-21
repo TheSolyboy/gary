@@ -916,8 +916,20 @@ max_attempts = 3           # failed summaries before the turn goes on with pruni
 # context_window = 200000  # tokens. Set this for models Gary does not know.
 ```
 
-Gary knows the window of the Claude models (1M for the current ones, 200K for older ones) and
-assumes 128K for everything else, so set `context_window` for local models.
+Gary knows the window of the Claude models (1M for the current ones, 200K for older ones). For
+providers whose `base_url` is OpenRouter it uses the window OpenRouter states for the model
+(asked once a day, kept in `~/.gary/context_windows.json`). Everything else counts as 128K, so
+give such a provider its own window:
+
+```toml
+[providers.lokal]
+type = "openai"
+base_url = "http://localhost:8080/v1"
+context_window = 32000     # tokens, for every model of this provider
+```
+
+A provider's own `context_window` wins over the one in `[compression]`, which applies to all
+models.
 
 **Setting the threshold from the apps.** In the desktop app, the web UI and the iPhone app the
 context meter has a mark where compaction starts. Press or drag on the meter to move it (the

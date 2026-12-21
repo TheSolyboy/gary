@@ -166,9 +166,22 @@ class Plan:
 
 
 def context_window(model_spec: str, config: CompressionConfig) -> int:
-    """The model's context window in tokens: the config override, a known model, or a default."""
+    """The model's context window in tokens.
+
+    In this order: the provider's own ``context_window``, the ``[compression]`` override,
+    OpenRouter's stated window for models behind OpenRouter, the Claude table, or a default.
+    """
+    provider, _, model = model_spec.partition("/")
+    if model and provider in config.provider_windows:
+        return config.provider_windows[provider]
     if config.context_window:
         return config.context_window
+    if model and provider in config.openrouter_providers:
+        from gary.providers.windows import lookup
+
+        known = lookup(model, config.home)
+        if known:
+            return known
     name = model_spec.rsplit("/", 1)[-1]
     if name.startswith("claude-"):
         return 1_000_000 if name.startswith(_CLAUDE_1M) else 200_000

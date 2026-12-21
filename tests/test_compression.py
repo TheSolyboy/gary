@@ -627,3 +627,46 @@ async def test_between_compactions_the_earlier_conversation_is_sent_byte_for_byt
             assert len(after["messages"]) > len(before["messages"])
             pairs += 1
     assert pairs >= 70
+
+
+def test_context_window_per_provider_and_openrouter(monkeypatch, tmp_path):
+    from gary.providers import windows
+
+    windows._reset_for_tests()
+    calls = []
+
+    def fake_fetch():
+        calls.append(1)
+        return {"moonshotai/kimi-k3.1-pro": 1_048_576}
+
+    monkeypatch.setattr(windows, "_fetch", fake_fetch)
+    settings = CompressionConfig(
+        provider_windows={"lokal": 32_000},
+        openrouter_providers=frozenset({"wafer"}),
+        home=tmp_path,
+    )
+    assert context_window("lokal/qwen3", settings) == 32_000
+    assert context_window("wafer/moonshotai/kimi-k3.1-pro", settings) == 1_048_576
+    assert context_window("wafer/moonshotai/kimi-k3.1-pro:batch", settings) == 1_048_576
+    assert context_window("wafer/unknown/model", settings) == 128_000
+    assert context_window("other/moonshotai/kimi-k3.1-pro", settings) == 128_000
+    assert len(calls) == 1  # asked once, then the copy in memory
+    windows._reset_for_tests()
+    monkeypatch.setattr(windows, "_fetch", lambda: (_ for _ in ()).throw(OSError("offline")))
+    # the copy on disk is used after a restart, even when OpenRouter cannot be reached
+    assert context_window("wafer/moonshotai/kimi-k3.1-pro", settings) == 1_048_576
+    windows._reset_for_tests()
+
+
+def test_provider_context_window_from_config(tmp_path):
+    from gary.config import load_config
+
+    (tmp_path / "config.toml").write_text(
+        '[providers.or]\ntype = "openai"\nbase_url = "https://openrouter.ai/api/v1"\n'
+        '[providers.lokal]\ntype = "openai"\nbase_url = "http://localhost:8080/v1"\n'
+        "context_window = 64000\n"
+    )
+    config = load_config(tmp_path)
+    assert config.compression.provider_windows == {"lokal": 64_000}
+    assert "or" in config.compression.openrouter_providers
+    assert "lokal" not in config.compression.openrouter_providers

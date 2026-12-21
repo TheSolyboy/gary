@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import re
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -370,6 +370,12 @@ class CompressionConfig:
     max_attempts: int = 3  # tries at a summary before settling for pruning alone
     model: str | None = None  # provider/model for summaries; the session's own model if unset
     context_window: int | None = None  # tokens; overrides the built-in table
+    # Filled from [providers.*] when the config is loaded, not set in [compression]:
+    # a provider's own ``context_window``, which providers go through OpenRouter (whose model
+    # list states each model's window), and Gary's home for the cached list.
+    provider_windows: dict[str, int] = field(default_factory=dict)
+    openrouter_providers: frozenset[str] = frozenset()
+    home: Path | None = None
 
 
 CHANNELS = ("telegram", "discord")
@@ -1040,9 +1046,36 @@ def _gate(raw: dict[str, Any]) -> GateConfig:
     return config
 
 
+_COMPRESSION_INTERNAL = {"provider_windows", "openrouter_providers", "home"}
+
+
+def _with_windows(
+    compression: CompressionConfig, providers: dict[str, ProviderConfig], home: Path
+) -> CompressionConfig:
+    """Give the compaction settings what the providers know about context windows."""
+    from gary.providers.windows import is_openrouter
+
+    windows: dict[str, int] = {}
+    for name, entry in providers.items():
+        value = entry.options.get("context_window")
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ConfigError(f"[providers.{name}] context_window must be a number of tokens")
+        windows[name] = value
+    return replace(
+        compression,
+        provider_windows=windows,
+        openrouter_providers=frozenset(
+            name for name, entry in providers.items() if is_openrouter(entry.base_url)
+        ),
+        home=home,
+    )
+
+
 def _compression(raw: dict[str, Any]) -> CompressionConfig:
     defaults = CompressionConfig()
-    unknown = set(raw) - set(defaults.__dataclass_fields__)
+    unknown = set(raw) - (set(defaults.__dataclass_fields__) - _COMPRESSION_INTERNAL)
     if unknown:
         raise ConfigError(f"[compression] has unknown keys: {', '.join(sorted(unknown))}")
     config = CompressionConfig(
@@ -1338,6 +1371,7 @@ def parse_config(home: Path, text: str, *, where: str = "config.toml") -> Config
         )
 
     agents = _agents(data.get("agents", {}))
+    providers = _providers(data.get("providers", {}))
     return Config(
         home=home,
         model=data.get("model", DEFAULT_MODEL),
@@ -1346,12 +1380,12 @@ def parse_config(home: Path, text: str, *, where: str = "config.toml") -> Config
         fallback=_fallback(data.get("fallback", [])),
         max_steps=int(data.get("max_steps", 200)),
         profile=data.get("profile", DEFAULT_PROFILE),
-        providers=_providers(data.get("providers", {})),
+        providers=providers,
         approval_mode=mode,
         approval_defaults=bool(approval.get("defaults", True)),
         approval_rules=tuple(rules),
         web=dict(data.get("web", {})),
-        compression=_compression(data.get("compression", {})),
+        compression=_with_windows(_compression(data.get("compression", {})), providers, home),
         mcp_servers=_mcp_servers(data.get("mcp_servers", {})),
         memory=_memory(data.get("memory", {})),
         serve_host=str(data.get("serve", {}).get("host", "127.0.0.1")),
