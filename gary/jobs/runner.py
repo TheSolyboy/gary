@@ -203,6 +203,10 @@ class JobStore:
         # The owner's time zone (config timezone) for jobs that don't pin their own.
         self.default_zone = default_zone
 
+    def upcoming(self, job: Job | dict[str, Any], now: datetime) -> float | None:
+        """When a job (or checked job fields) would next run after ``now``."""
+        return self._upcoming(job, now)
+
     def _upcoming(self, job: Job | dict[str, Any], now: datetime) -> float | None:
         data = job if isinstance(job, dict) else job.__dict__
         if data.get("once_at") is not None:

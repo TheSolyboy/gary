@@ -136,6 +136,8 @@ class Runtime:
         self._banks: dict[str, Any] = {}  # memory managers for agents with a bank of their own
         # In the daemon: where a subagent's own events go, so its session can be followed live.
         self.on_child: Any = None
+        # In the daemon: starts a job now through its scheduler (see set_job_starter).
+        self.start_job: Any = None
         # In the daemon: told when a save to memory ends, (session id, what it made)
         self.on_memory_saved: Any = None
         # In the daemon: told when the titles model named a session, (session id, title)
@@ -240,6 +242,7 @@ class Runtime:
             agent.computer = self.computer
             agent.interactive = self.can_ask and id(agent) not in alone
             agent.on_child = self.on_child
+            agent.start_job = getattr(self, "start_job", None)
             agent.on_title = self._title_named
             agent.compressor.tracker = self.compactions
 
@@ -263,6 +266,12 @@ class Runtime:
 
     def set_child_sink(self, sink: Any) -> None:
         self.on_child = sink
+        self._wire()
+
+    def set_job_starter(self, start: Any) -> None:
+        """The daemon's scheduler: ``start(job)`` runs a job now, False while it runs already.
+        The jobs tool's ``run`` uses it; without one (no daemon), ``run`` says so."""
+        self.start_job = start
         self._wire()
 
     def _bank(self, bank: str) -> Any:

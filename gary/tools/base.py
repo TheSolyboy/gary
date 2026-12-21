@@ -35,6 +35,9 @@ class ToolContext:
     # Shared by every call of one turn (a copy made with dataclasses.replace keeps the same
     # dict): "tainted" once outside content is in the turn (gary.trust).
     state: dict[str, Any] = field(default_factory=dict)
+    # Set by the agent loop for a tool with ``confirm``: the owner said yes to this very call on
+    # its approval card. Such a tool changes nothing without it.
+    approved: bool = False
 
     def send(self, event: Any) -> None:
         if self.emit is not None:
@@ -89,6 +92,11 @@ class Tool:
     # call only reads (mcp_call asks the MCP tool's readOnlyHint). Calls that only read may run
     # at the same time as other such calls in one answer.
     read_only: bool | Callable[[dict[str, Any]], bool] = False
+    # For a call that must always have the owner's yes (the jobs tool's changes): the reason
+    # shown on its approval card, or None when this call needs none. Such a call asks whatever
+    # the approval mode or the trust check say, and is blocked when nobody can answer
+    # (docs/design/security.md).
+    confirm: Callable[[dict[str, Any], ToolContext], str | None] | None = None
 
     def reads_only(self, args: dict[str, Any]) -> bool:
         if callable(self.read_only):

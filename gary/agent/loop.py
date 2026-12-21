@@ -79,7 +79,10 @@ CHANGED = "The action changed after it was checked. It was not run."
 
 # Tools that never go to the trust check, even after outside content: they only organise the
 # turn itself (a subagent's own side effects are checked in its own turn).
-UNCHECKED_TOOLS = frozenset({"todo", "clarify", "delegate", "vault_list", "computer"})
+UNCHECKED_TOOLS = frozenset(
+    # jobs: every change always asks the owner itself (Tool.confirm)
+    {"todo", "clarify", "delegate", "vault_list", "computer", "jobs"}
+)
 # (the computer tool checks each step itself: only the steps that commit go to the check)
 # Tools whose call is announced while the model is still writing its input (tool_writing), so a
 # client can show it at once: an artifact's content can take a minute to stream.
@@ -363,6 +366,9 @@ class Agent:
         self.vault: Any = None  # the gary.vault.Vault of this Gary (set by the runtime)
         self.skills: Any = None  # the gary.skills.SkillSet of this Gary (set by the runtime)
         self.computer: Any = None  # the gary.computer.Computer of this Gary (set by the runtime)
+        # In the daemon: start a job now through its scheduler (the jobs tool's run). Returns
+        # False while that job is running already. None where no scheduler runs.
+        self.start_job: Callable[[Any], bool] | None = None
         self.on_child: Callable[[str], Callable[[Event | None], None]] | None = None
         # Told (session id, title) when the titles model renamed a session (the daemon sends
         # it to the clients).
@@ -1388,9 +1394,11 @@ class Agent:
 
         trusted: dict[str, Any] | None = None
         ran = False  # the tool itself ran (not refused, cut off or invalid)
+        approved = False  # the owner said yes to this call on a card (for a confirm tool)
         if result is None:
             assert tool is not None
             reason = self.policy.check(name, summary)
+            confirm = self._confirm(tool, args, context)
             refused = voice_rules.refusal(tool, args) if context.state.get("read_only") else None
             if refused is None and reason and context.state.get("read_only"):
                 # a command that needs an approval cannot be one that only reads: asking the
@@ -1401,6 +1409,19 @@ class Agent:
                 result = ToolResult(refused, True)
             elif reason and self.policy.mode == DENY:
                 result = ToolResult(BLOCKED, True)
+            elif confirm is not None:
+                # always the owner's own yes: no approval mode or trust check stands in for it,
+                # and with nobody there it does not run
+                if not (context.interactive or self.parent_interactive) or (
+                    self.policy.mode == DENY
+                ):
+                    result = ToolResult(BLOCKED, True)
+                else:
+                    request = ApprovalNeeded(call["id"], name, summary, reason or confirm)
+                    yield request
+                    approved = await request.wait()
+                    if not approved:
+                        result = ToolResult(DENIED, True)
             elif self.trust.enabled and (
                 is_payment(reason)
                 or (
@@ -1437,7 +1458,7 @@ class Agent:
                 def emit(event: Event) -> None:
                     loop.call_soon_threadsafe(queue.put_nowait, event)
 
-                own = replace(context, emit=emit, call_id=call["id"])
+                own = replace(context, emit=emit, call_id=call["id"], approved=approved)
                 task = asyncio.ensure_future(self._call(tool, args, own))
                 getter: asyncio.Future[Event] | None = None
                 try:
@@ -1647,6 +1668,17 @@ class Agent:
         outcome[:] = [None if approved else ToolResult(DENIED, True), None]
 
     @staticmethod
+    def _confirm(tool: Any, args: dict[str, Any], context: ToolContext) -> str | None:
+        """The card reason for a call that must always have the owner's yes (``Tool.confirm``),
+        or None. A check that fails asks, never lets the call through unasked."""
+        if tool.confirm is None:
+            return None
+        try:
+            return tool.confirm(args, context)
+        except Exception:
+            return t("approval.confirm")
+
+    @staticmethod
     async def _call(tool: Any, args: dict[str, Any], context: ToolContext) -> ToolResult:
         try:
             return await tool.run(args, context)
@@ -1706,6 +1738,7 @@ class Agent:
         child.parent_interactive = self.interactive or self.parent_interactive
         child.vault = self.vault
         child.computer = self.computer
+        child.start_job = self.start_job
         # one tracker for the daemon: a subagent's session is shown as compacting like any
         # other, and is never compacted twice at once
         child.compressor.tracker = self.compressor.tracker

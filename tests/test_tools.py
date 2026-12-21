@@ -22,6 +22,7 @@ def test_all_builtin_tools_are_registered_with_valid_schemas():
     assert names == [
         "clarify",
         "delegate",
+        "jobs",
         "patch_file",
         "process",
         "read_file",
