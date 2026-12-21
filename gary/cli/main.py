@@ -96,7 +96,9 @@ def sessions_command(argv: list[str]) -> int:
         sub.add_parser(name).add_argument("id")
     args = parser.parse_args(argv)
 
-    store = Store(load_config().db_path)
+    config = load_config()
+    store = Store(config.db_path)
+    store.hide_orchestrator = not config.orchestrator.enabled
     try:
         if args.action == "search":
             query = " ".join(args.query)

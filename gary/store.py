@@ -210,11 +210,15 @@ TOP_LEVEL = "sessions.parent_id IS NULL AND sessions.kind IS NULL"
 JOB_KIND = "job"
 IN_INBOX = "(sessions.kind = 'job' AND sessions.delivered_at IS NOT NULL)"
 LISTED = f"(({TOP_LEVEL}) OR {IN_INBOX})"
+# The orchestrator (docs/design/orchestrator.md): Gary's one standing chat.
+IS_MAIN = "sessions.id IN (SELECT session_id FROM orchestrator)"
 
 
 class Store:
     def __init__(self, path: Path | str) -> None:
         self.conn: sqlite3.Connection = connect(path)
+        # [orchestrator] enabled = false: it is in no list, search or "latest" (Runtime sets it)
+        self.hide_orchestrator = False
 
     def close(self) -> None:
         self.conn.close()
@@ -259,24 +263,27 @@ class Store:
     def latest_session(self, profile: str | None = None) -> Session | None:
         if profile is None:
             row = self.conn.execute(
-                f"SELECT * FROM sessions WHERE {HAS_MESSAGES} AND {TOP_LEVEL}"
+                f"SELECT * FROM sessions WHERE {HAS_MESSAGES} AND {TOP_LEVEL} AND {self._shown()}"
                 " ORDER BY updated_at DESC, rowid DESC LIMIT 1"
             ).fetchone()
         else:
             row = self.conn.execute(
                 f"SELECT * FROM sessions WHERE profile = ? AND {HAS_MESSAGES} AND {TOP_LEVEL}"
+                f" AND {self._shown()}"
                 " ORDER BY updated_at DESC, rowid DESC LIMIT 1",
                 (profile,),
             ).fetchone()
         return _session(row) if row else None
 
     def list_sessions(self, limit: int = 20) -> list[Session]:
-        """The sessions that have something in them: the pinned ones first (last pinned
-        first), then the newest. A session is made when a chat opens, so one nobody wrote in
-        stays out of every list until its first message."""
+        """The orchestrator first, then the sessions that have something in them: the pinned
+        ones (last pinned first), then the newest. A session is made when a chat opens, so one
+        nobody wrote in stays out of every list until its first message (the orchestrator, which
+        stands, is there from the start)."""
         rows = self.conn.execute(
-            f"SELECT * FROM sessions WHERE {HAS_MESSAGES} AND {LISTED}"
-            " ORDER BY pinned_at IS NULL, pinned_at DESC, updated_at DESC, rowid DESC LIMIT ?",
+            f"SELECT * FROM sessions WHERE ({HAS_MESSAGES} OR {IS_MAIN}) AND {LISTED}"
+            f" AND {self._shown()} ORDER BY {IS_MAIN} DESC,"
+            " pinned_at IS NULL, pinned_at DESC, updated_at DESC, rowid DESC LIMIT ?",
             (limit,),
         ).fetchall()
         return [_session(r) for r in rows]
@@ -331,7 +338,7 @@ class Store:
     def discard_if_empty(self, session_id: str) -> bool:
         """Delete a session nobody wrote in. True when it was deleted."""
         cursor = self.conn.execute(
-            "DELETE FROM sessions WHERE id = ? AND NOT " + HAS_MESSAGES,
+            f"DELETE FROM sessions WHERE id = ? AND NOT {HAS_MESSAGES} AND NOT {IS_MAIN}",
             (session_id,),
         )
         return cursor.rowcount > 0
@@ -340,7 +347,7 @@ class Store:
         """Delete sessions that never got a message and were last touched long enough ago that
         nobody has them open. Returns how many."""
         cursor = self.conn.execute(
-            "DELETE FROM sessions WHERE NOT " + HAS_MESSAGES + " AND updated_at < ?",
+            f"DELETE FROM sessions WHERE NOT {HAS_MESSAGES} AND NOT {IS_MAIN} AND updated_at < ?",
             (time.time() - older_than,),
         )
         return cursor.rowcount
@@ -394,6 +401,93 @@ class Store:
             for sid in reversed(ids):
                 self.conn.execute("DELETE FROM sessions WHERE id = ?", (sid,))
         return ids
+
+    # the orchestrator (docs/design/orchestrator.md) --------------------------------------------
+
+    def _shown(self) -> str:
+        return f"NOT ({IS_MAIN})" if self.hide_orchestrator else "1"
+
+    def orchestrator_id(self) -> str | None:
+        row = self.conn.execute("SELECT session_id FROM orchestrator").fetchone()
+        return str(row[0]) if row else None
+
+    def orchestrator(self, *, model: str, profile: str, title: str) -> Session:
+        """The orchestrator's chat; made when there is none (the first time, or after the owner
+        deleted it). Never more than one: the table has room for one row."""
+        found = self.orchestrator_id()
+        session = self.get_session(found) if found else None
+        if session is not None:
+            return session
+        made = self.create_session(model=model, profile=profile)
+        self.set_title(made.id, title)
+        self.conn.execute(
+            "INSERT INTO orchestrator (one, session_id, created_at, used_at) VALUES (1, ?, ?, ?)",
+            (made.id, made.created_at, made.created_at),
+        )
+        return self.get_session(made.id) or made
+
+    def orchestrator_used(self, at: float | None = None) -> None:
+        """A person wrote in it, got an answer there or opened it."""
+        self.conn.execute("UPDATE orchestrator SET used_at = ?", (at or time.time(),))
+
+    def orchestrator_state(self) -> tuple[float, int]:
+        """When a person last used it, and the newest message when it was last compacted while
+        idle (0: never)."""
+        row = self.conn.execute("SELECT used_at, compacted_through FROM orchestrator").fetchone()
+        return (float(row[0]), int(row[1])) if row else (0.0, 0)
+
+    def orchestrator_compacted(self, through: int) -> None:
+        self.conn.execute("UPDATE orchestrator SET compacted_through = ?", (through,))
+
+    def last_message_id(self, session_id: str) -> int:
+        row = self.conn.execute(
+            "SELECT COALESCE(MAX(id), 0) FROM messages WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        return int(row[0])
+
+    def last_answer(self, session_id: str, after: int = 0) -> str:
+        """The text of the newest message Gary wrote after message ``after``."""
+        row = self.conn.execute(
+            "SELECT content FROM messages WHERE session_id = ? AND id > ? AND role = 'assistant'"
+            " ORDER BY id DESC LIMIT 1",
+            (session_id, after),
+        ).fetchone()
+        if row is None:
+            return ""
+        blocks = json.loads(row["content"])
+        return "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+
+    def hide_since(self, session_id: str, after: int) -> None:
+        """Mark every message after ``after`` as part of a turn Gary chose to say nothing in
+        (``meta.silent``): the model keeps it, the apps draw nothing."""
+        rows = self.conn.execute(
+            "SELECT id, meta FROM messages WHERE session_id = ? AND id > ?", (session_id, after)
+        ).fetchall()
+        for row in rows:
+            meta: dict[str, Any] = {}
+            if row["meta"]:
+                with contextlib.suppress(ValueError):
+                    meta = json.loads(row["meta"])
+            meta["silent"] = True
+            self.conn.execute(
+                "UPDATE messages SET meta = ? WHERE id = ?",
+                (json.dumps(meta, ensure_ascii=False), row["id"]),
+            )
+
+    def queue_for_orchestrator(self, run_id: int) -> None:
+        self.conn.execute("INSERT OR IGNORE INTO orchestrator_queue VALUES (?)", (run_id,))
+
+    def take_for_orchestrator(self) -> list[int]:
+        """The job runs that wait to be told there, oldest first; taken, so each is told once."""
+        rows = self.conn.execute("SELECT run_id FROM orchestrator_queue ORDER BY run_id")
+        ids = [int(row[0]) for row in rows.fetchall()]
+        self.conn.executemany(
+            "DELETE FROM orchestrator_queue WHERE run_id = ?", [(i,) for i in ids]
+        )
+        return ids
+
+    def orchestrator_waits(self) -> bool:
+        return self.conn.execute("SELECT 1 FROM orchestrator_queue LIMIT 1").fetchone() is not None
 
     # forks (docs/design/fork.md) ---------------------------------------------------------------
 
@@ -559,7 +653,8 @@ class Store:
     def set_title(self, session_id: str, title: str) -> None:
         self.conn.execute("UPDATE sessions SET title = ? WHERE id = ?", (title, session_id))
 
-    def set_system_prompt(self, session_id: str, prompt: str) -> None:
+    def set_system_prompt(self, session_id: str, prompt: str | None) -> None:
+        """``None``: the next turn writes it again."""
         self.conn.execute(
             "UPDATE sessions SET system_prompt = ? WHERE id = ?", (prompt, session_id)
         )
@@ -1095,7 +1190,8 @@ class Store:
             rows = self.conn.execute(
                 "SELECT s.*, snippet(messages_fts, 0, '[', ']', '...', 12) AS snip"
                 " FROM messages_fts JOIN sessions s ON s.id = messages_fts.session_id"
-                " WHERE messages_fts MATCH ? ORDER BY rank LIMIT ?",
+                f" WHERE messages_fts MATCH ? AND {self._shown().replace('sessions.id', 's.id')}"
+                " ORDER BY rank LIMIT ?",
                 (fts, limit * 5),
             ).fetchall()
             for row in rows:
@@ -1107,7 +1203,7 @@ class Store:
                     hits[row["id"]] = SearchHit(_session(row), snippet)
         like = f"%{query.strip()}%"
         for row in self.conn.execute(
-            f"SELECT * FROM sessions WHERE title LIKE ? AND {LISTED}"
+            f"SELECT * FROM sessions WHERE title LIKE ? AND {LISTED} AND {self._shown()}"
             " ORDER BY updated_at DESC, rowid DESC LIMIT ?",
             (like, limit),
         ).fetchall():

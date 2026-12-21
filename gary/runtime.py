@@ -27,6 +27,7 @@ from gary.store import Store
 from gary.tools import builtin_registry
 from gary.tools.artifact import ARTIFACT
 from gary.tools.base import ToolRegistry
+from gary.tools.jobs import JOBS
 from gary.tools.suggest import SUGGEST
 
 log = logging.getLogger(__name__)
@@ -84,6 +85,10 @@ class Runtime:
         # [suggestions] enabled: the suggest tool (next steps as buttons)
         if config.suggestions.enabled:
             self.tools.register(SUGGEST)
+        # [orchestrator] enabled: shown everywhere, and the jobs tool (which jobs report to it)
+        self.store.hide_orchestrator = not config.orchestrator.enabled
+        if config.orchestrator.enabled:
+            self.tools.register(JOBS)
         # Background processes started from any of this Gary's sessions.
         self.processes = ProcessRegistry()
         self.can_ask = can_ask
@@ -207,7 +212,10 @@ class Runtime:
 
     def _own_tools(self, agent: AgentConfig, tools: ToolRegistry) -> ToolRegistry:
         """The tools one agent gets: all of them, or only those its ``tools`` list names, plus
-        its own local tools (gary/tools/local.py). Unchanged when it sets neither."""
+        its own local tools (gary/tools/local.py). Unchanged when it sets neither, but for the
+        jobs tool, which is Gary's alone."""
+        if agent.id != DEFAULT_AGENT and tools.get(JOBS.name) is not None:
+            tools = ToolRegistry([tool for tool in tools.tools() if tool.name != JOBS.name])
         if agent.tools is None and not agent.local_tools:
             return tools
         from gary.tools import local
@@ -333,6 +341,12 @@ class Runtime:
             self.tools.register(SUGGEST)
         elif not config.suggestions.enabled and self.tools.get(SUGGEST.name) is not None:
             self.tools.unregister(SUGGEST.name)
+        # [orchestrator] enabled likewise for the jobs tool, and for whether it is in the lists
+        self.store.hide_orchestrator = not config.orchestrator.enabled
+        if config.orchestrator.enabled and self.tools.get(JOBS.name) is None:
+            self.tools.register(JOBS)
+        elif not config.orchestrator.enabled and self.tools.get(JOBS.name) is not None:
+            self.tools.unregister(JOBS.name)
         for provider in self.providers.reconfigure(config):  # rebuilt on first use
             with contextlib.suppress(RuntimeError):  # no loop running: nothing to close on
                 task = asyncio.get_running_loop().create_task(provider.aclose())

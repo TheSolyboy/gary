@@ -74,6 +74,8 @@ JUDGE_REASON = "The test judge always asks."
 JUDGE_TOML = (
     '\n[trust]\nmodel = "judge/always-ask"\n\n[providers.judge]\ntype = "judge"\n'
     "\n[security]\nsandbox = false\n"
+    # the orchestrator is first in every list; its own tests turn it on (test_orchestrator.py)
+    "\n[orchestrator]\nenabled = false\n"
 )
 
 

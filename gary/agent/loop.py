@@ -61,6 +61,7 @@ from gary.skills import slash
 from gary.store import THINKING_BLOCKS, Session, Store, title_from_text
 from gary.strings import t
 from gary.tools.base import ToolContext, ToolRegistry, ToolResult, truncate, validate_input
+from gary.tools.jobs import JOBS_TOOL
 from gary.tools.send_file import SEND_FILE_TOOL
 from gary.tools.suggest import STATE_KEY as SUGGESTED
 from gary.tools.suggest import SUGGEST_TOOL
@@ -817,6 +818,7 @@ class Agent:
                 sections=[
                     *self.prompt_sections,
                     *self._persona(),
+                    *([t("orchestrator.prompt")] if store.orchestrator_id() == session_id else []),
                     learned.prompt_section(lessons),
                     project.section(found),
                 ],
@@ -1250,6 +1252,12 @@ class Agent:
         compressor = self.compressor
         # as stored now: the turn's own system prompt counts in what compaction cannot shrink
         session = self.store.get_session(session.id) or session
+        if turn_id is None and not voice:
+            # one that runs now (the owner's button, or the orchestrator while it was idle) is
+            # waited for: the message then goes out with the summary
+            running = compressor.tracker.running.get(session.id)
+            if running is not None:
+                return await asyncio.shield(running)
         if not voice:
             if not compressor.should_compact(session):
                 return None
@@ -1693,7 +1701,7 @@ class Agent:
 
         config = model_config or self.config
         # nobody corrects a subagent, and nobody taps its buttons
-        left_out = (DELEGATE_TOOL, CLARIFY_TOOL, LEARN_TOOL, SUGGEST_TOOL)
+        left_out = (DELEGATE_TOOL, CLARIFY_TOOL, LEARN_TOOL, SUGGEST_TOOL, JOBS_TOOL)
         tools = ToolRegistry([t for t in self.tools.tools() if t.name not in left_out])
         child = Agent(
             config=replace(config, max_steps=config.delegate.max_steps),

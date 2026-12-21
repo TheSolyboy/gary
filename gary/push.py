@@ -1,11 +1,12 @@
 """Push to the iPhone app through Apple's APNs.
 
-Four things send a notification: a job delivered into its Inbox chat (titled with the job's
+Five things send a notification: a job delivered into its Inbox chat (titled with the job's
 name, with the first line of what it delivered; ``inbox_message``), Gary needs
 an approval (with Approve and Deny, which the app answers straight from the notification), Gary
-asks a question (clarify; the turn waits for the answer in the app), and a
-turn finished while the app was in the background (the app says which session it watches when
-it goes there). Tapping one opens its session.
+asks a question (clarify; the turn waits for the answer in the app), Gary wrote in the
+orchestrator without being asked (``orchestrator_message``), and a turn finished while the app was
+in the background (the app says which session it watches when it goes there). Tapping one
+opens its session.
 
 Off until configured. ``[push]`` in config.toml names the token key from the Apple developer
 account (a ``.p8`` file kept in Gary's home, never in a repo), its key id, the team id and the
@@ -218,6 +219,11 @@ def turn_message(
     else:
         head, body = f"{agent} is done", first_line(text) or title or "The turn is finished."
     return payload("turn", head, body, session=session)
+
+
+def orchestrator_message(agent: str, session: str, answer: str) -> dict[str, Any]:
+    """Gary wrote in the orchestrator by himself: his name and the first line. A tap opens it."""
+    return payload("turn", agent, first_line(answer, 200), session=session)
 
 
 def job_message(

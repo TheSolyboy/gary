@@ -185,6 +185,8 @@ class ConfigEditor:
                 self._titles(doc, value)
             elif key == "suggestions":
                 self._switches(doc, "suggestions", value, ("enabled",))
+            elif key == "orchestrator":
+                self._orchestrator(doc, value)
             elif key == "compression":
                 self._compression(doc, value)
             elif key == "appearance":
@@ -271,6 +273,22 @@ class ConfigEditor:
                 raise ChangeError("the review model must be written provider/model")
             else:
                 table["model"] = model
+
+    @staticmethod
+    def _orchestrator(doc: Any, value: Any) -> None:
+        """Shown or hidden, and when it is compacted while idle; the config loader checks the
+        numbers."""
+        allowed = {"enabled", "compact_at", "idle_minutes"}
+        if not isinstance(value, dict) or not value or set(value) - allowed:
+            raise ChangeError(f"orchestrator takes any of {', '.join(sorted(allowed))}")
+        table = _table(doc, "orchestrator")
+        if "enabled" in value:
+            table["enabled"] = _bool(value["enabled"], "orchestrator enabled")
+        for key in ("compact_at", "idle_minutes"):
+            if key in value:
+                if isinstance(value[key], bool) or not isinstance(value[key], int):
+                    raise ChangeError(f"orchestrator {key} is a whole number")
+                table[key] = value[key]
 
     @staticmethod
     def _compression(doc: Any, value: Any) -> None:

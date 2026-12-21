@@ -61,6 +61,9 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     POST /v1/vault/items/{id}/reveal              {passphrase}: the one route with values
     POST /v1/vault/import | export                {csv, format?} | {passphrase}
     GET  /v1/vault/uses                           every fill, command secret and reveal
+    POST /v1/orchestrator                         Gary's one standing chat (docs/design/
+                                                  orchestrator.md), like GET /v1/sessions/{id};
+                                                  made when there is none; 409 while hidden
     GET  /v1/sessions/{id}/watch                  the session's own events (SSE): hello,
                                                   turn_started {source}, turn_ended, processes,
                                                   memory_saved {bank, outcome, saves, memories}
@@ -281,9 +284,10 @@ from gary.artifacts import ArtifactStore
 from gary.artifacts import excerpt as artifact_excerpt
 from gary.config import DEFAULT_AGENT, EFFORTS, THRESHOLD_MAX, THRESHOLD_MIN, ConfigError
 from gary.configedit import ChangeError, ConfigEditor
-from gary.jobs.runner import Job, JobContext, JobError, JobRun, JobStore, Scheduler
+from gary.jobs.runner import MAIN, Job, JobContext, JobError, JobRun, JobStore, Scheduler
 from gary.learning.dream import DreamScheduler, agent_ids
 from gary.learning.store import YOU, LearningError, LearningStore
+from gary.orchestrator import Orchestrator
 from gary.providers.registry import parse_model
 from gary.push import (
     DeviceError,
@@ -291,6 +295,7 @@ from gary.push import (
     approval_message,
     check_device,
     inbox_message,
+    orchestrator_message,
     question_message,
     turn_message,
 )
@@ -498,7 +503,17 @@ USAGE_DAYS_MAX = 366
 #     .../interrupt on a chat with no turn running stops its subagents (`stopped`), and on a
 #     subagent's session stops that one. A child's `run_state` may be `queued`. An older app sees
 #     the delegate turns as turns started by Gary, and the cards update when it reloads.
-API_LEVEL = 36
+# 37: the orchestrator (docs/design/orchestrator.md), Gary's one standing chat: `orchestrator:
+#     true` on that session, first in GET /v1/sessions (made there when there is none), POST
+#     /v1/orchestrator (the session, made when needed; 409 while hidden), `orchestrator` {enabled,
+#     compact_at, idle_minutes} in /v1/config with PATCH. A job's `deliver` may be "main": its
+#     result starts a turn there with source "job" and a first event `jobs_reported` {jobs: [{job,
+#     run, status, text}]}. In a turn Gary started there he may choose to say nothing: the event
+#     `turn_silent` before `stream_end`, and `meta.silent` on that turn's stored messages, which
+#     an app does not draw. It is `unread` after a turn of Gary's own until POST .../seen. To an
+#     older app it is an ordinary session, such a turn shows as "[SILENT]", and a job that
+#     delivers there reads as one that delivers to the Inbox.
+API_LEVEL = 37
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -560,7 +575,7 @@ class ActiveTurn:
     ``source`` is user (a client sent a message), notify (a background process ended),
     subagent (a delegate call runs this session as a child) or delegate (the subagents of a
     delegate call that ran in the background report, or one of them waits for an approval while
-    the chat is idle: see ``TurnHub.hold``)."""
+    the chat is idle: see ``TurnHub.hold``) or job (jobs delivered to the orchestrator)."""
 
     def __init__(self, session_id: str, source: str = "user") -> None:
         self.session_id = session_id
@@ -572,6 +587,11 @@ class ActiveTurn:
         self.questions: dict[str, ClarifyNeeded] = {}
         self.secrets: dict[str, SecretNeeded] = {}
         self.task: asyncio.Task[None] | None = None
+        # in the orchestrator, a turn Gary started: the last message before it, whether he chose
+        # to say nothing, and whether his answer is pushed
+        self.after = 0
+        self.silent = False
+        self.push = False
 
     def keep(self, event: Event) -> None:
         """Remember what someone can answer."""
@@ -648,6 +668,7 @@ class TurnHub:
         self._later: set[asyncio.Task[Any]] = set()
         # told about every event of every turn (gary serve sends some of them to the phone)
         self.on_event: Callable[[ActiveTurn, dict[str, Any]], None] | None = None
+        self.main: Orchestrator | None = None  # the app sets it
 
     def _emit(self, turn: ActiveTurn, event: dict[str, Any]) -> None:
         if self.on_event is None:
@@ -706,18 +727,34 @@ class TurnHub:
         label: str | None = None,
         voice: bool = False,
         language: str = "",
+        tainted: bool = False,
     ) -> ActiveTurn:
         """``speaker``: the human who typed ``text`` ("owner", "channel:<platform>:<user>"),
         None for a turn no human started (see Agent.run_turn). ``label``: the next-step button
         the owner tapped (``text`` is its prompt). ``voice``: ``text`` was spoken and the
-        answer is read aloud."""
+        answer is read aloud. ``tainted``: ``text`` itself carries outside content."""
         if self.running(session_id) or session_id in self.runtime.processes.busy:
             raise HttpError(409, "a turn is already running in this session")
         turn = ActiveTurn(session_id, source)
         self._register(turn)
+        if self.main is not None and self.main.owns(session_id):
+            turn.after = self.runtime.store.last_message_id(session_id)
+            if source == "user":
+                self.runtime.store.orchestrator_used()
+            text += self.main.hint(session_id, source)
         turn.task = asyncio.create_task(
             self._run(
-                turn, text, cwd, attachments, first or [], speaker, preface, label, voice, language
+                turn,
+                text,
+                cwd,
+                attachments,
+                first or [],
+                speaker,
+                preface,
+                label,
+                voice,
+                language,
+                tainted,
             )
         )
         return turn
@@ -734,6 +771,7 @@ class TurnHub:
         label: str | None = None,
         voice: bool = False,
         language: str = "",
+        tainted: bool = False,
     ) -> None:
         closing: dict[str, Any] = {"type": "stream_end"}
         session = self.runtime.store.get_session(turn.session_id)
@@ -752,6 +790,7 @@ class TurnHub:
                 **({"label": label} if label else {}),
                 **({"voice": True} if voice else {}),
                 **({"language": language} if voice and language else {}),
+                **({"tainted": True} if tainted else {}),
             ):
                 turn.keep(event)
                 wire = to_wire(event)
@@ -763,6 +802,11 @@ class TurnHub:
             await turn.publish({"type": "turn_error", "message": f"{type(exc).__name__}: {exc}"})
         finally:
             turn.close()
+            if self.main is not None:
+                with contextlib.suppress(Exception):  # the turn must close whatever happens
+                    note = self.main.ended(turn, stopped=closing["type"] == "interrupted")
+                    if note is not None:
+                        turn.put(note)
             await asyncio.shield(turn.publish(closing, last=True))
             self._emit(turn, closing)
             self.tell(turn.session_id, {"type": "turn_ended", "source": turn.source})
@@ -801,7 +845,8 @@ class TurnHub:
     async def after_turn(self, session_id: str) -> None:
         """The chat is idle (a turn ended, or something came for it): the next thing that
         waited for that starts. Reports of background subagents first, one delegate call per
-        turn; then an approval a subagent waits for; then a background process's note."""
+        turn; then an approval a subagent waits for; then, in the orchestrator, what jobs
+        delivered; then a background process's note."""
         await asyncio.sleep(0)  # let the turn that just ended finish closing
         if self.running(session_id) or session_id in self.runtime.processes.busy:
             return
@@ -817,6 +862,8 @@ class TurnHub:
             return
         if self.delegations.pending_approvals(session_id):
             self.hold(session_id)
+            return
+        if self.main is not None and self.main.start_jobs(session_id):
             return
         await self.notify(session_id)
 
@@ -975,6 +1022,10 @@ class App:
         self.hub.on_event = self._turn_event
         self.pusher = Pusher(runtime.config.push, runtime.config.home)
         self.jobs = JobStore(runtime.store, runtime.config.timezone)
+        self.main = Orchestrator(runtime, self.hub, self.jobs)
+        self.main.to_inbox = self._to_inbox
+        self.hub.main = self.main
+        self.main.recover()
         self.learning = LearningStore(runtime.store.conn)
         self.dreams = DreamScheduler(runtime, busy=lambda sid: self.hub.running(sid) is not None)
         self.scheduler = Scheduler(
@@ -1087,6 +1138,12 @@ class App:
             return Response(200, {"agents": self._agents()})
         if route[:1] == ["sessions"]:
             return await self._sessions(method, route[1:], request)
+        if route == ["orchestrator"]:
+            if method != "POST":
+                raise HttpError(405, "method not allowed")
+            if not self.main.enabled:
+                raise HttpError(409, "the orchestrator is hidden ([orchestrator] enabled = false)")
+            return Response(200, self._describe(self.main.session()))
         if method == "POST" and route == ["uploads"]:
             return self._upload(request)
         if route[:1] == ["config"]:
@@ -1832,6 +1889,7 @@ class App:
             session,
             message_count=self.store.message_count(session.id),
             answered=bool(self.store.answered([session.id])),
+            orchestrator=self.main.owns(session.id),
             context_tokens=self.store.context_tokens(session.id),
             memory_tokens=self.store.memory_tokens(session.id),
             context_window=window,
@@ -1905,6 +1963,7 @@ class App:
         if not route:
             if method == "GET":
                 limit = _int(request.query.get("limit"), 20)
+                main = self.store.orchestrator_id()
                 if request.query.get("q"):
                     hits = store.search(request.query["q"], limit)
                     answered = store.answered(h.session.id for h in hits)
@@ -1916,11 +1975,14 @@ class App:
                                     h.session,
                                     snippet=h.snippet,
                                     answered=h.session.id in answered,
+                                    orchestrator=h.session.id == main,
                                 )
                                 for h in hits
                             ]
                         },
                     )
+                if main is None and self.main.enabled:
+                    main = self.main.session().id  # it stands: there before its first word
                 listed = store.list_sessions(limit)
                 answered = store.answered(s.id for s in listed)
                 return Response(
@@ -1931,6 +1993,7 @@ class App:
                                 s,
                                 running=self.hub.running(s.id) is not None,
                                 answered=s.id in answered,
+                                orchestrator=s.id == main,
                             )
                             for s in listed
                         ]
@@ -1967,6 +2030,8 @@ class App:
             return Response(200, await self._delete_session(session))
         if method == "POST" and action == ["seen"]:
             store.mark_seen(session.id)
+            if self.main.owns(session.id):
+                store.orchestrator_used()
             return Response(200, {"unread": False})
         if method == "POST" and action == ["pin"]:
             pinned = request.json().get("pinned")
@@ -2040,7 +2105,7 @@ class App:
                 raise HttpError(409, "a turn is already running in this session")
             blocks = self._attach(session, ids)
             cwd = Path(body["cwd"]) if body.get("cwd") else None
-            if session.kind == "job":
+            if session.kind == "job" or self.main.owns(session.id):
                 store.mark_seen(session.id)  # he answers it: he has read it
             return EventStream(
                 self.hub.start(
@@ -2205,6 +2270,7 @@ class App:
                 except ChangeError as exc:
                     raise HttpError(400, str(exc)) from exc
                 self.runtime.reconfigure(config)
+                self.main.recover()  # hidden now: what waited for it goes to the Inbox
                 self.scheduler.default_model = config.model
                 self.jobs.default_zone = config.timezone
                 await self.channels.apply(config)
@@ -2372,6 +2438,7 @@ class App:
             },
             "titles": {"model": config.titles.model},
             "suggestions": {"enabled": config.suggestions.enabled},
+            "orchestrator": asdict(config.orchestrator),
             "compression": {
                 "enabled": config.compression.enabled,
                 "threshold": config.compression.threshold,
@@ -2798,6 +2865,7 @@ class App:
     def _job_context(self) -> JobContext:
         ctx = JobContext.for_runtime(self.runtime)
         ctx.on_delivered = self._job_delivered
+        ctx.to_main = self.main.take
         return ctx
 
     def _push_state(self) -> dict[str, Any]:
@@ -2971,6 +3039,9 @@ class App:
             "interrupted",
         ):
             return
+        main = self.main.owns(turn.session_id)
+        if main and not self.main.enabled:
+            return  # hidden: it never reaches a phone
         session = self.store.get_session(turn.session_id)
         agent = self.runtime.config.agent(session.profile if session else None).name
         if kind == "approval_needed":
@@ -2983,6 +3054,11 @@ class App:
                 question_message(agent, turn.session_id, event), collapse=str(event.get("id") or "")
             )
             return
+        if main and turn.source != "user":
+            if turn.push:  # Gary wrote by himself: every phone, whoever watches
+                answer = self.store.last_answer(turn.session_id, turn.after)
+                self.pusher.spawn(orchestrator_message(agent, turn.session_id, answer))
+            return
         watching = {d.token for d in self.pusher.devices.all() if d.watch == turn.session_id}
         if not watching:
             return
@@ -2993,12 +3069,19 @@ class App:
             self.pusher.devices.unwatch(token)
 
     def _job_delivered(self, job: Job, run: JobRun, session_id: str) -> None:
-        """A run delivered into its chat: tell the phones, unless the job says not to."""
+        """A run delivered into its chat: tell the phones, unless the job says not to. One that
+        was for the orchestrator, which is hidden, waits unread in the Inbox without a push."""
         self.hub.tell(session_id, {"type": "job_delivered", "job": job.id, "run": run.id})
-        if job.push:
+        if job.push and (job.deliver != MAIN or self.main.enabled):
             self.pusher.spawn(
                 inbox_message(job.name, run.status, run.output, run.error, session_id)
             )
+
+    def _to_inbox(self, job: Job, run: JobRun) -> None:
+        """A run the orchestrator could not take after all: into the job's chat in the Inbox."""
+        assert run.session_id is not None
+        self.store.mark_delivered(run.session_id)
+        self._job_delivered(job, run, run.session_id)
 
     # skills ----------------------------------------------------------------------------------
 

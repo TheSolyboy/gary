@@ -473,6 +473,20 @@ class PushConfig:
         return bool(self.enabled and self.key and self.key_id and self.team_id and self.topic)
 
 
+# How small the orchestrator's idle threshold may be: below it the system prompt and the tool list
+# are most of the context, and compacting gives nothing back.
+ORCHESTRATOR_MIN = 20_000
+
+
+@dataclass(frozen=True)
+class OrchestratorConfig:
+    """``[orchestrator]``: Gary's one standing chat (docs/design/orchestrator.md)."""
+
+    enabled: bool = True  # False hides it: no list, no Home, no push; nothing is deleted
+    compact_at: int = 200_000  # tokens in use at which it is compacted while idle; 0: never
+    idle_minutes: int = 10  # how long nobody has used it before that
+
+
 @dataclass(frozen=True)
 class Config:
     home: Path
@@ -510,6 +524,7 @@ class Config:
     progress: ProgressConfig = field(default_factory=ProgressConfig)
     titles: TitlesConfig = field(default_factory=TitlesConfig)
     suggestions: SuggestionsConfig = field(default_factory=SuggestionsConfig)
+    orchestrator: OrchestratorConfig = field(default_factory=OrchestratorConfig)
     appearance: AppearanceConfig = field(default_factory=AppearanceConfig)
     themes: ThemesConfig = field(default_factory=ThemesConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
@@ -774,6 +789,28 @@ def _titles(raw: Any) -> TitlesConfig:
     if not isinstance(model, str) or (model.strip() and "/" not in model):
         raise ConfigError("[titles] model must be written provider/model, or empty")
     return TitlesConfig(model=model.strip())
+
+
+def _orchestrator(raw: Any) -> OrchestratorConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError("[orchestrator] must be a table")
+    unknown = set(raw) - set(OrchestratorConfig.__dataclass_fields__)
+    if unknown:
+        raise ConfigError(f"[orchestrator] has unknown keys: {', '.join(sorted(unknown))}")
+    made = OrchestratorConfig(**raw)
+    if not isinstance(made.enabled, bool):
+        raise ConfigError("[orchestrator] enabled must be true or false")
+    for key in ("compact_at", "idle_minutes"):
+        value = getattr(made, key)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ConfigError(f"[orchestrator] {key} must be a whole number")
+    if made.compact_at != 0 and made.compact_at < ORCHESTRATOR_MIN:
+        raise ConfigError(
+            f"[orchestrator] compact_at must be at least {ORCHESTRATOR_MIN} tokens, or 0 for never"
+        )
+    if not 1 <= made.idle_minutes <= 1440:
+        raise ConfigError("[orchestrator] idle_minutes must be from 1 to 1440")
+    return made
 
 
 def _suggestions(raw: Any) -> SuggestionsConfig:
@@ -1404,6 +1441,7 @@ def parse_config(home: Path, text: str, *, where: str = "config.toml") -> Config
         progress=_progress(data.get("progress", {})),
         titles=_titles(data.get("titles", {})),
         suggestions=_suggestions(data.get("suggestions", {})),
+        orchestrator=_orchestrator(data.get("orchestrator", {})),
         appearance=_appearance(data.get("appearance", {})),
         themes=_themes(data.get("themes", {})),
         voice=_voice(data.get("voice", {})),

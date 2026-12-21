@@ -184,6 +184,14 @@ class SubagentsReported:
 
 
 @dataclass(frozen=True)
+class JobsReported:
+    """Jobs that deliver to the orchestrator have run, and their results start this turn (a job
+    turn). ``jobs``: ``{job, run, status, text}`` of each; ``text`` is its line in the chat."""
+
+    jobs: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
 class SkillChanged:
     """``skill_manage`` created or changed a skill (``action`` create, patch or write_file)."""
 
@@ -389,6 +397,7 @@ Event = (
     | SubagentUpdate
     | SubagentFinished
     | SubagentsReported
+    | JobsReported
     | SkillChanged
     | ProcessNote
     | ReviewStarted
@@ -425,6 +434,7 @@ _WIRE_NAMES: dict[type, str] = {
     SubagentUpdate: "subagent_update",
     SubagentFinished: "subagent_finished",
     SubagentsReported: "subagents_reported",
+    JobsReported: "jobs_reported",
     SkillChanged: "skill_changed",
     SkillLoaded: "skill_loaded",
     ProcessNote: "process_note",
@@ -498,6 +508,7 @@ _PLAIN: dict[str, type] = {
     "subagent_update": SubagentUpdate,
     "subagent_finished": SubagentFinished,
     "subagents_reported": SubagentsReported,
+    "jobs_reported": JobsReported,
     "skill_changed": SkillChanged,
     "skill_loaded": SkillLoaded,
     "process_note": ProcessNote,

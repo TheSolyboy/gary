@@ -12,7 +12,10 @@ A run that delivers lands in the job's chat: a session of kind ``job`` with the 
 listed in the Inbox (the session lists' Jobs group) and unread until opened. The owner can
 reply there, and the job's agent answers in the same session. ``continue`` jobs append every
 run to one session. ``deliver = "silent"`` keeps a run's answer on the job only (failures are
-delivered all the same: a broken job must never be invisible). Nobody is there to approve
+delivered all the same: a broken job must never be invisible). ``deliver = "main"`` gives the
+run to the orchestrator (docs/design/orchestrator.md) instead of the Inbox: a turn there, where
+Gary decides whether to tell the owner; without one (hidden, or no daemon) and for a failure the
+run is in the Inbox too. Nobody is there to approve
 anything during a run, so actions that need approval are refused. The scheduler lives in
 ``gary serve``; ``gary jobs run`` runs one job right away. Script rules and the silence markers
 are in ``gary.jobs.scripts``.
@@ -46,7 +49,8 @@ from gary.trust import untrusted
 POLL_SECONDS = 20.0
 RUNNING, OK, ERROR = "running", "ok", "error"
 KINDS = ("agent", "script", "gate", "watch")
-DELIVERIES = ("inbox", "silent")
+MAIN = "main"
+DELIVERIES = ("inbox", "silent", MAIN)
 ONCE = "once"  # the schedule of a one-time job (its time is ``once_at``)
 ONCE_GRACE = 120.0  # seconds a missed one-time job may still start late (Hermes)
 RUNS_KEPT = 500  # runs kept per job
@@ -194,6 +198,8 @@ def _db(name: str, value: Any) -> Any:
         return int(bool(value))
     if name == "skills":
         return json.dumps(list(value or []))
+    if name == "deliver" and value == MAIN:
+        return "inbox"  # what an older Gary knows; ``orchestrator_jobs`` says the rest
     return value
 
 
@@ -202,6 +208,22 @@ class JobStore:
         self.conn: sqlite3.Connection = store.conn
         # The owner's time zone (config timezone) for jobs that don't pin their own.
         self.default_zone = default_zone
+
+    def _load(self, query: str, values: tuple[Any, ...] = ()) -> list[Job]:
+        """Jobs by the end of a SELECT, with ``deliver`` as chosen: "main" is kept beside the
+        table, as "inbox" in it. An older Gary's change to "silent" wins over that."""
+        main = "EXISTS (SELECT 1 FROM orchestrator_jobs o WHERE o.job_id = jobs.id) AS to_main"
+        return [
+            _job(row) for row in self.conn.execute(f"SELECT *, {main} FROM jobs {query}", values)
+        ]
+
+    def _set_main(self, job_id: str, main: bool) -> None:
+        self.conn.execute(
+            "INSERT OR IGNORE INTO orchestrator_jobs VALUES (?)"
+            if main
+            else "DELETE FROM orchestrator_jobs WHERE job_id = ?",
+            (job_id,),
+        )
 
     def _upcoming(self, job: Job | dict[str, Any], now: datetime) -> float | None:
         data = job if isinstance(job, dict) else job.__dict__
@@ -257,20 +279,19 @@ class JobStore:
                 "agent" if created_by == "agent" else "owner",
             ),
         )
+        self._set_main(job_id, fields.get("deliver") == MAIN)
         job = self.get(job_id)
         assert job is not None
         return job
 
     def get(self, job_id: str) -> Job | None:
-        row = self.conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        return _job(row) if row else None
+        return next(iter(self._load("WHERE id = ?", (job_id,))), None)
 
     def by_source(self, source: str) -> Job | None:
-        row = self.conn.execute("SELECT * FROM jobs WHERE source = ?", (source,)).fetchone()
-        return _job(row) if row else None
+        return next(iter(self._load("WHERE source = ?", (source,))), None)
 
     def every(self) -> list[Job]:
-        return [_job(r) for r in self.conn.execute("SELECT * FROM jobs ORDER BY created_at, id")]
+        return self._load("ORDER BY created_at, id")
 
     def remove(self, job_id: str) -> bool:
         return self.conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,)).rowcount > 0
@@ -300,6 +321,7 @@ class JobStore:
             f"UPDATE jobs SET {sets}, next_run_at = ? WHERE id = ?",
             (*(_db(c, fields[c]) for c in _COLUMNS), upcoming, job_id),
         )
+        self._set_main(job_id, fields["deliver"] == MAIN)
         return self.get(job_id)
 
     def last_runs(self) -> dict[str, JobRun]:
@@ -326,12 +348,11 @@ class JobStore:
         return True
 
     def due(self, now: datetime) -> list[Job]:
-        rows = self.conn.execute(
-            "SELECT * FROM jobs WHERE enabled = 1 AND next_run_at IS NOT NULL"
-            " AND next_run_at <= ? ORDER BY next_run_at",
+        return self._load(
+            "WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?"
+            " ORDER BY next_run_at",
             (now.timestamp(),),
         )
-        return [_job(r) for r in rows]
 
     def schedule_next(self, job: Job, now: datetime) -> None:
         if job.once:  # done after this run: off, like a completed Hermes one-shot
@@ -419,6 +440,8 @@ class JobStore:
 
 def _job(row: sqlite3.Row) -> Job:
     data = dict(row)
+    if data.pop("to_main") and data["deliver"] == "inbox":
+        data["deliver"] = MAIN
     for name in _BOOLS:
         data[name] = bool(data[name])
     try:
@@ -462,6 +485,8 @@ class JobContext:
     profile_for: Callable[[str | None], str] = lambda agent: "default"
     # told about every delivery: (job, run, session id, title, first line)
     on_delivered: Callable[[Job, JobRun, str], None] | None = None
+    # takes a run of a ``deliver = "main"`` job for the orchestrator; False: it can't now
+    to_main: Callable[[Job, JobRun], bool] | None = None
 
     @classmethod
     def from_agent(cls, agent: Agent) -> JobContext:
@@ -510,6 +535,9 @@ def job_hint(job: Job, when: datetime | None = None) -> str:
     where = (
         "kept in the job's history only; nobody is notified"
         if job.deliver == "silent"
+        else "given to Gary's main thread (the orchestrator), which decides whether to tell the "
+        "owner"
+        if job.deliver == MAIN
         else "delivered to the owner's Inbox in the Gary apps, with a push to his phone"
     )
     return (
@@ -692,6 +720,8 @@ class _Run:
     def _deliver(self, store: Store, session_id: str, *, failed: bool) -> bool:
         if self.job.deliver == "silent" and not failed:
             return False
+        if self.job.deliver == MAIN and not failed:
+            return True  # ``run_job`` hands it to the orchestrator, or else to the Inbox
         store.mark_delivered(session_id)
         return True
 
@@ -879,9 +909,17 @@ async def run_job(
         delivered=outcome.delivered,
         note=outcome.note,
     )
-    if run.delivered and run.session_id and ctx.on_delivered is not None:
-        with contextlib.suppress(Exception):  # a listener must never fail a run
-            ctx.on_delivered(job, run, run.session_id)
+    if run.delivered and run.session_id:
+        taken = False
+        if job.deliver == MAIN and ctx.to_main is not None:
+            with contextlib.suppress(Exception):
+                taken = ctx.to_main(job, run)
+        if not taken:
+            if job.deliver == MAIN:
+                first.store.mark_delivered(run.session_id)
+            if ctx.on_delivered is not None:
+                with contextlib.suppress(Exception):  # a listener must never fail a run
+                    ctx.on_delivered(job, run, run.session_id)
     return run
 
 

@@ -413,6 +413,27 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX delegate_runs_open ON delegate_runs (ended_at);
     """,
+    # 23: the orchestrator (docs/design/orchestrator.md): which chat it is (at most one), when a
+    # person last used it and how far it was compacted while idle; which jobs deliver into it;
+    # and the deliveries that wait for it to be idle. Tables of their own (no new column on a
+    # table an older Gary reads with SELECT *): to an older Gary the chat is an ordinary one and
+    # those jobs deliver to the Inbox.
+    """
+    CREATE TABLE orchestrator (
+        one                INTEGER PRIMARY KEY CHECK (one = 1),
+        session_id         TEXT NOT NULL UNIQUE REFERENCES sessions (id) ON DELETE CASCADE,
+        created_at         REAL NOT NULL,
+        used_at            REAL NOT NULL,
+        -- the newest message when it was last compacted while idle: never twice for the same
+        compacted_through  INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE orchestrator_jobs (
+        job_id  TEXT PRIMARY KEY REFERENCES jobs (id) ON DELETE CASCADE
+    );
+    CREATE TABLE orchestrator_queue (
+        run_id  INTEGER PRIMARY KEY REFERENCES job_runs (id) ON DELETE CASCADE
+    );
+    """,
 ]
 
 

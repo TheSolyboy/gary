@@ -21,6 +21,10 @@ A message that says "delegate: <goal>" makes the model call `delegate` with that
 report: <its brief>" after ``child_seconds`` (4 at first), so a test can talk to the chat while
 it works. The note a delegate turn starts with is answered "Report: the helper is done."
 
+A job whose prompt says "job says: <words>" answers those words. The note its delivery starts a
+turn with in the orchestrator is answered "The job found something you should see.", or
+"[SILENT]" when the words are "all quiet".
+
 `GET /_fake` says how many summaries were asked for (`summaries`), whether one waits now
 (`waiting`), and the settings.
 """
@@ -121,6 +125,13 @@ def serve(port: int) -> ThreadingHTTPServer:
                     text, tokens = f"Child report: {said.strip()[:80]}", 1_000
                 elif "[Gary note] The subagents" in said:
                     text, tokens = "Report: the helper is done.", int(state["context"])
+                elif "[Gary note] The job" in said:
+                    quiet = "all quiet" in said
+                    text = "[SILENT]" if quiet else "The job found something you should see."
+                    tokens = int(state["context"])
+                elif "job says: " in said:
+                    text = said.split("job says: ", 1)[1].splitlines()[0].strip()
+                    tokens = 1_000
                 elif "delegate: " in said and not has_result:
                     goal = said.split("delegate: ", 1)[1].strip()
                     call = {

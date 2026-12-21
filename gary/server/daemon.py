@@ -34,6 +34,7 @@ async def serve(
     server: HttpServer | None = None
     scheduler: asyncio.Task[None] | None = None
     dreams: asyncio.Task[None] | None = None
+    main: asyncio.Task[None] | None = None
     try:
         await runtime.start()
         app = App(runtime, token)
@@ -43,13 +44,15 @@ async def serve(
         scheduler = asyncio.create_task(app.scheduler.run_forever())
         # the nightly dream ([learning] dream, dream_at); it tells nobody, it writes the log
         dreams = asyncio.create_task(app.dreams.run_forever())
+        # the orchestrator is compacted while nobody uses it (docs/design/orchestrator.md)
+        main = asyncio.create_task(app.main.run_forever())
         await app.channels.apply(config)  # Telegram and Discord, when they are switched on
         if on_ready is not None:
             on_ready(host, bound)
         await stop.wait()
     finally:
         remove_info(config.home)
-        for task in (scheduler, dreams):
+        for task in (scheduler, dreams, main):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):

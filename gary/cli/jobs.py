@@ -4,7 +4,7 @@
 ``gary jobs add NAME --schedule S --prompt P``  add one (cron, @daily, "every 10m"; or --once-at)
     [--kind agent|script|gate|watch] [--script FILE] [--trusted] [--agent ID] [--model M]
     [--cwd DIR] [--timeout SECONDS] [--env-file FILE] [--timezone ZONE] [--skill NAME]...
-    [--effort E] [--silent] [--push/--no-push] [--continue] [--paused]
+    [--effort E] [--silent | --main] [--push/--no-push] [--continue] [--paused]
 ``gary jobs remove|enable|disable ID``
 ``gary jobs run ID``                           run it now, in the foreground
 ``gary jobs runs [ID]``                        the latest runs
@@ -78,7 +78,11 @@ def _parser() -> argparse.ArgumentParser:
     add.add_argument("--timezone", default="")
     add.add_argument("--skill", action="append", default=[], dest="skills")
     add.add_argument("--effort")
-    add.add_argument("--silent", action="store_true", help="keep answers on the job only")
+    where = add.add_mutually_exclusive_group()
+    where.add_argument("--silent", action="store_true", help="keep answers on the job only")
+    where.add_argument(
+        "--main", action="store_true", help="give answers to Gary's main thread, the orchestrator"
+    )
     add.add_argument("--push", action=argparse.BooleanOptionalAction, default=True)
     add.add_argument("--continue", action="store_true", dest="continue_session")
     add.add_argument("--paused", action="store_true")
@@ -124,7 +128,7 @@ def jobs_command(argv: list[str]) -> int:
                     timezone=args.timezone,
                     skills=args.skills,
                     effort=args.effort,
-                    deliver="silent" if args.silent else "inbox",
+                    deliver="silent" if args.silent else "main" if args.main else "inbox",
                     push=args.push,
                     continue_session=args.continue_session,
                     enabled=not args.paused,
