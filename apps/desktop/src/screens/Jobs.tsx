@@ -11,13 +11,13 @@ import { Icon, Spinner } from "../components/Icons";
 import { Markdown } from "../components/Markdown";
 import { ModelPicker } from "../components/Pickers";
 import { TopBar } from "../components/Shell";
-import type { Job, JobFields, JobKind, JobRun, JobsAnswer } from "../lib/api";
+import { ORCHESTRATOR_API, type Job, type JobFields, type JobKind, type JobRun, type JobsAnswer } from "../lib/api";
 import { agentOf, useAgents } from "../lib/agents";
 import { useGary, type Route } from "../lib/context";
 import { describeCron, looksLikeCron } from "../lib/cron";
 import { useCached, useTicker } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
-import { ago, duration, homePath, modelLabel, until } from "../lib/strings";
+import { ago, deliveryText, duration, homePath, modelLabel, until } from "../lib/strings";
 import { part } from "../lib/parts";
 import { runsScript, runsUnboxed } from "../lib/jobkind";
 
@@ -144,6 +144,7 @@ export function Jobs({ go }: { go: (r: Route) => void }) {
                   <RunRow
                     key={run.id}
                     run={run}
+                    main={selected?.deliver === "main"}
                     open={openRun === run.id}
                     onToggle={() => setOpenRun(openRun === run.id ? null : run.id)}
                     onSession={(id) => go({ name: "chat", id })}
@@ -266,11 +267,14 @@ const KIND_TEXT: Record<JobKind, string> = {
 
 function RunRow({
   run,
+  main,
   open,
   onToggle,
   onSession,
 }: {
   run: JobRun;
+  /** The job delivers to the orchestrator: what it said is not in the Inbox. */
+  main: boolean;
   open: boolean;
   onToggle: () => void;
   onSession: (id: string) => void;
@@ -336,7 +340,7 @@ function RunRow({
             <div className="acts">
               <button {...part("button")} className="ab" onClick={() => onSession(run.session_id!)} data-testid="run-open-chat">
                 <Icon name="chat" small />
-                {run.delivered ? "Open in the Inbox" : "Open the session"}
+                {run.delivered && !main ? "Open in the Inbox" : "Open the session"}
               </button>
             </div>
           )}
@@ -449,7 +453,7 @@ function JobCard({
       <div className="kv">
         <span>Delivers to</span>
         <b>
-          {job.deliver === "silent" ? "kept on the job (failures to the Inbox)" : "the Inbox"}
+          {deliveryText(job.deliver)}
           {job.continue ? ", one chat" : ""}
         </b>
       </div>
@@ -618,7 +622,8 @@ function JobEditor({
   onCancel: () => void;
   onSaved: (job: Job) => void;
 }) {
-  const { client, status } = useGary();
+  const { client, status, health } = useGary();
+  const hasMain = (health.api ?? 1) >= ORCHESTRATOR_API;
   const [fields, setFields] = useState<JobFields>({
     name: job?.name ?? "",
     schedule: job && job.schedule !== "once" ? job.schedule : "0 7 * * *",
@@ -851,11 +856,23 @@ function JobEditor({
           <label>
             <input
               type="checkbox"
-              checked={fields.deliver !== "silent"}
+              checked={fields.deliver === "inbox"}
               onChange={(e) => setFields({ ...fields, deliver: e.target.checked ? "inbox" : "silent" })}
+              data-testid="job-to-inbox"
             />
             To the Inbox
           </label>
+          {(hasMain || fields.deliver === "main") && (
+            <label title="Gary gets the result in his main thread and decides whether to write to you">
+              <input
+                type="checkbox"
+                checked={fields.deliver === "main"}
+                onChange={(e) => setFields({ ...fields, deliver: e.target.checked ? "main" : "inbox" })}
+                data-testid="job-to-main"
+              />
+              To the orchestrator
+            </label>
+          )}
           <label title={answer?.push?.reason || undefined}>
             <input
               type="checkbox"

@@ -156,6 +156,9 @@ describe("what is left out of speech", () => {
     ];
     expect(answerSoFar(items)).toBe("Looking.\n\nFound it.");
     expect(answerSoFar([{ kind: "user", text: "x" }])).toBe("");
+    // Gary kept quiet in a turn of its own: nothing to say aloud, also while it is written
+    expect(answerSoFar([{ kind: "text", text: "[SIL" }])).toBe("");
+    expect(answerSoFar([{ kind: "text", text: "[SILENT]" }])).toBe("");
   });
 });
 

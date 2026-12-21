@@ -51,6 +51,9 @@ export const FORK_API = 34;
 /** Delegation in the background (docs/design/agentic.md): delegate turns, Stop on a subagent,
  * the chat's interrupt stops its subagents when no turn runs. */
 export const DELEGATE_BG_API = 36;
+/** The orchestrator: Gary's one standing chat, first in the lists; Home writes into it, and a job
+ * may deliver into it (docs/design/orchestrator.md). */
+export const ORCHESTRATOR_API = 37;
 
 /** GET /v1/voice and `voice` in /v1/config (API 25). */
 export interface VoiceSettings {
@@ -452,6 +455,9 @@ export interface ConfigState {
   titles?: { model: string };
   /** Next steps as buttons (API 20): the suggest tool. */
   suggestions?: { enabled: boolean };
+  /** The orchestrator (API 37): off hides it everywhere; it is compacted after `idle_minutes`
+   * without use when `compact_at` tokens are in use (0: never). */
+  orchestrator?: { enabled: boolean; compact_at: number; idle_minutes: number };
   /** Compaction (API 32): whether it is on, where it starts (a share of the window), and how low
    * and high the apps may set that. Older daemons leave it out: the mark cannot be moved. */
   compression?: { enabled: boolean; threshold: number; min: number; max: number };
@@ -664,6 +670,9 @@ export interface SessionSummary {
   job?: string | null;
   unread?: boolean;
   delivered_at?: number | null;
+  /** API 37: Gary's one standing chat (docs/design/orchestrator.md). `unread` holds for it too:
+   * he wrote there without being asked. */
+  orchestrator?: boolean;
   /** API 35: Gary has answered in it, so there is an answer to fork from. */
   answered?: boolean;
   /** A subagent's session names its parent; a dream's or a job's has a kind. */
@@ -735,6 +744,9 @@ export interface MessageMeta {
     fixing?: boolean;
   }[];
   suggestions?: NextStep[];
+  /** A turn Gary started in the orchestrator in which he chose to say nothing (API 37): not
+   * drawn. */
+  silent?: boolean;
   /** The model that wrote an assistant message, `provider/model` (API 30). Absent on the
    * messages of an older chat: a client then names the chat's own model. */
   model?: string;
@@ -910,13 +922,17 @@ export interface Job {
   once_at?: number | null;
   skills?: string[];
   effort?: string | null;
-  deliver?: "inbox" | "silent";
+  deliver?: Delivery;
   push?: boolean;
   continue?: boolean;
   session_id?: string | null;
   source?: string;
   running?: boolean;
 }
+
+/** Where a job's results go: its chat in the Inbox, nowhere (kept on the job), or the main thread,
+ * the orchestrator (API 37). */
+export type Delivery = "inbox" | "silent" | "main";
 
 export interface JobsAnswer {
   jobs: Job[];
@@ -945,7 +961,7 @@ export interface JobFields {
   trusted?: boolean;
   agent?: string | null;
   push?: boolean;
-  deliver?: "inbox" | "silent";
+  deliver?: Delivery;
   continue?: boolean;
   once_at?: number | null;
   timezone?: string;
@@ -1219,6 +1235,10 @@ export class GaryClient {
     } = {},
   ) {
     return this.request<SessionDetail>("POST", "/v1/sessions", body);
+  }
+  /** Gary's one standing chat (API 37), made when there is none; 409 while it is hidden. */
+  orchestrator() {
+    return this.request<SessionDetail>("POST", "/v1/orchestrator");
   }
   /** Delete a session for good (API 12); a running turn is refused with 409. */
   deleteSession(id: string) {

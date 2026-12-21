@@ -653,7 +653,69 @@ function GeneralSection({
         </Row>
       )}
       {config.titles && <TitleSettings model={config.titles.model} change={change} />}
+      {config.orchestrator && <OrchestratorSettings settings={config.orchestrator} change={change} />}
     </Section>
+  );
+}
+
+const COMPACT_AT = [0, 100_000, 200_000, 400_000];
+const IDLE_MINUTES = [5, 10, 30, 60];
+
+/** The steps of a segmented choice, with the set value among them when config.toml has another. */
+const withValue = (steps: number[], value: number) =>
+  steps.includes(value) ? steps : [...steps, value].sort((a, b) => a - b);
+
+/** The orchestrator (docs/design/orchestrator.md): shown or hidden, and when it is compacted
+ * while nobody uses it. */
+function OrchestratorSettings({
+  settings,
+  change,
+}: {
+  settings: NonNullable<ConfigState["orchestrator"]>;
+  change: (changes: Record<string, unknown>) => Promise<void>;
+}) {
+  const choice = (label: string, field: "compact_at" | "idle_minutes", steps: number[], name: (n: number) => string) => (
+    <div className="seg" role="radiogroup" aria-label={label} data-testid={`orchestrator-${field}`}>
+      {withValue(steps, settings[field]).map((n) => (
+        <button
+          key={n}
+          role="radio"
+          aria-checked={settings[field] === n}
+          data-value={n}
+          onClick={() => settings[field] !== n && void change({ orchestrator: { [field]: n } })}
+        >
+          {name(n)}
+        </button>
+      ))}
+    </div>
+  );
+  return (
+    <>
+      <h3 className="ssub" id="orchestrator">
+        Orchestrator
+        <Info text="Gary's one standing chat. He hands work to subagents from it, keeps the overview, and writes there himself when something is worth telling. Hidden, it is in no list, Home starts a new chat, and nothing in it reaches your phone. Nothing is deleted." />
+      </h3>
+      <Row label="Show the orchestrator" hint="First in the list of chats, and where Home writes.">
+        <Switch
+          on={settings.enabled}
+          label="Show the orchestrator"
+          onChange={(on) => void change({ orchestrator: { enabled: on } })}
+          testId="orchestrator-enabled"
+        />
+      </Row>
+      {settings.enabled && (
+        <>
+          <Row label="Compact when idle, over" hint="Tokens in use. Older parts are summarized.">
+            {choice("Compact when idle, over", "compact_at", COMPACT_AT, (n) => (n ? `${Math.round(n / 1000)} k` : "Never"))}
+          </Row>
+          {settings.compact_at > 0 && (
+            <Row label="Idle means" hint="Minutes since you last used it.">
+              {choice("Idle means", "idle_minutes", IDLE_MINUTES, (n) => `${n} min`)}
+            </Row>
+          )}
+        </>
+      )}
+    </>
   );
 }
 

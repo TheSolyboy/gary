@@ -277,7 +277,9 @@ function processNote(text: string): { processId: string; text: string; exitCode:
 
 /** A user message that is only notes from Gary (the start of a notify turn). */
 function noteTexts(text: string): string[] {
+  // what a job or a process printed is inside a data block and can hold any words: no note there
   return text
+    .replace(/<untrusted_data [\s\S]*?\n<\/untrusted_data>/g, "")
     .split(/\n\n(?=\[Gary note\] )/)
     .filter((part) => part.startsWith(NOTE_PREFIX))
     .map((part) => part.split("\n\nThis note comes from Gary")[0]);
@@ -389,6 +391,17 @@ export interface Transcript {
   models: Record<string, string>;
   /** The model of the step that is running (step_started). */
   step: string | null;
+  /** Gary chose to say nothing in this turn of his own (turn_silent, API 37): once it is over
+   * the chat is read again, and the turn is not in it. */
+  silent?: boolean;
+}
+
+const SILENT = "[SILENT]";
+
+/** The first letters of Gary's choice to say nothing: while they stream they are not drawn. */
+export function sayingNothing(text: string): boolean {
+  const said = text.trim();
+  return said.length > 0 && SILENT.startsWith(said);
 }
 
 export function emptyTranscript(): Transcript {
@@ -436,6 +449,7 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
   const cards = new Map<string, ArtifactItem>();
   const questions = new Map<string, Extract<Item, { kind: "question" }>>();
   messages.forEach((message, index) => {
+    if (message.meta?.silent) return;
     const before = t.items.length;
     fromMessage(message);
     if (message.role === "assistant") stamp(t, before, message.meta?.model);
@@ -939,6 +953,20 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
       if (!drawn) t.items.push({ kind: "process", key: key(t), processId: "", text, exitCode: null });
       break;
     }
+    case "jobs_reported": {
+      // a job turn in the orchestrator (API 37): what each job delivered is this turn's message,
+      // drawn as a note like a stored one, once
+      for (const job of Array.isArray(event.jobs) ? (event.jobs as Record<string, unknown>[]) : []) {
+        const text = String(job?.text ?? "");
+        const last = t.items.map((item) => item.kind).lastIndexOf("text");
+        const drawn = t.items.slice(last + 1).some((item) => item.kind === "process" && item.text === text);
+        if (text && !drawn) t.items.push({ kind: "process", key: key(t), processId: "", text, exitCode: null });
+      }
+      break;
+    }
+    case "turn_silent":
+      t.silent = true;
+      break;
     case "process_note": {
       const id = String(event.process_id ?? "");
       // the stored note of a turn being followed again may be drawn already

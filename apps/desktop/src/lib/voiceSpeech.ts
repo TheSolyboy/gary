@@ -8,6 +8,8 @@
  * symbols are never read out. The transcript shows the whole answer as usual.
  */
 
+import { sayingNothing } from "./transcript";
+
 /** Said instead of a code block or a table (once each per answer). */
 export const ON_SCREEN = {
   code: "There is code on screen.",
@@ -246,7 +248,8 @@ export function answerSoFar(items: readonly { kind: string; text?: string }[]): 
   while (start > 0 && items[start - 1].kind !== "user") start--;
   return items
     .slice(start)
-    .filter((item) => item.kind === "text")
+    // a turn Gary keeps quiet in (API 37) is not read out
+    .filter((item) => item.kind === "text" && !sayingNothing(item.text ?? ""))
     .map((item) => item.text ?? "")
     .join("\n\n");
 }

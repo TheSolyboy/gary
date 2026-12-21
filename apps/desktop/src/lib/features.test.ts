@@ -79,6 +79,7 @@ function config(): ConfigState {
     artifacts: { enabled: true },
     review: { enabled: false, max_rounds: 2, model: "" },
     suggestions: { enabled: true },
+    orchestrator: { enabled: true, compact_at: 200_000, idle_minutes: 10 },
     appearance: { theme: "gary" },
     themes: { market: "https://gary-agent.space" },
     voice: {
@@ -116,6 +117,7 @@ const PATCHABLE = new Set([
   "artifacts",
   "review",
   "suggestions",
+  "orchestrator",
   "appearance",
   "themes",
   "voice",
@@ -192,6 +194,7 @@ describe("FEATURES", () => {
     delete old.artifacts;
     delete old.review;
     delete old.suggestions;
+    delete old.orchestrator;
     delete old.memory.gate;
     delete old.themes;
     delete old.appearance;

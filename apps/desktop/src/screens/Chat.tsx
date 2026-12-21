@@ -51,7 +51,7 @@ import {
 import { agentOf, useAgents } from "../lib/agents";
 import { setMemoryBank } from "../lib/memoryBank";
 import { draftKey, loadDraft, saveDraft } from "../lib/drafts";
-import { handOff, openSettings, rememberChat, takeHandoff, useGary, type Route } from "../lib/context";
+import { handOff, openSettings, rememberChat, takeHandoff, useGary, type Handoff, type Route } from "../lib/context";
 import { followTurn } from "../lib/follow";
 import { ArtifactViewer } from "../components/Artifact";
 import { ARTIFACTS_KEY, clampShare, shareAt } from "../lib/artifacts";
@@ -138,6 +138,9 @@ export function Chat({
   /** The daemon says this chat is being compacted, by whoever asked, also by the agent in the
    * middle of a turn (the session's `compacting`, and the watch stream's events). */
   const [compactingRemote, setCompactingRemote] = useState(false);
+  /** A message from Home for a chat where a turn already runs (the orchestrator, when Gary started
+   * one himself): it goes when that turn ends. */
+  const [held, setHeld] = useState<{ id: string; message: Handoff } | null>(null);
   const [, askingChanged] = useState(0);
   const compacting = compactingRemote || (id !== null && asking.has(id));
   /** The chat on screen now, for what comes back after another one was opened. */
@@ -153,6 +156,9 @@ export function Chat({
   const config = useCached<ConfigState>(configKey, () => client.config(), [client], undefined, { persist: true });
   const compression = (health.api ?? 1) >= COMPACT_API ? (config.data?.compression ?? null) : null;
   const agentic = (health.api ?? 1) >= AGENTIC_API;
+  /** The chat on screen is the orchestrator. */
+  const mainOpen = useRef(false);
+  mainOpen.current = Boolean(session?.orchestrator);
   const runningNow = useRef(false);
   runningNow.current = t.running;
   const follow = useRef<AbortController | null>(null);
@@ -481,6 +487,10 @@ export function Chat({
         setT({ ...fromMessages(beforeRunningTurn(messages), detail.children), running: true });
         void run(id, (signal) => client.attach(id, 0, signal), 0, true);
         watchMemory(id, false);
+        if (handed) {
+          setHeld({ id, message: handed });
+          saveDraft(id, handed.text); // leaving before it went leaves it in the box
+        }
       } else {
         setT(fromMessages(messages, detail.children));
         watchMemory(id, false);
@@ -517,6 +527,35 @@ export function Chat({
     }
   }, [client, id, run]);
 
+  const followNow = useRef(followElsewhere);
+  followNow.current = followElsewhere;
+  // a turn of Gary's own in which he chose to say nothing: what is stored says so, draw that
+  useEffect(() => {
+    if (t.silent && !t.running) void followNow.current();
+  }, [t.silent, t.running]);
+
+  const sendNow = useRef(send);
+  sendNow.current = send;
+  // the turn that was in the way of a message from Home is over: send it, unless Gary has started
+  // another one, which is then waited for too
+  useEffect(() => {
+    if (!held || t.running) return;
+    if (held.id !== id) return setHeld(null);
+    const timer = window.setTimeout(async () => {
+      try {
+        if ((await client.session(held.id)).running) return void followNow.current();
+      } catch {
+        /* the send below says what is wrong */
+      }
+      if (idNow.current !== held.id) return;
+      const { text: typed, attachments, voice: spoken, language } = held.message;
+      setHeld(null);
+      if (loadDraft(held.id) === typed) saveDraft(held.id, "");
+      void sendNow.current(typed, attachments ?? [], spoken, language);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [held, t.running, id, client]);
+
   // Watch the session while it is open: processes that start and end, and turns that start
   // elsewhere. Reconnects with a pause when the stream drops.
   useEffect(() => {
@@ -532,6 +571,13 @@ export function Chat({
             if (event.type === "hello" || event.type === "processes") {
               const items = (event.type === "hello" ? event.processes : event.items) as ProcessInfo[] | undefined;
               if (items) setProcesses(items);
+            }
+            // Gary wrote in the orchestrator while it is on the screen: it is read
+            if (event.type === "turn_ended" && mainOpen.current && document.visibilityState === "visible") {
+              void client.seenSession(id).then(
+                () => invalidate(cacheKey(client, "sessions")),
+                () => undefined,
+              );
             }
             if (event.type === "turn_started" || (event.type === "hello" && event.running)) {
               void followElsewhere();
@@ -1097,6 +1143,12 @@ export function Chat({
                   live={block.key === liveIn ? live : undefined}
                 />
               ),
+            )}
+            {held?.id === id && (
+              <div className="row-note fork-note" data-testid="message-waits">
+                <Icon name="clock" small />
+                Sent when this turn ends: {held.message.text || "your files"}
+              </div>
             )}
             {waitingFirst && <GaryBlock items={[]} label="now" onAnswer={answer} agent={agent} live={live} />}
             {live && !liveIn && !waitingFirst && lastBlock && <LiveAlone live={live} />}

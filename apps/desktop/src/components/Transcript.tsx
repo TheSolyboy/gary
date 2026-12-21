@@ -25,6 +25,7 @@ import {
   type ReviewItem,
   type ToolRow,
   type Transcript,
+  sayingNothing,
 } from "../lib/transcript";
 import type { TodoItem } from "../lib/api";
 import { DotMeter, type MeterAdjust } from "./DotChart";
@@ -359,7 +360,7 @@ export function LiveQuiff({
 function renderItem(item: Item, actions: TranscriptActions) {
   switch (item.kind) {
     case "text":
-      return <Markdown source={item.text} />;
+      return sayingNothing(item.text) ? null : <Markdown source={item.text} />;
     case "tools":
       return <ToolGroup rows={item.tools} actions={actions} />;
     case "question":

@@ -138,6 +138,18 @@ export function splitInbox<T extends { job?: string | null; delivered_at?: numbe
   return { chats: sessions.filter((session) => !session.job), inbox };
 }
 
+/** The orchestrator (API 37) apart from the other sessions: it stands over every group. */
+export function splitMain<T extends { orchestrator?: boolean }>(sessions: T[]): { main: T | null; rest: T[] } {
+  const main = sessions.find((session) => session.orchestrator) ?? null;
+  return { main, rest: main ? sessions.filter((session) => session !== main) : sessions };
+}
+
+/** Where a job's results go, said on its card. */
+export function deliveryText(deliver?: string): string {
+  if (deliver === "silent") return "kept on the job (failures to the Inbox)";
+  return deliver === "main" ? "the orchestrator" : "the Inbox";
+}
+
 /** How many Inbox rows show before "N more". */
 export const INBOX_SHOWN = 5;
 

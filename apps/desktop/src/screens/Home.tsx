@@ -7,7 +7,7 @@ import { Quiff } from "../components/Quiff";
 import type { QuiffState } from "../lib/quiff";
 import { AgentPicker, ModelPicker } from "../components/Pickers";
 import { TopBar, uptime } from "../components/Shell";
-import { ATTACH_API, VOICE_API, type PlanWindow, type SessionSummary, type VoiceSettings } from "../lib/api";
+import { ATTACH_API, ApiError, ORCHESTRATOR_API, VOICE_API, type PlanWindow, type SessionSummary, type VoiceSettings } from "../lib/api";
 import { requestVoice, voiceKey } from "../lib/voice";
 import { handOff, openSettings, useGary, type Route } from "../lib/context";
 import { centreOf, pageWave } from "../lib/wave";
@@ -81,8 +81,26 @@ export function Home({ go }: { go: (r: Route) => void }) {
     keep,
   );
 
-  const chosenModel = model ?? (agent.model || status?.model) ?? "";
   const hello = greeting();
+
+  /** Where Home writes: Gary's one standing chat, the orchestrator, unless another agent is
+   * picked, it is hidden, or this Gary is older. Then a new chat, as before. */
+  const hasMain = (health.api ?? 1) >= ORCHESTRATOR_API && agent.id === "gary";
+  const target = async () => {
+    if (hasMain) {
+      try {
+        const main = await client.orchestrator();
+        if (model && model !== main.model) await client.setModel(main.id, model);
+        return main;
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.status !== 409) throw e; // 409: hidden in Settings
+      }
+    }
+    return client.createSession({
+      ...(model ? { model } : {}),
+      ...(agent.id !== "gary" ? { agent: agent.id } : {}),
+    });
+  };
 
   const send = async (prompt: string, withFiles = true, from: Element | null = sendButton.current) => {
     const clean = prompt.trim();
@@ -92,10 +110,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
     setError(null);
     const origin = centreOf(from);
     try {
-      const session = await client.createSession({
-        ...(model ? { model } : {}),
-        ...(agent.id !== "gary" ? { agent: agent.id } : {}),
-      });
+      const session = await target();
       handOff(session.id, { text: clean, attachments });
       // one wave of pixels rolls out from the button: ahead of it Home, behind it the new chat
       const wave = pageWave(origin, document.querySelector<HTMLElement>(".main"));
@@ -118,7 +133,10 @@ export function Home({ go }: { go: (r: Route) => void }) {
       filter === "all" ? true : filter === "jobs" ? isJobSession(s.title, s.job) : !isJobSession(s.title, s.job),
     )
     .slice(0, 5);
-  const latest = all.find((s) => !isJobSession(s.title, s.job));
+  const main = all.find((s) => s.orchestrator);
+  const latest = all.find((s) => !s.orchestrator && !isJobSession(s.title, s.job));
+  // the models line shows what Home writes to: the orchestrator's own model
+  const chosenModel = model ?? ((hasMain && main ? main.model : agent.model) || status?.model) ?? "";
 
   return (
     <>
@@ -176,9 +194,11 @@ export function Home({ go }: { go: (r: Route) => void }) {
                   <button
                     {...part("button")} className="ab mic"
                     onClick={() => {
-                      // voice mode opens in a new chat, inside this tap (sound needs it)
+                      // voice mode opens inside this tap (sound needs it), in the orchestrator,
+                      // or in a new chat when there is none
                       requestVoice(client);
-                      go({ name: "chat", id: null, ...(agent.id !== "gary" ? { agent: agent.id } : {}) });
+                      if (hasMain && main) go({ name: "chat", id: main.id });
+                      else go({ name: "chat", id: null, ...(agent.id !== "gary" ? { agent: agent.id } : {}) });
                     }}
                     aria-label="Talk with Gary"
                     title="Talk with Gary (Ctrl Shift Space)"
@@ -306,7 +326,7 @@ export function SessionTable({
                 <em>
                   {modelLabel(s.model)}
                   {" · "}
-                  {job ? "Scheduled job" : s.cwd ? homePath(s.cwd) : s.id}
+                  {s.orchestrator ? "Main thread" : job ? "Scheduled job" : s.cwd ? homePath(s.cwd) : s.id}
                 </em>
               </span>
               <span>
@@ -335,7 +355,7 @@ export function SessionTable({
           <button className="tr" key={s.id} onClick={() => go({ name: "chat", id: s.id })}>
             <span className="nm">
               <b>{sessionTitle(s.title, s.id)}</b>
-              <em>{job ? "Scheduled job" : s.cwd ? homePath(s.cwd) : s.id}</em>
+              <em>{s.orchestrator ? "Main thread" : job ? "Scheduled job" : s.cwd ? homePath(s.cwd) : s.id}</em>
             </span>
             <span>
               <StatusChip running={s.running} job={job} />

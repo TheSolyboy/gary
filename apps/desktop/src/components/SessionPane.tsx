@@ -13,7 +13,7 @@ import { forgetChat, useGary, type Route } from "../lib/context";
 import { agentOf, useAgents } from "../lib/agents";
 import { useCached } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
-import { INBOX_SHOWN, ago, groupSessions, isJobSession, sessionTitle, splitInbox } from "../lib/strings";
+import { INBOX_SHOWN, ago, groupSessions, isJobSession, sessionTitle, splitInbox, splitMain } from "../lib/strings";
 import { FORK_RUNNING, forkOffer } from "../lib/fork";
 import { askGary } from "./Guard";
 import { Icon } from "./Icons";
@@ -108,7 +108,9 @@ export function SessionPane({
     .map((s) => (s.id in pins ? { ...s, pinned: pins[s.id] } : s))
     .map((s) => (s.id in names ? { ...s, title: names[s.id] } : s));
   // the Inbox: job chats a run delivered into, apart from the chats (Pinned ones stay pinned)
-  const { chats, inbox: delivered } = splitInbox(sessions);
+  // the orchestrator stands over all of them (docs/design/orchestrator.md)
+  const { main, rest } = splitMain(sessions);
+  const { chats, inbox: delivered } = splitInbox(rest);
   const inbox = delivered.filter((session) => !session.pinned);
   const unreadCount = inbox.filter((session) => session.unread).length;
   const open = (id: string | null) => {
@@ -193,6 +195,9 @@ export function SessionPane({
         lines: [
           sessionTitle(session.title, session.id),
           "Its messages, its subagents' chats and its uploads go, and its background processes are stopped. It cannot be brought back.",
+          ...(session.orchestrator
+            ? ["A new, empty orchestrator takes its place. To be without one, hide it in Settings > Features."]
+            : []),
         ],
         yes: "Delete",
         danger: true,
@@ -279,7 +284,7 @@ export function SessionPane({
         </div>
       );
     }
-    const unread = Boolean(session.job && session.unread);
+    const unread = Boolean((session.job || session.orchestrator) && session.unread);
     return (
       <div
         key={session.id}
@@ -287,6 +292,7 @@ export function SessionPane({
         {...part("session")}
         data-testid="session-row"
         data-pinned={session.pinned ? "true" : undefined}
+        data-orchestrator={session.orchestrator ? "true" : undefined}
         data-unread={unread ? "true" : undefined}
         onContextMenu={
           manage
@@ -376,6 +382,11 @@ export function SessionPane({
         {!list.error && list.data && sessions.length === 0 && (
           <div className="none">{shown ? "No session matches." : "No sessions yet."}</div>
         )}
+        {!shown && main && (
+          <section className="sgroup" data-testid="session-group" data-group="Main">
+            {row(main)}
+          </section>
+        )}
         {!shown && inbox.length > 0 && (
           <section className="sgroup" data-testid="session-group" data-group="Jobs">
             <h4>
@@ -430,10 +441,12 @@ export function SessionPane({
                 Rename
               </button>
             )}
-            <button role="menuitem" onClick={() => void pin(target)} data-testid="session-pin">
-              <Icon name="pin" small />
-              {target.pinned ? "Unpin" : "Pin"}
-            </button>
+            {!target.orchestrator && (
+              <button role="menuitem" onClick={() => void pin(target)} data-testid="session-pin">
+                <Icon name="pin" small />
+                {target.pinned ? "Unpin" : "Pin"}
+              </button>
+            )}
             {offer && (
               <button
                 role="menuitem"
