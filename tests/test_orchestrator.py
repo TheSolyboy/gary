@@ -17,6 +17,7 @@ from gary.config import ConfigError, load_config, parse_config
 from gary.jobs.runner import JobError, JobStore
 from gary.push import Pusher
 from gary.store import Store
+from gary.tools.jobs import JOBS
 from tests import test_serve as base
 from tests.conftest import text_turn, tool_turn
 from tests.test_compacting import Gate, compacting, eventually, fill, summary_turn
@@ -390,6 +391,7 @@ def test_the_database_has_room_for_one(home, provider):
 
 
 def test_gary_moves_a_jobs_delivery_with_the_tool(api, provider):
+    assert len(JOBS.description) < 400  # the prompt stays short (test_tools.py)
     main = main_id(api)
     job = add_job(api, deliver="inbox")
     assert api.get(f"/v1/jobs/{job}").json()["deliver"] == "inbox"

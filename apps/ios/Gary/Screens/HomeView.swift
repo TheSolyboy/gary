@@ -3,7 +3,8 @@ import Observation
 import SwiftUI
 
 /// Home (from the side bar), the desktop's Home on a phone: a composer (the message, with its
-/// files, goes to the orchestrator, or starts a new chat when that is hidden), the agents (a tap starts a chat with one), quick starts, the
+/// files, goes to the orchestrator, or starts a new chat when that is hidden), the agents (a tap
+/// starts a chat with one), quick starts, the
 /// Claude plan, this half of the year's usage as a grid of days, Gary's status, and the recent
 /// sessions. Every card paints what this phone kept at once
 /// and refreshes behind it. No Quiff here: the one Quiff lives by the chat's composer.
@@ -299,7 +300,8 @@ struct HomeComposerBox: View {
     /// The line a tap on Talk with Gary showed because voice mode could not start.
     @State private var why: String? = nil
 
-    /// A tap on Talk with Gary: voice mode in the orchestrator (or a new chat), or one line here saying why not. What is
+    /// A tap on Talk with Gary: voice mode in the orchestrator (or a new chat), or one line here
+    /// saying why not. What is
     /// typed on Home stays in its composer.
     private func talk() async {
         let state = await app.talkAfterAsking(busy: false)

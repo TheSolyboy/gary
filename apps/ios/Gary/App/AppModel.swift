@@ -479,9 +479,6 @@ final class AppModel {
         }
     }
 
-    /// Whether Home writes to the orchestrator, for its label.
-    var homeWritesToMain: Bool { hasOrchestrator(health?.api) && config?.orchestrator?.enabled == true }
-
     /// Home's quick start: `text` in the orchestrator's composer (a new chat's without one).
     func startMain(draft text: String) async throws {
         try await openMain()

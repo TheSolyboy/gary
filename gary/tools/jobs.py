@@ -137,13 +137,11 @@ def _summary(args: dict[str, Any]) -> str:
 JOBS = Tool(
     name=JOBS_TOOL,
     description=(
-        "Your scheduled jobs. list: every job with its id, schedule, delivery and last run. "
-        "deliver: set where one job's results go: main (the main thread, the orchestrator), "
-        "inbox (the job's own chat in the Inbox) or silent (kept on the job). Use it when the "
-        "user says or implies where a job's results belong. add: make a job (a prompt you get "
-        "in a chat of its own, with nobody there) on a schedule, or once with at, which is how "
-        "to remind the user of something; only when the user asked for it. Tell the user what "
-        "you changed or made."
+        "Your scheduled jobs. list: all, with schedule, delivery and last run. deliver: where one "
+        "job's results go: main (this Gary's main thread), inbox or silent (kept on the job), when "
+        "the user says or implies it. add: a new job (a prompt run in a chat of its own, nobody "
+        "there), on a schedule or once with at, which is how to remind the user; only when asked. "
+        "Tell the user what you changed."
     ),
     input_schema={
         "type": "object",
