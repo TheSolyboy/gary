@@ -283,7 +283,7 @@ final class ChatModel: FileTray {
             watchProcesses()
             if compactionWatch == nil { watchCompaction() }
             if detail.running {
-                var t = Transcript.from(messages: Transcript.beforeRunningTurn(detail.messages))
+                var t = Transcript.from(messages: Transcript.beforeRunningTurn(detail.messages), children: detail.children)
                 t.running = true
                 joinedTurn = true
                 transcript = t
@@ -294,7 +294,7 @@ final class ChatModel: FileTray {
                 // no turn runs: a stream still open from before the app was away is stale
                 following?.cancel()
                 link = .ok
-                transcript = Transcript.from(messages: detail.messages)
+                transcript = Transcript.from(messages: detail.messages, children: detail.children)
                 watchMemory(news: false)
                 loads += 1
             }
@@ -616,6 +616,19 @@ final class ChatModel: FileTray {
 
     private func compactionEvent(_ event: WireEvent, session watched: String) {
         guard watched == id else { return }  // not this chat's: never touches it
+        // subagents working in the background while no turn runs here (API 35): their rows
+        if event.type == "subagent_update" || event.type == "subagent_finished" {
+            var plain = event
+            plain.seq = 0  // the watch stream counts its own events, not the turn's
+            transcript.apply(plain)
+            return
+        }
+        // a turn Gary started by itself (their reports, an approval one of them waits for, a
+        // background process that ended): drawn and followed as when the chat opens
+        if event.type == "turn_started", !transcript.running {
+            Task { [weak self] in await self?.open() }
+            return
+        }
         let own = app?.compactions.isAsked(watched) ?? false
         app?.compactions.apply(event, session: watched)
         guard event.type == "compaction_ended" else { return }
@@ -677,6 +690,16 @@ final class ChatModel: FileTray {
         guard let id, let client else { return }
         do {
             try await client.interrupt(id)
+        } catch {
+            problem = message(error)
+        }
+    }
+
+    /// Stop one subagent that works in the background (its row's Stop, API 35).
+    func stopChild(_ child: String) async {
+        guard let client else { return }
+        do {
+            _ = try await client.interrupt(child)
         } catch {
             problem = message(error)
         }

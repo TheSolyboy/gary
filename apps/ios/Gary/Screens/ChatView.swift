@@ -112,6 +112,7 @@ struct ChatScreen: View {
                             onOpenArtifact: { ref in openArtifact(ref) },
                             session: chat.session?.id,
                             onStep: block.id == stepsIn ? { step in chat.sendStep(step) } : nil,
+                            onStopChild: stopChild,
                             onFork: forkAction(block, in: blocks))
                     }
                 }
@@ -176,6 +177,13 @@ struct ChatScreen: View {
         .environment(\.cardArea, readArea)
         // voice mode's panel holds the approval card while it is open (and has not failed)
         .environment(\.approvalInPanel, app.voice.isOpen(in: chat) && app.voice.state.failure == nil)
+    }
+
+    /// Stop on a subagent that works (API 35); nil against an older daemon.
+    private var stopChild: ((String) -> Void)? {
+        guard hasBackgroundDelegation(app.health?.api) else { return nil }
+        let model = chat
+        return { child in Task { await model.stopChild(child) } }
     }
 
     /// Fork from here under a block of Gary's: with words of his, in a stored chat on a daemon

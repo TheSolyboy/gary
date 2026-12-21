@@ -212,12 +212,16 @@ public let voiceBargeInHint =
     "Talk over Gary to stop him. While it is on, the iPhone uses its call audio, which keeps Gary's voice out of the microphone but makes him sound like a phone call, and Bluetooth headphones use their own microphone. Off, Gary plays in full quality, Bluetooth headphones play and the iPhone's microphone listens, and a tap on the light stops him. A change counts the next time voice mode opens."
 
 /// The line in voice mode while a subagent works for the voice model (a `delegate` call that has
-/// not finished), or nil. `delegate`'s own summary says how many tasks and which.
+/// not finished, or whose subagents work on in the background, API 35), or nil. `delegate`'s own
+/// summary says how many tasks and which.
 public func voiceHelperLine(_ transcript: Transcript) -> String? {
     var found: String? = nil
     for item in transcript.items {
         guard case .tools(_, let rows) = item else { continue }
-        for row in rows where row.name == "delegate" && (row.status == .running || row.status == .waiting) {
+        for row in rows
+        where row.name == "delegate"
+            && (row.status == .running || row.status == .waiting || row.children.contains(where: \.working))
+        {
             let summary = row.summary.trimmingCharacters(in: .whitespacesAndNewlines)
             found = summary.isEmpty ? "A subagent is working on it" : "A subagent is working on it · " + summary
         }

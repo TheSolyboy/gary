@@ -184,6 +184,10 @@ fake POST /v1/_fake '{"compression": {"enabled": true}}'
 fake POST /v1/_fake '{"api": 31}'
 shot 139-context-older-daemon 6 "${GARY[@]}" -garySession s-long -garyDemo context
 fake POST /v1/_fake '{"api": 35}'
+section delegate
+# Delegation in the background (API 35, docs/design/agentic.md): the delegate call returned at
+# once and Gary answered; under its row one subagent works on (with Stop) and one is done.
+shot 166-delegate-working 5 "${GARY[@]}" -garySession s-deleg
 section forks
 # Forks (API 34, docs/design/fork.md): Fork from here under each answer of Gary's (the menu on a
 # long press of the answer's head says the same); -garyDemo fork presses it on the first answer, so

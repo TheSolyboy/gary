@@ -71,6 +71,8 @@ struct AgentBlock: View {
     /// Send a next step the owner tapped. Given only for the last answer while no turn runs:
     /// without it the step buttons are not drawn.
     var onStep: ((NextStep) -> Void)? = nil
+    /// Stop a subagent that works (API 35); without it its row has no Stop.
+    var onStopChild: ((String) -> Void)? = nil
     /// Fork the chat from this answer (API 34): a quiet button under it, and a long press on its
     /// head. Without it neither is there.
     var onFork: (() -> Void)? = nil
@@ -112,7 +114,7 @@ struct AgentBlock: View {
         case .text(_, let text):
             MarkdownView(source: text)
         case .tools(_, let rows):
-            ToolGroupView(rows: rows, startOpen: openTools, onAnswer: onAnswer, onReply: onReply)
+            ToolGroupView(rows: rows, startOpen: openTools, onAnswer: onAnswer, onReply: onReply, onStopChild: onStopChild)
         case .recall(_, let ms, let results, let outcome):
             NoteRow(icon: "brain", text: recallText(outcome: outcome, results: results, ms: ms))
         case .compacted(_, let before, let after, let summarized):
@@ -125,7 +127,9 @@ struct AgentBlock: View {
         case .summary(_, let text):
             SummaryCard(text: text)
         case .notice(_, let tone, let text):
-            NoteRow(icon: tone == .error ? "exclamationmark.triangle" : "stop.circle", text: text, error: tone == .error)
+            NoteRow(
+                icon: tone == .error ? "exclamationmark.triangle" : tone == .note ? "person.2" : "stop.circle",
+                text: text, error: tone == .error)
         case .artifact(_, let card):
             ArtifactCardView(card: card) { ref in onOpenArtifact?(ref) }
         case .sent(_, let files):
@@ -398,6 +402,7 @@ struct ToolGroupView: View {
     var startOpen = false
     var onAnswer: ((ToolRow, Bool) -> Void)?
     var onReply: ((ToolRow, String?) -> Void)? = nil
+    var onStopChild: ((String) -> Void)? = nil
     @State private var open: Bool?
 
     private var isOpen: Bool { open ?? startOpen }
@@ -418,6 +423,9 @@ struct ToolGroupView: View {
             }
             ForEach(visibleRows(rows, open: isOpen)) { row in
                 ToolLine(row: row, onAnswer: onAnswer, onReply: onReply)
+                if !row.children.isEmpty {
+                    ChildRowsView(children: row.children, onStop: onStopChild)
+                }
             }
         }
         .padding(.vertical, 4)
@@ -571,6 +579,65 @@ struct ToolLine: View {
         }
         if row.status == .denied { return "denied" }
         return row.seconds.map(duration) ?? ""
+    }
+}
+
+/// A delegate call's subagents under its row (API 35: they may work on after the call returned):
+/// name, what each does or how it ended, and Stop on one that works.
+struct ChildRowsView: View {
+    let children: [ChildRow]
+    var onStop: ((String) -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(children) { child in
+                ChildLine(child: child, onStop: onStop)
+            }
+        }
+        .padding(.leading, 34)
+        .padding(.trailing, 12)
+        .padding(.bottom, 8)
+    }
+}
+
+struct ChildLine: View {
+    let child: ChildRow
+    var onStop: ((String) -> Void)?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 11))
+                .foregroundStyle(child.working ? Palette.orange : child.state == "done" ? Palette.ok : Palette.dim)
+            Text(child.name)
+                .font(Typeface.sans(13, .medium, relativeTo: .footnote))
+                .foregroundStyle(Palette.text)
+            Text(child.line)
+                .font(Typeface.small)
+                .foregroundStyle(Palette.muted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            if child.working, let onStop {
+                Button("Stop") { onStop(child.id) }
+                    .font(Typeface.small)
+                    .foregroundStyle(Palette.error)
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Stops this subagent. Its report says it was stopped.")
+                    .accessibilityIdentifier("stop-subagent")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subagent-\(child.state)")
+    }
+
+    private var icon: String {
+        if child.working { return "circle.dotted" }
+        switch child.state {
+        case "done": return "checkmark"
+        case "stopped": return "stop.circle"
+        default: return "xmark"
+        }
     }
 }
 

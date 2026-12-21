@@ -1176,3 +1176,24 @@ def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
     assert "forked_from" not in call(fake, "GET", f"/v1/sessions/{fake_fork['id']}")[1]
     call(fake, "POST", "/v1/_fake", {"api": 35})
     call(fake, "DELETE", f"/v1/sessions/{fake_fork['id']}")
+
+
+def test_the_fake_has_a_chat_whose_subagents_work_in_the_background(fake, api, provider):
+    """API 35: s-deleg's delegate call returned at once; its subagents are listed as the daemon
+    lists a chat's children (one running, one done)."""
+    from tests.conftest import tool_turn
+
+    provider.turns = [
+        tool_turn(("d1", "delegate", {"tasks": [{"goal": "look", "name": "looker"}]})),
+        text_turn("Handed off."),
+    ]
+    provider.child_turns = [text_turn("Looked.")]
+    real = new_session(api)
+    run_turn(api, real, "look at it")
+    daemon_child = api.get(f"/v1/sessions/{real}").json()["children"][0]
+    status, found = call(fake, "GET", "/v1/sessions/s-deleg?messages=1")
+    assert status == 200
+    assert [c["run_state"] for c in found["children"]] == ["running", "done"]
+    assert set(found["children"][0]) == set(daemon_child)
+    calls = [b for m in found["messages"] for b in m["content"] if b.get("type") == "tool_use"]
+    assert calls[0]["name"] == "delegate" and calls[0]["id"] == found["children"][0]["parent_call"]
