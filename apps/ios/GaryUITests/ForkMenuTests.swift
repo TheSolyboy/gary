@@ -52,12 +52,14 @@ final class ForkMenuTests: XCTestCase {
         XCTAssertTrue(fork.waitForExistence(timeout: 8), "no Fork in the running chat's menu")
         keep(app, "fork-menu-running")
         XCTAssertFalse(fork.isEnabled, "Fork can be pressed while a turn runs")
-        // the reason is the item's subtitle: its own element, or a part of the item's label
-        let why = "A turn is running. Fork when it ends."
-        let said = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", why))
-        XCTAssertTrue(
-            said.firstMatch.waitForExistence(timeout: 3) || (fork.value as? String ?? "").contains(why),
-            "the menu does not say why Fork is disabled (label \(fork.label))")
+        // the reason is the item's subtitle ("A turn is running. Fork when it ends."), which iOS
+        // draws under the title but leaves out of the item's accessibility label: the item is a
+        // line taller than Pin's (seen in the picture fork-menu-running)
+        let pin = app.buttons["Pin"].firstMatch
+        XCTAssertTrue(pin.exists, "no Pin beside Fork")
+        XCTAssertGreaterThan(
+            fork.frame.height, pin.frame.height * 1.4,
+            "Fork has no second line under it (\(fork.frame.height) against Pin's \(pin.frame.height))")
         let before = forks().count
         fork.press(forDuration: 0.2)
         sleep(1)
