@@ -119,8 +119,10 @@ public final class VoiceTrace {
         send = nil
     }
 
-    /// Wait for what is being sent: for tests.
+    /// Wait for what is being sent, and first for a batch whose timer is running, so that
+    /// nothing depends on how soon a busy main actor gets round to the timer: for tests.
     public func settled() async {
+        if let timer { await timer.value }
         await sending?.value
     }
 }
