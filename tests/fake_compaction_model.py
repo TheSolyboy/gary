@@ -7,7 +7,9 @@ provider does: `context` tokens (set with ``POST /_fake {"context": 60000}``; 2,
 request that asks for a summary (the compaction's helper call, told by its system prompt) is
 answered with a short summary, but only after it has been let go: while ``hold`` is true it
 waits (``POST /_fake {"hold": true}`` and later ``{"hold": false}``), so a test can look at the
-apps while a compaction is running.
+apps while a compaction is running. ``POST /_fake {"turn_hold": true}`` holds every answer of a
+chat turn the same way, until ``{"turn_hold": false}``: a turn that runs for as long as a test
+needs (the fork e2e's Fork item while a turn runs).
 
 A message that says "mid-turn read <path>" makes the model call `read_file` on that path first,
 reporting ``midturn`` tokens (60,000 at first) for that request: a turn whose context passes the
@@ -49,6 +51,7 @@ def serve(port: int) -> ThreadingHTTPServer:
         "context": 2_000,
         "midturn": 60_000,
         "hold": False,
+        "turn_hold": False,
         "summaries": 0,
         "waiting": 0,
     }
@@ -100,6 +103,8 @@ def serve(port: int) -> ThreadingHTTPServer:
             elif not request.get("tools"):
                 text, tokens = "A test chat", 100
             else:
+                while state["turn_hold"]:
+                    time.sleep(0.05)
                 said = last_user(messages)
                 done = messages[max(i for i, m in enumerate(messages) if m["role"] == "user") + 1 :]
                 has_result = any(m["role"] == "tool" for m in done)

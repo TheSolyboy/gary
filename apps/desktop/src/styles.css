@@ -2016,6 +2016,17 @@ button.tr:hover {
 .pop.smenu button.danger:hover {
   background: rgba(var(--err-rgb), 0.14);
 }
+.pop.smenu button:disabled:hover {
+  background: transparent;
+  color: var(--txt-soft);
+}
+/* why an item cannot be pressed now (Fork while a turn runs), under it */
+.pop.smenu .smenu-why {
+  margin: -3px 8px 5px 30px;
+  color: var(--dim);
+  font-size: 11px;
+  line-height: 1.35;
+}
 .sgroup h4 .ic {
   width: 11px;
   height: 11px;
@@ -2178,42 +2189,6 @@ button.tr:hover {
 }
 .gw b {
   font-weight: 600;
-}
-/* what can be done with an answer (Fork from here): quiet, shown on hover or focus, always on
-   a touch screen */
-.gacts {
-  display: flex;
-  gap: 6px;
-  margin-top: -4px;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-.m.gary:hover .gacts,
-.gacts:focus-within {
-  opacity: 1;
-}
-@media (hover: none) {
-  .gacts {
-    opacity: 1;
-  }
-}
-.gact {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border: 1px solid transparent;
-  border-radius: calc(7px * var(--rk));
-  background: none;
-  color: var(--dim);
-  font: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-}
-.gact:hover {
-  color: var(--o2);
-  border-color: var(--line2);
-  background: rgba(var(--hi-rgb), 0.03);
 }
 .fork-note {
   margin-bottom: 4px;

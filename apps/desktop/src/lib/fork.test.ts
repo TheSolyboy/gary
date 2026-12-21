@@ -1,43 +1,40 @@
 import { describe, expect, it } from "vitest";
-import type { StoredMessage } from "./api";
-import { canFork, forkIndex, forkPoint } from "./fork";
-import { fromMessages, isAnswer } from "./transcript";
+import type { SessionSummary } from "./api";
+import { FORK_RUNNING, FORK_UNANSWERED, forkOffer } from "./fork";
 
-const said = (role: "user" | "assistant", text: string): StoredMessage => ({
-  role,
-  content: [{ type: "text", text }],
-});
+const CHAT: SessionSummary = {
+  id: "s1",
+  profile: "default",
+  title: "Backups",
+  model: "fake/fake-1",
+  cwd: "",
+  created_at: 1,
+  updated_at: 2,
+  effort: null,
+  running: false,
+  answered: true,
+};
 
-// a question, a tool round, the answer; a second question and its answer
-const CHAT: StoredMessage[] = [
-  said("user", "first question"),
-  { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "terminal", input: { command: "ls" } }] },
-  { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "a b" }] },
-  said("assistant", "first answer"),
-  said("user", "second question"),
-  said("assistant", "second answer"),
-];
-
-describe("forking from an answer", () => {
-  it("knows Gary's answers: his messages without a tool call", () => {
-    expect(CHAT.map(isAnswer)).toEqual([false, false, false, true, false, true]);
+describe("Fork in a chat's menu", () => {
+  it("is offered for a chat Gary has answered in, and for a job's chat", () => {
+    expect(forkOffer(CHAT, 35)).toEqual({ why: null });
+    expect(forkOffer({ ...CHAT, kind: "job", job: "j1" }, 35)).toEqual({ why: null });
   });
 
-  it("marks the text that ends an answer with its message", () => {
-    const texts = fromMessages(CHAT).items.filter((item) => item.kind === "text");
-    expect(texts.map((item) => (item.kind === "text" ? item.forkAt : null))).toEqual([3, 5]);
+  it("is disabled, with the reason, while a turn runs and before any answer", () => {
+    expect(forkOffer({ ...CHAT, running: true }, 35)).toEqual({ why: FORK_RUNNING });
+    expect(forkOffer({ ...CHAT, answered: false }, 35)).toEqual({ why: FORK_UNANSWERED });
+    expect(forkOffer({ ...CHAT, running: true, answered: false }, 35)).toEqual({ why: FORK_RUNNING });
   });
 
-  it("finds the answer of the n-th block of Gary's in what is stored", () => {
-    expect(forkIndex(CHAT, 0)).toBe(3);
-    expect(forkIndex(CHAT, 1)).toBe(5);
-    expect(forkIndex(CHAT, 2)).toBeNull();
+  it("is not there for a session the daemon will not fork, nor on a daemon without forks", () => {
+    expect(forkOffer({ ...CHAT, parent_id: "s0" }, 35)).toBeNull();
+    expect(forkOffer({ ...CHAT, kind: "dream" }, 35)).toBeNull();
+    expect(forkOffer(CHAT, 33)).toBeNull();
   });
 
-  it("offers no fork for a block with no words of Gary's yet", () => {
-    const working = fromMessages(CHAT.slice(0, 3)).items;
-    expect(canFork(working)).toBe(false);
-    expect(forkPoint(working)).toBeNull();
-    expect(canFork(fromMessages(CHAT).items)).toBe(true);
+  it("is offered against a daemon that does not say whether Gary has answered (34)", () => {
+    const { answered: _, ...older } = CHAT;
+    expect(forkOffer(older, 34)).toEqual({ why: null });
   });
 });

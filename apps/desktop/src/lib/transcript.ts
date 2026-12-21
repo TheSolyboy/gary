@@ -68,9 +68,7 @@ export type QuestionState = "pending" | "sending" | "answered" | "stopped";
 
 export type Item =
   | { kind: "user"; key: string; text: string; attachments?: AttachmentRef[] }
-  /** `forkAt`: the index of the stored message this text ends, when it is one of Gary's answers
-   * a fork can start from (API 34; only in a transcript drawn from stored messages). */
-  | { kind: "text"; key: string; text: string; forkAt?: number }
+  | { kind: "text"; key: string; text: string }
   | { kind: "tools"; key: string; tools: ToolRow[] }
   | { kind: "recall"; key: string; ms: number; results: number; outcome: string; score?: number | null }
   | { kind: "compacted"; key: string; before: number; after: number; summarized: boolean }
@@ -429,8 +427,6 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
     const before = t.items.length;
     fromMessage(message);
     if (message.role === "assistant") stamp(t, before, message.meta?.model);
-    const last = t.items[t.items.length - 1];
-    if (last?.kind === "text" && t.items.length > before && isAnswer(message)) last.forkAt = index;
     afterMessage(t, message.meta, index === messages.length - 1);
   });
   return t;
@@ -539,12 +535,6 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
       }
     }
   }
-}
-
-/** One of Gary's messages with no tool call in it: it ends a step, so a fork can start from it
- * (gary/forks.py `is_answer`). */
-export function isAnswer(message: StoredMessage): boolean {
-  return message.role === "assistant" && !blocks(message.content).some((part) => part.type === "tool_use");
 }
 
 /** An artifact call that makes a card: create and update (list and read are tool rows). */

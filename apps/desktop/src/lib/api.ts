@@ -661,6 +661,11 @@ export interface SessionSummary {
   job?: string | null;
   unread?: boolean;
   delivered_at?: number | null;
+  /** API 35: Gary has answered in it, so there is an answer to fork from. */
+  answered?: boolean;
+  /** A subagent's session names its parent; a dream's or a job's has a kind. */
+  parent_id?: string | null;
+  kind?: string | null;
 }
 
 export interface TodoItem {

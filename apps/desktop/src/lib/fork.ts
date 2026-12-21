@@ -1,27 +1,22 @@
-/** Forking a chat from one of Gary's answers (docs/design/fork.md, API 34). */
-import { groupBlocks } from "../components/Transcript";
-import type { StoredMessage } from "./api";
-import { fromMessages, type Item } from "./transcript";
+/** Forking a chat from its menu in the list of chats (docs/design/fork.md): the whole chat, from
+ * its last answer, into a new chat (API 34; `answered` on a listed chat from API 35). */
+import { FORK_API, type SessionSummary } from "./api";
 
-/** The stored message a fork from these items starts at: the last answer among them. */
-export function forkPoint(items: Item[]): number | null {
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    const item = items[i];
-    if (item.kind === "text" && item.forkAt !== undefined) return item.forkAt;
-  }
-  return null;
-}
+/** Why Fork is there but cannot be pressed: a turn runs (the daemon answers 409), or there is no
+ * answer to fork from yet. Shown under the item and as its tooltip. */
+export const FORK_RUNNING = "A turn is running. Fork when it ends.";
+export const FORK_UNANSWERED = "No answer to fork from yet.";
 
-/** Whether a block of Gary's can be forked from: it has words of his. */
-export function canFork(items: Item[]): boolean {
-  return items.some((item) => item.kind === "text" && item.text.trim() !== "");
-}
+export type ForkOffer = { why: string | null };
 
-/** The index in `messages` of the answer that ends Gary's `ordinal`-th block (counted from 0)
- * as the stored chat draws it, or null. A live transcript draws the same blocks in the same
- * order, so the block a person pressed on is found again in what is stored. */
-export function forkIndex(messages: StoredMessage[], ordinal: number): number | null {
-  const garys = groupBlocks(fromMessages(messages).items).filter((block) => block.user === undefined);
-  const block = garys[ordinal];
-  return block ? forkPoint(block.items) : null;
+/** What a chat's menu offers for Fork: nothing against a daemon without forks and for a session
+ * the daemon will not fork (a subagent's or a dream's: 400), else the item, with the reason it is
+ * disabled when it is. A daemon before 35 does not say `answered`: Fork is offered and the
+ * daemon's own refusal is shown if there is nothing to fork from. */
+export function forkOffer(session: SessionSummary, api: number): ForkOffer | null {
+  if (api < FORK_API) return null;
+  if (session.parent_id || (session.kind && session.kind !== "job")) return null;
+  if (session.running) return { why: FORK_RUNNING };
+  if (session.answered === false) return { why: FORK_UNANSWERED };
+  return { why: null };
 }

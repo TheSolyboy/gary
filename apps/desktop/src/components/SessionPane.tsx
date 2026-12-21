@@ -1,8 +1,8 @@
 /**
  * The sessions beside a chat: search, New chat, and the sessions in groups (Pinned, then by
  * time: Today, Yesterday, ...), the open one marked. Each row has a menu (the ⋯ button, or a
- * right-click) to rename, pin or delete it; rename edits the title in the row itself, and delete
- * asks there too. While a chat is open, the Claude plan's 5-hour and weekly use sit at its foot.
+ * right-click) to rename, pin, fork or delete it; rename edits the title in the row itself, fork
+ * opens the new chat, and delete asks there too. While a chat is open, the Claude plan's 5-hour and weekly use sit at its foot.
  * It belongs to Chat; the window itself has no session sidebar.
  */
 
@@ -14,6 +14,7 @@ import { agentOf, useAgents } from "../lib/agents";
 import { useCached } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
 import { INBOX_SHOWN, ago, groupSessions, isJobSession, sessionTitle, splitInbox } from "../lib/strings";
+import { FORK_RUNNING, forkOffer } from "../lib/fork";
 import { askGary } from "./Guard";
 import { Icon } from "./Icons";
 import { part } from "../lib/parts";
@@ -121,7 +122,7 @@ export function SessionPane({
     setMenu({
       id,
       x: Math.max(8, Math.min(x, window.innerWidth - MENU_W - 8)),
-      y: Math.max(8, Math.min(y, window.innerHeight - 136)),
+      y: Math.max(8, Math.min(y, window.innerHeight - 200)),
     });
   };
 
@@ -136,6 +137,25 @@ export function SessionPane({
     } catch (error) {
       setPins((p) => ({ ...p, [session.id]: !next }));
       setProblem({ id: session.id, text: (error as Error).message });
+    }
+  };
+
+  // Fork (docs/design/fork.md): the whole chat, from its last answer; the new chat opens and is
+  // at the top of the list
+  const fork = async (session: SessionSummary) => {
+    setMenu(null);
+    setProblem(null);
+    setWorking(session.id);
+    try {
+      const made = await client.forkSession(session.id);
+      invalidate(cacheKey(client, "sessions"));
+      touch();
+      open(made.id);
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      setProblem({ id: session.id, text: status === 409 ? FORK_RUNNING : (error as Error).message });
+    } finally {
+      setWorking(null);
     }
   };
 
@@ -309,7 +329,7 @@ export function SessionPane({
             aria-label={`More for ${title}`}
             aria-haspopup="menu"
             aria-expanded={menu?.id === session.id}
-            title={canRename ? "Rename, pin or delete" : "Pin or delete"}
+            title={canRename ? "Rename, pin, fork or delete" : "Pin or delete"}
             data-testid="session-more"
             onMouseDown={(event) => menu?.id === session.id && event.stopPropagation()}
             onClick={(event) => {
@@ -331,6 +351,7 @@ export function SessionPane({
   };
 
   const target = menu ? sessions.find((s) => s.id === menu.id) : null;
+  const offer = target ? forkOffer(target, api) : null;
 
   return (
     <aside className="spane" data-testid="session-pane" aria-label="Sessions" {...part("sessions")}>
@@ -413,6 +434,24 @@ export function SessionPane({
               <Icon name="pin" small />
               {target.pinned ? "Unpin" : "Pin"}
             </button>
+            {offer && (
+              <button
+                role="menuitem"
+                onClick={() => void fork(target)}
+                disabled={offer.why !== null || working === target.id}
+                title={offer.why ?? "Go on in a new chat with a copy of this one. This chat stays as it is."}
+                aria-describedby={offer.why ? "session-fork-why" : undefined}
+                data-testid="session-fork"
+              >
+                <Icon name="fork" small />
+                Fork
+              </button>
+            )}
+            {offer?.why && (
+              <div className="smenu-why" id="session-fork-why" data-testid="session-fork-why">
+                {offer.why}
+              </div>
+            )}
             <button
               role="menuitem"
               className="danger"
