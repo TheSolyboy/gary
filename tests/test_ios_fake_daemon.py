@@ -1220,3 +1220,17 @@ def test_the_fake_says_answered_and_refuses_a_fork_while_a_turn_runs_like_the_da
     assert all("answered" not in s for s in call(fake, "GET", "/v1/sessions")[1]["sessions"])
     assert "answered" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
     call(fake, "POST", "/v1/_fake", {"api": 35})
+
+
+def test_the_live_turn_streams_and_waits_for_its_approval(fake):
+    """s-live's turn (the UI tests' approval) streams its events and then keeps the stream open
+    while the approval waits. A name in the fake that hid its `answered` event once broke this."""
+    request = urllib.request.Request(fake + "/v1/sessions/s-live/events")
+    request.add_header("Authorization", f"Bearer {TOKEN}")
+    with urllib.request.urlopen(request, timeout=10) as stream:
+        seen = b""
+        while b"approval_needed" not in seen:
+            line = stream.readline()
+            assert line, f"the stream ended early: {seen[-300:]!r}"
+            seen += line
+    assert b"event: step_started" in seen

@@ -1060,7 +1060,7 @@ WINDOW = 200_000
 COMPACT_SECONDS = 2.0
 
 
-def answered(sid):
+def has_answer(sid):
     """As gary/forks.py `is_answer`: one of Gary's messages with no tool call in it."""
     return any(
         m["role"] == "assistant" and isinstance(m["content"], list)
@@ -1073,7 +1073,7 @@ def listed_row(s):
     """A session as GET /v1/sessions lists it."""
     row = {k: v for k, v in s.items() if k != "forked_from"}  # only GET /v1/sessions/{id} says it
     if SHOWN_API["level"] >= 35:
-        row["answered"] = answered(s["id"])
+        row["answered"] = has_answer(s["id"])
     return row
 
 
@@ -1089,7 +1089,7 @@ def detail(s):
         out["compacting"] = s["id"] in COMPACTING
         out["compact_due"] = CONFIG["compression"]["enabled"] and tokens >= compact_at
     if SHOWN_API["level"] >= 35:
-        out["answered"] = answered(s["id"])
+        out["answered"] = has_answer(s["id"])
     origin = out.pop("forked_from", None)
     if origin and SHOWN_API["level"] >= 34:
         source = next((x for x in SESSIONS if x["id"] == origin["id"]), None)

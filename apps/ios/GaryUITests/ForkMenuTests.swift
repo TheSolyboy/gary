@@ -50,12 +50,14 @@ final class ForkMenuTests: XCTestCase {
         row.press(forDuration: 1.2)
         let fork = forkItem(app)
         XCTAssertTrue(fork.waitForExistence(timeout: 8), "no Fork in the running chat's menu")
-        XCTAssertFalse(fork.isEnabled, "Fork can be pressed while a turn runs")
-        let why = "A turn is running. Fork when it ends."
-        XCTAssertTrue(
-            fork.label.contains(why) || app.staticTexts[why].exists,
-            "the menu does not say why Fork is disabled (\(fork.label))")
         keep(app, "fork-menu-running")
+        XCTAssertFalse(fork.isEnabled, "Fork can be pressed while a turn runs")
+        // the reason is the item's subtitle: its own element, or a part of the item's label
+        let why = "A turn is running. Fork when it ends."
+        let said = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", why))
+        XCTAssertTrue(
+            said.firstMatch.waitForExistence(timeout: 3) || (fork.value as? String ?? "").contains(why),
+            "the menu does not say why Fork is disabled (label \(fork.label))")
         let before = forks().count
         fork.press(forDuration: 0.2)
         sleep(1)
