@@ -42,7 +42,8 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 (PATCH checks them in the daemon's words), `auto_terms` (this fake's agents and MCP servers),
 `stt_models`, `keep_clips` and `GET /v1/voice/clips` (none kept here); transcribe takes `?trace=`. `POST /v1/_fake {"api": 23}` makes it an older Gary (health says
 23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only, below 29
-no trace or fast, below 31 no key terms, kept clips or speech to text models, below 34 no forks); `{"api": 34}` puts it back. The screenshot script uses it for "needs a newer
+no trace or fast, below 31 no key terms, kept clips or speech to text models, below 34 no forks); `{"api": 35}` puts it back (35: delegation in the background, see
+the live session `s-deleg`). The screenshot script uses it for "needs a newer
 Gary".
 
 The model that wrote an answer (API 30): each turn starts with `step_started {model}`, as the
@@ -70,7 +71,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 34
+API = 35
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
