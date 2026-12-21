@@ -144,6 +144,12 @@ More in [docs/security.md](docs/security.md).
 continue, and the answer lands in your inbox or as a push on your phone. A job can run as another
 agent, with its own skills and model.
 
+**The orchestrator** is Gary's main thread: one standing chat, first in the list, that Home writes
+into. Gary hands work to subagents from it and keeps the overview, and he writes there first when a
+job, a reminder or background work gives him something worth telling you. Say which jobs report
+there ("put the backup check in the main thread"). It compacts itself while you are away, and
+[you can hide it](docs/config.md#the-orchestrator).
+
 <p align="center">
   <img src="docs/readme/jobs.webp" alt="Jobs: a morning briefing, a backup check and a weekly review" width="100%">
 </p>
@@ -271,7 +277,7 @@ gary -c                   # continue the latest session
 gary -r a1b2              # continue a session by id, or part of it
 gary -p "what's the time?"  # one turn, answer on stdout
 gary -m openai/gpt-5      # another provider/model for this session
-gary sessions             # list, `sessions search TEXT`, `sessions show ID`
+gary sessions             # list (the orchestrator first), `sessions search TEXT`, `sessions show ID`
 gary usage                # tokens this week and first-token latency
 gary jobs                 # scheduled prompts: add, run, runs, show
 gary memory               # long-term memory: status, install, recall, import

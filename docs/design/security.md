@@ -174,7 +174,10 @@ CREATE TABLE trust_log (...);                   -- §4.6
   `owner` jobs. A `gary jobs add` that runs inside a Gary terminal command (it sees
   `GARY_SANDBOX=1`, which the terminal tool sets) creates `agent` jobs; with the sandbox on, that CLI
   can't even open the database. An `agent` job's prompt never counts as the owner's words, so its
-  side effects always ask, and since nobody is there, they don't run.
+  side effects always ask, and since nobody is there, they don't run. A job Gary makes with the
+  `jobs` tool (docs/design/orchestrator.md) is an `agent` job too, and once outside content is in
+  the turn, making one or changing where one delivers goes to the trust check like any other call
+  that isn't read-only.
 - **Subagents** see their parent's owner words (the checker reads up the `parent_id` chain), never
   their own brief.
 

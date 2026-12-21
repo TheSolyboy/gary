@@ -379,7 +379,8 @@ notification never stops a turn or a job. Restart `gary serve` after changing `[
 The Settings page in the desktop app and the web UI changes this file through `gary serve`
 (`GET` and `PATCH /v1/config`): the default model and effort, `[approval] mode`, `[memory]
 enabled`, `auto_retain` and `bank`, `enabled` on each MCP server, `[review]` (`enabled`,
-`max_rounds`, `model`), `[titles] model` and `[suggestions] enabled`. The file is edited in place
+`max_rounds`, `model`), `[titles] model`, `[suggestions] enabled` and `[orchestrator]` (`enabled`,
+`compact_at`, `idle_minutes`). The file is edited in place
 (tomlkit), so comments and order stay; every change is checked by the same code that loads the
 config before it is written, and written atomically. Model, effort and the approval mode apply at
 once; memory and MCP servers when `gary serve` restarts, which the page says. Provider keys
@@ -803,6 +804,29 @@ Schedules are the five cron fields in local time, or `@hourly`, `@daily`, `@week
 Jobs fire on schedule only while `gary serve` runs; runs that were missed while it was down are
 skipped, not caught up. Nobody is there to approve anything during a job, so actions that need
 approval are refused.
+
+A job's answer goes to its own chat in the Inbox, to Gary's main thread (`gary jobs add --main`,
+or tell Gary; see [the orchestrator](#the-orchestrator)), or stays on the job (`--silent`).
+
+## The orchestrator
+
+Gary's main thread is one standing chat, first in the list of chats. Home writes into it, and Gary
+writes there by himself when a job that delivers there has run, or background work ended, and he
+judges it worth telling. Say in words which jobs report there ("put the backup check in the main
+thread"), or ask for a reminder; Gary sets it up with his `jobs` tool. How it works is in
+[docs/design/orchestrator.md](design/orchestrator.md).
+
+```toml
+[orchestrator]
+enabled = true             # false hides it: not in the lists, Home starts new chats, no pushes from
+                           # it, and its jobs deliver to the Inbox. Nothing is deleted.
+compact_at = 200000        # tokens in use at which it is compacted while idle; 0 is never, else at
+                           # least 20000
+idle_minutes = 10          # how long nobody has used it before that (1 to 1440)
+```
+
+All three are in Settings > General too and apply at once. Compaction inside a turn, at
+`[compression] threshold`, comes on top.
 
 ## Memory
 
