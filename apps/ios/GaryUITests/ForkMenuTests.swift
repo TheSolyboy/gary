@@ -46,7 +46,11 @@ final class ForkMenuTests: XCTestCase {
     func testForkIsDisabledAndSaysWhyWhileATurnRuns() throws {
         let app = launch()
         let row = app.staticTexts["Clean up the old Docker images"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 60), "no running chat in the side bar")
+        XCTAssertTrue(
+            app.staticTexts["Why is the backup job slow?"].firstMatch.waitForExistence(timeout: 60), "no chats")
+        // below the orchestrator and the pinned chat it starts under the screen's edge
+        for _ in 0..<4 where !(row.exists && row.isHittable) { app.swipeUp() }
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "no running chat in the side bar")
         row.press(forDuration: 1.2)
         let fork = forkItem(app)
         XCTAssertTrue(fork.waitForExistence(timeout: 8), "no Fork in the running chat's menu")

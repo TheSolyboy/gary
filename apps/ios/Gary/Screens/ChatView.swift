@@ -30,8 +30,12 @@ struct ChatView: View {
             model.text = start?.text ?? app.takeDraft() ?? unsent
             if let start { model.files = start.files }
             chat = model
-            await model.open()
-            if start != nil { await model.begin(setAside: stored ? unsent : "") }
+            // in a task of its own: while Home gives way, this view can go and come back, which
+            // ends the view's task, and the message must not end with it ("Stopped.")
+            await Task {
+                await model.open()
+                if start != nil { await model.begin(setAside: stored ? unsent : "") }
+            }.value
             // Home's talk button opened this stored chat for voice mode: now that it is read
             if stored, app.takeVoiceRequest() {
                 if let why = talkWhy(app.talk(busy: model.transcript.running)) {
