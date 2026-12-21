@@ -1178,7 +1178,9 @@ def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
     call(fake, "DELETE", f"/v1/sessions/{fake_fork['id']}")
 
 
-def test_the_fake_says_answered_and_refuses_a_fork_while_a_turn_runs_like_the_daemon(fake, api, provider):
+def test_the_fake_says_answered_and_refuses_a_fork_while_a_turn_runs_like_the_daemon(
+    fake, api, provider
+):
     """API 35: `answered` on each listed session (as gary/forks.py `is_answer`), and a fork without
     a message refused while a turn runs (409), as the daemon does (test_forks.py)."""
     assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"]
@@ -1190,10 +1192,21 @@ def test_the_fake_says_answered_and_refuses_a_fork_while_a_turn_runs_like_the_da
     assert real_row["answered"] is True
     known = ("s-live", "s-tools", "s-files", "s-long", "s-note", "s-old", "s-compacting")
     assert all(fake_rows[sid]["answered"] is True for sid in known)
-    assert set(real_row) <= set(fake_rows["s-tools"]) | {"todos", "context_files", "parent_id",
-                                                         "parent_call", "run_state", "skill_changes",
-                                                         "kind", "lessons", "job_id", "delivered_at",
-                                                         "seen_at", "pinned_at", "system_prompt"}
+    assert set(real_row) <= set(fake_rows["s-tools"]) | {
+        "todos",
+        "context_files",
+        "parent_id",
+        "parent_call",
+        "run_state",
+        "skill_changes",
+        "kind",
+        "lessons",
+        "job_id",
+        "delivered_at",
+        "seen_at",
+        "pinned_at",
+        "system_prompt",
+    }
     assert all("forked_from" not in row for row in fake_rows.values())
     assert call(fake, "GET", "/v1/sessions/s-tools")[1]["answered"] is True
     assert call(fake, "GET", "/v1/sessions?q=backup")[1]["sessions"][0]["answered"] is True
