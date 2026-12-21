@@ -141,6 +141,41 @@ def test_a_running_turn_and_a_subagent_or_dream(store):
         forks.fork(store, None, store.get_session(dream))
 
 
+def test_answered_is_what_a_fork_can_start_from(store):
+    """The lists say which chats Gary has answered in (API 35): exactly those a fork without a
+    message can be made from, by the same rule (an answer with no tool call in it)."""
+    answered = chat(store)
+    asked = store.create_session(model=FAKE_MODEL, cwd="")
+    store.add_message(asked.id, "user", text("a question with no answer yet"))
+    working = store.create_session(model=FAKE_MODEL, cwd="")
+    store.add_message(working.id, "user", text("look at the disks"))
+    call = {"type": "tool_use", "id": "t1", "name": "terminal", "input": {"command": "df"}}
+    store.add_message(working.id, "assistant", [text("Let me look.")[0], call])
+    store.add_message(working.id, "user", [{"type": "tool_result", "tool_use_id": "t1"}])
+    empty = store.create_session(model=FAKE_MODEL, cwd="")
+    ids = [answered, asked.id, working.id, empty.id, "no-such-session"]
+    assert store.answered(ids) == {answered}
+    assert store.answered([]) == set()
+    for sid in ids[:4]:
+        has = any(forks.is_answer(m) for m in store.messages(sid))
+        assert (sid in store.answered([sid])) is has
+    # and a fork without a message is refused where it says no, made where it says yes
+    for sid in (asked.id, working.id):
+        with pytest.raises(forks.ForkError):
+            forks.fork(store, None, store.get_session(sid))  # type: ignore[arg-type]
+    assert forks.fork(store, None, store.get_session(answered))  # type: ignore[arg-type]
+    # a message stored as something other than a list of blocks is no answer
+    store.conn.execute(
+        "INSERT INTO messages (session_id, role, content, created_at) VALUES (?, ?, ?, 0)",
+        (asked.id, "assistant", "not json"),
+    )
+    store.conn.execute(
+        "INSERT INTO messages (session_id, role, content, created_at) VALUES (?, ?, ?, 0)",
+        (asked.id, "assistant", json.dumps("a plain string")),
+    )
+    assert store.answered([asked.id]) == set()
+
+
 def test_a_job_chat_forks_into_a_plain_chat(store):
     job = store.create_job_session(
         model=FAKE_MODEL, cwd="", job_id="j1", title="Nightly", profile="default"
@@ -327,7 +362,7 @@ async def test_new_turns_and_compaction_in_the_fork_leave_the_original(config, s
 
 
 def test_the_fork_endpoint(api, provider):
-    assert api.get("/v1/health").json()["api"] == 34
+    assert api.get("/v1/health").json()["api"] >= 34
     provider.turns = [text_turn("First answer."), text_turn("Second answer.")]
     session_id = serve.new_session(api)
     serve.run_turn(api, session_id, "first question here")
@@ -408,6 +443,24 @@ def test_a_fork_while_a_turn_runs(api, provider):
     thread.join(10)
     assert done
     assert len(api.get(f"/v1/sessions/{early.json()['id']}?messages=1").json()["messages"]) == 2
+
+
+def test_the_lists_say_whether_gary_has_answered(api, provider, home):
+    """API 35: `answered` on each session of GET /v1/sessions, of its search and of GET one."""
+    assert api.get("/v1/health").json()["api"] == 35
+    provider.turns = [text_turn("Here are the backup plans.")]
+    done = serve.new_session(api)
+    serve.run_turn(api, done, "tell me about the backup plans")
+    store = Store(home / "gary.db")
+    waiting = store.create_session(model=FAKE_MODEL, cwd="")
+    store.add_message(waiting.id, "user", text("backup question with no answer yet"))
+    rows = {s["id"]: s for s in api.get("/v1/sessions").json()["sessions"]}
+    assert rows[done]["answered"] is True and rows[waiting.id]["answered"] is False
+    hits = {s["id"]: s for s in api.get("/v1/sessions?q=backup").json()["sessions"]}
+    assert hits[done]["answered"] is True and hits[waiting.id]["answered"] is False
+    assert api.get(f"/v1/sessions/{done}").json()["answered"] is True
+    assert api.get(f"/v1/sessions/{waiting.id}").json()["answered"] is False
+    assert api.post(f"/v1/sessions/{waiting.id}/fork").status_code == 400
 
 
 # a rollback to an older Gary ---------------------------------------------------------------------

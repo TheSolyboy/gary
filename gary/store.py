@@ -14,6 +14,7 @@ import re
 import secrets
 import sqlite3
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1036,6 +1037,23 @@ class Store:
             "SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)
         ).fetchone()
         return int(row[0])
+
+    def answered(self, session_ids: Iterable[str]) -> set[str]:
+        """Of these sessions, those with an answer of Gary's that a fork can start from: one of
+        his messages with no tool call in it (gary/forks.py ``is_answer``)."""
+        ids = list(dict.fromkeys(session_ids))
+        if not ids:
+            return set()
+        content = "(CASE WHEN json_valid(m.content) THEN m.content END)"
+        rows = self.conn.execute(
+            "SELECT s.value FROM json_each(?) s WHERE EXISTS (SELECT 1 FROM messages m"
+            " WHERE m.session_id = s.value AND m.role = 'assistant'"
+            f" AND json_type({content}) = 'array'"
+            f" AND NOT EXISTS (SELECT 1 FROM json_each(COALESCE({content}, '[]')) b"
+            "  WHERE b.type = 'object' AND json_extract(b.value, '$.type') = 'tool_use'))",
+            (json.dumps(ids),),
+        ).fetchall()
+        return {str(r[0]) for r in rows}
 
     def search(self, query: str, limit: int = 20) -> list[SearchHit]:
         """Sessions whose title or messages match, best match first, one hit per session."""

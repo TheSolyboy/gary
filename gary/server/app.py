@@ -9,7 +9,8 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   effort, bank, and state (idle, working,
                                                   offline)
     GET  /v1/sessions?limit=20&q=text             list (pinned first), or search with q; each
-                                                  says `pinned` and `pinned_at`
+                                                  says `pinned` and `pinned_at`, and
+                                                  `answered`: Gary has answered in it
     POST /v1/sessions                             {model?, cwd?, effort?, agent?}
     GET  /v1/sessions/{id}?messages=1             id or part of it; "latest" for the newest
     DELETE /v1/sessions/{id}                      delete it for good: messages, compactions,
@@ -481,7 +482,11 @@ USAGE_DAYS_MAX = 366
 # 34: forks (docs/design/fork.md): POST /v1/sessions/{id}/fork {message?} -> 201 and the new
 #     session; `forked_from` {id, title, message} on a fork's GET /v1/sessions/{id}. An app shows
 #     its fork control only against 34 or later.
-API_LEVEL = 34
+# 35: `answered` on each session of GET /v1/sessions (and its search, and GET /v1/sessions/{id}):
+#     whether Gary has answered in it, so there is an answer to fork from. The apps' Fork item in
+#     a session's menu is disabled without it; an app reading an older daemon offers it and shows
+#     the daemon's refusal.
+API_LEVEL = 35
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -1691,6 +1696,7 @@ class App:
         data = session_json(
             session,
             message_count=self.store.message_count(session.id),
+            answered=bool(self.store.answered([session.id])),
             context_tokens=self.store.context_tokens(session.id),
             memory_tokens=self.store.memory_tokens(session.id),
             context_window=window,
@@ -1765,16 +1771,32 @@ class App:
                 limit = _int(request.query.get("limit"), 20)
                 if request.query.get("q"):
                     hits = store.search(request.query["q"], limit)
+                    answered = store.answered(h.session.id for h in hits)
                     return Response(
                         200,
-                        {"sessions": [session_json(h.session, snippet=h.snippet) for h in hits]},
+                        {
+                            "sessions": [
+                                session_json(
+                                    h.session,
+                                    snippet=h.snippet,
+                                    answered=h.session.id in answered,
+                                )
+                                for h in hits
+                            ]
+                        },
                     )
+                listed = store.list_sessions(limit)
+                answered = store.answered(s.id for s in listed)
                 return Response(
                     200,
                     {
                         "sessions": [
-                            session_json(s, running=self.hub.running(s.id) is not None)
-                            for s in store.list_sessions(limit)
+                            session_json(
+                                s,
+                                running=self.hub.running(s.id) is not None,
+                                answered=s.id in answered,
+                            )
+                            for s in listed
                         ]
                     },
                 )

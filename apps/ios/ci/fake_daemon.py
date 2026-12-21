@@ -42,7 +42,7 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 (PATCH checks them in the daemon's words), `auto_terms` (this fake's agents and MCP servers),
 `stt_models`, `keep_clips` and `GET /v1/voice/clips` (none kept here); transcribe takes `?trace=`. `POST /v1/_fake {"api": 23}` makes it an older Gary (health says
 23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only, below 29
-no trace or fast, below 31 no key terms, kept clips or speech to text models, below 34 no forks); `{"api": 34}` puts it back. The screenshot script uses it for "needs a newer
+no trace or fast, below 31 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`); `{"api": 35}` puts it back. The screenshot script uses it for "needs a newer
 Gary".
 
 The model that wrote an answer (API 30): each turn starts with `step_started {model}`, as the
@@ -70,14 +70,16 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 34
+API = 35
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
 # they are there. API 32 (compaction): `compacting` and `compact_due` on a session, `compacting` in
 # /v1/status, `compression` in /v1/config (PATCH compression: {threshold}), the session's /watch
 # stream, and a compact that takes a moment. API 34 (forks): POST /v1/sessions/{id}/fork {message}
-# makes a new chat with the messages up to that answer, and a fork's session says `forked_from`.
+# makes a new chat with the messages up to that answer, and a fork's session says `forked_from`;
+# without a message it forks from the last answer, and not while a turn runs (409). API 35:
+# `answered` on each session (Gary has answered in it, so there is an answer to fork from).
 SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.
@@ -1058,6 +1060,23 @@ WINDOW = 200_000
 COMPACT_SECONDS = 2.0
 
 
+def answered(sid):
+    """As gary/forks.py `is_answer`: one of Gary's messages with no tool call in it."""
+    return any(
+        m["role"] == "assistant" and isinstance(m["content"], list)
+        and not any(isinstance(b, dict) and b.get("type") == "tool_use" for b in m["content"])
+        for m in MESSAGES.get(sid, [])
+    )
+
+
+def listed_row(s):
+    """A session as GET /v1/sessions lists it."""
+    row = {k: v for k, v in s.items() if k != "forked_from"}  # only GET /v1/sessions/{id} says it
+    if SHOWN_API["level"] >= 35:
+        row["answered"] = answered(s["id"])
+    return row
+
+
 def detail(s):
     messages = MESSAGES.get(s["id"], [])
     tokens = CONTEXT.get(s["id"], 18_400)
@@ -1069,6 +1088,8 @@ def detail(s):
     if SHOWN_API["level"] >= 32:
         out["compacting"] = s["id"] in COMPACTING
         out["compact_due"] = CONFIG["compression"]["enabled"] and tokens >= compact_at
+    if SHOWN_API["level"] >= 35:
+        out["answered"] = answered(s["id"])
     origin = out.pop("forked_from", None)
     if origin and SHOWN_API["level"] >= 34:
         source = next((x for x in SESSIONS if x["id"] == origin["id"]), None)
@@ -1518,7 +1539,7 @@ class Handler(BaseHTTPRequestHandler):
             listed = [s for s in SESSIONS if MESSAGES.get(s["id"])]
             listed.sort(key=lambda s: (not s.get("pinned"), -s["updated_at"]))
             found = [s for s in listed if q in s["title"].lower()] if q else listed
-            return self.send_json({"sessions": found[: int(query.get("limit", 30))]})
+            return self.send_json({"sessions": [listed_row(s) for s in found[: int(query.get("limit", 30))]]})
         if rest == ["sessions"] and method == "POST":
             data = json.loads(body or b"{}")
             agent = next((a for a in AGENTS if a["id"] == (data.get("agent") or "gary")), None)
@@ -1637,6 +1658,8 @@ class Handler(BaseHTTPRequestHandler):
                 # up to it, the title with " (fork)" after it
                 at = json.loads(body or b"{}").get("message")
                 stored = MESSAGES.get(found["id"], [])
+                if at is None and found["running"]:
+                    return self.send_json({"error": "a turn is running in this chat; wait for it to end or fork from an earlier answer"}, 409)
                 if at is None:
                     at = max((i for i, m in enumerate(stored) if m["role"] == "assistant"), default=-1)
                 if (

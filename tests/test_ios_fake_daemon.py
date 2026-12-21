@@ -1003,7 +1003,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
 def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
-    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 34
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 35
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (
@@ -1144,7 +1144,7 @@ def test_the_fake_can_say_a_chat_is_compacting_for_a_screenshot(fake):
     call(fake, "POST", "/v1/_fake", {"api": 31})
     assert "compression" not in call(fake, "GET", "/v1/config")[1]
     assert "compacting" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 34})
+    call(fake, "POST", "/v1/_fake", {"api": 35})
 
 
 def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
@@ -1174,5 +1174,36 @@ def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
     call(fake, "POST", "/v1/_fake", {"api": 33})
     assert call(fake, "POST", "/v1/sessions/s-tools/fork", {"message": 3})[0] != 201
     assert "forked_from" not in call(fake, "GET", f"/v1/sessions/{fake_fork['id']}")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 34})
+    call(fake, "POST", "/v1/_fake", {"api": 35})
     call(fake, "DELETE", f"/v1/sessions/{fake_fork['id']}")
+
+
+def test_the_fake_says_answered_and_refuses_a_fork_while_a_turn_runs_like_the_daemon(fake, api, provider):
+    """API 35: `answered` on each listed session (as gary/forks.py `is_answer`), and a fork without
+    a message refused while a turn runs (409), as the daemon does (test_forks.py)."""
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"]
+    provider.turns = [text_turn("An answer.")]
+    real = new_session(api)
+    run_turn(api, real, "a question here")
+    real_row = next(s for s in api.get("/v1/sessions").json()["sessions"] if s["id"] == real)
+    fake_rows = {s["id"]: s for s in call(fake, "GET", "/v1/sessions")[1]["sessions"]}
+    assert real_row["answered"] is True
+    known = ("s-live", "s-tools", "s-files", "s-long", "s-note", "s-old", "s-compacting")
+    assert all(fake_rows[sid]["answered"] is True for sid in known)
+    assert set(real_row) <= set(fake_rows["s-tools"]) | {"todos", "context_files", "parent_id",
+                                                         "parent_call", "run_state", "skill_changes",
+                                                         "kind", "lessons", "job_id", "delivered_at",
+                                                         "seen_at", "pinned_at", "system_prompt"}
+    assert all("forked_from" not in row for row in fake_rows.values())
+    assert call(fake, "GET", "/v1/sessions/s-tools")[1]["answered"] is True
+    assert call(fake, "GET", "/v1/sessions?q=backup")[1]["sessions"][0]["answered"] is True
+    # s-live has a turn running: the whole chat is refused, an earlier answer is not
+    assert call(fake, "POST", "/v1/sessions/s-live/fork", {})[0] == 409
+    status, early = call(fake, "POST", "/v1/sessions/s-live/fork", {"message": 1})
+    assert status == 201
+    call(fake, "DELETE", f"/v1/sessions/{early['id']}")
+    # an older Gary says nothing of it
+    call(fake, "POST", "/v1/_fake", {"api": 34})
+    assert all("answered" not in s for s in call(fake, "GET", "/v1/sessions")[1]["sessions"])
+    assert "answered" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
+    call(fake, "POST", "/v1/_fake", {"api": 35})
