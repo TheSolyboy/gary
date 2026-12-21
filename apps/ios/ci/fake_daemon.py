@@ -40,10 +40,11 @@ models (`GET /v1/voice/models`); `?language=` on the voices; transcribe answers 
 keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 `GET /v1/voice/traces` lists it. API 31 (voice, fourth round): `stt_model` is scribe_v2, `key_terms`
 (PATCH checks them in the daemon's words), `auto_terms` (this fake's agents and MCP servers),
-`stt_models`, `keep_clips` and `GET /v1/voice/clips` (none kept here); transcribe takes `?trace=`. `POST /v1/_fake {"api": 23}` makes it an older Gary (health says
-23; below 25 /v1/config has no `voice`, below 28 `voice` has no model, effort or read_only, below 29
-no trace or fast, below 31 no key terms, kept clips or speech to text models, below 34 no forks); `{"api": 34}` puts it back. The screenshot script uses it for "needs a newer
-Gary".
+`stt_models`, `keep_clips` and `GET /v1/voice/clips` (none kept here); transcribe takes `?trace=`.
+`POST /v1/_fake {"api": 23}` makes it an older Gary (health says 23; below 25 /v1/config has no
+`voice`, below 28 `voice` has no model, effort or read_only, below 29 no trace or fast, below 31
+no key terms, kept clips or speech to text models, below 34 no forks); `{"api": 34}` puts it
+back. The screenshot script uses it for "needs a newer Gary".
 
 The model that wrote an answer (API 30): each turn starts with `step_started {model}`, as the
 daemon's does before every model step, and the answers of the chats that were written by a model
@@ -86,30 +87,80 @@ PNG = base64.b64decode(
 )
 
 AGENTS = [
-    {"id": "gary", "name": "Gary", "colour": "#f2902b", "model": "claude/claude-opus-5-5",
-     "effort": None, "bank": "gary", "prompt": None, "state": "working", "running": 1},
-    {"id": "merlin", "name": "Merlin", "colour": "#8f78f0", "model": "claude/claude-sonnet-5-5",
-     "effort": "high", "bank": "merlin", "prompt": "Plans.", "state": "idle", "running": 0},
-    {"id": "seneca", "name": "Seneca", "colour": "#5bd68a", "model": "claude/claude-haiku-5-5",
-     "effort": "low", "bank": "seneca", "prompt": "Writes.", "state": "idle", "running": 0},
+    {
+        "id": "gary",
+        "name": "Gary",
+        "colour": "#f2902b",
+        "model": "claude/claude-opus-5-5",
+        "effort": None,
+        "bank": "gary",
+        "prompt": None,
+        "state": "working",
+        "running": 1,
+    },
+    {
+        "id": "merlin",
+        "name": "Merlin",
+        "colour": "#8f78f0",
+        "model": "claude/claude-sonnet-5-5",
+        "effort": "high",
+        "bank": "merlin",
+        "prompt": "Plans.",
+        "state": "idle",
+        "running": 0,
+    },
+    {
+        "id": "seneca",
+        "name": "Seneca",
+        "colour": "#5bd68a",
+        "model": "claude/claude-haiku-5-5",
+        "effort": "low",
+        "bank": "seneca",
+        "prompt": "Writes.",
+        "state": "idle",
+        "running": 0,
+    },
 ]
 
 
 def session(sid, title, agent="gary", ago=60, running=False, model="claude/claude-opus-5-5"):
-    return {"id": sid, "profile": "default" if agent == "gary" else agent, "agent": agent,
-            "title": title, "model": model, "cwd": "/home/alex", "created_at": NOW - ago - 600,
-            "updated_at": NOW - ago, "effort": None, "running": running, "system_prompt": None,
-            "pinned": False, "pinned_at": None, "job": None, "unread": False}
+    return {
+        "id": sid,
+        "profile": "default" if agent == "gary" else agent,
+        "agent": agent,
+        "title": title,
+        "model": model,
+        "cwd": "/home/alex",
+        "created_at": NOW - ago - 600,
+        "updated_at": NOW - ago,
+        "effort": None,
+        "running": running,
+        "system_prompt": None,
+        "pinned": False,
+        "pinned_at": None,
+        "job": None,
+        "unread": False,
+    }
 
 
 SESSIONS = [
     session("s-live", "Clean up the old Docker images", ago=20, running=True),
     session("s-tools", "Why is the backup job slow?", ago=3600),
     session("s-files", "What does this receipt say?", ago=7200),
-    session("s-long", "Plan the Acme migration", agent="merlin", ago=86400 + 3600,
-            model="claude/claude-sonnet-5-5"),
-    session("s-note", "Draft the release note", agent="seneca", ago=3 * 86400,
-            model="claude/claude-haiku-5-5"),
+    session(
+        "s-long",
+        "Plan the Acme migration",
+        agent="merlin",
+        ago=86400 + 3600,
+        model="claude/claude-sonnet-5-5",
+    ),
+    session(
+        "s-note",
+        "Draft the release note",
+        agent="seneca",
+        ago=3 * 86400,
+        model="claude/claude-haiku-5-5",
+    ),
     session("s-old", "Jellyfin transcoding settings", ago=9 * 86400),
     session("s-compacting", "Summarise the quarterly report", ago=1800),
 ]
@@ -131,64 +182,130 @@ def tool_result(tid, content, error=False):
 MESSAGES = {
     "s-compacting": [
         {"role": "user", "content": [text("Summarise the quarterly report in five lines.")]},
-        {"role": "assistant", "content": [text("Revenue is up 8 percent, costs are flat, and the margin held.")]},
+        {
+            "role": "assistant",
+            "content": [text("Revenue is up 8 percent, costs are flat, and the margin held.")],
+        },
     ],
     "s-live": [
         {"role": "user", "content": [text("What uses the most disk on the server?")]},
-        {"role": "assistant", "content": [text("The Docker images: 41 GB, most of it old builds.")]},
-        {"role": "user", "content": [text("Clean up the old Docker images, but keep anything a running stack uses.")]},
+        {
+            "role": "assistant",
+            "content": [text("The Docker images: 41 GB, most of it old builds.")],
+        },
+        {
+            "role": "user",
+            "content": [
+                text("Clean up the old Docker images, but keep anything a running stack uses.")
+            ],
+        },
     ],
     "s-tools": [
         {"role": "user", "content": [text("Why is the backup job slow?")]},
-        {"role": "assistant", "content": [
-            text("Let me look at the job and the disks."),
-            tool_use("a1", "terminal", "systemctl status restic-backup"),
-            tool_use("a2", "read_file", "/etc/restic/backup.sh"),
-            tool_use("a3", "terminal", "iostat -x 5 2"),
-            tool_use("a4", "read_file", "/var/log/restic/last.log"),
-            tool_use("a5", "web_search", "restic slow prune large repository"),
-        ]},
-        {"role": "user", "content": [
-            tool_result("a1", "active (running) since 02:00"),
-            tool_result("a2", "     1\t#!/bin/sh"),
-            tool_result("a3", "sdb 98% util"),
-            tool_result("a4", "No such file or directory", True),
-            tool_result("a5", "Prune rewrites packs"),
-        ]},
-        {"role": "assistant", "content": [text(
-            "It is the **prune** step, not the backup itself. `sdb` sits at 98% while restic "
-            "rewrites packs.\n\n1. Run prune weekly instead of nightly\n2. Add `--max-unused 10%`\n\n"
-            "```sh\nrestic prune --max-unused 10%\n```")]},
+        {
+            "role": "assistant",
+            "content": [
+                text("Let me look at the job and the disks."),
+                tool_use("a1", "terminal", "systemctl status restic-backup"),
+                tool_use("a2", "read_file", "/etc/restic/backup.sh"),
+                tool_use("a3", "terminal", "iostat -x 5 2"),
+                tool_use("a4", "read_file", "/var/log/restic/last.log"),
+                tool_use("a5", "web_search", "restic slow prune large repository"),
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                tool_result("a1", "active (running) since 02:00"),
+                tool_result("a2", "     1\t#!/bin/sh"),
+                tool_result("a3", "sdb 98% util"),
+                tool_result("a4", "No such file or directory", True),
+                tool_result("a5", "Prune rewrites packs"),
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [
+                text(
+                    "It is the **prune** step, not the backup itself. `sdb` sits at 98% while "
+                    "restic rewrites packs.\n\n1. Run prune weekly instead of nightly\n"
+                    "2. Add `--max-unused 10%`\n\n"
+                    "```sh\nrestic prune --max-unused 10%\n```"
+                )
+            ],
+        },
     ],
     "s-files": [
-        {"role": "user", "content": [
-            text("What does this receipt say? And the PDF too."),
-            {"type": "attachment", "id": "f1", "name": "receipt.jpg", "media_type": "image/jpeg",
-             "size": 482113, "kind": "image"},
-            {"type": "attachment", "id": "f2", "name": "invoice-1124.pdf",
-             "media_type": "application/pdf", "size": 88213, "kind": "pdf"},
-        ]},
-        {"role": "assistant", "content": [text(
-            "The receipt is from Clas Ohlson, 25 November, 349 kr for a USB-C hub. The PDF is the "
-            "November invoice for the domain, 129 kr, due 9 December.")]},
+        {
+            "role": "user",
+            "content": [
+                text("What does this receipt say? And the PDF too."),
+                {
+                    "type": "attachment",
+                    "id": "f1",
+                    "name": "receipt.jpg",
+                    "media_type": "image/jpeg",
+                    "size": 482113,
+                    "kind": "image",
+                },
+                {
+                    "type": "attachment",
+                    "id": "f2",
+                    "name": "invoice-1124.pdf",
+                    "media_type": "application/pdf",
+                    "size": 88213,
+                    "kind": "pdf",
+                },
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [
+                text(
+                    "The receipt is from Clas Ohlson, 25 November, 349 kr for a USB-C hub. "
+                    "The PDF is the November invoice for the domain, 129 kr, due 9 December."
+                )
+            ],
+        },
     ],
 }
 
 LONG = [{"role": "user", "content": [text("Plan the Acme migration to the new tenant.")]}]
 for n in range(1, 13):
-    LONG.append({"role": "assistant", "content": [text(
-        f"Step {n}: " + "Move the mailboxes in batches of twenty, check the forwarding rules, "
-        "and keep the old MX for a week. " * 2)]})
+    LONG.append(
+        {
+            "role": "assistant",
+            "content": [
+                text(
+                    f"Step {n}: "
+                    + "Move the mailboxes in batches of twenty, check the forwarding rules, "
+                    "and keep the old MX for a week. " * 2
+                )
+            ],
+        }
+    )
     LONG.append({"role": "user", "content": [text(f"Ok, and after step {n}?")]})
-LONG.append({"role": "assistant", "content": [text("Then we are done. Want the checklist as a document?")]})
+LONG.append(
+    {"role": "assistant", "content": [text("Then we are done. Want the checklist as a document?")]}
+)
 MESSAGES["s-long"] = LONG
-MESSAGES["s-note"] = [{"role": "user", "content": [text("Draft the release note")]},
-                      {"role": "assistant", "content": [text("Here is a first draft.")]}]
+MESSAGES["s-note"] = [
+    {"role": "user", "content": [text("Draft the release note")]},
+    {"role": "assistant", "content": [text("Here is a first draft.")]},
+]
 # a spoken question in a chat on Opus: Gary's voice model (Haiku) wrote the answer (API 30)
-MESSAGES["s-old"] = [{"role": "user", "content": [text("Jellyfin transcoding settings")],
-                      "meta": {"voice": True, "language": "en"}},
-                     {"role": "assistant", "content": [text("Use hardware acceleration with VA-API.")],
-                      "meta": {"model": "claude/claude-haiku-5-5"}}]
+MESSAGES["s-old"] = [
+    {
+        "role": "user",
+        "content": [text("Jellyfin transcoding settings")],
+        "meta": {"voice": True, "language": "en"},
+    },
+    {
+        "role": "assistant",
+        "content": [text("Use hardware acceleration with VA-API.")],
+        "meta": {"model": "claude/claude-haiku-5-5"},
+    },
+]
 
 # The live turn of s-live: (seconds to wait first, event).
 LIVE = [
@@ -196,128 +313,418 @@ LIVE = [
     (0.3, {"type": "memory_recalled", "ms": 284, "results": 6, "outcome": "ok"}),
     (0.4, {"type": "text_delta", "text": "I will list the images first, "}),
     (0.4, {"type": "text_delta", "text": "then check which ones the running stacks use."}),
-    (0.5, {"type": "tool_started", "id": "t1", "name": "terminal", "summary": "docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}'"}),
-    (0.6, {"type": "tool_finished", "id": "t1", "name": "terminal", "is_error": False, "seconds": 0.6, "preview": "supabase/postgres:15 1.2GB"}),
-    (0.3, {"type": "tool_started", "id": "t2", "name": "terminal", "summary": "docker ps --format '{{.Image}}'"}),
-    (0.4, {"type": "tool_finished", "id": "t2", "name": "terminal", "is_error": False, "seconds": 0.4, "preview": "vaultwarden/server:latest"}),
-    (0.3, {"type": "tool_started", "id": "t3", "name": "read_file", "summary": "/home/alex/projects/stacks/README.md"}),
-    (0.3, {"type": "tool_finished", "id": "t3", "name": "read_file", "is_error": False, "seconds": 0.1, "preview": "# Stacks"}),
-    (0.4, {"type": "step_usage", "input_tokens": 1200, "output_tokens": 300, "cache_read_tokens": 18000, "cache_write_tokens": 0, "model": "x", "first_token_ms": 800, "total_ms": 2000}),
+    (
+        0.5,
+        {
+            "type": "tool_started",
+            "id": "t1",
+            "name": "terminal",
+            "summary": "docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}'",
+        },
+    ),
+    (
+        0.6,
+        {
+            "type": "tool_finished",
+            "id": "t1",
+            "name": "terminal",
+            "is_error": False,
+            "seconds": 0.6,
+            "preview": "supabase/postgres:15 1.2GB",
+        },
+    ),
+    (
+        0.3,
+        {
+            "type": "tool_started",
+            "id": "t2",
+            "name": "terminal",
+            "summary": "docker ps --format '{{.Image}}'",
+        },
+    ),
+    (
+        0.4,
+        {
+            "type": "tool_finished",
+            "id": "t2",
+            "name": "terminal",
+            "is_error": False,
+            "seconds": 0.4,
+            "preview": "vaultwarden/server:latest",
+        },
+    ),
+    (
+        0.3,
+        {
+            "type": "tool_started",
+            "id": "t3",
+            "name": "read_file",
+            "summary": "/home/alex/projects/stacks/README.md",
+        },
+    ),
+    (
+        0.3,
+        {
+            "type": "tool_finished",
+            "id": "t3",
+            "name": "read_file",
+            "is_error": False,
+            "seconds": 0.1,
+            "preview": "# Stacks",
+        },
+    ),
+    (
+        0.4,
+        {
+            "type": "step_usage",
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "cache_read_tokens": 18000,
+            "cache_write_tokens": 0,
+            "model": "x",
+            "first_token_ms": 800,
+            "total_ms": 2000,
+        },
+    ),
     (0.4, {"type": "text_delta", "text": "\n\n14 images are not used by any running container. "}),
-    (0.3, {"type": "tool_started", "id": "t4", "name": "terminal", "summary": "docker image prune -a --filter 'until=720h'"}),
-    (0.2, {"type": "approval_needed", "id": "t4", "name": "terminal", "summary": "docker image prune -a --filter 'until=720h'", "reason": "Deletes 14 images (23 GB)"}),
+    (
+        0.3,
+        {
+            "type": "tool_started",
+            "id": "t4",
+            "name": "terminal",
+            "summary": "docker image prune -a --filter 'until=720h'",
+        },
+    ),
+    (
+        0.2,
+        {
+            "type": "approval_needed",
+            "id": "t4",
+            "name": "terminal",
+            "summary": "docker image prune -a --filter 'until=720h'",
+            "reason": "Deletes 14 images (23 GB)",
+        },
+    ),
 ]
 AFTER_APPROVAL = [
-    (0.6, {"type": "tool_finished", "id": "t4", "name": "terminal", "is_error": False, "seconds": 2.1, "preview": "Total reclaimed space: 23.4GB"}),
-    (0.4, {"type": "text_delta", "text": "Done. **23.4 GB** freed, and every running stack still has its images."}),
+    (
+        0.6,
+        {
+            "type": "tool_finished",
+            "id": "t4",
+            "name": "terminal",
+            "is_error": False,
+            "seconds": 2.1,
+            "preview": "Total reclaimed space: 23.4GB",
+        },
+    ),
+    (
+        0.4,
+        {
+            "type": "text_delta",
+            "text": "Done. **23.4 GB** freed, and every running stack still has its images.",
+        },
+    ),
     (0.2, {"type": "turn_done", "stop_reason": "end_turn"}),
     (0.1, {"type": "stream_end"}),
 ]
 answered = threading.Event()
 
 JOBS = [
-    {"id": "j-morning", "name": "Morning brief", "schedule": "0 7 * * 1-5", "prompt": "Summarize the night.",
-     "model": None, "cwd": "/home/alex", "enabled": True, "created_at": NOW - 864000,
-     "next_run_at": NOW + 3600 * 14, "last_run_at": NOW - 3600 * 10,
-     "last_run": {"id": 41, "job_id": "j-morning", "session_id": "s-tools", "started_at": NOW - 36000,
-                  "finished_at": NOW - 35950, "status": "ok",
-                  "output": "All backups ran. One disk at 91%.\nDetails follow.", "error": None}},
-    {"id": "j-certs", "name": "Check TLS certificates", "schedule": "0 9 * * 1", "prompt": "Check certs.",
-     "model": "claude/claude-haiku-5-5", "cwd": "/home/alex", "enabled": True,
-     "created_at": NOW - 864000, "next_run_at": NOW + 86400 * 4, "last_run_at": NOW - 86400 * 3,
-     "last_run": {"id": 40, "job_id": "j-certs", "session_id": None, "started_at": NOW - 259200,
-                  "finished_at": NOW - 259100, "status": "error", "output": "",
-                  "error": "mailcow: certificate expires in 6 days"}},
-    {"id": "j-tidy", "name": "Tidy Downloads", "schedule": "30 22 * * *", "prompt": "Tidy.",
-     "model": None, "cwd": "/home/alex", "enabled": False, "created_at": NOW - 864000,
-     "next_run_at": None, "last_run_at": None, "last_run": None},
+    {
+        "id": "j-morning",
+        "name": "Morning brief",
+        "schedule": "0 7 * * 1-5",
+        "prompt": "Summarize the night.",
+        "model": None,
+        "cwd": "/home/alex",
+        "enabled": True,
+        "created_at": NOW - 864000,
+        "next_run_at": NOW + 3600 * 14,
+        "last_run_at": NOW - 3600 * 10,
+        "last_run": {
+            "id": 41,
+            "job_id": "j-morning",
+            "session_id": "s-tools",
+            "started_at": NOW - 36000,
+            "finished_at": NOW - 35950,
+            "status": "ok",
+            "output": "All backups ran. One disk at 91%.\nDetails follow.",
+            "error": None,
+        },
+    },
+    {
+        "id": "j-certs",
+        "name": "Check TLS certificates",
+        "schedule": "0 9 * * 1",
+        "prompt": "Check certs.",
+        "model": "claude/claude-haiku-5-5",
+        "cwd": "/home/alex",
+        "enabled": True,
+        "created_at": NOW - 864000,
+        "next_run_at": NOW + 86400 * 4,
+        "last_run_at": NOW - 86400 * 3,
+        "last_run": {
+            "id": 40,
+            "job_id": "j-certs",
+            "session_id": None,
+            "started_at": NOW - 259200,
+            "finished_at": NOW - 259100,
+            "status": "error",
+            "output": "",
+            "error": "mailcow: certificate expires in 6 days",
+        },
+    },
+    {
+        "id": "j-tidy",
+        "name": "Tidy Downloads",
+        "schedule": "30 22 * * *",
+        "prompt": "Tidy.",
+        "model": None,
+        "cwd": "/home/alex",
+        "enabled": False,
+        "created_at": NOW - 864000,
+        "next_run_at": None,
+        "last_run_at": None,
+        "last_run": None,
+    },
 ]
 
 MEMORIES = [
-    {"id": "m1", "text": "Alex uses Jellyfin, not Plex, for media at home.", "fact_type": "world",
-     "date": "2026-11-20", "mentioned_at": "2026-11-20T10:00:00Z", "entities": ["Jellyfin", "Plex"],
-     "tags": [], "proof_count": 3, "context": "home server", "document_id": "d1", "state": None},
-    {"id": "m2", "text": "The restic backup runs nightly at 02:00 and prunes on Sundays.",
-     "fact_type": "world", "date": "2026-11-24", "mentioned_at": "2026-11-24T08:00:00Z",
-     "entities": ["restic"], "tags": [], "proof_count": 1, "context": None, "document_id": "d2", "state": None},
-    {"id": "m3", "text": "Cleaned up 23 GB of Docker images after checking running stacks.",
-     "fact_type": "experience", "date": "2026-11-25", "mentioned_at": "2026-11-25T13:00:00Z",
-     "entities": ["Docker"], "tags": [], "proof_count": 1, "context": None, "document_id": "d3", "state": None},
-    {"id": "m4", "text": "Prefers short answers with one recommended option.", "fact_type": "observation",
-     "date": "2026-11-21", "mentioned_at": None, "entities": [], "tags": [], "proof_count": 7,
-     "context": None, "document_id": None, "state": None},
+    {
+        "id": "m1",
+        "text": "Alex uses Jellyfin, not Plex, for media at home.",
+        "fact_type": "world",
+        "date": "2026-11-20",
+        "mentioned_at": "2026-11-20T10:00:00Z",
+        "entities": ["Jellyfin", "Plex"],
+        "tags": [],
+        "proof_count": 3,
+        "context": "home server",
+        "document_id": "d1",
+        "state": None,
+    },
+    {
+        "id": "m2",
+        "text": "The restic backup runs nightly at 02:00 and prunes on Sundays.",
+        "fact_type": "world",
+        "date": "2026-11-24",
+        "mentioned_at": "2026-11-24T08:00:00Z",
+        "entities": ["restic"],
+        "tags": [],
+        "proof_count": 1,
+        "context": None,
+        "document_id": "d2",
+        "state": None,
+    },
+    {
+        "id": "m3",
+        "text": "Cleaned up 23 GB of Docker images after checking running stacks.",
+        "fact_type": "experience",
+        "date": "2026-11-25",
+        "mentioned_at": "2026-11-25T13:00:00Z",
+        "entities": ["Docker"],
+        "tags": [],
+        "proof_count": 1,
+        "context": None,
+        "document_id": "d3",
+        "state": None,
+    },
+    {
+        "id": "m4",
+        "text": "Prefers short answers with one recommended option.",
+        "fact_type": "observation",
+        "date": "2026-11-21",
+        "mentioned_at": None,
+        "entities": [],
+        "tags": [],
+        "proof_count": 7,
+        "context": None,
+        "document_id": None,
+        "state": None,
+    },
 ]
 
 
 # Settings as GET /v1/config answers (the real daemon's shape, API 15); PATCH changes it.
 CONFIG = {
-    "model": "claude/claude-opus-5-5", "effort": "medium", "fallback": ["claude/claude-sonnet-5-5"],
-    "efforts": ["low", "medium", "high", "max"], "approval": {"mode": "ask"},
+    "model": "claude/claude-opus-5-5",
+    "effort": "medium",
+    "fallback": ["claude/claude-sonnet-5-5"],
+    "efforts": ["low", "medium", "high", "max"],
+    "approval": {"mode": "ask"},
     "memory": {"enabled": True, "auto_retain": True, "bank": "gary", "running": True},
     "mcp_servers": [
-        {"name": "codemagic", "enabled": True, "transport": "http", "state": "up", "tools": 98, "error": None},
-        {"name": "laptop", "enabled": True, "transport": "http", "state": "down", "tools": 0,
-         "error": "no answer within 4 s"}],
+        {
+            "name": "codemagic",
+            "enabled": True,
+            "transport": "http",
+            "state": "up",
+            "tools": 98,
+            "error": None,
+        },
+        {
+            "name": "laptop",
+            "enabled": True,
+            "transport": "http",
+            "state": "down",
+            "tools": 0,
+            "error": "no answer within 4 s",
+        },
+    ],
     "learning": {"live": True, "dream": True, "dream_at": "03:30", "dream_model": None},
     "agents": [
-        {"id": "gary", "name": "Gary", "colour": "#f2902b", "model": None, "effort": None, "bank": None,
-         "prompt_text": ""},
-        {"id": "merlin", "name": "Merlin", "colour": "#8f78f0", "model": "claude/claude-sonnet-5-5",
-         "effort": "high", "bank": "merlin", "prompt_text": "You follow the stock market."}],
+        {
+            "id": "gary",
+            "name": "Gary",
+            "colour": "#f2902b",
+            "model": None,
+            "effort": None,
+            "bank": None,
+            "prompt_text": "",
+        },
+        {
+            "id": "merlin",
+            "name": "Merlin",
+            "colour": "#8f78f0",
+            "model": "claude/claude-sonnet-5-5",
+            "effort": "high",
+            "bank": "merlin",
+            "prompt_text": "You follow the stock market.",
+        },
+    ],
     "channels": [
-        {"name": "telegram", "enabled": True, "allow": ["12345678"], "agent": "gary", "token": True,
-         "running": True, "connected": True, "bot": "@gary_bot", "last_error": None, "last_error_at": None},
-        {"name": "discord", "enabled": False, "allow": [], "agent": "gary", "token": False, "running": False,
-         "connected": False, "bot": None, "last_error": None, "last_error_at": None}],
-    "serve": {"web": True, "web_running": True}, "ui": {"mascot": True}, "artifacts": {"enabled": True},
-    "review": {"enabled": True, "max_rounds": 2, "model": ""}, "titles": {"model": ""},
+        {
+            "name": "telegram",
+            "enabled": True,
+            "allow": ["12345678"],
+            "agent": "gary",
+            "token": True,
+            "running": True,
+            "connected": True,
+            "bot": "@gary_bot",
+            "last_error": None,
+            "last_error_at": None,
+        },
+        {
+            "name": "discord",
+            "enabled": False,
+            "allow": [],
+            "agent": "gary",
+            "token": False,
+            "running": False,
+            "connected": False,
+            "bot": None,
+            "last_error": None,
+            "last_error_at": None,
+        },
+    ],
+    "serve": {"web": True, "web_running": True},
+    "ui": {"mascot": True},
+    "artifacts": {"enabled": True},
+    "review": {"enabled": True, "max_rounds": 2, "model": ""},
+    "titles": {"model": ""},
     "suggestions": {"enabled": True},
     # API 32: where compaction starts (the share of the window), and what the apps may set it to
     "compression": {"enabled": True, "threshold": 0.5, "min": 0.2, "max": 0.9},
-    "secrets": {"ANTHROPIC_API_KEY": False, "OPENAI_API_KEY": True, "OPENROUTER_API_KEY": False,
-                "GARY_TELEGRAM_TOKEN": True, "GARY_DISCORD_TOKEN": False, "ELEVENLABS_API_KEY": False},
-    "providers": {"list": [{"name": "claude", "type": "anthropic", "access": "subscription"},
-                           {"name": "openai", "type": "openai", "access": "key"}],
-                  "subscription": "claude", "claude_code_login": True},
-    "restart": [], "path": "/home/alex/.gary/config.toml",
+    "secrets": {
+        "ANTHROPIC_API_KEY": False,
+        "OPENAI_API_KEY": True,
+        "OPENROUTER_API_KEY": False,
+        "GARY_TELEGRAM_TOKEN": True,
+        "GARY_DISCORD_TOKEN": False,
+        "ELEVENLABS_API_KEY": False,
+    },
+    "providers": {
+        "list": [
+            {"name": "claude", "type": "anthropic", "access": "subscription"},
+            {"name": "openai", "type": "openai", "access": "key"},
+        ],
+        "subscription": "claude",
+        "claude_code_login": True,
+    },
+    "restart": [],
+    "path": "/home/alex/.gary/config.toml",
     # API 24 and 25, as a real gary serve answers them
-    "appearance": {"theme": "gary"}, "themes": {"market": "https://gary-agent.space"},
-    "voice": {"enabled": False, "ready": False, "provider": "elevenlabs", "voice": "", "tts_model": "eleven_flash_v2_5",
-              "stt_model": "scribe_v2", "language": "", "model": "", "effort": "", "read_only": True,
-              # API 29: the trace switch, and what "" (automatic) talks on for each provider
-              "trace": True,
-              # API 31: his key terms, kept recordings, the speech to text models to choose from
-              "key_terms": [], "keep_clips": False, "stt_models": ["scribe_v2", "scribe_v3"],
-              "fast": {"claude": "claude/claude-haiku-5-5"},
-              # API 31: this home's names, sent after his key terms (Gary, the agents, the MCP servers)
-              "auto_terms": ["Gary", "Merlin", "codemagic", "laptop"]},
+    "appearance": {"theme": "gary"},
+    "themes": {"market": "https://gary-agent.space"},
+    "voice": {
+        "enabled": False,
+        "ready": False,
+        "provider": "elevenlabs",
+        "voice": "",
+        "tts_model": "eleven_flash_v2_5",
+        "stt_model": "scribe_v2",
+        "language": "",
+        "model": "",
+        "effort": "",
+        "read_only": True,
+        # API 29: the trace switch, and what "" (automatic) talks on for each provider
+        "trace": True,
+        # API 31: his key terms, kept recordings, the speech to text models to choose from
+        "key_terms": [],
+        "keep_clips": False,
+        "stt_models": ["scribe_v2", "scribe_v3"],
+        "fast": {"claude": "claude/claude-haiku-5-5"},
+        # API 31: this home's names, sent after his key terms (Gary, the agents, the MCP servers)
+        "auto_terms": ["Gary", "Merlin", "codemagic", "laptop"],
+    },
 }
 RESTART_KEYS = {"memory", "mcp_servers", "serve"}
 
 # Voice (API 25, 26), as a real gary serve answers with tests/fake_elevenlabs.py behind it
 VOICES = {
     "voices": [
-        {"id": "voice00", "name": "Voice 0", "labels": {"accent": "american"},
-         "preview_url": "https://cdn.example/voice0.mp3", "category": "premade"},
+        {
+            "id": "voice00",
+            "name": "Voice 0",
+            "labels": {"accent": "american"},
+            "preview_url": "https://cdn.example/voice0.mp3",
+            "category": "premade",
+        },
         {"id": "voice01", "name": "Voice 1", "category": "premade"},
         {"id": "voice02", "name": "Voice 2", "category": "premade"},
     ],
     "default": "voice00",
 }
-VOICE_USAGE = {"used": 12345, "limit": 30000, "left": 17655, "resets_at": 1767225600, "tier": "starter",
-               "unit": "characters"}
-# GET /v1/voice/models (API 29), as a real gary serve answers with tests/fake_elevenlabs.py behind it
+VOICE_USAGE = {
+    "used": 12345,
+    "limit": 30000,
+    "left": 17655,
+    "resets_at": 1767225600,
+    "tier": "starter",
+    "unit": "characters",
+}
+# GET /v1/voice/models (API 29), as a real gary serve answers with tests/fake_elevenlabs.py
+# behind it
 SPEECH_MODELS = [
-    {"id": "eleven_flash_v2_5", "name": "Eleven Flash v2.5", "languages": ["en", "no"],
-     "description": "Ultra-fast model optimized for real-time use", "most_chars": 40000},
+    {
+        "id": "eleven_flash_v2_5",
+        "name": "Eleven Flash v2.5",
+        "languages": ["en", "no"],
+        "description": "Ultra-fast model optimized for real-time use",
+        "most_chars": 40000,
+    },
     {"id": "eleven_multilingual_v2", "name": "Eleven Multilingual v2", "languages": ["en"]},
 ]
-# what POST /v1/voice/trace was sent, by session id (the daemon writes cache/voice-traces/<id>.jsonl)
+# what POST /v1/voice/trace was sent, by session id (the daemon writes
+# cache/voice-traces/<id>.jsonl)
 TRACES = {}
 TRACE_ID = re.compile(r"[A-Za-z0-9_-]{6,64}")
 TRACE_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
 TRACE_CLIENT = re.compile(r"[a-z0-9_.-]{1,40}")
-TRACE_WORDS = {"text", "heard", "saying", "said", "words", "transcript", "answer", "question", "prompt"}
+TRACE_WORDS = {
+    "text",
+    "heard",
+    "saying",
+    "said",
+    "words",
+    "transcript",
+    "answer",
+    "question",
+    "prompt",
+}
 # gary/voice/__init__.py: a language code is two or three letters (`nb-NO` is `nb`)
 LANGUAGE = re.compile(r"[A-Za-z]{2,3}")
 VOICE_OFF = "Voice is off. Turn it on in Settings > Voice."
@@ -357,7 +764,9 @@ def short_language(code):
     base = code.strip().lower().replace("_", "-").split("-", 1)[0]
     if not LANGUAGE.fullmatch(base):
         return ""
-    return {"eng": "en", "nor": "no", "nob": "no", "nno": "no", "nb": "no", "nn": "no"}.get(base, base)
+    return {"eng": "en", "nor": "no", "nob": "no", "nno": "no", "nb": "no", "nn": "no"}.get(
+        base, base
+    )
 
 
 def trace_line(event):
@@ -399,11 +808,24 @@ def add_trace(body):
 
 def voice_ready():
     """`ready` is on and the key set, as the daemon works it out."""
-    CONFIG["voice"]["ready"] = CONFIG["voice"]["enabled"] and CONFIG["secrets"].get("ELEVENLABS_API_KEY", False)
+    CONFIG["voice"]["ready"] = CONFIG["voice"]["enabled"] and CONFIG["secrets"].get(
+        "ELEVENLABS_API_KEY", False
+    )
 
 
-VOICE_KEYS = {"enabled", "voice", "tts_model", "stt_model", "language", "model", "effort", "read_only", "trace",
-              "keep_clips", "key_terms"}
+VOICE_KEYS = {
+    "enabled",
+    "voice",
+    "tts_model",
+    "stt_model",
+    "language",
+    "model",
+    "effort",
+    "read_only",
+    "trace",
+    "keep_clips",
+    "key_terms",
+}
 # gary/voice/terms.py: a key term is at most 50 characters and 5 words, without these
 KEY_TERM_FORBIDDEN = re.compile(r"[<>{}\[\]\\]")
 
@@ -482,8 +904,18 @@ def merge(into, changes):
                 elif found:
                     found.update(fields)
                 else:
-                    agents.append({"id": agent_id, "name": agent_id, "colour": "#8f78f0", "model": None,
-                                   "effort": None, "bank": None, "prompt_text": "", **fields})
+                    agents.append(
+                        {
+                            "id": agent_id,
+                            "name": agent_id,
+                            "colour": "#8f78f0",
+                            "model": None,
+                            "effort": None,
+                            "bank": None,
+                            "prompt_text": "",
+                            **fields,
+                        }
+                    )
         elif key in ("channels", "mcp_servers"):
             for name, fields in value.items():
                 found = next((c for c in into[key] if c["name"] == name), None)
@@ -528,63 +960,194 @@ def merge(into, changes):
 
 
 SKILLS = [
-    {"name": "server-monitoring", "description": "Use for watchdog crons on the servers.",
-     "path": "/home/alex/.gary/skills/devops/server-monitoring", "category": "devops"},
-    {"name": "coolify", "description": "Use when deploying or checking Coolify apps.",
-     "path": "/home/alex/.gary/skills/devops/coolify", "category": "devops"},
-    {"name": "humanizer", "description": "Strip AI-isms from text and add a real voice.",
-     "path": "/home/alex/.gary/skills/creative/humanizer", "category": "creative"},
-    {"name": "actual-budget-scripting", "description": "Use when writing data to Actual Budget.",
-     "path": "/home/alex/.gary/skills/actual-budget-scripting", "category": None},
+    {
+        "name": "server-monitoring",
+        "description": "Use for watchdog crons on the servers.",
+        "path": "/home/alex/.gary/skills/devops/server-monitoring",
+        "category": "devops",
+    },
+    {
+        "name": "coolify",
+        "description": "Use when deploying or checking Coolify apps.",
+        "path": "/home/alex/.gary/skills/devops/coolify",
+        "category": "devops",
+    },
+    {
+        "name": "humanizer",
+        "description": "Strip AI-isms from text and add a real voice.",
+        "path": "/home/alex/.gary/skills/creative/humanizer",
+        "category": "creative",
+    },
+    {
+        "name": "actual-budget-scripting",
+        "description": "Use when writing data to Actual Budget.",
+        "path": "/home/alex/.gary/skills/actual-budget-scripting",
+        "category": None,
+    },
 ]
-SKILL_BODY = ("# Server monitoring\n\nWatchdog crons for homeserver and nas.\n\n## Rules\n\n"
-              "- Check disk, RAM and the units every 10 minutes.\n- Only write to the log; never notify.\n\n"
-              "```sh\nsystemctl --user status gary-serve\n```")
+SKILL_BODY = (
+    "# Server monitoring\n\nWatchdog crons for homeserver and nas.\n\n## Rules\n\n"
+    "- Check disk, RAM and the units every 10 minutes.\n- Only write to the log; never notify.\n\n"
+    "```sh\nsystemctl --user status gary-serve\n```"
+)
 
 LEARNING = {
-    "agent": "gary", "agents": [{"id": "gary", "name": "Gary", "colour": "#f2902b"},
-                                {"id": "merlin", "name": "Merlin", "colour": "#8f78f0"}],
+    "agent": "gary",
+    "agents": [
+        {"id": "gary", "name": "Gary", "colour": "#f2902b"},
+        {"id": "merlin", "name": "Merlin", "colour": "#8f78f0"},
+    ],
     "lessons": [
-        {"id": 3, "agent": "gary", "text": "Answer in English unless asked otherwise.", "kind": "rule",
-         "source": "live", "session_id": "s-tools", "message_id": 4, "evidence": [], "created_at": NOW - 86400,
-         "updated_at": NOW - 86400, "times_shown": 6, "times_used": 2, "last_used_at": None, "status": "active",
-         "locked": False, "in_prompt": True, "session_title": "Why is the backup job slow?"},
-        {"id": 4, "agent": "gary", "text": "Keep Docker images a running stack uses.", "kind": "rule",
-         "source": "dreaming", "session_id": None, "message_id": None, "evidence": [], "created_at": NOW - 3600,
-         "updated_at": NOW - 3600, "times_shown": 1, "times_used": 0, "last_used_at": None, "status": "edited",
-         "locked": True, "in_prompt": True, "session_title": None},
-        {"id": 2, "agent": "gary", "text": "Use Plex for media.", "kind": "rule", "source": "live",
-         "session_id": None, "message_id": None, "evidence": [], "created_at": NOW - 864000,
-         "updated_at": NOW - 86400, "times_shown": 3, "times_used": 0, "last_used_at": None,
-         "status": "retired", "locked": True, "in_prompt": False, "session_title": None}],
+        {
+            "id": 3,
+            "agent": "gary",
+            "text": "Answer in English unless asked otherwise.",
+            "kind": "rule",
+            "source": "live",
+            "session_id": "s-tools",
+            "message_id": 4,
+            "evidence": [],
+            "created_at": NOW - 86400,
+            "updated_at": NOW - 86400,
+            "times_shown": 6,
+            "times_used": 2,
+            "last_used_at": None,
+            "status": "active",
+            "locked": False,
+            "in_prompt": True,
+            "session_title": "Why is the backup job slow?",
+        },
+        {
+            "id": 4,
+            "agent": "gary",
+            "text": "Keep Docker images a running stack uses.",
+            "kind": "rule",
+            "source": "dreaming",
+            "session_id": None,
+            "message_id": None,
+            "evidence": [],
+            "created_at": NOW - 3600,
+            "updated_at": NOW - 3600,
+            "times_shown": 1,
+            "times_used": 0,
+            "last_used_at": None,
+            "status": "edited",
+            "locked": True,
+            "in_prompt": True,
+            "session_title": None,
+        },
+        {
+            "id": 2,
+            "agent": "gary",
+            "text": "Use Plex for media.",
+            "kind": "rule",
+            "source": "live",
+            "session_id": None,
+            "message_id": None,
+            "evidence": [],
+            "created_at": NOW - 864000,
+            "updated_at": NOW - 86400,
+            "times_shown": 3,
+            "times_used": 0,
+            "last_used_at": None,
+            "status": "retired",
+            "locked": True,
+            "in_prompt": False,
+            "session_title": None,
+        },
+    ],
     "cap": {"rules": 12, "chars": 2000},
     "log": [
-        {"id": 9, "at": NOW - 7200, "agent": "gary", "source": "dreaming", "action": "memory_merged",
-         "target": "m1, m5", "before": {"bank": "gary", "items": [
-             {"id": "m1", "text": "Alex uses Jellyfin, not Plex.", "state": "valid"},
-             {"id": "m5", "text": "Media runs on Jellyfin.", "state": "valid"}]},
-         "after": {"bank": "gary", "items": [
-             {"id": "m1", "text": "Alex uses Jellyfin, not Plex.", "state": "valid"},
-             {"id": "m5", "text": "Media runs on Jellyfin.", "state": "invalidated"}]},
-         "session_id": "s-note", "dream_id": 2, "note": "The same fact twice.", "undo": "partial",
-         "undone_at": None, "undone_by": None, "undo_note": "Undo makes the facts valid again if the memory engine still has them.",
-         "session_title": "Dream 27 Nov", "session_kind": "dream"},
-        {"id": 8, "at": NOW - 86400, "agent": "gary", "source": "live", "action": "lesson_added", "target": "#3",
-         "before": None, "after": [{"id": 3, "text": "Answer in English unless asked otherwise.", "status": "active"}],
-         "session_id": "s-tools", "dream_id": None, "note": "You said: answer in English.", "undo": "yes",
-         "undone_at": None, "undone_by": None, "session_title": "Why is the backup job slow?", "session_kind": "chat"}],
+        {
+            "id": 9,
+            "at": NOW - 7200,
+            "agent": "gary",
+            "source": "dreaming",
+            "action": "memory_merged",
+            "target": "m1, m5",
+            "before": {
+                "bank": "gary",
+                "items": [
+                    {"id": "m1", "text": "Alex uses Jellyfin, not Plex.", "state": "valid"},
+                    {"id": "m5", "text": "Media runs on Jellyfin.", "state": "valid"},
+                ],
+            },
+            "after": {
+                "bank": "gary",
+                "items": [
+                    {"id": "m1", "text": "Alex uses Jellyfin, not Plex.", "state": "valid"},
+                    {"id": "m5", "text": "Media runs on Jellyfin.", "state": "invalidated"},
+                ],
+            },
+            "session_id": "s-note",
+            "dream_id": 2,
+            "note": "The same fact twice.",
+            "undo": "partial",
+            "undone_at": None,
+            "undone_by": None,
+            "undo_note": "Undo makes the facts valid again if the memory engine still has them.",
+            "session_title": "Dream 27 Nov",
+            "session_kind": "dream",
+        },
+        {
+            "id": 8,
+            "at": NOW - 86400,
+            "agent": "gary",
+            "source": "live",
+            "action": "lesson_added",
+            "target": "#3",
+            "before": None,
+            "after": [
+                {"id": 3, "text": "Answer in English unless asked otherwise.", "status": "active"}
+            ],
+            "session_id": "s-tools",
+            "dream_id": None,
+            "note": "You said: answer in English.",
+            "undo": "yes",
+            "undone_at": None,
+            "undone_by": None,
+            "session_title": "Why is the backup job slow?",
+            "session_kind": "chat",
+        },
+    ],
     "dreams": [
-        {"id": 2, "agent": "gary", "started_at": NOW - 7300, "finished_at": NOW - 7200, "status": "done",
-         "sessions": 4, "requests": 6, "tokens": 18000, "session_id": "s-note",
-         "summary": "Merged two facts about media and kept one rule.", "error": None}],
-    "dreaming": False, "next_dream": NOW + 3600 * 9, "memory": True,
+        {
+            "id": 2,
+            "agent": "gary",
+            "started_at": NOW - 7300,
+            "finished_at": NOW - 7200,
+            "status": "done",
+            "sessions": 4,
+            "requests": 6,
+            "tokens": 18000,
+            "session_id": "s-note",
+            "summary": "Merged two facts about media and kept one rule.",
+            "error": None,
+        }
+    ],
+    "dreaming": False,
+    "next_dream": NOW + 3600 * 9,
+    "memory": True,
     "settings": {"live": True, "dream": True, "dream_at": "03:30", "dream_model": None},
 }
 
 
-MODELS = {"providers": [{"name": "claude", "access": "subscription", "models": [
-    "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]}],
-    "efforts": ["low", "medium", "high", "xhigh", "max"], "default_effort": "medium"}
+MODELS = {
+    "providers": [
+        {
+            "name": "claude",
+            "access": "subscription",
+            "models": [
+                "claude-fable-5-2",
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5",
+            ],
+        }
+    ],
+    "efforts": ["low", "medium", "high", "xhigh", "max"],
+    "default_effort": "medium",
+}
 EFFORTS = MODELS["efforts"]
 
 
@@ -600,9 +1163,17 @@ def month_daily():
         if time.localtime(stamp).tm_mon != today.tm_mon:
             break
         used = 0 if day > today.tm_mday or day % 6 == 0 else int(40e3 + (day * 7919 % 13) * 52e3)
-        days.append({"day": time.strftime("%Y-%m-%d", time.localtime(stamp)), "input_tokens": 0,
-                     "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "requests": 0,
-                     "total_tokens": used})
+        days.append(
+            {
+                "day": time.strftime("%Y-%m-%d", time.localtime(stamp)),
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+                "requests": 0,
+                "total_tokens": used,
+            }
+        )
     return days
 
 
@@ -648,12 +1219,23 @@ def make_graph(count=90):
     for i in range(count):
         topic = words[i % len(words)]
         day = 1 + (i * 7) % 27
-        nodes.append({"id": f"g{i}", "text": f"{topic}: fact number {i} about {topic.lower()}.",
-                      "fact_type": kinds[(i * 5) % 4], "date": f"2026-{10 + i % 2:02d}-{day:02d}",
-                      "mentioned_at": f"2026-{10 + i % 2:02d}-{day:02d}T10:00:00Z", "occurred_start": None,
-                      "entities": [topic], "tags": [], "proof_count": 1, "context": None,
-                      "document_id": None, "state": None,
-                      "links": {"semantic": 3, "temporal": 2, "entity": 1, "causal": 0}})
+        nodes.append(
+            {
+                "id": f"g{i}",
+                "text": f"{topic}: fact number {i} about {topic.lower()}.",
+                "fact_type": kinds[(i * 5) % 4],
+                "date": f"2026-{10 + i % 2:02d}-{day:02d}",
+                "mentioned_at": f"2026-{10 + i % 2:02d}-{day:02d}T10:00:00Z",
+                "occurred_start": None,
+                "entities": [topic],
+                "tags": [],
+                "proof_count": 1,
+                "context": None,
+                "document_id": None,
+                "state": None,
+                "links": {"semantic": 3, "temporal": 2, "entity": 1, "causal": 0},
+            }
+        )
     for i in range(count):
         for step in (len(words), 2 * len(words), 1):
             j = i + step
@@ -670,13 +1252,30 @@ GRAPH = make_graph()
 with open(Path(__file__).with_name("fake_themes.json")) as _file:
     _THEMES = json.load(_file)
 GARY_THEME = {
-    "gary_theme": 1, "name": "Gary", "author": "Gary", "description": "Warm glass over a dark ground, orange accent.",
-    "version": "1.0", "scheme": "dark",
-    "colors": {"bg": "#0d0a08", "accent": "#f2902b", "accent2": "#ffb35c", "text": "#efe9e3", "muted": "#9a9089",
-               "dim": "#6d655f", "ok": "#5bd68a", "wait": "#8f78f0", "err": "#ff7a66", "link": "#6cb1ff",
-               "panel": "#281e18", "glow": "#c9701f"},
+    "gary_theme": 1,
+    "name": "Gary",
+    "author": "Gary",
+    "description": "Warm glass over a dark ground, orange accent.",
+    "version": "1.0",
+    "scheme": "dark",
+    "colors": {
+        "bg": "#0d0a08",
+        "accent": "#f2902b",
+        "accent2": "#ffb35c",
+        "text": "#efe9e3",
+        "muted": "#9a9089",
+        "dim": "#6d655f",
+        "ok": "#5bd68a",
+        "wait": "#8f78f0",
+        "err": "#ff7a66",
+        "link": "#6cb1ff",
+        "panel": "#281e18",
+        "glow": "#c9701f",
+    },
     "fonts": {"sans": "jakarta", "mono": "geist", "display": "doto"},
-    "glass": {"opacity": 0.55, "blur": 22}, "radius": {"control": 10, "card": 14}, "pixels": {"glow": 1.0},
+    "glass": {"opacity": 0.55, "blur": 22},
+    "radius": {"control": 10, "card": 14},
+    "pixels": {"glow": 1.0},
 }
 # installed, in the order gary serve lists them: its own, the marketplace's, the files
 INSTALLED = [{"id": "gary", "source": "builtin", "theme": GARY_THEME}, *_THEMES["installed"]]
@@ -690,9 +1289,16 @@ FAILS_CHECKS = {
 THEME_STATE = {"market_down": False}
 THEME_FILES = Path(__file__).with_name("fake_theme_files")
 # the stored package of each theme with files, by its id (`owner/repo` as `owner~repo`)
-ASSET_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
-               ".css": "text/css; charset=utf-8"}
-THEME_ID = re.compile(r"^(file/[A-Za-z0-9._-]{1,60}|[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,60}){0,4})$")
+ASSET_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".css": "text/css; charset=utf-8",
+}
+THEME_ID = re.compile(
+    r"^(file/[A-Za-z0-9._-]{1,60}|[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}(/[A-Za-z0-9._-]{1,60}){0,4})$"
+)
 
 
 def theme_list():
@@ -705,7 +1311,9 @@ def theme_list():
 
 def package_rev(theme_id, sha):
     """The rev of a package as the fixture has it, or one made up for another commit (16 hex)."""
-    kept = next((e for e in _THEMES["installed"] if e["id"] == theme_id and e.get("sha") == sha), None)
+    kept = next(
+        (e for e in _THEMES["installed"] if e["id"] == theme_id and e.get("sha") == sha), None
+    )
     if kept and kept.get("rev"):
         return kept["rev"]
     return hashlib.sha1(f"{theme_id}@{sha}".encode()).hexdigest()[:16]
@@ -714,33 +1322,50 @@ def package_rev(theme_id, sha):
 def market_answer(query):
     have = {e["id"]: e for e in INSTALLED if e["source"] == "market"}
     q = " ".join(query.get("q", "").split()).lower()
-    found = [t for t in MARKET if not q or q in f"{t['name']} {t['author']} {t['description']}".lower()]
+    found = [
+        t for t in MARKET if not q or q in f"{t['name']} {t['author']} {t['description']}".lower()
+    ]
     if query.get("sort") == "top":
         found = sorted(found, key=lambda t: -t["installs"])
-    themes = [{**t, "installed": t["id"] in have, "update": t["id"] in have and have[t["id"]].get("sha") != t["sha"]}
-              for t in found]
+    themes = [
+        {
+            **t,
+            "installed": t["id"] in have,
+            "update": t["id"] in have and have[t["id"]].get("sha") != t["sha"],
+        }
+        for t in found
+    ]
     return {"themes": themes, "total": len(themes)}
 
 
-# --- artifacts (API 15), in gary serve's shape ------------------------------------------------------
+# --- artifacts (API 15), in gary serve's shape ----------------------------------------------
 
 TIMER = """<!doctype html>
 <html><head><meta charset="utf-8"><title>Focus timer</title>
 <style>
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0a08;color:#efe9e3;font:16px system-ui,sans-serif}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0a08;\
+color:#efe9e3;font:16px system-ui,sans-serif}
 .box{text-align:center}.t{font:600 64px ui-monospace,monospace;color:#f2902b;letter-spacing:2px}
-button{margin:14px 6px 0;padding:8px 18px;border:0;border-radius:10px;background:#efe9e3;color:#1b1714;font-weight:600}
+button{margin:14px 6px 0;padding:8px 18px;border:0;border-radius:10px;background:#efe9e3;\
+color:#1b1714;font-weight:600}
 p{color:#9a9089}
 </style></head><body><div class="box"><p>Focus</p><div class="t" id="t">25:00</div>
 <button id="go">Start</button><button id="reset">Reset</button></div>
 <script>
 let left = 25 * 60, timer = null;
-const show = () => { document.getElementById('t').textContent = String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0'); };
-document.getElementById('go').onclick = () => { if (timer) return; timer = setInterval(() => { left = Math.max(0, left - 1); show(); }, 1000); };
-document.getElementById('reset').onclick = () => { clearInterval(timer); timer = null; left = 25 * 60; show(); };
+const show = () => { document.getElementById('t').textContent = \
+String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0'); };
+document.getElementById('go').onclick = () => { if (timer) return; \
+timer = setInterval(() => { left = Math.max(0, left - 1); show(); }, 1000); };
+document.getElementById('reset').onclick = () => { clearInterval(timer); timer = null; \
+left = 25 * 60; show(); };
 </script></body></html>
 """
-BREAK = TIMER.replace("<p>Focus</p>", "<p>Short break</p>").replace("25:00", "05:00").replace("25 * 60", "5 * 60")
+BREAK = (
+    TIMER.replace("<p>Focus</p>", "<p>Short break</p>")
+    .replace("25:00", "05:00")
+    .replace("25 * 60", "5 * 60")
+)
 DOC = """# Release plan
 
 A short plan for shipping the next version.
@@ -762,7 +1387,8 @@ A short plan for shipping the next version.
 | Tue | soak |
 | Wed | ship |
 """
-CODE = """# backup.py: copy a SQLite database safely while it is in use. Run: python backup.py src.db out.db
+CODE = """# backup.py: copy a SQLite database safely while it is in use. \
+Run: python backup.py src.db out.db
 import sqlite3
 import sys
 
@@ -780,10 +1406,13 @@ if __name__ == "__main__":
 """
 SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" width="480" height="320">
 <rect width="240" height="160" rx="18" fill="#16100c"/>
-<g fill="#f2902b"><rect x="30" y="90" width="22" height="40" rx="4"/><rect x="66" y="60" width="22" height="70" rx="4"/>
-<rect x="102" y="74" width="22" height="56" rx="4"/><rect x="138" y="40" width="22" height="90" rx="4"/>
+<g fill="#f2902b"><rect x="30" y="90" width="22" height="40" rx="4"/>\
+<rect x="66" y="60" width="22" height="70" rx="4"/>
+<rect x="102" y="74" width="22" height="56" rx="4"/>\
+<rect x="138" y="40" width="22" height="90" rx="4"/>
 <rect x="174" y="52" width="22" height="78" rx="4" fill="#ffb35c"/></g>
-<text x="30" y="30" fill="#efe9e3" font-family="sans-serif" font-size="14">Turns per day</text></svg>
+<text x="30" y="30" fill="#efe9e3" font-family="sans-serif" font-size="14">\
+Turns per day</text></svg>
 """
 CHECKLIST = """# Acme migration checklist
 
@@ -795,13 +1424,17 @@ SHELL = """#!/bin/sh
 # prune Docker images no running stack uses, older than 30 days
 docker image prune -a --filter 'until=720h' --force
 """
-RAW_CSP = ("sandbox allow-scripts allow-popups allow-forms; default-src 'none'; "
-           "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
-           "font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; "
-           "base-uri 'none'")
-SVG_FRAME = ('<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;'
-             "background:#120d0a}body{display:grid;place-items:center}body>svg{max-width:100%;"
-             "max-height:100vh;width:auto;height:auto}</style>")
+RAW_CSP = (
+    "sandbox allow-scripts allow-popups allow-forms; default-src 'none'; "
+    "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; "
+    "font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; "
+    "base-uri 'none'"
+)
+SVG_FRAME = (
+    '<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;'
+    "background:#120d0a}body{display:grid;place-items:center}body>svg{max-width:100%;"
+    "max-height:100vh;width:auto;height:auto}</style>"
+)
 
 
 def excerpt(kind, content, limit=160):
@@ -820,35 +1453,77 @@ def excerpt(kind, content, limit=160):
 
 def sig(artifact_id):
     """gary serve's signed /raw link: a MAC of the id under the token."""
-    return hmac.new(TOKEN.encode(), f"artifact-raw:{artifact_id}".encode(), "sha256").hexdigest()[:32]
+    return hmac.new(TOKEN.encode(), f"artifact-raw:{artifact_id}".encode(), "sha256").hexdigest()[
+        :32
+    ]
 
 
-def artifact(aid, title, kind, versions, session_id, agent="gary", language="", ago=600, pinned=False):
+def artifact(
+    aid, title, kind, versions, session_id, agent="gary", language="", ago=600, pinned=False
+):
     """One artifact with its versions: (content, seconds ago it was saved), oldest first."""
-    return {"id": aid, "session_id": session_id, "agent": agent, "title": title, "kind": kind,
-            "language": language, "created_at": NOW - versions[0][1] - ago, "pinned_at": NOW - 100 if pinned else None,
-            "contents": [c for c, _ in versions], "saved": [NOW - t - ago for _, t in versions]}
+    return {
+        "id": aid,
+        "session_id": session_id,
+        "agent": agent,
+        "title": title,
+        "kind": kind,
+        "language": language,
+        "created_at": NOW - versions[0][1] - ago,
+        "pinned_at": NOW - 100 if pinned else None,
+        "contents": [c for c, _ in versions],
+        "saved": [NOW - t - ago for _, t in versions],
+    }
 
 
 ARTIFACTS = [
     artifact("art-52a5a17a", "Focus timer", "html", [(TIMER, 60), (BREAK, 0)], "s-art", ago=40),
     artifact("art-7472f1f1", "Release plan", "markdown", [(DOC, 0)], "s-art", ago=120, pinned=True),
-    artifact("art-6ed61233", "SQLite backup", "code", [(CODE, 0)], "s-art", language="python", ago=200),
+    artifact(
+        "art-6ed61233", "SQLite backup", "code", [(CODE, 0)], "s-art", language="python", ago=200
+    ),
     artifact("art-4b42b441", "Turns per day", "svg", [(SVG, 0)], "s-tools", ago=4000),
-    artifact("art-1c9e2d70", "Acme migration checklist", "markdown", [(CHECKLIST, 0)], "s-long",
-             agent="merlin", ago=90000),
-    artifact("art-0f3b8a11", "Prune old images", "code", [(SHELL, 0)], "s-gone", language="shell", ago=300000),
+    artifact(
+        "art-1c9e2d70",
+        "Acme migration checklist",
+        "markdown",
+        [(CHECKLIST, 0)],
+        "s-long",
+        agent="merlin",
+        ago=90000,
+    ),
+    artifact(
+        "art-0f3b8a11",
+        "Prune old images",
+        "code",
+        [(SHELL, 0)],
+        "s-gone",
+        language="shell",
+        ago=300000,
+    ),
 ]
 
 
 def artifact_json(a, head=False):
-    """gary serve's `_artifact_json`: the newest version's facts, an excerpt and the signed raw path."""
+    """gary serve's `_artifact_json`: the newest version's facts, an excerpt and the signed
+    raw path."""
     content = a["contents"][-1]
-    data = {"id": a["id"], "session_id": a["session_id"], "agent": a["agent"], "title": a["title"],
-            "kind": a["kind"], "language": a["language"], "created_at": a["created_at"],
-            "updated_at": a["saved"][-1], "pinned_at": a["pinned_at"], "version": len(a["contents"]),
-            "size": len(content.encode()), "pinned": a["pinned_at"] is not None,
-            "versions": len(a["contents"]), "excerpt": excerpt(a["kind"], content)}
+    data = {
+        "id": a["id"],
+        "session_id": a["session_id"],
+        "agent": a["agent"],
+        "title": a["title"],
+        "kind": a["kind"],
+        "language": a["language"],
+        "created_at": a["created_at"],
+        "updated_at": a["saved"][-1],
+        "pinned_at": a["pinned_at"],
+        "version": len(a["contents"]),
+        "size": len(content.encode()),
+        "pinned": a["pinned_at"] is not None,
+        "versions": len(a["contents"]),
+        "excerpt": excerpt(a["kind"], content),
+    }
     if head:
         data["head"] = "\n".join(content.splitlines()[:14])
     data["raw"] = f"/v1/artifacts/{a['id']}/raw?sig={sig(a['id'])}"
@@ -871,57 +1546,124 @@ def make_artifact_call(call_id, title, kind, content, language=""):
     if language:
         input_["language"] = language
     word = language if kind == "code" else kind
-    return {"type": "tool_use", "id": call_id, "name": "artifact", "input": input_,
-            "summary": f"create {word}: {title}"}
+    return {
+        "type": "tool_use",
+        "id": call_id,
+        "name": "artifact",
+        "input": input_,
+        "summary": f"create {word}: {title}",
+    }
 
 
 def made_text(a, number, action="Created"):
     size = len(a["contents"][number - 1].encode())
     nice = f"{size} B" if size < 1024 else f"{size / 1024:.1f} KB"
     lang = f", {a['language']}" if a["kind"] == "code" and a["language"] else ""
-    tail = ("The owner sees it in the panel next to the chat; don't paste the content into your answer."
-            if action == "Created" else "The panel shows the new version.")
-    return f'{action} artifact {a["id"]} v{number}: "{a["title"]}" ({a["kind"]}{lang}, {nice}). {tail}'
+    tail = (
+        "The owner sees it in the panel next to the chat; don't paste the content into your answer."
+        if action == "Created"
+        else "The panel shows the new version."
+    )
+    return (
+        f'{action} artifact {a["id"]} v{number}: "{a["title"]}" ({a["kind"]}{lang}, {nice}). {tail}'
+    )
 
 
 SESSIONS.insert(1, session("s-art", "A focus timer and the release plan", ago=30))
 _timer, _doc, _code = ARTIFACTS[0], ARTIFACTS[1], ARTIFACTS[2]
 MESSAGES["s-art"] = [
-    {"role": "user", "content": [text("Make me a small focus timer page, and write up the release plan.")]},
-    {"role": "assistant", "content": [text("Here is the timer."),
-                                      make_artifact_call("c-art1", "Focus timer", "html", TIMER)]},
+    {
+        "role": "user",
+        "content": [text("Make me a small focus timer page, and write up the release plan.")],
+    },
+    {
+        "role": "assistant",
+        "content": [
+            text("Here is the timer."),
+            make_artifact_call("c-art1", "Focus timer", "html", TIMER),
+        ],
+    },
     {"role": "user", "content": [tool_result("c-art1", made_text(_timer, 1))]},
-    {"role": "assistant", "content": [text("And the plan:"),
-                                      make_artifact_call("c-art2", "Release plan", "markdown", DOC)]},
+    {
+        "role": "assistant",
+        "content": [
+            text("And the plan:"),
+            make_artifact_call("c-art2", "Release plan", "markdown", DOC),
+        ],
+    },
     {"role": "user", "content": [tool_result("c-art2", made_text(_doc, 1))]},
     {"role": "assistant", "content": [text("Both are in Artifacts. Want a backup script too?")]},
     {"role": "user", "content": [text("Yes, and make the timer a 5 minute break.")]},
-    {"role": "assistant", "content": [
-        make_artifact_call("c-art3", "SQLite backup", "code", CODE, language="python"),
-        {"type": "tool_use", "id": "c-art4", "name": "artifact",
-         "input": {"action": "update", "id": "art-52a5a17a",
-                   "edits": [{"old": "25:00", "new": "05:00"}, {"old": "25 * 60", "new": "5 * 60"}]},
-         "summary": "update art-52a5a17a (2 edits)"}]},
-    {"role": "user", "content": [tool_result("c-art3", made_text(_code, 1)),
-                                 tool_result("c-art4", made_text(_timer, 2, "Updated"))]},
-    {"role": "assistant", "content": [text("Done: the script is there, and the timer is a **5 minute** break now.")]},
+    {
+        "role": "assistant",
+        "content": [
+            make_artifact_call("c-art3", "SQLite backup", "code", CODE, language="python"),
+            {
+                "type": "tool_use",
+                "id": "c-art4",
+                "name": "artifact",
+                "input": {
+                    "action": "update",
+                    "id": "art-52a5a17a",
+                    "edits": [
+                        {"old": "25:00", "new": "05:00"},
+                        {"old": "25 * 60", "new": "5 * 60"},
+                    ],
+                },
+                "summary": "update art-52a5a17a (2 edits)",
+            },
+        ],
+    },
+    {
+        "role": "user",
+        "content": [
+            tool_result("c-art3", made_text(_code, 1)),
+            tool_result("c-art4", made_text(_timer, 2, "Updated")),
+        ],
+    },
+    {
+        "role": "assistant",
+        "content": [text("Done: the script is there, and the timer is a **5 minute** break now.")],
+    },
 ]
 
 
 # Review after build and next steps (API 20): a coupon change, reviewed, fixed and reviewed again.
 REVIEW_FILES = ["shop/checkout.py", "tests/test_coupons.py"]
 FINDINGS = [
-    {"severity": "blocker", "file": "shop/checkout.py", "line": 42,
-     "problem": "An unknown code falls back to a discount of 1.0, so the whole order is free.",
-     "fix": "Return 0.0 for a code that is not in COUPONS."},
-    {"severity": "should", "file": "tests/test_coupons.py", "line": 0,
-     "problem": "No test for an unknown or an expired code.", "fix": "Add one for each."},
-    {"severity": "nit", "file": "shop/checkout.py", "line": 12,
-     "problem": "COUPONS could be a frozenset.", "fix": ""},
+    {
+        "severity": "blocker",
+        "file": "shop/checkout.py",
+        "line": 42,
+        "problem": "An unknown code falls back to a discount of 1.0, so the whole order is free.",
+        "fix": "Return 0.0 for a code that is not in COUPONS.",
+    },
+    {
+        "severity": "should",
+        "file": "tests/test_coupons.py",
+        "line": 0,
+        "problem": "No test for an unknown or an expired code.",
+        "fix": "Add one for each.",
+    },
+    {
+        "severity": "nit",
+        "file": "shop/checkout.py",
+        "line": 12,
+        "problem": "COUPONS could be a frozenset.",
+        "fix": "",
+    },
 ]
 STEPS = [
-    {"label": "Run quality gate", "prompt": "the coupon change in shop/checkout.py", "action": "quality_gate"},
-    {"label": "Show the diff", "prompt": "Show me the whole diff of the coupon change.", "action": ""},
+    {
+        "label": "Run quality gate",
+        "prompt": "the coupon change in shop/checkout.py",
+        "action": "quality_gate",
+    },
+    {
+        "label": "Show the diff",
+        "prompt": "Show me the whole diff of the coupon change.",
+        "action": "",
+    },
 ]
 # what a quality gate step sends the model: the daemon's fixed gate prompt (gary/agent/gate.py)
 # with the step's prompt appended; a stand-in for the first part
@@ -930,51 +1672,96 @@ GATE_PROMPT = "Run the quality gate on what was just changed, before it goes to 
 
 def review(round_no, verdict, findings, fixing):
     """One entry of meta.reviews, as the daemon stores it after a review_finished."""
-    return {"round": round_no, "verdict": verdict, "findings": findings, "error": "", "files": REVIEW_FILES,
-            "fixing": fixing}
+    return {
+        "round": round_no,
+        "verdict": verdict,
+        "findings": findings,
+        "error": "",
+        "files": REVIEW_FILES,
+        "fixing": fixing,
+    }
 
 
 def fix_message(round_no, findings):
     """The automatic message of a fix round (gary/agent/review.py fix_message)."""
-    lines = [f"[Review] An independent reviewer checked your change (round {round_no}) and found:", ""]
+    lines = [
+        f"[Review] An independent reviewer checked your change (round {round_no}) and found:",
+        "",
+    ]
     fixable = [f for f in findings if f["severity"] in ("blocker", "should")]
     for n, f in enumerate(fixable, start=1):
         place = f"{f['file']}:{f['line']}" if f["line"] else f["file"]
         lines.append(f"{n}. [{f['severity']}] {place}: {f['problem']}")
         if f["fix"]:
             lines.append(f"   Fix: {f['fix']}")
-    lines += ["", "Fix these, check the result, and say briefly what you changed. If a finding is wrong, "
-              "say why instead of changing the code."]
+    lines += [
+        "",
+        "Fix these, check the result, and say briefly what you changed. If a finding is wrong, "
+        "say why instead of changing the code.",
+    ]
     return "\n".join(lines)
 
 
 SESSIONS.insert(1, session("s-review", "Add coupon codes to checkout", ago=10))
 MESSAGES["s-review"] = [
     {"role": "user", "content": [text("Add coupon codes to checkout, with a test.")]},
-    {"role": "assistant", "content": [
-        text("I will add the coupons and the discount, then a test."),
-        tool_use("w1", "patch_file", "shop/checkout.py"),
-        tool_use("w2", "write_file", "tests/test_coupons.py"),
-        tool_use("w3", "terminal", "pytest -q tests/test_coupons.py")]},
-    {"role": "user", "content": [tool_result("w1", "Patched shop/checkout.py"),
-                                 tool_result("w2", "Wrote tests/test_coupons.py"),
-                                 tool_result("w3", "2 passed in 0.04s")]},
-    {"role": "assistant", "content": [text("Coupons work: `SAVE10` takes 10% off, and the test passes.")],
-     "meta": {"model": "claude/claude-opus-5-5", "reviews": [review(1, "fix", FINDINGS, True)]}},
-    {"role": "user", "content": [text(fix_message(1, FINDINGS))],
-     "meta": {"auto": "review", "round": 1, "findings": 2}},
-    {"role": "assistant", "content": [
-        tool_use("p1", "patch_file", "shop/checkout.py"),
-        tool_use("p2", "patch_file", "tests/test_coupons.py"),
-        tool_use("p3", "terminal", "pytest -q tests/test_coupons.py")]},
-    {"role": "user", "content": [tool_result("p1", "Patched shop/checkout.py"),
-                                 tool_result("p2", "Patched tests/test_coupons.py"),
-                                 tool_result("p3", "4 passed in 0.05s")]},
-    {"role": "assistant", "content": [text(
-        "Fixed both: an unknown code now gives no discount, and the test covers unknown and expired "
-        "codes. I left the frozenset nit as it is.")],
-     "meta": {"model": "claude/claude-opus-5-5", "reviews": [review(2, "pass", [], False)],
-              "suggestions": STEPS}},
+    {
+        "role": "assistant",
+        "content": [
+            text("I will add the coupons and the discount, then a test."),
+            tool_use("w1", "patch_file", "shop/checkout.py"),
+            tool_use("w2", "write_file", "tests/test_coupons.py"),
+            tool_use("w3", "terminal", "pytest -q tests/test_coupons.py"),
+        ],
+    },
+    {
+        "role": "user",
+        "content": [
+            tool_result("w1", "Patched shop/checkout.py"),
+            tool_result("w2", "Wrote tests/test_coupons.py"),
+            tool_result("w3", "2 passed in 0.04s"),
+        ],
+    },
+    {
+        "role": "assistant",
+        "content": [text("Coupons work: `SAVE10` takes 10% off, and the test passes.")],
+        "meta": {"model": "claude/claude-opus-5-5", "reviews": [review(1, "fix", FINDINGS, True)]},
+    },
+    {
+        "role": "user",
+        "content": [text(fix_message(1, FINDINGS))],
+        "meta": {"auto": "review", "round": 1, "findings": 2},
+    },
+    {
+        "role": "assistant",
+        "content": [
+            tool_use("p1", "patch_file", "shop/checkout.py"),
+            tool_use("p2", "patch_file", "tests/test_coupons.py"),
+            tool_use("p3", "terminal", "pytest -q tests/test_coupons.py"),
+        ],
+    },
+    {
+        "role": "user",
+        "content": [
+            tool_result("p1", "Patched shop/checkout.py"),
+            tool_result("p2", "Patched tests/test_coupons.py"),
+            tool_result("p3", "4 passed in 0.05s"),
+        ],
+    },
+    {
+        "role": "assistant",
+        "content": [
+            text(
+                "Fixed both: an unknown code now gives no discount, and the test covers unknown "
+                "and expired codes. I left the frozenset nit as it is."
+            )
+        ],
+        "meta": {
+            "model": "claude/claude-opus-5-5",
+            "reviews": [review(2, "pass", [], False)],
+            "suggestions": STEPS,
+        },
+    },
 ]
 
 
@@ -983,20 +1770,72 @@ def review_turn():
     return [
         (0.0, {"type": "step_started", "model": "claude/claude-opus-5-5"}),
         (0.5, {"type": "text_delta", "text": "Adding the coupons now."}),
-        (0.3, {"type": "tool_started", "id": "r1", "name": "patch_file", "summary": "shop/checkout.py"}),
-        (0.4, {"type": "tool_finished", "id": "r1", "name": "patch_file", "is_error": False, "seconds": 0.1,
-               "preview": "Patched shop/checkout.py"}),
+        (
+            0.3,
+            {
+                "type": "tool_started",
+                "id": "r1",
+                "name": "patch_file",
+                "summary": "shop/checkout.py",
+            },
+        ),
+        (
+            0.4,
+            {
+                "type": "tool_finished",
+                "id": "r1",
+                "name": "patch_file",
+                "is_error": False,
+                "seconds": 0.1,
+                "preview": "Patched shop/checkout.py",
+            },
+        ),
         (0.4, {"type": "text_delta", "text": "\n\nCoupons work: `SAVE10` takes 10% off."}),
         (0.3, {"type": "review_started", "round": 1, "files": REVIEW_FILES}),
-        (2.0, {"type": "review_finished", "round": 1, "verdict": "fix", "findings": FINDINGS, "error": "",
-               "fixing": True}),
-        (0.4, {"type": "tool_started", "id": "r2", "name": "patch_file", "summary": "shop/checkout.py"}),
-        (0.4, {"type": "tool_finished", "id": "r2", "name": "patch_file", "is_error": False, "seconds": 0.1,
-               "preview": "Patched shop/checkout.py"}),
+        (
+            2.0,
+            {
+                "type": "review_finished",
+                "round": 1,
+                "verdict": "fix",
+                "findings": FINDINGS,
+                "error": "",
+                "fixing": True,
+            },
+        ),
+        (
+            0.4,
+            {
+                "type": "tool_started",
+                "id": "r2",
+                "name": "patch_file",
+                "summary": "shop/checkout.py",
+            },
+        ),
+        (
+            0.4,
+            {
+                "type": "tool_finished",
+                "id": "r2",
+                "name": "patch_file",
+                "is_error": False,
+                "seconds": 0.1,
+                "preview": "Patched shop/checkout.py",
+            },
+        ),
         (0.4, {"type": "text_delta", "text": "Fixed: an unknown code now gives no discount."}),
         (0.3, {"type": "review_started", "round": 2, "files": REVIEW_FILES}),
-        (1.5, {"type": "review_finished", "round": 2, "verdict": "pass", "findings": [], "error": "",
-               "fixing": False}),
+        (
+            1.5,
+            {
+                "type": "review_finished",
+                "round": 2,
+                "verdict": "pass",
+                "findings": [],
+                "error": "",
+                "fixing": False,
+            },
+        ),
         (0.1, {"type": "suggestions", "steps": STEPS}),
         (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
         (0.1, {"type": "stream_end"}),
@@ -1009,12 +1848,44 @@ def gate_turn():
     return [
         (0.0, {"type": "step_started", "model": "claude/claude-opus-5-5"}),
         (0.4, {"type": "tool_started", "id": "g1", "name": "terminal", "summary": "pytest -q"}),
-        (0.8, {"type": "tool_finished", "id": "g1", "name": "terminal", "is_error": False, "seconds": 0.8,
-               "preview": "212 passed in 3.10s"}),
-        (0.3, {"type": "tool_started", "id": "g2", "name": "delegate", "summary": "review the coupon diff"}),
-        (1.2, {"type": "tool_finished", "id": "g2", "name": "delegate", "is_error": False, "seconds": 1.2,
-               "preview": "No blockers."}),
-        (0.4, {"type": "text_delta", "text": "- Tests: pass\n- Review: pass\n- Build: pass\n- Smoke test: pass"}),
+        (
+            0.8,
+            {
+                "type": "tool_finished",
+                "id": "g1",
+                "name": "terminal",
+                "is_error": False,
+                "seconds": 0.8,
+                "preview": "212 passed in 3.10s",
+            },
+        ),
+        (
+            0.3,
+            {
+                "type": "tool_started",
+                "id": "g2",
+                "name": "delegate",
+                "summary": "review the coupon diff",
+            },
+        ),
+        (
+            1.2,
+            {
+                "type": "tool_finished",
+                "id": "g2",
+                "name": "delegate",
+                "is_error": False,
+                "seconds": 1.2,
+                "preview": "No blockers.",
+            },
+        ),
+        (
+            0.4,
+            {
+                "type": "text_delta",
+                "text": "- Tests: pass\n- Review: pass\n- Build: pass\n- Smoke test: pass",
+            },
+        ),
         (0.1, {"type": "suggestions", "steps": deploy}),
         (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
         (0.1, {"type": "stream_end"}),
@@ -1062,10 +1933,22 @@ def detail(s):
     messages = MESSAGES.get(s["id"], [])
     tokens = CONTEXT.get(s["id"], 18_400)
     compact_at = int(WINDOW * CONFIG["compression"]["threshold"])
-    out = {**s, "message_count": len(messages), "context_tokens": tokens, "context_window": WINDOW,
-           "compact_at": compact_at, "running": s["running"],
-           "usage": {"input_tokens": 1200, "output_tokens": 300, "cache_read_tokens": 18000,
-                     "cache_write_tokens": 0, "requests": 3, "total_tokens": 19500}}
+    out = {
+        **s,
+        "message_count": len(messages),
+        "context_tokens": tokens,
+        "context_window": WINDOW,
+        "compact_at": compact_at,
+        "running": s["running"],
+        "usage": {
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "cache_read_tokens": 18000,
+            "cache_write_tokens": 0,
+            "requests": 3,
+            "total_tokens": 19500,
+        },
+    }
     if SHOWN_API["level"] >= 32:
         out["compacting"] = s["id"] in COMPACTING
         out["compact_due"] = CONFIG["compression"]["enabled"] and tokens >= compact_at
@@ -1106,9 +1989,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"clips": [], "on": CONFIG["voice"]["keep_clips"]})
         if rest == ["traces"] and method == "GET":
             listed = sorted(TRACES.items(), key=lambda item: item[1]["modified"], reverse=True)
-            return self.send_json({"traces": [
-                {"id": trace_id, "bytes": len(json.dumps(kept["events"])), "modified": kept["modified"]}
-                for trace_id, kept in listed]})
+            return self.send_json(
+                {
+                    "traces": [
+                        {
+                            "id": trace_id,
+                            "bytes": len(json.dumps(kept["events"])),
+                            "modified": kept["modified"],
+                        }
+                        for trace_id, kept in listed
+                    ]
+                }
+            )
         if not CONFIG["voice"]["enabled"]:
             return self.send_json({"error": VOICE_OFF}, 409)
         if not CONFIG["secrets"].get("ELEVENLABS_API_KEY"):
@@ -1123,8 +2015,15 @@ class Handler(BaseHTTPRequestHandler):
             kind = (self.headers.get("content-type") or "").split(";")[0].strip().lower()
             if kind not in VOICE_TYPES:
                 return self.send_json(
-                    {"error": "That audio is not a format Gary reads. Send webm, ogg, mp4, mpeg or wav."}, 415)
-            return self.send_json({"text": "What is in the backup folder?", "language": "en", "ms": 412})
+                    {
+                        "error": "That audio is not a format Gary reads. "
+                        "Send webm, ogg, mp4, mpeg or wav."
+                    },
+                    415,
+                )
+            return self.send_json(
+                {"text": "What is in the backup folder?", "language": "en", "ms": 412}
+            )
         if rest == ["speak"] and method == "POST":
             asked = json.loads(body or b"{}")
             text = asked.get("text")
@@ -1132,8 +2031,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "text must be 1 to 3000 characters."}, 400)
             # the language he set wins, else the one his words were heard in (checked only then)
             language = asked.get("language") or ""
-            if not CONFIG["voice"]["language"] and language and (
-                    not isinstance(language, str) or not LANGUAGE.fullmatch(language.strip())):
+            if (
+                not CONFIG["voice"]["language"]
+                and language
+                and (not isinstance(language, str) or not LANGUAGE.fullmatch(language.strip()))
+            ):
                 return self.send_json({"error": "language is a short code such as en or no."}, 400)
             self.send_response(200)
             self.send_header("content-type", "audio/mpeg")
@@ -1176,7 +2078,8 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 time.sleep(delay)
                 self.wfile.write(
-                    f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+                    f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
+                )
                 self.wfile.flush()
             if script is LIVE:
                 # the approval waits: keep the stream open until it is answered
@@ -1187,7 +2090,8 @@ class Handler(BaseHTTPRequestHandler):
                     seq += 1
                     time.sleep(delay)
                     self.wfile.write(
-                        f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+                        f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
+                    )
                     self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -1214,11 +2118,21 @@ class Handler(BaseHTTPRequestHandler):
                 if now != was and SHOWN_API["level"] >= 32:
                     was = now
                     seq += 1
-                    event = {"type": "compaction_started"} if now else {
-                        "type": "compaction_ended",
-                        "result": {"tokens_before": 18_400, "tokens_after": 6_100, "summarized": True}}
+                    event = (
+                        {"type": "compaction_started"}
+                        if now
+                        else {
+                            "type": "compaction_ended",
+                            "result": {
+                                "tokens_before": 18_400,
+                                "tokens_after": 6_100,
+                                "summarized": True,
+                            },
+                        }
+                    )
                     self.wfile.write(
-                        f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+                        f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
+                    )
                     self.wfile.flush()
                     idle = 0
                 time.sleep(0.05)
@@ -1238,10 +2152,17 @@ class Handler(BaseHTTPRequestHandler):
         with the real route's headers and words."""
         theme_id, name = query.get("id", ""), query.get("name", "")
         if not theme_id or not name:
-            return self.send_json({"error": "Say which theme and which of its files: ?id=...&name=..."}, 400)
+            return self.send_json(
+                {"error": "Say which theme and which of its files: ?id=...&name=..."}, 400
+            )
         if not THEME_ID.match(theme_id) and theme_id != "gary":
             return self.send_json(
-                {"error": "That is not a theme id. Use owner/repo, owner/repo/folder or file/name."}, 400)
+                {
+                    "error": "That is not a theme id. "
+                    "Use owner/repo, owner/repo/folder or file/name."
+                },
+                400,
+            )
         entry = next((e for e in INSTALLED if e["id"] == theme_id), None)
         theme = (entry or {}).get("theme") or {}
         listed = [theme.get("css") or "", *theme.get("assets", [])]
@@ -1268,8 +2189,13 @@ class Handler(BaseHTTPRequestHandler):
             if entry is None:
                 return self.send_json({"error": "No theme with that id is installed."}, 404)
             if entry.get("problem"):
-                return self.send_json({"error": "That theme no longer passes the checks, so it cannot be used: "
-                                                + entry["problem"]}, 409)
+                return self.send_json(
+                    {
+                        "error": "That theme no longer passes the checks, so it cannot be used: "
+                        + entry["problem"]
+                    },
+                    409,
+                )
             CONFIG["appearance"]["theme"] = entry["id"]
             return self.send_json(theme_list())
         if method == "POST" and route == ["install"]:
@@ -1277,23 +2203,45 @@ class Handler(BaseHTTPRequestHandler):
             sha = body.get("sha")
             if not THEME_ID.match(theme_id) or theme_id.startswith("file/"):
                 return self.send_json(
-                    {"error": "That is not a theme id. Use owner/repo, owner/repo/folder or file/name."}, 400)
+                    {
+                        "error": "That is not a theme id. "
+                        "Use owner/repo, owner/repo/folder or file/name."
+                    },
+                    400,
+                )
             if sha is not None and not re.fullmatch(r"[0-9a-f]{40}", str(sha)):
-                return self.send_json({"error": "sha must be the 40 character commit id, in hex."}, 400)
+                return self.send_json(
+                    {"error": "sha must be the 40 character commit id, in hex."}, 400
+                )
             if theme_id in FAILS_CHECKS:
-                return self.send_json({"error": "That theme does not pass Gary's checks.",
-                                       "errors": FAILS_CHECKS[theme_id]}, 422)
+                return self.send_json(
+                    {
+                        "error": "That theme does not pass Gary's checks.",
+                        "errors": FAILS_CHECKS[theme_id],
+                    },
+                    422,
+                )
             listed = next((t for t in MARKET if t["id"] == theme_id), None)
             if listed is None:
-                return self.send_json({"error": "GitHub has no such repository, or no gary-theme.json in it."}, 404)
-            entry = {"id": theme_id, "source": "market", "theme": listed["theme"], "repo": listed["repo"],
-                     "path": listed["path"], "sha": sha or listed["sha"],
-                     "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+                return self.send_json(
+                    {"error": "GitHub has no such repository, or no gary-theme.json in it."}, 404
+                )
+            entry = {
+                "id": theme_id,
+                "source": "market",
+                "theme": listed["theme"],
+                "repo": listed["repo"],
+                "path": listed["path"],
+                "sha": sha or listed["sha"],
+                "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
             if listed["theme"].get("css") or listed["theme"].get("assets"):
                 entry["rev"] = package_rev(theme_id, entry["sha"])
             at = next((i for i, e in enumerate(INSTALLED) if e["id"] == theme_id), None)
             if at is None:
-                files = next((i for i, e in enumerate(INSTALLED) if e["source"] == "file"), len(INSTALLED))
+                files = next(
+                    (i for i, e in enumerate(INSTALLED) if e["source"] == "file"), len(INSTALLED)
+                )
                 INSTALLED.insert(files, entry)
             else:
                 INSTALLED[at] = entry
@@ -1307,12 +2255,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "sort is new or top."}, 400)
             answer = market_answer(query)
             if THEME_STATE["market_down"]:
-                return self.send_json({"error": "The marketplace answered with error 503.", **answer, "stale": True}, 502)
+                return self.send_json(
+                    {"error": "The marketplace answered with error 503.", **answer, "stale": True},
+                    502,
+                )
             return self.send_json(answer)
         if method == "DELETE" and route:
             theme_id = "/".join(route)
             if theme_id == "gary":
-                return self.send_json({"error": "Gary's own theme is built in and cannot be removed."}, 409)
+                return self.send_json(
+                    {"error": "Gary's own theme is built in and cannot be removed."}, 409
+                )
             entry = next((e for e in INSTALLED if e["id"] == theme_id), None)
             if entry is None:
                 return self.send_json({"error": "No theme with that id is installed."}, 404)
@@ -1320,27 +2273,42 @@ class Handler(BaseHTTPRequestHandler):
             if CONFIG["appearance"]["theme"] == theme_id:
                 CONFIG["appearance"]["theme"] = "gary"
             return self.send_json({**theme_list(), "deleted": theme_id})
-        return self.send_json({"error": f"{method} /v1/themes/{'/'.join(route)} is not in the fake daemon"}, 404)
+        return self.send_json(
+            {"error": f"{method} /v1/themes/{'/'.join(route)} is not in the fake daemon"}, 404
+        )
 
     def artifacts(self, method, route, query, body):
         """GET /v1/artifacts and /v1/artifacts/{id}, PATCH, DELETE, /raw, as gary serve answers."""
         if not route and method == "GET":
             kind = query.get("kind") or ""
             if kind and kind not in ("html", "svg", "markdown", "code"):
-                return self.send_json({"error": "kind must be one of html, svg, markdown, code"}, 400)
+                return self.send_json(
+                    {"error": "kind must be one of html, svg, markdown, code"}, 400
+                )
             q = (query.get("q") or "").strip().lower()
-            found = [a for a in ARTIFACTS
-                     if (not kind or a["kind"] == kind)
-                     and (not q or q in a["title"].lower() or q in a["contents"][-1].lower())
-                     and (not query.get("agent") or a["agent"] == query["agent"])
-                     and (not query.get("session") or a["session_id"] == query["session"])]
-            found.sort(key=lambda a: (a["pinned_at"] is None, -(a["pinned_at"] or 0), -a["saved"][-1]))
+            found = [
+                a
+                for a in ARTIFACTS
+                if (not kind or a["kind"] == kind)
+                and (not q or q in a["title"].lower() or q in a["contents"][-1].lower())
+                and (not query.get("agent") or a["agent"] == query["agent"])
+                and (not query.get("session") or a["session_id"] == query["session"])
+            ]
+            found.sort(
+                key=lambda a: (a["pinned_at"] is None, -(a["pinned_at"] or 0), -a["saved"][-1])
+            )
             limit = min(max(int(query.get("limit") or 200), 1), 1000)
-            return self.send_json({"artifacts": [artifact_json(a, head=True) for a in found[:limit]],
-                                   "total": len(ARTIFACTS)})
+            return self.send_json(
+                {
+                    "artifacts": [artifact_json(a, head=True) for a in found[:limit]],
+                    "total": len(ARTIFACTS),
+                }
+            )
         a = next((x for x in ARTIFACTS if route and x["id"] == route[0]), None)
         if a is None:
-            return self.send_json({"error": f"There is no artifact '{route[0] if route else ''}'."}, 404)
+            return self.send_json(
+                {"error": f"There is no artifact '{route[0] if route else ''}'."}, 404
+            )
         if len(route) == 2 and route[1] == "raw" and method == "GET":
             return self.artifact_raw(a["id"], query)
         if len(route) != 1:
@@ -1352,10 +2320,19 @@ class Handler(BaseHTTPRequestHandler):
             if number > len(a["contents"]):
                 return self.send_json({"error": f"{a['id']} has no version {number}."}, 404)
             owner = next((s for s in SESSIONS if s["id"] == a["session_id"]), None)
-            history = [{"version": i + 1, "size": len(c.encode()), "created_at": a["saved"][i]}
-                       for i, c in enumerate(a["contents"])]
-            return self.send_json({**artifact_json(a), "shown": number, "content": a["contents"][number - 1],
-                                   "history": history, "session_title": owner["title"] if owner else None})
+            history = [
+                {"version": i + 1, "size": len(c.encode()), "created_at": a["saved"][i]}
+                for i, c in enumerate(a["contents"])
+            ]
+            return self.send_json(
+                {
+                    **artifact_json(a),
+                    "shown": number,
+                    "content": a["contents"][number - 1],
+                    "history": history,
+                    "session_title": owner["title"] if owner else None,
+                }
+            )
         if method == "PATCH":
             data = json.loads(body or b"{}")
             if not isinstance(data, dict) or not data or set(data) - {"title", "pinned"}:
@@ -1403,18 +2380,48 @@ class Handler(BaseHTTPRequestHandler):
     def page_turn(self, session_id):
         """A turn that makes a page: the card says writing, then it is made (the real events)."""
         call = f"call_{int(time.time() * 1000)}"
-        made = artifact(f"art-{int(time.time() * 1000) % 0xFFFFFFFF:08x}", "Focus timer", "html", [(TIMER, 0)],
-                        session_id, ago=0)
+        made = artifact(
+            f"art-{int(time.time() * 1000) % 0xFFFFFFFF:08x}",
+            "Focus timer",
+            "html",
+            [(TIMER, 0)],
+            session_id,
+            ago=0,
+        )
         ARTIFACTS.insert(0, made)
         return [
             (0.0, {"type": "step_started", "model": "claude/claude-opus-5-5"}),
             (0.5, {"type": "text_delta", "text": "Making it now."}),
             (0.4, {"type": "tool_writing", "id": call, "name": "artifact"}),
-            (2.0, {"type": "tool_started", "id": call, "name": "artifact", "summary": "create html: Focus timer"}),
-            (0.1, {"type": "tool_finished", "id": call, "name": "artifact", "is_error": False, "seconds": 0.003,
-                   "preview": made_text(made, 1),
-                   "artifact": {"excerpt": excerpt("html", TIMER), "id": made["id"], "version": 1,
-                                "title": "Focus timer", "kind": "html", "language": "", "action": "create"}}),
+            (
+                2.0,
+                {
+                    "type": "tool_started",
+                    "id": call,
+                    "name": "artifact",
+                    "summary": "create html: Focus timer",
+                },
+            ),
+            (
+                0.1,
+                {
+                    "type": "tool_finished",
+                    "id": call,
+                    "name": "artifact",
+                    "is_error": False,
+                    "seconds": 0.003,
+                    "preview": made_text(made, 1),
+                    "artifact": {
+                        "excerpt": excerpt("html", TIMER),
+                        "id": made["id"],
+                        "version": 1,
+                        "title": "Focus timer",
+                        "kind": "html",
+                        "language": "",
+                        "action": "create",
+                    },
+                },
+            ),
             (0.5, {"type": "text_delta", "text": "Made it. Tap the card to open it."}),
             (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
             (0.1, {"type": "stream_end"}),
@@ -1442,9 +2449,16 @@ class Handler(BaseHTTPRequestHandler):
         parts = [unquote(p) for p in url.path.split("/") if p]
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         if parts == ["v1", "health"]:
-            return self.send_json({"status": "ok", "version": "0.9.0-ci", "api": SHOWN_API["level"]})
-        if (method == "GET" and len(parts) == 4 and parts[:2] == ["v1", "artifacts"] and parts[3] == "raw"
-                and query.get("sig")):
+            return self.send_json(
+                {"status": "ok", "version": "0.9.0-ci", "api": SHOWN_API["level"]}
+            )
+        if (
+            method == "GET"
+            and len(parts) == 4
+            and parts[:2] == ["v1", "artifacts"]
+            and parts[3] == "raw"
+            and query.get("sig")
+        ):
             # an iframe or a web view can't carry the token: the signed path stands in
             self.body()
             if not hmac.compare_digest(query["sig"], sig(parts[2])):
@@ -1459,7 +2473,9 @@ class Handler(BaseHTTPRequestHandler):
         rest = parts[1:]
 
         if rest and rest[0] == "themes":
-            return self.themes(method, rest[1:], query, json.loads(body or b"{}") if method != "GET" else {})
+            return self.themes(
+                method, rest[1:], query, json.loads(body or b"{}") if method != "GET" else {}
+            )
         if rest == ["_fake"] and method == "POST":
             ask = json.loads(body or b"{}")
             if "market" in ask:
@@ -1479,39 +2495,94 @@ class Handler(BaseHTTPRequestHandler):
         if rest and rest[0] == "voice":
             return self.voice(method, rest[1:], query, body)
         if rest == ["status"]:
-            return self.send_json({"version": "0.9.0-ci", "pid": 1, "python": "3.12",
-                                   "uptime_seconds": 86400 * 2 + 3700, "rss_bytes": 98_000_000,
-                                   "model": "claude/claude-opus-5-5", "running_turns": ["s-live"],
-                                   "mcp": {"servers": {"codemagic": 98}, "errors": {}},
-                                   "skills": 14, "memory": True, "jobs": 3, "artifacts": len(ARTIFACTS),
-                                   **({"compacting": sorted(COMPACTING)} if SHOWN_API["level"] >= 32 else {})})
+            return self.send_json(
+                {
+                    "version": "0.9.0-ci",
+                    "pid": 1,
+                    "python": "3.12",
+                    "uptime_seconds": 86400 * 2 + 3700,
+                    "rss_bytes": 98_000_000,
+                    "model": "claude/claude-opus-5-5",
+                    "running_turns": ["s-live"],
+                    "mcp": {"servers": {"codemagic": 98}, "errors": {}},
+                    "skills": 14,
+                    "memory": True,
+                    "jobs": 3,
+                    "artifacts": len(ARTIFACTS),
+                    **({"compacting": sorted(COMPACTING)} if SHOWN_API["level"] >= 32 else {}),
+                }
+            )
         if rest == ["agents"]:
             return self.send_json({"agents": AGENTS})
         if rest == ["models"]:
             # the real daemon's shape: each provider's models by their own name, no provider
             return self.send_json(MODELS)
         if rest == ["usage"]:
-            return self.send_json({
-                "plan": {"windows": [
-                    {"key": "five_hour", "label": "5 hours", "percent": 38, "left": 62,
-                     "resets_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 7200))},
-                    {"key": "seven_day", "label": "Week", "percent": 64, "left": 36,
-                     "resets_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 86400 * 3))}],
-                    "fetched_at": NOW},
-                "daily": [{"day": f"2026-11-{19 + i}", "input_tokens": 0, "output_tokens": 0,
-                           "cache_read_tokens": 0, "cache_write_tokens": 0, "requests": 0,
-                           "total_tokens": v} for i, v in enumerate([120e3, 340e3, 80e3, 410e3, 260e3, 90e3, 300e3])],
-                "week_start": NOW - 86400 * 3,
-                "week": {"input_tokens": 400000, "output_tokens": 90000, "cache_read_tokens": 1100000,
-                         "cache_write_tokens": 20000, "requests": 220, "total_tokens": 1610000},
-                "by_model": [{"model": "claude/claude-opus-5-5", "total_tokens": 1200000}],
-                "month_start": NOW - 86400 * 28,
-                "month": {"input_tokens": 900000, "output_tokens": 210000, "cache_read_tokens": 3900000,
-                          "cache_write_tokens": 60000, "requests": 810, "total_tokens": 5070000},
-                "month_by_model": [{"model": "claude/claude-opus-5-5", "total_tokens": 4100000}],
-                "month_daily": month_daily(),
-                "recall": {"median_ms": 290, "answered": 40, "too_late": 1, "failed": 0},
-                "first_token_ms_median": 820, "first_token_samples": 60})
+            return self.send_json(
+                {
+                    "plan": {
+                        "windows": [
+                            {
+                                "key": "five_hour",
+                                "label": "5 hours",
+                                "percent": 38,
+                                "left": 62,
+                                "resets_at": time.strftime(
+                                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 7200)
+                                ),
+                            },
+                            {
+                                "key": "seven_day",
+                                "label": "Week",
+                                "percent": 64,
+                                "left": 36,
+                                "resets_at": time.strftime(
+                                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 86400 * 3)
+                                ),
+                            },
+                        ],
+                        "fetched_at": NOW,
+                    },
+                    "daily": [
+                        {
+                            "day": f"2026-11-{19 + i}",
+                            "input_tokens": 0,
+                            "output_tokens": 0,
+                            "cache_read_tokens": 0,
+                            "cache_write_tokens": 0,
+                            "requests": 0,
+                            "total_tokens": v,
+                        }
+                        for i, v in enumerate([120e3, 340e3, 80e3, 410e3, 260e3, 90e3, 300e3])
+                    ],
+                    "week_start": NOW - 86400 * 3,
+                    "week": {
+                        "input_tokens": 400000,
+                        "output_tokens": 90000,
+                        "cache_read_tokens": 1100000,
+                        "cache_write_tokens": 20000,
+                        "requests": 220,
+                        "total_tokens": 1610000,
+                    },
+                    "by_model": [{"model": "claude/claude-opus-5-5", "total_tokens": 1200000}],
+                    "month_start": NOW - 86400 * 28,
+                    "month": {
+                        "input_tokens": 900000,
+                        "output_tokens": 210000,
+                        "cache_read_tokens": 3900000,
+                        "cache_write_tokens": 60000,
+                        "requests": 810,
+                        "total_tokens": 5070000,
+                    },
+                    "month_by_model": [
+                        {"model": "claude/claude-opus-5-5", "total_tokens": 4100000}
+                    ],
+                    "month_daily": month_daily(),
+                    "recall": {"median_ms": 290, "answered": 40, "too_late": 1, "failed": 0},
+                    "first_token_ms_median": 820,
+                    "first_token_samples": 60,
+                }
+            )
         if rest == ["sessions"] and method == "GET":
             q = query.get("q", "").lower()
             # like gary serve: a session with no messages is in no list, pinned ones come first
@@ -1528,7 +2599,9 @@ class Handler(BaseHTTPRequestHandler):
             problem = check_model(model) or check_effort(data.get("effort"))
             if problem:
                 return self.send_json({"error": problem}, 400)
-            new = session(f"s-new-{int(time.time() * 1000)}", "", agent=agent["id"], ago=0, model=model)
+            new = session(
+                f"s-new-{int(time.time() * 1000)}", "", agent=agent["id"], ago=0, model=model
+            )
             new["effort"] = data.get("effort") or None
             SESSIONS.insert(0, new)
             MESSAGES[new["id"]] = []
@@ -1540,7 +2613,9 @@ class Handler(BaseHTTPRequestHandler):
             action = rest[2:]
             if not action and method == "DELETE":
                 if found["running"]:
-                    return self.send_json({"error": "a turn is running in this session; stop it first"}, 409)
+                    return self.send_json(
+                        {"error": "a turn is running in this session; stop it first"}, 409
+                    )
                 SESSIONS.remove(found)
                 MESSAGES.pop(found["id"], None)
                 return self.send_json({"deleted": [found["id"]]})
@@ -1561,7 +2636,9 @@ class Handler(BaseHTTPRequestHandler):
                 # the language a spoken message was heard in (API 29)
                 heard = data.get("language") or ""
                 if not isinstance(heard, str) or (heard and not short_language(heard)):
-                    return self.send_json({"error": "language is a short code such as en or no"}, 400)
+                    return self.send_json(
+                        {"error": "language is a short code such as en or no"}, 400
+                    )
                 stored = {"role": "user", "content": [text(words)]}
                 if label:
                     stored["meta"] = {"label": label}  # the owner's words are the label
@@ -1571,23 +2648,53 @@ class Handler(BaseHTTPRequestHandler):
                 if label:
                     script, deploy = gate_turn()
                     MESSAGES[found["id"]].append(
-                        {"role": "assistant", "content": [text("Every gate passed.")],
-                         "meta": {"model": found["model"], "suggestions": deploy}})
+                        {
+                            "role": "assistant",
+                            "content": [text("Every gate passed.")],
+                            "meta": {"model": found["model"], "suggestions": deploy},
+                        }
+                    )
                     return self.sse(script)
                 if "coupon" in words.lower():
                     return self.sse(review_turn())
                 if "page" in words.lower():
                     return self.sse(self.page_turn(found["id"]))
                 # slow enough for a screenshot (and the UI test) to catch Quiff at work
-                return self.sse([
-                    (0.0, {"type": "step_started", "model": turn_model(found, data.get("voice") is True)}),
-                    (0.6, {"type": "text_delta", "text": "On it. "}),
-                    (0.5, {"type": "tool_started", "id": "n1", "name": "read_file", "summary": "notes.md"}),
-                    (2.0, {"type": "tool_finished", "id": "n1", "name": "read_file", "is_error": False, "seconds": 2.0, "preview": "# Notes"}),
-                    (0.6, {"type": "text_delta", "text": "Here is what I found."}),
-                    (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
-                    (0.1, {"type": "stream_end"}),
-                ])
+                return self.sse(
+                    [
+                        (
+                            0.0,
+                            {
+                                "type": "step_started",
+                                "model": turn_model(found, data.get("voice") is True),
+                            },
+                        ),
+                        (0.6, {"type": "text_delta", "text": "On it. "}),
+                        (
+                            0.5,
+                            {
+                                "type": "tool_started",
+                                "id": "n1",
+                                "name": "read_file",
+                                "summary": "notes.md",
+                            },
+                        ),
+                        (
+                            2.0,
+                            {
+                                "type": "tool_finished",
+                                "id": "n1",
+                                "name": "read_file",
+                                "is_error": False,
+                                "seconds": 2.0,
+                                "preview": "# Notes",
+                            },
+                        ),
+                        (0.6, {"type": "text_delta", "text": "Here is what I found."}),
+                        (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
+                        (0.1, {"type": "stream_end"}),
+                    ]
+                )
             if action[0] == "approvals":
                 answered.set()
                 return self.send_json({"ok": True})
@@ -1604,13 +2711,24 @@ class Handler(BaseHTTPRequestHandler):
                     time.sleep(COMPACT_SECONDS)
                     CONTEXT[found["id"]] = 6_100
                     COMPACTING.discard(found["id"])
-                return self.send_json({"result": {"tokens_before": before, "tokens_after": 6_100,
-                                                  "summarized": True, "attempts": 1, "messages_before": 12,
-                                                  "messages_after": 6}})
+                return self.send_json(
+                    {
+                        "result": {
+                            "tokens_before": before,
+                            "tokens_after": 6_100,
+                            "summarized": True,
+                            "attempts": 1,
+                            "messages_before": 12,
+                            "messages_after": 6,
+                        }
+                    }
+                )
             if action == ["watch"] and method == "GET":
                 return self.watch(found["id"])
             if action == ["memory"]:
-                return self.send_json({"enabled": True, "count": 3, "saving": 0, "last": "saved", "age": 4})
+                return self.send_json(
+                    {"enabled": True, "count": 3, "saving": 0, "last": "saved", "age": 4}
+                )
             if action == ["model"] and method == "POST":
                 model = str(json.loads(body or b"{}").get("model") or "")
                 problem = check_model(model)
@@ -1638,16 +2756,27 @@ class Handler(BaseHTTPRequestHandler):
                 at = json.loads(body or b"{}").get("message")
                 stored = MESSAGES.get(found["id"], [])
                 if at is None:
-                    at = max((i for i, m in enumerate(stored) if m["role"] == "assistant"), default=-1)
+                    at = max(
+                        (i for i, m in enumerate(stored) if m["role"] == "assistant"), default=-1
+                    )
                 if (
-                    not isinstance(at, (int, float)) or at != int(at) or not 0 <= at < len(stored)
+                    not isinstance(at, (int, float))
+                    or at != int(at)
+                    or not 0 <= at < len(stored)
                     or stored[int(at)]["role"] != "assistant"
                     or any(b.get("type") == "tool_use" for b in stored[int(at)]["content"])
                 ):
-                    return self.send_json({"error": "a fork is made from one of Gary's answers"}, 400)
+                    return self.send_json(
+                        {"error": "a fork is made from one of Gary's answers"}, 400
+                    )
                 at = int(at)
-                new = session(f"s-fork-{int(time.time() * 1000)}", f"{found['title']} (fork)",
-                              agent=found["agent"], ago=0, model=found["model"])
+                new = session(
+                    f"s-fork-{int(time.time() * 1000)}",
+                    f"{found['title']} (fork)",
+                    agent=found["agent"],
+                    ago=0,
+                    model=found["model"],
+                )
                 new["forked_from"] = {"id": found["id"], "message": at}
                 SESSIONS.insert(0, new)
                 MESSAGES[new["id"]] = json.loads(json.dumps(stored[: at + 1]))
@@ -1669,18 +2798,44 @@ class Handler(BaseHTTPRequestHandler):
             return self.artifacts(method, rest[1:], query, body)
         if rest == ["uploads"]:
             name = unquote(self.headers.get("x-gary-filename", "file"))
-            kind = "image" if (self.headers.get("content-type") or "").startswith("image/") else "file"
-            return self.send_json({"type": "attachment", "id": f"u{int(time.time() * 1000)}", "name": name,
-                                   "media_type": self.headers.get("content-type"), "size": len(body),
-                                   "kind": kind, "created_at": time.time()}, 201)
+            kind = (
+                "image" if (self.headers.get("content-type") or "").startswith("image/") else "file"
+            )
+            return self.send_json(
+                {
+                    "type": "attachment",
+                    "id": f"u{int(time.time() * 1000)}",
+                    "name": name,
+                    "media_type": self.headers.get("content-type"),
+                    "size": len(body),
+                    "kind": kind,
+                    "created_at": time.time(),
+                },
+                201,
+            )
         if rest == ["jobs"] and method == "POST":
             data = json.loads(body or b"{}")
-            if not data.get("name") or not data.get("prompt") or len(str(data.get("schedule", "")).split()) != 5:
-                return self.send_json({"error": "a job needs a name, a prompt and a five-field schedule"}, 400)
-            job = {"id": f"j-{int(time.time() * 1000)}", "name": data["name"], "schedule": data["schedule"],
-                   "prompt": data["prompt"], "model": data.get("model"), "cwd": data.get("cwd") or "",
-                   "enabled": True, "created_at": time.time(), "next_run_at": time.time() + 3600,
-                   "last_run_at": None, "last_run": None}
+            if (
+                not data.get("name")
+                or not data.get("prompt")
+                or len(str(data.get("schedule", "")).split()) != 5
+            ):
+                return self.send_json(
+                    {"error": "a job needs a name, a prompt and a five-field schedule"}, 400
+                )
+            job = {
+                "id": f"j-{int(time.time() * 1000)}",
+                "name": data["name"],
+                "schedule": data["schedule"],
+                "prompt": data["prompt"],
+                "model": data.get("model"),
+                "cwd": data.get("cwd") or "",
+                "enabled": True,
+                "created_at": time.time(),
+                "next_run_at": time.time() + 3600,
+                "last_run_at": None,
+                "last_run": None,
+            }
             JOBS.append(job)
             return self.send_json(job, 201)
         if rest == ["jobs"]:
@@ -1702,17 +2857,40 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"removed": job["id"]})
             return self.send_json(job)
         if rest == ["memory", "stats"]:
-            return self.send_json({"bank": "gary", "total": 11417, "kinds": {"world": 9403, "experience": 1476, "observation": 538},
-                                   "documents": 1025, "pending_consolidation": 0, "links": 48210,
-                                   "links_by_type": {"semantic": 30000, "temporal": 12000, "entity": 6000, "causal": 210}})
+            return self.send_json(
+                {
+                    "bank": "gary",
+                    "total": 11417,
+                    "kinds": {"world": 9403, "experience": 1476, "observation": 538},
+                    "documents": 1025,
+                    "pending_consolidation": 0,
+                    "links": 48210,
+                    "links_by_type": {
+                        "semantic": 30000,
+                        "temporal": 12000,
+                        "entity": 6000,
+                        "causal": 210,
+                    },
+                }
+            )
         if rest == ["memory", "banks"]:
-            return self.send_json({"banks": [{"bank": "gary", "agents": ["gary"], "default": True},
-                                             {"bank": "merlin", "agents": ["merlin"], "default": False}]})
+            return self.send_json(
+                {
+                    "banks": [
+                        {"bank": "gary", "agents": ["gary"], "default": True},
+                        {"bank": "merlin", "agents": ["merlin"], "default": False},
+                    ]
+                }
+            )
         if rest == ["memory", "graph"]:
             bank = query.get("bank") or "gary"
             if bank not in ("gary", "merlin"):
                 return self.send_json({"error": f"there is no memory bank '{bank}'"}, 404)
-            nodes, edges = GRAPH if bank == "gary" else (GRAPH[0][:12], [e for e in GRAPH[1] if e[0] < 12 and e[1] < 12])
+            nodes, edges = (
+                GRAPH
+                if bank == "gary"
+                else (GRAPH[0][:12], [e for e in GRAPH[1] if e[0] < 12 and e[1] < 12])
+            )
             q = query.get("q", "").lower()
             if q:
                 nodes = [n for n in nodes if q in n["text"].lower()]
@@ -1720,7 +2898,9 @@ class Handler(BaseHTTPRequestHandler):
             nodes = nodes[: int(query.get("limit", 200))]
             if query.get("links") == "0":
                 edges = []
-            return self.send_json({"bank": bank, "total": len(nodes), "nodes": nodes, "edges": edges})
+            return self.send_json(
+                {"bank": bank, "total": len(nodes), "nodes": nodes, "edges": edges}
+            )
         if rest == ["memory", "memories"]:
             q = query.get("q", "").lower()
             items = [m for m in MEMORIES if q in m["text"].lower()] if q else MEMORIES
@@ -1729,7 +2909,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"items": items, "total": len(items)})
         if len(rest) == 3 and rest[:2] == ["memory", "memories"] and method == "GET":
             found = next((m for m in MEMORIES if m["id"] == rest[2]), None)
-            return self.send_json(found) if found else self.send_json({"error": "no such memory"}, 404)
+            return (
+                self.send_json(found) if found else self.send_json({"error": "no such memory"}, 404)
+            )
         if rest == ["config"] and method == "PATCH":
             problem = merge(CONFIG, json.loads(body or b"{}"))
             if problem:
@@ -1746,7 +2928,9 @@ class Handler(BaseHTTPRequestHandler):
                 CONFIG["secrets"][rest[2]] = False
             voice_ready()
             for channel in CONFIG["channels"]:
-                channel["token"] = CONFIG["secrets"].get(f"GARY_{channel['name'].upper()}_TOKEN", False)
+                channel["token"] = CONFIG["secrets"].get(
+                    f"GARY_{channel['name'].upper()}_TOKEN", False
+                )
             return self.send_json(config_view())
         if rest == ["channels"]:
             return self.send_json({"channels": CONFIG["channels"]})
@@ -1761,12 +2945,31 @@ class Handler(BaseHTTPRequestHandler):
             found = next((k for k in SKILLS if k["name"] == rest[1]), None)
             if found is None:
                 return self.send_json({"error": f"no skill named '{rest[1]}'"}, 404)
-            return self.send_json({**found, "meta": {"name": found["name"], "description": found["description"],
-                                                    "version": "1.0.0", "tags": ["ops", "cron"]},
-                                   "body": SKILL_BODY, "files": ["references/units.md", "scripts/check.sh"]})
+            return self.send_json(
+                {
+                    **found,
+                    "meta": {
+                        "name": found["name"],
+                        "description": found["description"],
+                        "version": "1.0.0",
+                        "tags": ["ops", "cron"],
+                    },
+                    "body": SKILL_BODY,
+                    "files": ["references/units.md", "scripts/check.sh"],
+                }
+            )
         if rest == ["learning"]:
-            return self.send_json({**LEARNING, "agent": query.get("agent") or "gary",
-                                   **({} if (query.get("agent") or "gary") == "gary" else {"lessons": [], "log": [], "dreams": []})})
+            return self.send_json(
+                {
+                    **LEARNING,
+                    "agent": query.get("agent") or "gary",
+                    **(
+                        {}
+                        if (query.get("agent") or "gary") == "gary"
+                        else {"lessons": [], "log": [], "dreams": []}
+                    ),
+                }
+            )
         if rest == ["learning", "log"]:
             return self.send_json({"log": []})
         if len(rest) == 3 and rest[:2] == ["learning", "lessons"] and method == "PATCH":
@@ -1777,7 +2980,9 @@ class Handler(BaseHTTPRequestHandler):
             if "text" in data:
                 lesson.update(text=data["text"], status="edited", locked=True)
             if "status" in data:
-                lesson.update(status=data["status"], locked=True, in_prompt=data["status"] != "retired")
+                lesson.update(
+                    status=data["status"], locked=True, in_prompt=data["status"] != "retired"
+                )
             return self.send_json(LEARNING)
         if len(rest) == 4 and rest[:2] == ["learning", "log"] and rest[3] == "undo":
             entry = next((x for x in LEARNING["log"] if x["id"] == int(rest[2])), None)
@@ -1794,7 +2999,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == "DELETE":
                 MEMORIES.remove(found)
                 return self.send_json({"deleted": found["id"]})
-            found.update({k: v for k, v in json.loads(body or b"{}").items() if k in ("text", "context")})
+            found.update(
+                {k: v for k, v in json.loads(body or b"{}").items() if k in ("text", "context")}
+            )
             return self.send_json(found)
         if rest == ["devices"] or (rest and rest[0] == "devices"):
             if method == "POST":
