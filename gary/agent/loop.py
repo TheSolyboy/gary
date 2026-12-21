@@ -732,7 +732,7 @@ class Agent:
 
         # Compaction is the only thing that may change earlier context, and it happens between
         # requests: here, before the new message, and below, once a tool round is complete.
-        compacted = await self._compact(session, voice)
+        compacted = await self._compact(session, voice, spec=first_spec)
         if compacted:
             yield _compacted(compacted)
 
@@ -1144,7 +1144,7 @@ class Agent:
 
                 # Inside a long turn as well: the turn's older rounds go into the summary, its
                 # opening message is kept as it is, and the turn goes on.
-                compacted = await self._compact(session, voice, turn_id=opened)
+                compacted = await self._compact(session, voice, turn_id=opened, spec=first_spec)
                 if compacted:
                     yield _compacted(compacted)
                     fresh, marked = self._context(session_id, voice)
@@ -1238,11 +1238,12 @@ class Agent:
                 self._late_memory.pop(next(iter(self._late_memory)))
 
     async def _compact(
-        self, session: Session, voice: bool, *, turn_id: int | None = None
+        self, session: Session, voice: bool, *, turn_id: int | None = None, spec: str = ""
     ) -> CompactionResult | None:
         """Compact when it is due. A spoken turn never waits for a summary: it leaves the
         compaction to the next typed turn, and only when the session is so full that its next
-        request may not fit does it trim old tool output, which needs no model call."""
+        request may not fit does it trim old tool output, which needs no model call. Whether it
+        fits is measured by the window of ``spec``, the model that runs the spoken turn."""
         compressor = self.compressor
         # as stored now: the turn's own system prompt counts in what compaction cannot shrink
         session = self.store.get_session(session.id) or session
@@ -1250,9 +1251,9 @@ class Agent:
             if not compressor.should_compact(session):
                 return None
             return await compressor.compact(session, turn_id=turn_id)
-        if not compressor.past_hard_limit(session):
+        if not compressor.past_hard_limit(session, spec):
             return None
-        return await compressor.compact(session, turn_id=turn_id, summarize=False)
+        return await compressor.compact(session, turn_id=turn_id, summarize=False, model_spec=spec)
 
     def _context(self, session_id: str, voice: bool) -> tuple[list[dict[str, Any]], dict[int, str]]:
         """What the model is sent, and (in a spoken turn) the positions in it of the messages

@@ -498,10 +498,11 @@ class Compressor:
             return False
         return self.store.context_tokens(session.id) >= self.due_tokens(session)
 
-    def past_hard_limit(self, session: Session) -> bool:
+    def past_hard_limit(self, session: Session, model_spec: str = "") -> bool:
         """The session is so full that its next request may not fit: a spoken turn, which
-        otherwise leaves compaction to the next typed turn, trims it then."""
-        window = context_window(session.model, self.settings)
+        otherwise leaves compaction to the next typed turn, trims it then. ``model_spec``: the
+        model that sends that request when it is not the chat's own (a spoken turn's)."""
+        window = context_window(model_spec or session.model, self.settings)
         return self.settings.enabled and self.store.context_tokens(session.id) >= int(
             window * HARD_LIMIT
         )
@@ -514,6 +515,7 @@ class Compressor:
         today: date | None = None,
         turn_id: int | None = None,
         summarize: bool = True,
+        model_spec: str = "",
     ) -> CompactionResult | None:
         """Compact the session now. Returns None when there is nothing to compact.
 
@@ -525,10 +527,12 @@ class Compressor:
         it, and is recorded as "manual". ``turn_id``: the message that opened the turn that is
         running, when the loop compacts between its tool rounds. ``summarize`` False prunes
         without asking the helper model (a spoken turn, which must not wait for a summary).
+        ``model_spec``: the model whose window the compaction makes room in, when it is not the
+        chat's own (a spoken turn's model).
         """
         settings = self.settings
         rows = self.store.context_rows(session.id)
-        window = context_window(session.model, settings)
+        window = context_window(model_spec or session.model, settings)
         trigger = int(window * settings.threshold)
         fixed_estimate = self.fixed_estimate(session)
         estimate_before = estimate_tokens([row.content for row in rows]) + fixed_estimate or 1

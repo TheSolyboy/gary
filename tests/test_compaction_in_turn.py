@@ -13,6 +13,8 @@ import dataclasses
 import itertools
 import json
 
+import pytest
+
 from gary.agent.compression import (
     IN_TURN_RULES,
     SUMMARIZER_SYSTEM,
@@ -522,6 +524,52 @@ async def test_a_spoken_turn_past_the_hard_limit_trims_without_a_model_call(conf
     assert not compacted.summarized and compacted.tokens_after < compacted.tokens_before
     assert [r["system"] != SUMMARIZER_SYSTEM for r in provider.requests] == [True]
     assert store.latest_compaction(session.id).reason == "trim"
+
+
+# A chat on a model with a 1M window whose spoken turns run on one with 200K.
+BIG_CHAT = "fake/claude-opus-5-5"
+SMALL_VOICE = "fake/claude-haiku-4-5"
+
+
+def full_session(store: Store, model: str, tokens: int):
+    session = store.create_session(model=model)
+    for index in range(6):
+        store.add_message(session.id, "user" if index % 2 == 0 else "assistant", text("m"))
+    store.add_message(session.id, "assistant", call("big"))
+    store.add_message(session.id, "user", result("big", "LOGG " * 4000))
+    for index in range(22):
+        store.add_message(session.id, "assistant" if index % 2 == 0 else "user", text("hale"))
+    store.record_usage(session_id=session.id, model=model, input_tokens=tokens, output_tokens=0)
+    return session
+
+
+@pytest.mark.parametrize(("voice_model", "trimmed"), [(SMALL_VOICE, True), ("chat", False)])
+async def test_a_spoken_turn_measures_the_hard_limit_by_the_model_that_answers_it(
+    config, store, voice_model, trimmed
+):
+    # 190 000 tokens: far below 90 % of the chat model's 1M window, but past 90 % of the 200K
+    # of the model that answers the spoken turn, whose request would not fit.
+    settings = dataclasses.replace(
+        config,
+        compression=CompressionConfig(),
+        voice=dataclasses.replace(config.voice, model=voice_model),
+    )
+    session = full_session(store, BIG_CHAT, 190_000)
+    provider = FakeProvider([text_turn("Hei.")])
+    agent = make_agent(settings, store, provider)
+
+    spoken = [e async for e in agent.run_turn(session.id, "hei", voice=True)]
+
+    assert isinstance(spoken[-1], TurnDone)
+    compacted = [e for e in spoken if isinstance(e, ContextCompacted)]
+    assert bool(compacted) is trimmed
+    assert [r["system"] != SUMMARIZER_SYSTEM for r in provider.requests] == [True]
+    expected = SMALL_VOICE if trimmed else BIG_CHAT
+    assert provider.requests[0]["model"] == expected.partition("/")[2]
+    if trimmed:
+        assert not compacted[0].summarized
+        assert compacted[0].tokens_after < compacted[0].tokens_before
+        assert store.latest_compaction(session.id).reason == "trim"
 
 
 # the owner's record ----------------------------------------------------------------------------
