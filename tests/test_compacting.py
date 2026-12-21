@@ -449,3 +449,28 @@ def test_pressing_compact_uses_the_sessions_own_agent(provider, home, monkeypatc
     assert used == [("merlin", 1)]
     # the summary was written by the session's model, as inside a turn
     assert provider.requests[-1]["model"] == "fake-2"
+
+
+def test_compress_in_the_terminal_uses_the_sessions_own_agent(provider, home, monkeypatch):
+    """The terminal's /compress without a daemon (LocalBackend.compact) likewise."""
+    from gary.agent.loop import Agent
+    from gary.cli.backend import LocalBackend
+    from gary.config import load_config
+
+    (home / "config.toml").write_text(
+        base.CONFIG + '\n[agents.merlin]\nmodel = "fake/fake-2"\n', encoding="utf-8"
+    )
+    used: list[str] = []
+
+    async def spy(self, session_id: str):
+        used.append(self.agent_id)
+        return None
+
+    monkeypatch.setattr(Agent, "compact", spy)
+    backend = LocalBackend(load_config(home), can_ask=False)
+    try:
+        session = backend.store.create_session(model="fake/fake-2", profile="merlin")
+        asyncio.run(backend.compact(session.id))
+    finally:
+        backend.close()
+    assert used == ["merlin"]

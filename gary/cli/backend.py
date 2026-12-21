@@ -255,7 +255,10 @@ class LocalBackend:
         raise ConfigError(f"unknown vault call {method} {path}")
 
     async def compact(self, session_id: str) -> CompactionResult | None:
-        return await self.runtime.agent.compact(session_id)
+        # the session's own agent, as a compaction inside one of its turns
+        session = self.store.get_session(session_id)
+        agent = self.runtime.agent_for(session.profile if session else None)
+        return await agent.compact(session_id)
 
     async def artifacts(self, session_id: str | None = None) -> list[dict[str, Any]]:
         """The artifacts (of one session), newest first: the same fields as /v1/artifacts."""
