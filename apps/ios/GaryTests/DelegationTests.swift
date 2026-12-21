@@ -55,9 +55,9 @@ struct DelegationTests {
 
     @Test func aSubagentsApprovalIsARowWithTheUsualCard() {
         var t = Self.handedOff()
-        // a delegate turn that holds it, while the chat is otherwise idle
+        // a delegate turn that holds it, while the chat is otherwise idle (its events follow on)
         t.running = true
-        t.apply(Self.event("approval_needed", seq: 1, [
+        t.apply(Self.event("approval_needed", seq: 7, [
             "id": .string("a1"), "name": .string("terminal"), "summary": .string("rm -rf scratch"),
             "reason": .string("Deletes files"), "child": .string("alpha"), "child_id": .string("c1"),
         ]))
@@ -66,7 +66,7 @@ struct DelegationTests {
         #expect(asked?.approval?.reason == "alpha asks. Deletes files")
         #expect(t.row(id: "d1")?.children.first?.line == "waiting for approval")
         t.answerApproval(id: "a1", approved: true)
-        t.apply(Self.event("stream_end", seq: 2, [:]))
+        t.apply(Self.event("stream_end", seq: 8, [:]))
         // the subagent goes on: its approval row is not stopped with the turn that held it
         #expect(t.row(id: "a1")?.status == .ok)
         t.apply(Self.event("subagent_update", seq: 0, ["child_id": .string("c1"), "doing": .string("terminal rm -rf scratch")]))
@@ -87,7 +87,9 @@ struct DelegationTests {
         let text = "The subagents you delegated to are done: alpha (stopped), beta (done)."
         #expect(subagentsNote(reported) == text)
         t.running = true
-        t.apply(reported)
+        var first = reported
+        first.seq = 7
+        t.apply(first)
         var again = reported
         again.seq = 0
         t.apply(again)
