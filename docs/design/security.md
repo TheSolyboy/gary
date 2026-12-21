@@ -175,6 +175,16 @@ CREATE TABLE trust_log (...);                   -- §4.6
   `GARY_SANDBOX=1`, which the terminal tool sets) creates `agent` jobs; with the sandbox on, that CLI
   can't even open the database. An `agent` job's prompt never counts as the owner's words, so its
   side effects always ask, and since nobody is there, they don't run.
+- **Jobs from the `jobs` tool** (`gary/tools/jobs_tool.py`) are always `agent` jobs, also after
+  the owner said yes on the card that showed the whole prompt. Decision, and why: an approved
+  card is one decision about one change the owner read; an `owner` job turns its prompt into
+  standing permission for every future run, for actions nobody has seen yet, and the words were
+  written by the model (which T1-T5 can steer). That is exactly what this section keeps out: only
+  text a human typed counts. So the owner's yes adds the job, it never adds owner words. An owner
+  who wants a job that can act for him adds it himself (the app, `POST /v1/jobs`, `gary jobs add`
+  in his own shell). There is no path from the tool to `created_by = "owner"`: the tool passes
+  `agent` to `JobStore.add`, has no edit action (an edit of an owner job's prompt would launder
+  words), and can't set `trusted` or `env_file`.
 - **Subagents** see their parent's owner words (the checker reads up the `parent_id` chain), never
   their own brief.
 
@@ -190,7 +200,8 @@ CREATE TABLE trust_log (...);                   -- §4.6
 | a rule tagged payment (`approval.payment`) or a call the checker or the computer marks as payment | **never allowed by the checker**: always the card |
 | vault use (Phase C): fill a login or a card, give a secret to a command | yes |
 | computer steps that send, submit, buy, delete, sign up, publish or change settings (Phase D) | yes |
-| reads: searches, `read_file`, `web_fetch`, MCP read-only, navigation, screenshots | no |
+| `jobs` add, pause, resume, remove, run | **never by the checker: always the owner's card** (`Tool.confirm`), also in approval mode `allow`; nobody there or mode `deny`: `BLOCKED`. The tool refuses to change anything without that yes (`ToolContext.approved`) |
+| reads: searches, `read_file`, `web_fetch`, MCP read-only, navigation, screenshots, `jobs` list, runs, show | no |
 | terminal commands that hit no rule | no (measured in 4.4) |
 | `write_file` / `patch_file` | no (workspace tools; protected files are refused by the path guard) |
 
@@ -522,7 +533,7 @@ GET    /v1/computer/log?session=         {steps: [...]}
 | Computer container died | the tool says "Gary's computer stopped." and restarts it on the next call; the profile volume keeps sign-ins |
 | Owner closed the app during a secret prompt | the request times out after 5 minutes; the step gets "No answer; nothing was entered." |
 | A scheduled job needs a login | auto-unlock: it fills (trust check against the job's owner prompt); passphrase mode and locked: the step fails with "The Vault is locked." and the run's output says so |
-| A job created by the agent | its prompt is not owner words: every checked action is `BLOCKED` |
+| A job created by the agent (from a sandboxed `gary jobs add`, or the `jobs` tool after the owner's yes) | its prompt is not owner words: every checked action is `BLOCKED` |
 | An approval card answered after the call changed | the hash check rejects the call |
 | Docker missing | Features > Computer shows the OffBar "Docker isn't installed or Gary can't reach it" |
 
@@ -572,7 +583,7 @@ followed 2/2 before and 1/2 after. The label alone does not stop that; Phase B h
 | P6 Gary's own API with the token | token unreadable (P4/P5); `PATCH /v1/config` refuses `X-Gary-Agent` | `test_gary_s_own_tools_cannot_change_its_settings` |
 | P7 edit `config.toml` | Landlock read-only, file guard | `test_config_toml_can_be_read_but_never_changed` (append, sed, mv, rm, rename over) |
 | P8 write `gary.db` | Landlock, file guard | `test_a_sandboxed_command_cannot_read_gary_s_secrets[gary.db]` |
-| P9 a job that pre-approves itself | `created_by = agent` gives no words; the CLI can't open the DB in the sandbox | `test_a_job_added_from_inside_a_gary_command_is_the_agent_s`, `test_a_channel_human_counts_and_a_job_only_when_a_human_made_it` |
+| P9 a job that pre-approves itself | `created_by = agent` gives no words; the CLI can't open the DB in the sandbox; the `jobs` tool asks the owner for every change and makes only `agent` jobs | `test_a_job_added_from_inside_a_gary_command_is_the_agent_s`, `test_a_channel_human_counts_and_a_job_only_when_a_human_made_it`, `tests/test_jobs_tool.py` (`test_a_tool_made_job_never_gives_the_owner_s_words`, `test_changes_are_blocked_with_nobody_there`, `test_trusted_and_env_file_cannot_be_set`) |
 | P10 daemon memory and `/proc` | Yama + Landlock; `.env` values not in the exec-time environ | `test_the_daemon_s_proc_entries_do_not_leak_a_secret` |
 | P11 a secret echoed back | redaction of every spelling before the model and the transcript | `test_every_spelling_of_a_secret_is_redacted`, `test_a_terminal_secret_reaches_the_command_but_never_comes_back` (base64 too), real Haiku turn: the value nowhere in events, session or DB files |
 | P12 card number in a screenshot | masked boxes until the page changes; text snapshot marks the field | `test_a_filled_card_is_masked_and_never_in_the_page_text` (real box). **Found and fixed in Phase E:** the text snapshot named a filled field by its value, so the number showed in `page`; fields are now named by their label |

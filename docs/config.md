@@ -497,7 +497,7 @@ told so up front. A call runs only when Gary knows it only reads:
 
 - tools marked read-only: `read_file`, `search_files`, `web_search`, `web_fetch`, `vault_list`
   (names only), `memory_recall`, `skill_view`, `mcp_describe`; `process` and `artifact` for list
-  and read;
+  and read; `jobs` for list, runs and show;
 - an MCP tool its server marks `readOnlyHint` (the server's word; a tool without it is refused);
 - an agent's own tool with `read_only = true`;
 - the computer's `screenshot`, `page` and `wait` (opening a page runs its scripts with Gary's
@@ -803,6 +803,33 @@ Jobs fire on schedule only while `gary serve` runs; runs that were missed while 
 skipped, not caught up. Nobody is there to approve anything during a job, so actions that need
 approval are refused.
 
+### From a chat: the `jobs` tool
+
+Gary can see and change the jobs himself with the `jobs` tool ("remove all the cron jobs",
+"remind me at 15:00"). Its terminal can't: the sandbox keeps `gary.db` out of its reach.
+
+- `list`, `runs` (the latest runs, of one job or all) and `show` (what a run delivered) only read
+  and never ask. What a run delivered reaches the model as data.
+- `add`, `pause`, `resume`, `remove` and `run` (start it now) change the jobs. Each one shows an
+  approval card first, and waits for your yes **even in `[approval] mode = "allow"` and whatever
+  the trust check says**, like a payment (mode `deny` blocks them). The card for `add` shows the whole job: name, schedule or time, kind,
+  agent, the other fields and the whole prompt. A request that can't work (an unknown id, a bad
+  schedule) is refused before any card.
+- In a job, a dream, `gary -p` or a subagent of one, nobody can answer, so changes are blocked.
+- `add` takes the fields of `gary jobs add` except `--trusted` and `--env-file`: a job Gary adds
+  never runs its script outside the sandbox and never gets an env file. A prompt is at most 3,000
+  characters (it must fit on the card, in a Telegram message too). `once_at` is an ISO date-time,
+  read on the job's `timezone` or the top-level `timezone` when it has no offset; with `push` (the
+  default) that is a reminder.
+- A job Gary adds is **Gary's** (`created_by = "agent"`), even after your yes: its prompt is not
+  your words, so when it runs, every action that needs approval is blocked
+  (docs/design/security.md §3). For a job that may act for you, add it yourself (`gary jobs add`,
+  the app).
+- `run` starts the job in `gary serve`, like `POST /v1/jobs/{id}/run`; in a chat without the
+  daemon it says so. Changes reach the running scheduler at once (it reads the jobs from the
+  database on every tick).
+- Gary has the tool. An agent with its own `tools` list has it only when the list names `jobs`.
+
 ## Memory
 
 Long-term memory is Gary's own engine, `gary-memory` in `memory/` of the repo: a fork of
@@ -1095,6 +1122,9 @@ piped from the web into a shell, and payment APIs. They live in `gary/agent/appr
 
 In the chat Gary asks and waits. With `-p`, or when input is piped, nobody can answer, so
 anything that needs approval is refused and the model is told so.
+
+A few calls always ask, whatever the mode: payments, and every change through the `jobs` tool
+(see Jobs).
 
 ## Anthropic credentials
 
