@@ -30,6 +30,21 @@ final class OrchestratorUITests: XCTestCase {
         keep(app, "orchestrator-menu")
     }
 
+    /// Home's list of sessions is below the screen's edge, where screenshots.sh cannot scroll.
+    @MainActor
+    func testItIsFirstInHomesList() throws {
+        let app = launch(page: "home")
+        XCTAssertTrue(app.buttons["home-send"].waitForExistence(timeout: 60), "Home did not open")
+        let main = app.staticTexts["Orchestrator"].firstMatch
+        for _ in 0..<6 where !(main.exists && main.isHittable) { app.swipeUp() }
+        XCTAssertTrue(main.waitForExistence(timeout: 10), "no orchestrator on Home")
+        app.swipeUp()
+        let other = app.staticTexts["Clean up the old Docker images"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 10), "no other session on Home")
+        keep(app, "home-sessions")
+        XCTAssertLessThan(main.frame.minY, other.frame.minY, "it is not first")
+    }
+
     @MainActor
     func testHomeWritesToItAndToANewChatWhenItIsHidden() throws {
         let before = messages()

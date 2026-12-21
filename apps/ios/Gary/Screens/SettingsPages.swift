@@ -453,17 +453,21 @@ struct OrchestratorSection: View {
             ) { on in set("enabled", .bool(on)) }
             .accessibilityIdentifier("orchestrator-enabled")
             if main.enabled {
-                Picker("Compact when idle, over", selection: number("compact_at", main.compactAt)) {
+                Picker(selection: number("compact_at", main.compactAt)) {
                     ForEach(choices(compactAtChoices, with: main.compactAt), id: \.self) {
                         Text(compactAtText($0)).tag($0)
                     }
+                } label: {
+                    Text("Compact when idle, over").font(Typeface.callout)
                 }
                 .accessibilityIdentifier("orchestrator-compact_at")
                 if main.compactAt > 0 {
-                    Picker("Idle means", selection: number("idle_minutes", main.idleMinutes)) {
+                    Picker(selection: number("idle_minutes", main.idleMinutes)) {
                         ForEach(choices(idleMinuteChoices, with: main.idleMinutes), id: \.self) {
                             Text("\($0) min").tag($0)
                         }
+                    } label: {
+                        Text("Idle means").font(Typeface.callout)
                     }
                     .accessibilityIdentifier("orchestrator-idle_minutes")
                 }
@@ -475,7 +479,6 @@ struct OrchestratorSection: View {
                 ? "Your main thread with Gary. Once it is over the size and nobody has used it for a while, older parts are summarized."
                 : "Hidden: Home starts a new chat, and nothing in it reaches your phone. Nothing is deleted.")
         }
-        .font(Typeface.callout)
         .listRowBackground(Palette.hi.opacity(0.05))
         .disabled(app.savingConfig)
     }
