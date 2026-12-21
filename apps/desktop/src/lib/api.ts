@@ -48,6 +48,9 @@ export const VOICE_THREE_API = 29;
 export const VOICE_FOUR_API = 31;
 /** Forks (docs/design/fork.md): POST /v1/sessions/{id}/fork, `forked_from` on a session. */
 export const FORK_API = 34;
+/** Delegation in the background (docs/design/agentic.md): delegate turns, Stop on a subagent,
+ * the chat's interrupt stops its subagents when no turn runs. */
+export const DELEGATE_BG_API = 35;
 
 /** GET /v1/voice and `voice` in /v1/config (API 25). */
 export interface VoiceSettings {
@@ -1278,8 +1281,10 @@ export class GaryClient {
   models() {
     return this.get<Models>("/v1/models");
   }
+  /** Stop the turn that runs in a chat; with none (API 35), the chat's subagents working in the
+   * background (`stopped` of them); on a subagent's own session, that subagent. */
   interrupt(id: string) {
-    return this.request<{ interrupted: boolean }>(
+    return this.request<{ interrupted: boolean; stopped?: number }>(
       "POST",
       `/v1/sessions/${enc(id)}/interrupt`,
     );

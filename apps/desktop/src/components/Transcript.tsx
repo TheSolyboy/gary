@@ -104,6 +104,10 @@ export interface TranscriptActions {
   /** Send a next step the owner tapped. Given only for the last answer, when no turn runs:
    * without it the step buttons are not drawn. */
   onStep?: (step: NextStep) => void;
+  /** Stop one subagent that works (API 35): without it its card has no Stop. */
+  stopChild?: (id: string) => void;
+  /** Stop every subagent of the chat (the chat's Stop while no turn runs, API 35). */
+  stopChildren?: () => void;
 }
 
 export function GaryBlock({
@@ -117,6 +121,8 @@ export function GaryBlock({
   shownArtifact,
   sessionId,
   onStep,
+  stopChild,
+  stopChildren,
   agent,
   live,
   by,
@@ -143,6 +149,8 @@ export function GaryBlock({
     shownArtifact,
     sessionId,
     onStep,
+    stopChild,
+    stopChildren,
   };
   return (
     <div className="m gary" {...part("message", "message-gary")}>
@@ -931,6 +939,11 @@ function Children({
                   Open
                 </button>
               )}
+              {live && actions.stopChild && (
+                <button className="kopen kstop" onClick={() => actions.stopChild?.(child.id)} data-testid="stop-subagent" title={`Stop ${child.name}. Its report says it was stopped.`}>
+                  Stop
+                </button>
+              )}
             </div>
             {child.approval?.state === "pending" && !actions.onAnswer && (
               <div className="approval kid-ap" data-testid="approval">
@@ -969,6 +982,13 @@ function Children({
           </Fragment>
         );
       })}
+      {actions.stopChildren && rows.filter((c) => c.state === "running" || c.state === "queued").length > 1 && (
+        <div className="kid kall">
+          <button className="kopen kstop" onClick={() => actions.stopChildren?.()} data-testid="stop-subagents" title="Stop every subagent of this chat. Their report says they were stopped.">
+            Stop all
+          </button>
+        </div>
+      )}
     </div>
   );
 }

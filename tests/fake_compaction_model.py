@@ -14,6 +14,11 @@ reporting ``midturn`` tokens (60,000 at first) for that request: a turn whose co
 threshold in the middle, so the agent compacts between two of its own steps. After the tool
 result it answers, reporting 12,000.
 
+A message that says "delegate: <goal>" makes the model call `delegate` with that goal (one task,
+"helper"), then say it handed it off. A subagent (its system prompt says so) answers "Child
+report: <its brief>" after ``child_seconds`` (4 at first), so a test can talk to the chat while
+it works. The note a delegate turn starts with is answered "Report: the helper is done."
+
 `GET /_fake` says how many summaries were asked for (`summaries`), whether one waits now
 (`waiting`), and the settings.
 """
@@ -27,6 +32,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+HANDED_OFF = "Handed it off; ask me anything meanwhile."
 SUMMARY = (
     "## Goal\nKeep the test chat going.\n\n## Progress\n### Done\nMany short messages.\n\n"
     "## Next steps\nAnswer the next one."
@@ -48,6 +54,7 @@ def serve(port: int) -> ThreadingHTTPServer:
     state: dict[str, Any] = {
         "context": 2_000,
         "midturn": 60_000,
+        "child_seconds": 4.0,
         "hold": False,
         "summaries": 0,
         "waiting": 0,
@@ -103,7 +110,22 @@ def serve(port: int) -> ThreadingHTTPServer:
                 said = last_user(messages)
                 done = messages[max(i for i, m in enumerate(messages) if m["role"] == "user") + 1 :]
                 has_result = any(m["role"] == "tool" for m in done)
-                if "mid-turn read " in said and not has_result:
+                child = "You are a subagent" in json.dumps(messages[:1])
+                if child:
+                    time.sleep(float(state["child_seconds"]))
+                    text, tokens = f"Child report: {said.strip()[:80]}", 1_000
+                elif "[Gary note] The subagents" in said:
+                    text, tokens = "Report: the helper is done.", int(state["context"])
+                elif "delegate: " in said and not has_result:
+                    goal = said.split("delegate: ", 1)[1].strip()
+                    call = {
+                        "name": "delegate",
+                        "arguments": {"tasks": [{"goal": goal, "name": "helper"}]},
+                    }
+                    text, tokens = "Handing it off.", int(state["context"])
+                elif "delegate: " in said:
+                    text, tokens = HANDED_OFF, int(state["context"])
+                elif "mid-turn read " in said and not has_result:
                     path = said.split("mid-turn read ", 1)[1].split()[0]
                     call = {"name": "read_file", "arguments": {"path": path}}
                     text, tokens = "Reading it.", int(state["midturn"])

@@ -257,6 +257,18 @@ export function answerText(result: string): string {
   return "left to Gary";
 }
 
+/** The first line of a delegate turn's note, as the daemon writes it (gary/strings.py). */
+export function subagentsNote(event: WireEvent): string {
+  const children = Array.isArray(event.children) ? (event.children as Record<string, unknown>[]) : [];
+  if (event.interrupted) {
+    const names = children.map((c) => String(c.name ?? "")).join(", ");
+    return `Gary restarted while subagents you delegated to were working: ${names}. Their work was cut off and they are gone.`;
+  }
+  const words: Record<string, string> = { done: "done", failed: "failed", timeout: "ran out of time", stopped: "stopped" };
+  const names = children.map((c) => `${String(c.name ?? "")} (${words[String(c.state)] ?? String(c.state)})`).join(", ");
+  return `The subagents you delegated to are done: ${names}.`;
+}
+
 /** A note about a background process: its id and its first line. */
 function processNote(text: string): { processId: string; text: string; exitCode: number | null } {
   const first = text.slice(NOTE_PREFIX.length).split("\n")[0].replace(/ Its last output:$/, "");
@@ -924,6 +936,19 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
         file: String(event.file ?? ""),
       });
       break;
+    case "subagents_reported": {
+      // a delegate turn (API 35): the subagents of one delegate call are done, or a restart cut
+      // them off; their reports are this turn's message, drawn as a note like a stored one
+      const text = subagentsNote(event);
+      let drawn = false;
+      for (let i = t.items.length - 1; i >= 0; i--) {
+        const item = t.items[i];
+        if (item.kind === "user") break;
+        if (item.kind === "process" && item.text === text) drawn = true;
+      }
+      if (!drawn) t.items.push({ kind: "process", key: key(t), processId: "", text, exitCode: null });
+      break;
+    }
     case "process_note": {
       const id = String(event.process_id ?? "");
       // the stored note of a turn being followed again may be drawn already
@@ -1110,7 +1135,11 @@ function stopRunning(t: Transcript): void {
     }
     if (item.kind !== "tools") continue;
     for (const row of item.tools) {
-      if (row.status === "running" || row.status === "waiting") row.status = "stopped";
+      const open = row.status === "running" || row.status === "waiting";
+      if (open) row.status = "stopped";
+      // a delegate call that returned while its subagents work in the background (API 35):
+      // the end of the turn is not theirs, and their cards stay live
+      if (!open) continue;
       for (const child of row.children ?? []) {
         if (child.state === "running" || child.state === "queued") child.state = "stopped";
         if (child.approval?.state === "pending") child.approval.state = "denied";
