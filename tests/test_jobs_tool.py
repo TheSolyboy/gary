@@ -423,8 +423,8 @@ enabled = false
 [security]
 sandbox = false
 
-[agents.cato]
-name = "Cato"
+[agents.rex]
+name = "Rex"
 tools = ["web_*"]
 
 [agents.pip]
@@ -445,7 +445,7 @@ async def test_gary_has_the_tool_and_a_listing_agent_only_when_it_names_it(home,
     try:
         assert runtime.agent.tools.get("jobs") is not None
         assert runtime.unattended.tools.get("jobs") is not None  # there, but blocked
-        assert runtime.agent_for("cato").tools.get("jobs") is None
+        assert runtime.agent_for("rex").tools.get("jobs") is None
         assert runtime.agent_for("pip").tools.get("jobs") is not None
         assert runtime.agent.start_job is None  # no daemon: run says so
         runtime.set_job_starter(lambda job: True)
