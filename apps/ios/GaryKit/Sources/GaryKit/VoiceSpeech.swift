@@ -447,7 +447,8 @@ public func answerSoFar(_ items: [Item]) -> String {
     }
     var texts: [String] = []
     for item in items[start...] {
-        if case .text(_, let text) = item { texts.append(text) }
+        // a turn Gary keeps quiet in (API 37) is not read out
+        if case .text(_, let text) = item, !sayingNothing(text) { texts.append(text) }
     }
     return texts.joined(separator: "\n\n")
 }

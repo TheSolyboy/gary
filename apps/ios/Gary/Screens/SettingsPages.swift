@@ -431,10 +431,64 @@ struct GeneralPage: View {
             }
             .listRowBackground(dim)
         }
+        if let main = config.orchestrator { OrchestratorSection(main: main) }
     }
 
     private func save(_ list: [String]) {
         Task { await app.changeConfig(["fallback": .array(list.map { .string($0) })]) }
+    }
+}
+
+/// Settings > General > Orchestrator (API 37): shown or hidden, and when it is compacted while
+/// nobody uses it.
+struct OrchestratorSection: View {
+    let main: ConfigState.Orchestrator
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Section {
+            SettingToggle(
+                title: "Show the orchestrator", hint: "First in the list. Home and chosen jobs write there.",
+                on: main.enabled
+            ) { on in set("enabled", .bool(on)) }
+            .accessibilityIdentifier("orchestrator-enabled")
+            if main.enabled {
+                Picker("Compact when idle, over", selection: number("compact_at", main.compactAt)) {
+                    ForEach(choices(compactAtChoices, with: main.compactAt), id: \.self) {
+                        Text(compactAtText($0)).tag($0)
+                    }
+                }
+                .accessibilityIdentifier("orchestrator-compact_at")
+                if main.compactAt > 0 {
+                    Picker("Idle means", selection: number("idle_minutes", main.idleMinutes)) {
+                        ForEach(choices(idleMinuteChoices, with: main.idleMinutes), id: \.self) {
+                            Text("\($0) min").tag($0)
+                        }
+                    }
+                    .accessibilityIdentifier("orchestrator-idle_minutes")
+                }
+            }
+        } header: {
+            Text("Orchestrator")
+        } footer: {
+            Text(main.enabled
+                ? "Your main thread with Gary. Once it is over the size and nobody has used it for a while, older parts are summarized."
+                : "Hidden: Home starts a new chat, and nothing in it reaches your phone. Nothing is deleted.")
+        }
+        .font(Typeface.callout)
+        .listRowBackground(Palette.hi.opacity(0.05))
+        .disabled(app.savingConfig)
+    }
+
+    private func number(_ key: String, _ now: Int) -> Binding<Int> {
+        Binding(get: { now }, set: { if $0 != now { set(key, .number(Double($0))) } })
+    }
+
+    private func set(_ key: String, _ value: JSONValue) {
+        Task {
+            await app.changeConfig(["orchestrator": .object([key: value])])
+            app.forget("/v1/sessions")
+        }
     }
 }
 

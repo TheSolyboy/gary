@@ -24,12 +24,22 @@ struct ChatView: View {
             let model = ChatModel(app: app, route: route)
             // a message from Home's composer, Home's quick start, else what was typed here last
             // time and not sent
+            let stored = !model.isNew
+            let unsent = Drafts().load(model.draftKey)
             let start = app.takeStart()
-            model.text = start?.text ?? app.takeDraft() ?? Drafts().load(model.draftKey)
+            model.text = start?.text ?? app.takeDraft() ?? unsent
             if let start { model.files = start.files }
             chat = model
             await model.open()
-            if start != nil { await model.send() }
+            if start != nil { await model.begin(setAside: stored ? unsent : "") }
+            // Home's talk button opened this stored chat for voice mode: now that it is read
+            if stored, app.takeVoiceRequest() {
+                if let why = talkWhy(app.talk(busy: model.transcript.running)) {
+                    model.voiceBlocked = why
+                } else {
+                    app.voice.open(in: model, app: app)
+                }
+            }
             demo(model)
         }
         .onChange(of: app.sessionRenames) {
@@ -300,7 +310,7 @@ struct ChatScreen: View {
             // a screenshot: Talk with Gary over a draft
             if app.launch.demo == "draft" { chat.text = "Remind me to call the garage tomorrow" }
             // Home's talk button opened this chat for voice mode
-            if app.takeVoiceRequest() { app.voice.open(in: chat, app: app) }
+            if chat.isNew, app.takeVoiceRequest() { app.voice.open(in: chat, app: app) }
             voiceDemo()
             Task { await app.voice.refresh(app.client, api: app.health?.api) }
         }
@@ -740,6 +750,12 @@ struct Composer: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("chat-compacting")
+            }
+            if chat.waits {
+                Text("Sends when this turn ends.")
+                    .font(Typeface.small)
+                    .foregroundStyle(Palette.muted)
+                    .accessibilityIdentifier("message-waits")
             }
             if !chat.files.isEmpty {
                 PendingFilesRow(tray: chat)

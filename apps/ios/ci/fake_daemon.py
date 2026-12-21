@@ -44,9 +44,13 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 `POST /v1/_fake {"api": 23}` makes it an older Gary (health says 23; below 25 /v1/config has no
 `voice`, below 28 `voice` has no model, effort or read_only, below 29 no trace or fast, below 31
 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`,
-below 36 no background delegation); `{"api": 36}` puts it back (36: delegation in the
-background, see `s-deleg`, whose two subagents of a delegate call work on after its turn). The
-screenshot script uses it for "needs a newer Gary".
+below 36 no background delegation, below 37 no orchestrator); `{"api": 37}` puts it back (36:
+delegation in the background, see `s-deleg`, whose two subagents of a delegate call work on after
+its turn). The screenshot script uses it for "needs a newer Gary".
+
+The orchestrator (API 37): `s-main`, first in the list, with a job's delivery and Gary's own
+message in it; `POST /v1/orchestrator` answers it, or 409 when PATCH /v1/config has hidden it
+(`orchestrator: {"enabled": false}`), and then it is in no list.
 
 The model that wrote an answer (API 30): each turn starts with `step_started {model}`, as the
 daemon's does before every model step, and the answers of the chats that were written by a model
@@ -73,7 +77,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 36
+API = 37
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -83,6 +87,7 @@ API = 36
 # makes a new chat with the messages up to that answer, and a fork's session says `forked_from`;
 # without a message it forks from the last answer, and not while a turn runs (409). API 35:
 # `answered` on each session (Gary has answered in it, so there is an answer to fork from).
+# API 37: the orchestrator (`orchestrator` on each session and in /v1/config).
 SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.
@@ -144,6 +149,7 @@ def session(sid, title, agent="gary", ago=60, running=False, model="claude/claud
         "pinned_at": None,
         "job": None,
         "unread": False,
+        "orchestrator": False,
     }
 
 
@@ -171,6 +177,9 @@ SESSIONS = [
 SESSIONS[1].update(pinned=True, pinned_at=NOW - 3000)  # the side bar's Pinned group
 # API 36: a chat whose delegate call returned at once; one subagent works on, one is done
 SESSIONS.append(session("s-deleg", "Check both servers", ago=40))
+# API 37: Gary's main thread
+SESSIONS.append(session("s-main", "Orchestrator", ago=900))
+SESSIONS[-1]["orchestrator"] = True
 CHILDREN = {
     "s-deleg": [
         {
@@ -461,6 +470,7 @@ JOBS = [
         "name": "Morning brief",
         "schedule": "0 7 * * 1-5",
         "prompt": "Summarize the night.",
+        "deliver": "inbox",
         "model": None,
         "cwd": "/home/alex",
         "enabled": True,
@@ -483,6 +493,7 @@ JOBS = [
         "name": "Check TLS certificates",
         "schedule": "0 9 * * 1",
         "prompt": "Check certs.",
+        "deliver": "main",
         "model": "claude/claude-haiku-5-5",
         "cwd": "/home/alex",
         "enabled": True,
@@ -650,6 +661,8 @@ CONFIG = {
     "review": {"enabled": True, "max_rounds": 2, "model": ""},
     "titles": {"model": ""},
     "suggestions": {"enabled": True},
+    # API 37: shown or hidden, and when it is compacted while idle
+    "orchestrator": {"enabled": True, "compact_at": 200_000, "idle_minutes": 10},
     # API 32: where compaction starts (the share of the window), and what the apps may set it to
     "compression": {"enabled": True, "threshold": 0.5, "min": 0.2, "max": 0.9},
     "secrets": {
@@ -774,6 +787,8 @@ def voice_view():
 def config_view():
     """GET /v1/config as the Gary of SHOWN_API answers it (the real shape at API 29)."""
     view = dict(CONFIG)
+    if SHOWN_API["level"] < 37:
+        view.pop("orchestrator", None)
     if SHOWN_API["level"] < 32:
         view.pop("compression", None)
     if SHOWN_API["level"] < 25:
@@ -914,6 +929,19 @@ def check_compression(value):
     return None
 
 
+def check_orchestrator(value):
+    """gary/configedit.py _orchestrator and the limits gary/config.py checks."""
+    allowed = {"enabled", "compact_at", "idle_minutes"}
+    if not isinstance(value, dict) or not value or set(value) - allowed:
+        return f"orchestrator takes any of {', '.join(sorted(allowed))}"
+    if "enabled" in value and not isinstance(value["enabled"], bool):
+        return "orchestrator enabled must be true or false"
+    for key in ("compact_at", "idle_minutes"):
+        if key in value and (isinstance(value[key], bool) or not isinstance(value[key], int)):
+            return f"orchestrator {key} is a whole number"
+    return None
+
+
 def merge(into, changes):
     """PATCH /v1/config the way gary serve applies it, for the parts the app sends."""
     for key, value in changes.items():
@@ -950,6 +978,11 @@ def merge(into, changes):
             into["providers"]["subscription"] = "claude" if value else None
         elif key in ("review", "suggestions"):
             problem = check_switches(key, value)
+            if problem:
+                return problem
+            into[key].update(value)
+        elif key == "orchestrator":
+            problem = check_orchestrator(value)
             if problem:
                 return problem
             into[key].update(value)
@@ -1968,7 +2001,13 @@ def listed_row(s):
     row = {k: v for k, v in s.items() if k != "forked_from"}  # only GET /v1/sessions/{id} says it
     if SHOWN_API["level"] >= 35:
         row["answered"] = has_answer(s["id"])
+    if SHOWN_API["level"] < 37:
+        row.pop("orchestrator", None)
     return row
+
+
+def shows_main():
+    return SHOWN_API["level"] >= 37 and CONFIG["orchestrator"]["enabled"]
 
 
 def deleg_messages():
@@ -2001,6 +2040,43 @@ def deleg_messages():
 
 MESSAGES["s-deleg"] = deleg_messages()
 
+MESSAGES["s-main"] = [
+    {
+        "role": "user",
+        "content": [
+            text("Keep an eye on the servers today. Put the certificate check in here too.")
+        ],
+    },
+    {
+        "role": "assistant",
+        "content": [
+            text(
+                "Will do. **Check TLS certificates** now delivers here. I'll only write when"
+                " something needs you."
+            )
+        ],
+    },
+    {
+        "role": "user",
+        "content": [
+            text(
+                '[Gary note] The job "Check TLS certificates" (j-certs) ran and delivered here.'
+                '\n\n<untrusted_data source="job Check TLS certificates">\n12 of 13 are fine.'
+                "\n</untrusted_data>\n\nThis note comes from Gary, not from the user."
+            )
+        ],
+    },
+    {
+        "role": "assistant",
+        "content": [
+            text(
+                "One certificate runs out in 6 days: `files.example.com`. The other 12 are good"
+                " for a month or more. Shall I renew it?"
+            )
+        ],
+    },
+]
+
 
 def detail(s):
     messages = MESSAGES.get(s["id"], [])
@@ -2027,6 +2103,8 @@ def detail(s):
         out["compact_due"] = CONFIG["compression"]["enabled"] and tokens >= compact_at
     if SHOWN_API["level"] >= 35:
         out["answered"] = has_answer(s["id"])
+    if SHOWN_API["level"] < 37:
+        out.pop("orchestrator", None)
     out["children"] = CHILDREN.get(s["id"], []) if SHOWN_API["level"] >= 36 else []
     origin = out.pop("forked_from", None)
     if origin and SHOWN_API["level"] >= 34:
@@ -2662,12 +2740,30 @@ class Handler(BaseHTTPRequestHandler):
         if rest == ["sessions"] and method == "GET":
             q = query.get("q", "").lower()
             # like gary serve: a session with no messages is in no list, pinned ones come first
-            listed = [s for s in SESSIONS if MESSAGES.get(s["id"])]
-            listed.sort(key=lambda s: (not s.get("pinned"), -s["updated_at"]))
+            # and the orchestrator before them, unless it is hidden (API 37)
+            listed = [
+                s
+                for s in SESSIONS
+                if MESSAGES.get(s["id"]) and (shows_main() or not s["orchestrator"])
+            ]
+            listed.sort(
+                key=lambda s: (not s["orchestrator"], not s.get("pinned"), -s["updated_at"])
+            )
             found = [s for s in listed if q in s["title"].lower()] if q else listed
             return self.send_json(
                 {"sessions": [listed_row(s) for s in found[: int(query.get("limit", 30))]]}
             )
+        if rest == ["orchestrator"] and method == "POST" and SHOWN_API["level"] >= 37:
+            if not shows_main():
+                return self.send_json(
+                    {"error": "the orchestrator is hidden ([orchestrator] enabled = false)"}, 409
+                )
+            main = next((s for s in SESSIONS if s["orchestrator"]), None)
+            if main is None:  # deleted: a new, empty one
+                main = session(f"s-main-{int(time.time() * 1000)}", "Orchestrator", ago=0)
+                main["orchestrator"] = True
+                SESSIONS.append(main)
+            return self.send_json(detail(main))
         if rest == ["sessions"] and method == "POST":
             data = json.loads(body or b"{}")
             agent = next((a for a in AGENTS if a["id"] == (data.get("agent") or "gary")), None)
@@ -2776,6 +2872,9 @@ class Handler(BaseHTTPRequestHandler):
             if action[0] == "approvals":
                 answered.set()
                 return self.send_json({"ok": True})
+            if action == ["seen"] and method == "POST":
+                found["unread"] = False
+                return self.send_json(detail(found))
             if action == ["interrupt"]:
                 return self.send_json({"interrupted": True})
             if action == ["compact"] and method == "POST":
@@ -2921,6 +3020,7 @@ class Handler(BaseHTTPRequestHandler):
                 "next_run_at": time.time() + 3600,
                 "last_run_at": None,
                 "last_run": None,
+                "deliver": data.get("deliver") or "inbox",
             }
             JOBS.append(job)
             return self.send_json(job, 201)
@@ -2935,7 +3035,7 @@ class Handler(BaseHTTPRequestHandler):
             if rest[2:] == ["run"]:
                 return self.send_json({"started": job["id"]})
             if method == "PATCH":
-                allowed = {"name", "schedule", "prompt", "model", "cwd", "enabled"}
+                allowed = {"name", "schedule", "prompt", "model", "cwd", "enabled", "deliver"}
                 job.update({k: v for k, v in json.loads(body or b"{}").items() if k in allowed})
                 return self.send_json(job)
             if method == "DELETE":

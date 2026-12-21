@@ -1,6 +1,7 @@
 import Foundation
 
-// The side bar's chat list: Pinned, then Today, Yesterday and Earlier, like the desktop's.
+// The side bar's chat list: the orchestrator, Pinned, then Today, Yesterday and Earlier, like
+// the desktop's.
 
 public struct SessionGroup: Equatable, Sendable, Identifiable {
     public var title: String
@@ -24,7 +25,8 @@ public func groupSessions(
     var earlier: [SessionSummary] = []
     let startOfToday = calendar.startOfDay(for: now)
     let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday) ?? startOfToday
-    for session in sessions.sorted(by: { $0.updatedAt > $1.updatedAt }) {
+    let split = splitMain(sessions)
+    for session in split.rest.sorted(by: { $0.updatedAt > $1.updatedAt }) {
         let updated = Date(timeIntervalSince1970: session.updatedAt)
         if session.pinned == true {
             pinned.append(session)
@@ -37,6 +39,7 @@ public func groupSessions(
         }
     }
     return [
+        SessionGroup(title: "Main", sessions: split.main.map { [$0] } ?? []),
         SessionGroup(title: "Pinned", sessions: pinned),
         SessionGroup(title: "Today", sessions: today),
         SessionGroup(title: "Yesterday", sessions: yesterday),

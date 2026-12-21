@@ -85,7 +85,7 @@ struct PagesTests {
         #expect(shown == ["memory", "auto_retain", "learning", "dreaming", "artifacts", "telegram", "web", "mascot"])
         #expect(
             features.map(\.id) == [
-                "memory", "auto_retain", "learning", "dreaming", "artifacts", "review", "suggestions", "telegram",
+                "memory", "auto_retain", "learning", "dreaming", "artifacts", "review", "suggestions", "orchestrator", "telegram",
                 "discord", "themes_market", "voice", "web", "mascot",
             ])
         let memory = features[0]

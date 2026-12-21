@@ -459,7 +459,36 @@ final class AppModel {
         return draft
     }
 
-    /// A message from Home's composer for the new chat it opens, sent at once; taken once.
+    /// The orchestrator's session for Home to write in (docs/design/orchestrator.md), or nil when
+    /// it is hidden or this Gary has none: Home then starts a new chat, as it used to. Throws
+    /// when Gary does not answer.
+    private func mainThread() async throws -> String? {
+        guard let client, hasOrchestrator(health?.api) else { return nil }
+        do {
+            return try await client.orchestrator().id
+        } catch let error as ApiError where error.status == 409 || error.status == 404 {
+            return nil
+        }
+    }
+
+    private func openMain() async throws {
+        if let main = try await mainThread() {
+            open(session: main)
+        } else {
+            newChat()
+        }
+    }
+
+    /// Whether Home writes to the orchestrator, for its label.
+    var homeWritesToMain: Bool { hasOrchestrator(health?.api) && config?.orchestrator?.enabled == true }
+
+    /// Home's quick start: `text` in the orchestrator's composer (a new chat's without one).
+    func startMain(draft text: String) async throws {
+        try await openMain()
+        draft = text
+    }
+
+    /// A message from Home's composer for the chat it opens, sent at once; taken once.
     struct ChatStart {
         var text: String
         var files: [PendingFile]
@@ -467,9 +496,9 @@ final class AppModel {
 
     @ObservationIgnored private var start: ChatStart? = nil
 
-    /// Open a new chat that sends `text` and the (uploaded) `files` as its first message.
-    func startChat(text: String, files: [PendingFile]) {
-        newChat()
+    /// Open the orchestrator (or a new chat) and send `text` and the (uploaded) `files` there.
+    func startChat(text: String, files: [PendingFile]) async throws {
+        try await openMain()
         start = ChatStart(text: text, files: files)
     }
 
@@ -478,9 +507,10 @@ final class AppModel {
         return start
     }
 
-    /// Home's talk button: a new chat that opens in voice mode (or says why it cannot).
-    func startVoiceChat() {
-        newChat()
+    /// Home's talk button: the orchestrator (or a new chat) opens in voice mode, or says why it
+    /// cannot.
+    func startVoiceChat() async throws {
+        try await openMain()
         voiceAsked = true
     }
 

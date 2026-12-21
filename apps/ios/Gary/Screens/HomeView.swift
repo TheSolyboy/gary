@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 /// Home (from the side bar), the desktop's Home on a phone: a composer (the message, with its
-/// files, starts a new chat), the agents (a tap starts a chat with one), quick starts, the
+/// files, goes to the orchestrator, or starts a new chat when that is hidden), the agents (a tap starts a chat with one), quick starts, the
 /// Claude plan, this half of the year's usage as a grid of days, Gary's status, and the recent
 /// sessions. Every card paints what this phone kept at once
 /// and refreshes behind it. No Quiff here: the one Quiff lives by the chat's composer.
@@ -84,10 +84,10 @@ struct HomeView: View {
     }
 
     private var quickStarts: some View {
-        let latest = sessions.first { !$0.isJob }
+        let latest = splitMain(sessions).rest.first { !$0.isJob }
         return VStack(spacing: 8) {
             quick("Check server", "RAM, disk and processes", icon: "server.rack") {
-                app.newChat(draft: "Check the server: RAM, disk and the processes using the most.")
+                Task { await checkServer() }
             }
             quick("Continue", latest.map { sessionTitle($0.title, id: $0.id) } ?? "No sessions yet", icon: "bubble.left") {
                 if let latest { app.open(session: latest.id) }
@@ -96,6 +96,15 @@ struct HomeView: View {
             quick("New job", "Run something on a schedule", icon: "clock.arrow.circlepath") {
                 app.show(.jobs)
             }
+        }
+    }
+
+    private func checkServer() async {
+        let words = "Check the server: RAM, disk and the processes using the most."
+        do {
+            try await app.startMain(draft: words)
+        } catch {
+            app.homeComposer.problem = (error as? ApiError)?.message ?? error.localizedDescription
         }
     }
 
@@ -180,7 +189,8 @@ struct HomeView: View {
                         Circle().fill(Palette.agent(app.agent(session.agentID))).frame(width: 7, height: 7)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(sessionTitle(session.title, id: session.id)).font(Typeface.callout).lineLimit(1)
-                            Text(modelLabel(session.model)).font(Typeface.chip).foregroundStyle(Palette.dim)
+                            Text((session.orchestrator == true ? "Main thread · " : "") + modelLabel(session.model))
+                                .font(Typeface.chip).foregroundStyle(Palette.dim)
                         }
                         Spacer()
                         if session.running == true {
@@ -240,6 +250,8 @@ final class HomeComposer: FileTray {
     var text: String
     var files: [PendingFile] = []
     var problem: String? = nil
+    /// The message is on its way to the chat it opens.
+    private(set) var sending = false
     @ObservationIgnored weak var app: AppModel?
 
     init() {
@@ -250,17 +262,27 @@ final class HomeComposer: FileTray {
     var thumbnails: ThumbnailCache? { app?.thumbnails }
     var attachLocked: Bool { false }
     var canSend: Bool {
-        !uploading && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !readyFiles.isEmpty)
+        !sending && !uploading
+            && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !readyFiles.isEmpty)
     }
 
     func keepDraft() {
         Drafts().save(Drafts.home, text)
     }
 
-    /// Open a new chat that sends this at once; Home's composer is empty again.
-    func send() {
+    /// Open the orchestrator (or a new chat) and send this there at once; Home's composer is
+    /// empty again. When Gary does not answer, it stays here with the reason.
+    func send() async {
         guard canSend, let app else { return }
-        app.startChat(text: text.trimmingCharacters(in: .whitespacesAndNewlines), files: files.filter { $0.state == .ready })
+        sending = true
+        defer { sending = false }
+        do {
+            try await app.startChat(
+                text: text.trimmingCharacters(in: .whitespacesAndNewlines), files: files.filter { $0.state == .ready })
+        } catch {
+            problem = (error as? ApiError)?.message ?? error.localizedDescription
+            return
+        }
         Drafts().save(Drafts.home, "")
         text = ""
         files = []
@@ -277,7 +299,7 @@ struct HomeComposerBox: View {
     /// The line a tap on Talk with Gary showed because voice mode could not start.
     @State private var why: String? = nil
 
-    /// A tap on Talk with Gary: voice mode in a new chat, or one line here saying why not. What is
+    /// A tap on Talk with Gary: voice mode in the orchestrator (or a new chat), or one line here saying why not. What is
     /// typed on Home stays in its composer.
     private func talk() async {
         let state = await app.talkAfterAsking(busy: false)
@@ -287,7 +309,11 @@ struct HomeComposerBox: View {
         }
         why = nil
         focused = false
-        app.startVoiceChat()
+        do {
+            try await app.startVoiceChat()
+        } catch {
+            composer.problem = (error as? ApiError)?.message ?? error.localizedDescription
+        }
     }
 
     var body: some View {
@@ -336,7 +362,7 @@ struct HomeComposerBox: View {
                 }
                 Button {
                     focused = false
-                    composer.send()
+                    Task { await composer.send() }
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 16, weight: .bold))

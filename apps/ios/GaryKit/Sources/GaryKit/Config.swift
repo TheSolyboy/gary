@@ -188,6 +188,26 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         public var enabled: Bool
     }
 
+    /// `[orchestrator]` (API 37): shown or hidden, and when it is compacted while idle.
+    public struct Orchestrator: Decodable, Sendable, Equatable {
+        public var enabled: Bool
+        /// Tokens in context from which it is compacted while nobody uses it; 0 is never.
+        public var compactAt: Int
+        public var idleMinutes: Int
+
+        enum CodingKeys: String, CodingKey {
+            case enabled
+            case compactAt = "compact_at"
+            case idleMinutes = "idle_minutes"
+        }
+
+        public init(enabled: Bool, compactAt: Int, idleMinutes: Int) {
+            self.enabled = enabled
+            self.compactAt = compactAt
+            self.idleMinutes = idleMinutes
+        }
+    }
+
     /// `[appearance]` (API 24): the active theme's id as config.toml has it (it may name a theme
     /// that is gone; GET /v1/themes `active` is what to wear).
     public struct Appearance: Decodable, Sendable, Equatable {
@@ -244,6 +264,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
     public var review: Review?
     public var titles: Titles?
     public var suggestions: Suggestions?
+    public var orchestrator: Orchestrator?
     /// `[compression]` (API 32): where compaction starts. Nil from a daemon without it.
     public var compression: CompressionSettings?
     public var appearance: Appearance?
@@ -258,7 +279,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case model, effort, fallback, efforts, approval, memory, learning, agents, channels, serve, ui
-        case artifacts, review, titles, suggestions, appearance, themes, voice, compression
+        case artifacts, review, titles, suggestions, appearance, themes, voice, compression, orchestrator
         case secrets, providers, restart, path
         case mcpServers = "mcp_servers"
     }
@@ -281,6 +302,7 @@ public struct ConfigState: Decodable, Sendable, Equatable {
         review = try? c.decodeIfPresent(Review.self, forKey: .review)
         titles = try? c.decodeIfPresent(Titles.self, forKey: .titles)
         suggestions = try? c.decodeIfPresent(Suggestions.self, forKey: .suggestions)
+        orchestrator = try? c.decodeIfPresent(Orchestrator.self, forKey: .orchestrator)
         compression = try? c.decodeIfPresent(CompressionSettings.self, forKey: .compression)
         appearance = try? c.decodeIfPresent(Appearance.self, forKey: .appearance)
         themes = try? c.decodeIfPresent(Themes.self, forKey: .themes)

@@ -100,7 +100,7 @@ struct AgentBlock: View {
     private func row(_ item: Item) -> some View {
         switch item {
         case .text(_, let text):
-            MarkdownView(source: text)
+            if !sayingNothing(text) { MarkdownView(source: text) }
         case .tools(_, let rows):
             ToolGroupView(rows: rows, startOpen: openTools, onAnswer: onAnswer, onReply: onReply, onStopChild: onStopChild)
         case .recall(_, let ms, let results, let outcome):

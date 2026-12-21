@@ -135,6 +135,10 @@ final class ChatModel: FileTray {
     @ObservationIgnored private var processWatch: Task<Void, Never>?
     var text = ""
     var files: [PendingFile] = []
+    /// What is in the composer came from Home while a turn ran here: it goes when that turn ends.
+    private(set) var waits = false
+    /// What was typed here before the message from Home, not sent yet.
+    @ObservationIgnored private var setAside = ""
     /// This chat is being compacted: this phone asked, another device did, or the agent did in the
     /// middle of a turn. The app keeps it per session (CompactionBoard), so another chat is not
     /// shown as compacting and this one is right when it is opened again.
@@ -242,7 +246,8 @@ final class ChatModel: FileTray {
 
     /// Keep the unsent text, so it is there when the chat is opened again.
     func keepDraft() {
-        Drafts().save(draftKey, text)
+        // with what a waiting message from Home put aside
+        Drafts().save(draftKey, [text, setAside].filter { !$0.isEmpty }.joined(separator: "\n\n"))
     }
 
     var canSend: Bool {
@@ -268,6 +273,36 @@ final class ChatModel: FileTray {
 
     // --- opening -----------------------------------------------------------------------------
 
+    /// A message from Home, sent at once. When a turn runs in the chat it opened (the
+    /// orchestrator may be at work), it waits in the composer and goes when that turn ends. What
+    /// was typed here before and not sent is back in the composer after it.
+    func begin(setAside kept: String) async {
+        setAside = kept
+        if transcript.running {
+            waits = true
+            return
+        }
+        await sendWaiting()
+    }
+
+    private func sendWaiting() async {
+        waits = false
+        await send()
+        // not sent (Gary did not answer): the words stay where they are
+        guard text.isEmpty, !setAside.isEmpty else { return }
+        text = setAside
+        setAside = ""
+        keepDraft()
+    }
+
+    /// The orchestrator is on screen: it is not unread, here or on the desktop.
+    private func markSeen() {
+        guard session?.summary.orchestrator == true, let id, let client,
+            UIApplication.shared.applicationState == .active
+        else { return }
+        Task { try? await client.seen(id) }
+    }
+
     /// Draw what is stored, and attach to the session's turn if one runs.
     func open() async {
         guard let id, let client else { return }
@@ -278,6 +313,7 @@ final class ChatModel: FileTray {
             session = detail
             problem = nil
             app?.compactions.seed(id, compacting: detail.compacting)
+            if detail.summary.unread == true { markSeen() }
             watchProcesses()
             if compactionWatch == nil { watchCompaction() }
             if detail.running {
@@ -540,6 +576,16 @@ final class ChatModel: FileTray {
     private func turnEnded() {
         transcript.running = false
         tellVoice()
+        if transcript.silent {
+            // Gary had nothing to say in a turn of his own: read again, and it is not there
+            Task {
+                await open()
+                if waits, !transcript.running { await sendWaiting() }
+            }
+            return
+        }
+        markSeen()
+        if waits { Task { await sendWaiting() } }
         ending = transcript.quiffEndState
         if ending == .done { turnsDone += 1 }
         endingClear?.cancel()

@@ -145,7 +145,8 @@ def test_an_existing_chat_changes_model_and_effort(fake):
 
 def test_pins_and_deletes_like_the_daemon(fake):
     _, listed = call(fake, "GET", "/v1/sessions?limit=60")
-    assert listed["sessions"][0]["pinned"] is True
+    # the orchestrator is first (API 37), then the pinned ones
+    assert [s["pinned"] for s in listed["sessions"][:2]] == [False, True]
     status, _ = call(fake, "DELETE", "/v1/sessions/s-live")
     assert status == 409
     status, answer = call(fake, "POST", "/v1/sessions/s-note/pin", {"pinned": True})
@@ -163,8 +164,9 @@ def test_serves_a_memory_graph_and_banks(fake):
 
 
 # The keys a real gary serve (API 13, `artifacts` from 15, `review` and `suggestions` from 20,
-# `appearance` and `themes` from 24, `voice` from 25) sends, read once from GET /v1/config,
-# /v1/learning and /v1/skills/{name}: the iPhone's Settings, Learning and Skills pages decode these.
+# `appearance` and `themes` from 24, `voice` from 25, `orchestrator` from 37) sends, read once from
+# GET /v1/config, /v1/learning and /v1/skills/{name}: the iPhone's Settings, Learning and Skills
+# pages decode these.
 REAL_CONFIG_KEYS = {
     "appearance",
     "themes",
@@ -173,6 +175,7 @@ REAL_CONFIG_KEYS = {
     "review",
     "titles",
     "suggestions",
+    "orchestrator",
     "compression",
     "model",
     "effort",
@@ -1003,7 +1006,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
 def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
-    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 36
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 37
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (
@@ -1144,7 +1147,7 @@ def test_the_fake_can_say_a_chat_is_compacting_for_a_screenshot(fake):
     call(fake, "POST", "/v1/_fake", {"api": 31})
     assert "compression" not in call(fake, "GET", "/v1/config")[1]
     assert "compacting" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 36})
+    call(fake, "POST", "/v1/_fake", {"api": 37})
 
 
 def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
@@ -1174,7 +1177,7 @@ def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
     call(fake, "POST", "/v1/_fake", {"api": 33})
     assert call(fake, "POST", "/v1/sessions/s-tools/fork", {"message": 3})[0] != 201
     assert "forked_from" not in call(fake, "GET", f"/v1/sessions/{fake_fork['id']}")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 36})
+    call(fake, "POST", "/v1/_fake", {"api": 37})
     call(fake, "DELETE", f"/v1/sessions/{fake_fork['id']}")
 
 
@@ -1219,7 +1222,7 @@ def test_the_fake_says_answered_and_refuses_a_fork_while_a_turn_runs_like_the_da
     call(fake, "POST", "/v1/_fake", {"api": 34})
     assert all("answered" not in s for s in call(fake, "GET", "/v1/sessions")[1]["sessions"])
     assert "answered" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 36})
+    call(fake, "POST", "/v1/_fake", {"api": 37})
 
 
 def test_the_live_turn_streams_and_waits_for_its_approval(fake):
@@ -1255,3 +1258,39 @@ def test_the_fake_has_a_chat_whose_subagents_work_in_the_background(fake, api, p
     assert set(found["children"][0]) == set(daemon_child)
     calls = [b for m in found["messages"] for b in m["content"] if b.get("type") == "tool_use"]
     assert calls[0]["name"] == "delegate" and calls[0]["id"] == found["children"][0]["parent_call"]
+
+
+def test_the_fake_has_an_orchestrator_like_the_daemon(fake, api):
+    """API 37: one session is the orchestrator, first in the list; POST /v1/orchestrator answers
+    it, and hidden in the settings it is in no list and the route says 409."""
+    for ask in (
+        lambda method, path, body=None: (
+            (answer := api.request(method, path, json=body)).status_code,
+            answer.json(),
+        ),
+        lambda method, path, body=None: call(fake, method, path, body),
+    ):
+        status, _ = ask("PATCH", "/v1/config", {"orchestrator": {"enabled": True}})
+        assert status == 200
+        status, main = ask("POST", "/v1/orchestrator", {})
+        assert status == 200 and main["orchestrator"] is True and main["title"] == "Orchestrator"
+        rows = ask("GET", "/v1/sessions")[1]["sessions"]
+        assert rows[0]["id"] == main["id"]
+        assert [row["orchestrator"] for row in rows] == [True] + [False] * (len(rows) - 1)
+        assert ask("POST", f"/v1/sessions/{main['id']}/seen", {})[0] == 200
+        config = ask("GET", "/v1/config")[1]["orchestrator"]
+        assert config == {"enabled": True, "compact_at": 200_000, "idle_minutes": 10}
+        assert ask("PATCH", "/v1/config", {"orchestrator": {"compact_at": "x"}})[0] == 400
+        assert ask("PATCH", "/v1/config", {"orchestrator": {"enabled": False}})[0] == 200
+        status, answer = ask("POST", "/v1/orchestrator", {})
+        assert status == 409 and "hidden" in answer["error"]
+        rows = ask("GET", "/v1/sessions")[1]["sessions"]
+        assert all(row["id"] != main["id"] for row in rows)
+        assert ask("PATCH", "/v1/config", {"orchestrator": {"enabled": True}})[0] == 200
+    # an older Gary has none
+    call(fake, "POST", "/v1/_fake", {"api": 36})
+    assert call(fake, "POST", "/v1/orchestrator", {})[0] == 404
+    rows = call(fake, "GET", "/v1/sessions")[1]["sessions"]
+    assert all("orchestrator" not in row for row in rows)
+    assert "orchestrator" not in call(fake, "GET", "/v1/config")[1]
+    call(fake, "POST", "/v1/_fake", {"api": 37})

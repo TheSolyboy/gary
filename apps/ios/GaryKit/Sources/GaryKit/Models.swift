@@ -166,6 +166,10 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
     /// Gary has answered in it, so there is an answer to fork from (API 35); nil from an older
     /// daemon.
     public var answered: Bool?
+    /// Gary's main thread (API 37, docs/design/orchestrator.md); nil from an older daemon.
+    public var orchestrator: Bool?
+    /// Gary wrote here by himself and nobody has opened it since.
+    public var unread: Bool?
     /// A subagent's session names its parent; a dream's or a job's has a kind.
     public var parentID: String?
     public var kind: String?
@@ -193,6 +197,7 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
 
     enum CodingKeys: String, CodingKey {
         case id, profile, agent, title, model, cwd, effort, running, snippet, pinned, job, answered, kind
+        case orchestrator, unread
         case parentID = "parent_id"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -214,6 +219,8 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
         pinned = try? c.decodeIfPresent(Bool.self, forKey: .pinned)
         job = try? c.decodeIfPresent(String.self, forKey: .job)
         answered = try? c.decodeIfPresent(Bool.self, forKey: .answered)
+        orchestrator = try? c.decodeIfPresent(Bool.self, forKey: .orchestrator)
+        unread = try? c.decodeIfPresent(Bool.self, forKey: .unread)
         parentID = try? c.decodeIfPresent(String.self, forKey: .parentID)
         kind = try? c.decodeIfPresent(String.self, forKey: .kind)
     }
@@ -610,9 +617,11 @@ public struct Job: Decodable, Sendable, Equatable, Identifiable {
     public var kind: String
     /// A script job that runs outside the sandbox.
     public var trusted: Bool
+    /// Where its results go: inbox, silent or main (the orchestrator, API 37).
+    public var deliver: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, schedule, prompt, model, enabled, cwd, kind, trusted
+        case id, name, schedule, prompt, model, enabled, cwd, kind, trusted, deliver
         case nextRunAt = "next_run_at"
         case lastRunAt = "last_run_at"
         case lastRun = "last_run"
@@ -632,6 +641,7 @@ public struct Job: Decodable, Sendable, Equatable, Identifiable {
         lastRun = try c.decodeIfPresent(JobRun.self, forKey: .lastRun)
         kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "agent"
         trusted = (try? c.decodeIfPresent(Bool.self, forKey: .trusted)) ?? false
+        deliver = try? c.decodeIfPresent(String.self, forKey: .deliver)
     }
 
     /// It runs a script outside the sandbox when it runs.

@@ -2,7 +2,7 @@ import GaryKit
 import SwiftUI
 
 /// The side bar: search and New chat, the desktop rail's pages (Home, Jobs, Skills, Learning,
-/// Memory, Artifacts), every chat (Pinned, Today, Yesterday, Earlier; swipe to pin, fork or delete,
+/// Memory, Artifacts), the orchestrator, every chat (Pinned, Today, Yesterday, Earlier; swipe to pin, fork or delete,
 /// or a long press for its menu), and at the bottom Settings, the connection and the Claude plan.
 struct SideBar: View {
     /// How much of the pixel-wave edge shows: 1 while the bar is out, 0 once it is closed, so
@@ -119,8 +119,13 @@ struct SideBar: View {
         ) { session in
             Button("Delete", role: .destructive) { Task { await delete(session) } }
         } message: { session in
-            Text("\"\(sessionTitle(session.title, id: session.id))\" and its messages are removed. Memories made from it stay.")
+            Text(deleteWords(session))
         }
+    }
+
+    private func deleteWords(_ session: SessionSummary) -> String {
+        let words = "\"\(sessionTitle(session.title, id: session.id))\" and its messages are removed. Memories made from it stay."
+        return session.orchestrator == true ? words + " A new, empty one takes its place." : words
     }
 
     // --- the parts -----------------------------------------------------------------------------
@@ -236,6 +241,11 @@ struct SideBar: View {
                     }
                 }
                 Spacer(minLength: 4)
+                // Gary wrote there by himself and it was not opened since
+                if session.orchestrator == true, session.unread == true, !current {
+                    Circle().fill(Palette.orange).frame(width: 7, height: 7)
+                        .accessibilityLabel("Unread")
+                }
                 if session.running == true {
                     Chip(text: "running", tone: .running)
                 } else if isJobSession(session.title) {
@@ -266,12 +276,7 @@ struct SideBar: View {
             }
         }
         .swipeActions(edge: .leading) {
-            Button {
-                Task { await pin(session, !(session.pinned ?? false)) }
-            } label: {
-                Label(session.pinned == true ? "Unpin" : "Pin", systemImage: session.pinned == true ? "pin.slash" : "pin")
-            }
-            .tint(Palette.orange)
+            pinItem(session).tint(Palette.orange)
             // a swipe offers Fork only when it can be pressed; the menu says why when it cannot
             if let offer = forkOffer(session, api: app.health?.api), offer.why == nil {
                 Button {
@@ -291,11 +296,7 @@ struct SideBar: View {
                     Label("Rename", systemImage: "pencil")
                 }
             }
-            Button {
-                Task { await pin(session, !(session.pinned ?? false)) }
-            } label: {
-                Label(session.pinned == true ? "Unpin" : "Pin", systemImage: session.pinned == true ? "pin.slash" : "pin")
-            }
+            pinItem(session)
             forkItem(session)
             Button(role: .destructive) {
                 deleting = session
@@ -304,6 +305,19 @@ struct SideBar: View {
             }
         }
         .accessibilityAddTraits(current ? .isSelected : [])
+        .accessibilityIdentifier(session.orchestrator == true ? "session-main" : "session-row")
+    }
+
+    /// Pin or Unpin; not there for the orchestrator, which stands first anyway.
+    @ViewBuilder
+    private func pinItem(_ session: SessionSummary) -> some View {
+        if session.orchestrator != true {
+            Button {
+                Task { await pin(session, !(session.pinned ?? false)) }
+            } label: {
+                Label(session.pinned == true ? "Unpin" : "Pin", systemImage: session.pinned == true ? "pin.slash" : "pin")
+            }
+        }
     }
 
     /// Fork in a chat's menu (docs/design/fork.md): the whole chat into a new one, which opens.

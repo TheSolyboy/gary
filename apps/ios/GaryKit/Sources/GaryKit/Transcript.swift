@@ -188,6 +188,9 @@ public struct Transcript: Sendable, Equatable {
     public var models: [String: String] = [:]
     /// The model of the step that is running (`step_started`).
     public var step: String?
+    /// Gary chose to say nothing in this turn of his own (`turn_silent`, API 37): once it is over
+    /// the chat is read again, and the turn is not in it.
+    public var silent = false
     var nextKey = 0
 
     public init() {}
@@ -233,6 +236,8 @@ public struct Transcript: Sendable, Equatable {
         var t = Transcript()
         var cards: Set<String> = []
         for (index, message) in messages.enumerated() {
+            // a turn of Gary's own in which he said nothing
+            if message.meta?["silent"]?.boolValue == true { continue }
             let before = t.items.count
             t.add(message, cards: &cards)
             if message.role == "assistant" { t.stamp(from: before, model: message.meta?["model"]?.stringValue) }
@@ -301,6 +306,8 @@ public struct Transcript: Sendable, Equatable {
                 } else if part.type == "text", let text = part.text, text.hasPrefix(notePrefix) {
                     // a note from Gary, not the user's words; a delegate turn's is drawn as one
                     if let line = delegateNoteLine(text) { items.append(.notice(key: newKey(), tone: .note, text: line)) }
+                    // and so is each job's that delivered in the orchestrator
+                    for line in jobNoteLines(text) { items.append(.notice(key: newKey(), tone: .note, text: line)) }
                     continue
                 } else if part.type == "text", let text = part.text, !text.isEmpty {
                     texts.append(text)
@@ -514,6 +521,17 @@ public struct Transcript: Sendable, Equatable {
         case "subagents_reported":
             let text = subagentsNote(event)
             if !noteSinceUser(text) { items.append(.notice(key: newKey(), tone: .note, text: text)) }
+        case "jobs_reported":
+            // a job turn in the orchestrator (API 37): what each job delivered is this turn's
+            // message, drawn like a stored one, once
+            for job in event["jobs"]?.arrayValue ?? [] {
+                let text = job["text"]?.stringValue ?? ""
+                if !text.isEmpty, !noteSinceAnswer(text) {
+                    items.append(.notice(key: newKey(), tone: .note, text: text))
+                }
+            }
+        case "turn_silent":
+            silent = true
         case "approval_needed":
             let reason = event.string("reason")
             if row(id: event.string("id")) == nil, card(callID: event.string("id")) != nil {
@@ -698,6 +716,16 @@ public struct Transcript: Sendable, Equatable {
             }
             row.status = row.approval?.state == .approved ? .ok : .denied
         }
+    }
+
+    /// A note with these words stands after the last answer: the stored note of a turn being
+    /// followed. The same job in an earlier turn has Gary's answer after it.
+    func noteSinceAnswer(_ text: String) -> Bool {
+        for item in items.reversed() {
+            if case .text = item { return false }
+            if case .notice(_, .note, let drawn) = item, drawn == text { return true }
+        }
+        return false
     }
 
     /// The same note was drawn since the last message of the user (a turn followed again).
