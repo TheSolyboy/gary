@@ -894,7 +894,8 @@ class TurnHub:
         stopped = self.delegations.stop_session(session_id)
         if not stopped and self.delegations.stop_child(session_id):
             stopped = 1
-        return {"interrupted": stopped > 0, "stopped": stopped}
+        # as before when there was nothing to stop
+        return {"interrupted": True, "stopped": stopped} if stopped else {"interrupted": False}
 
     def child_turn(self, session_id: str) -> Any:
         """A delegate call runs a subagent in ``session_id``: its events go into a turn of its

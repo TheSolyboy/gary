@@ -338,14 +338,11 @@ def _summary(args: dict[str, Any]) -> str:
 DELEGATE = Tool(
     name=DELEGATE_TOOL,
     description=(
-        "Hand self-contained tasks to subagents that work at the same time, each with your "
-        "tools (except delegate and clarify) in your working directory. Give each a goal and "
-        "the context it needs: it knows nothing of this conversation. In a chat the call "
-        "returns at once and the subagents work in the background: tell the person you handed "
-        "the work off and carry on; when all are done their final reports come to this chat as "
-        "a message, and you report them then. You get only each one's final report. Up to "
-        f"{MAX_TASKS} tasks; use it for parts of a bigger job that do not depend on each other, "
-        "not for one quick step."
+        "Hand self-contained tasks to subagents that work at the same time with your tools "
+        "(except delegate and clarify). Give each a goal and the context it needs: it knows "
+        "nothing of this chat. In a chat they work in the background: say you handed it off "
+        "and carry on; their final reports come later as a message. Up to "
+        f"{MAX_TASKS} tasks, for parts of a job that do not depend on each other."
     ),
     input_schema={
         "type": "object",
