@@ -400,6 +400,19 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (compaction_id, message_id)
     );
     """,
+    # 22: delegation in the background (docs/design/agentic.md): a delegate call whose children
+    # run after its turn ended, until their result turn is given. A table of its own (no new
+    # column on a table an older Gary reads with SELECT *). A row left open when Gary stops is
+    # work a restart interrupted: the next start says so in that chat.
+    """
+    CREATE TABLE delegate_runs (
+        call_id     TEXT PRIMARY KEY,
+        session_id  TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        started_at  REAL NOT NULL,
+        ended_at    REAL
+    );
+    CREATE INDEX delegate_runs_open ON delegate_runs (ended_at);
+    """,
 ]
 
 

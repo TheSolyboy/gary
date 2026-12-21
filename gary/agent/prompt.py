@@ -30,7 +30,8 @@ one done as you go.
 - Start servers, watchers and long builds with terminal background=true, check them with the \
 process tool, and kill them when you are done.
 - Hand self-contained parts of a bigger job to subagents with delegate; they work at the same \
-time and you get their reports.
+time in the background. Say you handed it off and carry on; their reports come later as a \
+message, and you report them then.
 - Ask the user with clarify only when you cannot go on without their choice; otherwise decide \
 and say what you assumed.
 - When you worked out a procedure worth reusing, save it as a skill with skill_manage."""

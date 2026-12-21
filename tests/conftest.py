@@ -25,10 +25,16 @@ class FakeProvider:
     def __init__(self, turns: list[list[Any]] | None = None) -> None:
         self.turns = list(turns or [])
         self.requests: list[dict[str, Any]] = []
+        # When set, a subagent's requests take their turns from here: with delegation in the
+        # background a parent and its children ask at the same time, in no fixed order.
+        self.child_turns: list[list[Any]] | None = None
 
     async def stream(self, **request: Any):
         self.requests.append(copy.deepcopy(request))
-        for item in self.turns.pop(0):
+        queue = self.turns
+        if self.child_turns is not None and SUBAGENT_MARK in str(request.get("system") or ""):
+            queue = self.child_turns
+        for item in queue.pop(0):
             if callable(item):
                 await item()
             elif isinstance(item, Exception):
@@ -38,6 +44,9 @@ class FakeProvider:
 
     async def aclose(self) -> None:
         pass
+
+
+SUBAGENT_MARK = "## You are a subagent"
 
 
 class FakeRegistry:

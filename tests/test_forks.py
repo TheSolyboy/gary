@@ -327,7 +327,7 @@ async def test_new_turns_and_compaction_in_the_fork_leave_the_original(config, s
 
 
 def test_the_fork_endpoint(api, provider):
-    assert api.get("/v1/health").json()["api"] == 34
+    assert api.get("/v1/health").json()["api"] >= 34
     provider.turns = [text_turn("First answer."), text_turn("Second answer.")]
     session_id = serve.new_session(api)
     serve.run_turn(api, session_id, "first question here")

@@ -364,6 +364,9 @@ class Agent:
         self.skills: Any = None  # the gary.skills.SkillSet of this Gary (set by the runtime)
         self.computer: Any = None  # the gary.computer.Computer of this Gary (set by the runtime)
         self.on_child: Callable[[str], Callable[[Event | None], None]] | None = None
+        # In the daemon: where a chat's delegate calls run their subagents after the call has
+        # returned (gary/agent/delegations.py). None: the call waits for them.
+        self.delegations: Any = None
         # Told (session id, title) when the titles model renamed a session (the daemon sends
         # it to the clients).
         self.on_title: Callable[[str, str], None] | None = None

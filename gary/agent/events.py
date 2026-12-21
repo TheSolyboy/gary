@@ -173,6 +173,17 @@ class SubagentFinished:
 
 
 @dataclass(frozen=True)
+class SubagentsReported:
+    """The subagents of one delegate call that ran in the background are all done (or a
+    restart cut them off: ``interrupted``): their reports start this turn (a delegate turn).
+    ``children``: ``{child_id, name, state}`` of each, in order."""
+
+    call_id: str
+    children: list[dict[str, Any]]
+    interrupted: bool = False
+
+
+@dataclass(frozen=True)
 class SkillChanged:
     """``skill_manage`` created or changed a skill (``action`` create, patch or write_file)."""
 
@@ -377,6 +388,7 @@ Event = (
     | SubagentStarted
     | SubagentUpdate
     | SubagentFinished
+    | SubagentsReported
     | SkillChanged
     | ProcessNote
     | ReviewStarted
@@ -412,6 +424,7 @@ _WIRE_NAMES: dict[type, str] = {
     SubagentStarted: "subagent_started",
     SubagentUpdate: "subagent_update",
     SubagentFinished: "subagent_finished",
+    SubagentsReported: "subagents_reported",
     SkillChanged: "skill_changed",
     SkillLoaded: "skill_loaded",
     ProcessNote: "process_note",
@@ -484,6 +497,7 @@ _PLAIN: dict[str, type] = {
     "subagent_started": SubagentStarted,
     "subagent_update": SubagentUpdate,
     "subagent_finished": SubagentFinished,
+    "subagents_reported": SubagentsReported,
     "skill_changed": SkillChanged,
     "skill_loaded": SkillLoaded,
     "process_note": ProcessNote,

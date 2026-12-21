@@ -145,13 +145,19 @@ def test_a_process_that_ends_while_the_session_is_idle_starts_a_notify_turn(
 def test_a_subagent_is_followed_live_and_its_approval_goes_through_the_parent(
     api, provider, tmp_path
 ):
+    """The delegate call returns at once; the child, working in the background, asks for an
+    approval while the chat is idle: a delegate turn holds it in the chat, it is answered
+    through the chat, and the child's report comes back as a turn of its own."""
     target = tmp_path / "scratch"
     target.mkdir()
     provider.turns = [
         tool_turn(("d1", "delegate", {"tasks": [{"goal": "wipe scratch", "name": "wiper"}]})),
-        tool_turn(("a1", "terminal", {"command": f"rm -rf {target}"})),
-        [_slow(0.5), *text_turn("Wiped it.")],
+        text_turn("Handed it to a subagent."),
         text_turn("The subagent wiped it."),
+    ]
+    provider.child_turns = [
+        [_slow(1.0), *tool_turn(("a1", "terminal", {"command": f"rm -rf {target}"}))],
+        [_slow(0.5), *text_turn("Wiped it.")],
     ]
     session = new_session(api)
     seen: list[dict[str, Any]] = []
@@ -165,21 +171,59 @@ def test_a_subagent_is_followed_live_and_its_approval_goes_through_the_parent(
                 child = event["child_id"]
                 detail = api.get(f"/v1/sessions/{session}").json()
                 assert detail["children"][0]["id"] == child
-                assert detail["children"][0]["run_state"] == "running"
-                assert api.get(f"/v1/sessions/{child}").json()["running"] is True
-            if event["type"] == "approval_needed":
-                assert event["child"] == "wiper" and event["child_id"] == child
-                answer = api.post(
-                    f"/v1/sessions/{session}/approvals/{event['id']}", json={"approved": True}
-                )
-                assert answer.status_code == 200
+                assert detail["children"][0]["run_state"] in ("queued", "running")
     kinds = [e["type"] for e in seen]
-    assert "subagent_finished" in kinds and kinds[-1] == "stream_end"
-    assert not target.exists()
+    assert "subagent_started" in kinds and kinds[-1] == "stream_end"
+    finished = [e for e in seen if e["type"] == "tool_finished" and e["name"] == "delegate"]
+    assert "in the background" in finished[0]["preview"] and not finished[0]["is_error"]
+    assert target.exists()  # the turn did not wait for the child
     assert child is not None
+    # the child's approval, held in the idle chat by a delegate turn
+    approval = _wait_for(lambda: _child_approval(api, session))
+    assert approval["child"] == "wiper" and approval["child_id"] == child
+    turn = api.get(f"/v1/sessions/{session}").json()
+    assert turn["running"] is True
+    answer = api.post(f"/v1/sessions/{session}/approvals/{approval['id']}", json={"approved": True})
+    assert answer.status_code == 200
+    _wait_for(lambda: _last_answer(api, session) == "The subagent wiped it.")
+    assert not target.exists()
     with api.stream("GET", f"/v1/sessions/{child}/events") as r:
         child_events = [e["type"] for e in events(r)]
     assert "tool_started" in child_events and child_events[-1] == "stream_end"
     assert api.get(f"/v1/sessions/{child}").json()["run_state"] == "done"
     listed = [s["id"] for s in api.get("/v1/sessions").json()["sessions"]]
     assert child not in listed
+
+
+def _wait_for(check, seconds: float = 15):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        found = check()
+        if found:
+            return found
+        time.sleep(0.1)
+    raise AssertionError("it did not happen in time")
+
+
+def _child_approval(api: httpx2.Client, session: str) -> dict[str, Any] | None:
+    """An approval a subagent waits for, in the chat's newest turn (replayed)."""
+    if not api.get(f"/v1/sessions/{session}").json()["running"]:
+        return None
+    with api.stream("GET", f"/v1/sessions/{session}/events", timeout=2) as r:
+        try:
+            for event in events(r):
+                if event["type"] == "approval_needed" and event.get("child_id"):
+                    return event
+        except httpx2.ReadTimeout:
+            return None
+    return None
+
+
+def _last_answer(api: httpx2.Client, session: str) -> str:
+    detail = api.get(f"/v1/sessions/{session}?messages=1").json()
+    if detail["running"]:
+        return ""
+    last = detail["messages"][-1]
+    if last["role"] != "assistant":
+        return ""
+    return "".join(b.get("text", "") for b in last["content"] if b.get("type") == "text")

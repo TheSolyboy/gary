@@ -240,6 +240,7 @@ class Runtime:
             agent.computer = self.computer
             agent.interactive = self.can_ask and id(agent) not in alone
             agent.on_child = self.on_child
+            agent.delegations = getattr(self, "delegations", None)
             agent.on_title = self._title_named
             agent.compressor.tracker = self.compactions
 
@@ -260,6 +261,11 @@ class Runtime:
             dream_id=getattr(agent, "dream_id", None),
             note=getattr(agent, "learning_note", ""),
         )
+
+    def set_delegations(self, delegations: Any) -> None:
+        """The daemon runs a chat's subagents in the background (gary/agent/delegations.py)."""
+        self.delegations = delegations
+        self._wire()
 
     def set_child_sink(self, sink: Any) -> None:
         self.on_child = sink

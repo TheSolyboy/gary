@@ -69,7 +69,9 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     GET  /v1/sessions/{id}/processes              its background processes
     GET  /v1/sessions/{id}/processes/{pid}?tail=N one, with the last N bytes of output
     POST /v1/sessions/{id}/processes/{pid}/kill
-    POST /v1/sessions/{id}/interrupt
+    POST /v1/sessions/{id}/interrupt              the running turn; with none, the chat's
+                                                  subagents working in the background; on a
+                                                  subagent's session, that subagent
     POST /v1/sessions/{id}/compact                compact it now (409 while a turn runs); while the
                                                   session is already being compacted it waits for
                                                   that one and answers with its result
@@ -270,6 +272,7 @@ from gary.agent.events import (
     Event,
     ProcessNote,
     SecretNeeded,
+    SubagentsReported,
     to_wire,
 )
 from gary.agent.loop import INTERRUPTED
@@ -481,7 +484,16 @@ USAGE_DAYS_MAX = 366
 # 34: forks (docs/design/fork.md): POST /v1/sessions/{id}/fork {message?} -> 201 and the new
 #     session; `forked_from` {id, title, message} on a fork's GET /v1/sessions/{id}. An app shows
 #     its fork control only against 34 or later.
-API_LEVEL = 34
+# 35: delegation that does not block the chat (docs/design/agentic.md): in a chat a delegate
+#     call returns at once and its subagents run in the background. Their reports come as a turn
+#     with source "delegate" that starts with `subagents_reported` {call_id, children: [{child_id,
+#     name, state}], interrupted}; an approval one of them asks while the chat is idle is held
+#     in a "delegate" turn of its own (answered by the usual approvals route); their progress
+#     with no turn running goes to /watch (`subagent_update`, `subagent_finished`). POST
+#     .../interrupt on a chat with no turn running stops its subagents (`stopped`), and on a
+#     subagent's session stops that one. A child's `run_state` may be `queued`. An older app sees
+#     the delegate turns as turns started by Gary, and the cards update when it reloads.
+API_LEVEL = 35
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -540,8 +552,10 @@ def usage_json(totals: UsageTotals) -> dict[str, int]:
 
 class ActiveTurn:
     """One turn's events, kept so that clients can attach at any point and replay from there.
-    ``source`` is user (a client sent a message), notify (a background process ended) or
-    subagent (a delegate call runs this session as a child)."""
+    ``source`` is user (a client sent a message), notify (a background process ended),
+    subagent (a delegate call runs this session as a child) or delegate (the subagents of a
+    delegate call that ran in the background report, or one of them waits for an approval while
+    the chat is idle: see ``TurnHub.hold``)."""
 
     def __init__(self, session_id: str, source: str = "user") -> None:
         self.session_id = session_id
@@ -608,10 +622,22 @@ class ActiveTurn:
                 return
 
 
+DELEGATE_SOURCE = "delegate"
+
+
 class TurnHub:
     def __init__(self, runtime: Runtime) -> None:
         self.runtime = runtime
         self.turns: dict[str, ActiveTurn] = {}
+        from gary.agent.delegations import Delegations
+
+        # subagents that run after the delegate call that made them returned (in a chat)
+        self.delegations = Delegations(runtime.store)
+        self.delegations.on_event = self.child_event
+        self.delegations.on_done = self._delegated
+        # reports of finished background delegate calls, by chat, waiting for it to be idle:
+        # (call id, children, the message, a restart cut them off)
+        self.results: dict[str, list[tuple[str, list[dict[str, Any]], str, bool]]] = {}
         # clients watching a session (GET /watch): their queues, by session
         self.watchers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
         self._later: set[asyncio.Task[Any]] = set()
@@ -735,8 +761,9 @@ class TurnHub:
             await asyncio.shield(turn.publish(closing, last=True))
             self._emit(turn, closing)
             self.tell(turn.session_id, {"type": "turn_ended", "source": turn.source})
-            # A background process that ended during the turn and was not told about yet.
-            self._soon(self.notify(turn.session_id))
+            # What waited for the turn to end: subagents' reports, a subagent's approval, a
+            # background process that ended during the turn and was not told about yet.
+            self._soon(self.after_turn(turn.session_id))
 
     def _soon(self, work: Any) -> None:
         task = asyncio.get_running_loop().create_task(work)
@@ -766,6 +793,109 @@ class TurnHub:
         first = [ProcessNote(n.process_id, n.command, n.exit_code, n.tail) for n in notices]
         self.start(session_id, notify_text(notices), None, source="notify", first=first)
 
+    async def after_turn(self, session_id: str) -> None:
+        """The chat is idle (a turn ended, or something came for it): the next thing that
+        waited for that starts. Reports of background subagents first, one delegate call per
+        turn; then an approval a subagent waits for; then a background process's note."""
+        await asyncio.sleep(0)  # let the turn that just ended finish closing
+        if self.running(session_id) or session_id in self.runtime.processes.busy:
+            return
+        waiting = self.results.get(session_id)
+        if waiting:
+            call_id, children, text, interrupted = waiting.pop(0)
+            if not waiting:
+                del self.results[session_id]
+            if self.runtime.store.get_session(session_id) is None:
+                return  # the chat was deleted meanwhile
+            first = [SubagentsReported(call_id, children, interrupted)]
+            self.start(session_id, text, None, source=DELEGATE_SOURCE, first=first)
+            return
+        if self.delegations.pending_approvals(session_id):
+            self.hold(session_id)
+            return
+        await self.notify(session_id)
+
+    def child_event(self, session_id: str, event: Event) -> None:
+        """A subagent of a delegate call that runs in the background sent ``event`` for chat
+        ``session_id``. It goes into the chat's running turn, whoever started it (the clients
+        follow that turn); with no turn running, an approval is held on screen in a turn of its
+        own (``hold``) and anything else goes to the clients that watch the chat."""
+        wire = to_wire(event)
+        turn = self.running(session_id)
+        if turn is not None:
+            # never kept in ``turn.approvals``: the end of this turn must not refuse it, the
+            # approvals route finds it in ``delegations``, and a ``hold`` turn shows it again
+            # if it is still waiting when this turn ends
+            turn.put(wire)
+            self._emit(turn, wire)
+        elif isinstance(event, ApprovalNeeded):
+            self._soon(self.after_turn(session_id))
+        else:
+            self.tell(session_id, wire)
+
+    def _delegated(self, run: Any, text: str) -> None:
+        """The last subagent of a background delegate call is done: its report turn starts
+        when the chat is idle."""
+        self.results.setdefault(run.session_id, []).append((run.call_id, run.info(), text, False))
+        self._soon(self.after_turn(run.session_id))
+
+    def recover(self) -> None:
+        """At start: background delegate calls a restart cut off. Each chat gets a turn that
+        says which work was interrupted."""
+        found = self.delegations.interrupted()
+        for session_id, call_id, children, text in found:
+            self.results.setdefault(session_id, []).append((call_id, children, text, True))
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return  # no loop (a test): the reports wait for the chat's next turn to end
+        for session_id in {f[0] for f in found}:
+            self._soon(self.after_turn(session_id))
+
+    def hold(self, session_id: str) -> ActiveTurn:
+        """A turn that only holds the approvals a background subagent waits for, while the chat
+        is otherwise idle: every app shows it as it shows any approval of a running turn, the
+        pushed notice included, and answers it through the same route. It ends when none is
+        waiting any more. Stopping it stops the chat's subagents. Never spoken."""
+        turn = ActiveTurn(session_id, DELEGATE_SOURCE)
+        self._register(turn)
+        turn.task = asyncio.create_task(self._hold(turn))
+        return turn
+
+    async def _hold(self, turn: ActiveTurn) -> None:
+        closing: dict[str, Any] = {"type": "stream_end"}
+        try:
+            for approval in self.delegations.pending_approvals(turn.session_id):
+                wire = to_wire(approval)
+                await turn.publish(wire)
+                self._emit(turn, wire)
+            # an approval that comes while this turn runs is put into it by ``child_event``
+            changed = self.delegations.changed
+            while True:
+                changed.clear()
+                if not self.delegations.pending_approvals(turn.session_id):
+                    break
+                await changed.wait()
+        except asyncio.CancelledError:
+            closing = {"type": "interrupted"}
+            self.delegations.stop_session(turn.session_id)
+        finally:
+            turn.close()
+            await asyncio.shield(turn.publish(closing, last=True))
+            self._emit(turn, closing)
+            self.tell(turn.session_id, {"type": "turn_ended", "source": turn.source})
+            self._soon(self.after_turn(turn.session_id))
+
+    async def stop(self, session_id: str) -> dict[str, Any]:
+        """The chat's Stop: the turn that runs in it; with none running, the subagents it has
+        working in the background; for a subagent's own session, that subagent."""
+        if await self.interrupt(session_id):
+            return {"interrupted": True}
+        stopped = self.delegations.stop_session(session_id)
+        if not stopped and self.delegations.stop_child(session_id):
+            stopped = 1
+        return {"interrupted": stopped > 0, "stopped": stopped}
+
     def child_turn(self, session_id: str) -> Any:
         """A delegate call runs a subagent in ``session_id``: its events go into a turn of its
         own here, so a client can open the child's session and follow it live."""
@@ -793,6 +923,7 @@ class TurnHub:
         return True
 
     async def aclose(self) -> None:
+        await self.delegations.aclose()
         for session_id in list(self.turns):
             await self.interrupt(session_id)
 
@@ -827,7 +958,10 @@ class App:
             self.hub.notify(notice.session_id)
         )
         runtime.processes.on_change = self._processes_changed
+        runtime.set_delegations(self.hub.delegations)
         runtime.store.stop_stale_children()  # subagents a stopped daemon left running
+        # delegate calls whose subagents that stop cut off: their chats are told
+        self.hub.recover()
         # chats whose turn a restart cut off say so, instead of just ending
         runtime.store.close_interrupted_turns(
             t("error.restarted"), INTERRUPTED, since=time.time() - 2 * 86400
@@ -1731,9 +1865,10 @@ class App:
         return data
 
     def _run_state(self, session: Session) -> str | None:
-        """A child marked running is only running while its turn is here."""
+        """A child marked running is only running while its turn is here, or while it waits
+        for its turn in a delegate call that runs in the background (``queued``)."""
         if session.run_state == "running" and self.hub.running(session.id) is None:
-            return "stopped"
+            return self.hub.delegations.child_state(session.id) or "stopped"
         return session.run_state
 
     def _with_summaries(self, message: dict[str, Any]) -> dict[str, Any]:
@@ -1915,10 +2050,12 @@ class App:
                 raise HttpError(404, "no turn to attach to in this session")
             return EventStream(turn.stream(_int(request.query.get("after"), 0)))
         if method == "POST" and action == ["interrupt"]:
-            return Response(200, {"interrupted": await self.hub.interrupt(session.id)})
+            return Response(200, await self.hub.stop(session.id))
         if method == "POST" and len(action) == 2 and action[0] == "approvals":
             turn = self.hub.running(session.id)
             approval = turn.approvals.get(action[1]) if turn else None
+            if approval is None:  # a background subagent's, whatever turn runs now
+                approval = self.hub.delegations.approval(session.id, action[1])
             if approval is None or not approval.pending:
                 raise HttpError(404, "no such approval is waiting")
             approval.resolve(bool(request.json().get("approved")))
@@ -1970,7 +2107,9 @@ class App:
         """Delete a session with its subagents and files. Refused while a turn runs in any of
         them: the turn would write into a session that is gone."""
         family = self.store.family(session.id)
-        if any(self.hub.running(sid) for sid in family):
+        if any(self.hub.running(sid) for sid in family) or self.hub.delegations.of_session(
+            session.id
+        ):
             raise HttpError(409, "a turn is running in this session; stop it first")
         for sid in family:
             await self.runtime.processes.kill_session(sid)
