@@ -9,6 +9,7 @@ Gary keeps everything personal outside the repo, in `~/.gary/` (set `GARY_HOME` 
 | `gary.db` | sessions, messages and token usage (SQLite) |
 | `history` | what you have typed in the chat, for arrow up (mode 0600) |
 | `models.json` | the models each provider said it offers, for the model picker |
+| `backups/` | `gary update`'s backups of `config.toml` and `gary.db`, one folder per update (`update-<time>-<old commit>/`), the last 3 kept. If the restarted service does not answer `/v1/health`, the update puts the old Gary and the backup back by itself; `gary update --rollback` does it by hand |
 | `themes/` | themes you installed from the marketplace (`market/`, each with its stylesheet and pictures) and themes you made by hand (a `.json` file, or a folder with the files next to it) |
 
 Gary runs without a `config.toml`. With `ANTHROPIC_API_KEY` in `~/.gary/.env` or in the

@@ -2122,7 +2122,9 @@ class App:
         if method == "POST" and action == ["compact"]:
             if self.hub.running(session.id):
                 raise HttpError(409, "a turn is running in this session")
-            result = await self.runtime.agent.compact(session.id)
+            # the session's own agent, as a compaction inside one of its turns
+            agent = self.runtime.agent_for(session.profile)
+            result = await agent.compact(session.id)
             return Response(200, {"result": asdict(result) if result else None})
         raise HttpError(404, "not found")
 

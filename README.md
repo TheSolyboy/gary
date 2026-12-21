@@ -249,6 +249,7 @@ the default model, and say yes to memory and the background service. Then:
 ```bash
 gary                             # chat
 gary update                      # later: the newest Gary, its memory engine, and a restart
+                                 # (backs up config and database first; goes back if it fails)
 ```
 
 Gary works with a **ChatGPT** or **Claude** subscription, an API key from **Anthropic, OpenAI,

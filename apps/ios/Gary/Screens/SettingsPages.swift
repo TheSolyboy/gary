@@ -7,6 +7,9 @@ import SwiftUI
 struct SettingsPageView: View {
     let page: SettingsPage
     @Environment(AppModel.self) private var app
+    // the Agents page's form and remove question: presented from the whole page (AgentPresentations)
+    @State private var agentEdit: AgentEdit?
+    @State private var agentRemoving: ConfigState.AgentConfig?
 
     var body: some View {
         Form {
@@ -20,6 +23,7 @@ struct SettingsPageView: View {
         .garyScreen(guarded: true)
         .navigationTitle(page.title)
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(AgentPresentations(editing: $agentEdit, removing: $agentRemoving))
         .task {
             if page.needsConfig { await app.loadConfig() }
             if page == .general || page == .agents || page == .tools { await app.loadModels() }
@@ -63,7 +67,7 @@ struct SettingsPageView: View {
             switch page {
             case .general: GeneralPage(config: app.config!)
             case .features: FeaturesPage(config: app.config!)
-            case .agents: AgentsPage(config: app.config!)
+            case .agents: AgentsPage(config: app.config!, editing: $agentEdit, removing: $agentRemoving)
             case .providers: ProvidersPage(config: app.config!)
             case .memory: MemorySettingsPage(config: app.config!)
             case .learning: LearningSettingsPage(config: app.config!)
@@ -483,9 +487,8 @@ private let swatches = ["#8f78f0", "#6cb6ff", "#5bd68a", "#e0c341", "#ff7a66", "
 
 struct AgentsPage: View {
     let config: ConfigState
-    @Environment(AppModel.self) private var app
-    @State private var editing: AgentEdit?
-    @State private var removing: ConfigState.AgentConfig?
+    @Binding var editing: AgentEdit?
+    @Binding var removing: ConfigState.AgentConfig?
 
     var body: some View {
         Section {
@@ -525,19 +528,6 @@ struct AgentsPage: View {
             Text("Several agents in one Gary, each with its own name, colour, model, instructions and memory bank. Pick one for a new chat from the chip at the top of the chat.")
         }
         .listRowBackground(dim)
-        .sheet(item: $editing) { edit in
-            AgentForm(edit: edit, config: config)
-        }
-        .confirmationDialog(
-            "Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            titleVisibility: .visible, presenting: removing
-        ) { agent in
-            Button("Remove \(agent.name)", role: .destructive) {
-                Task { await app.changeConfig(["agents": .object([agent.id: .null])]) }
-            }
-        } message: { _ in
-            Text("Its sessions stay.")
-        }
     }
 
     private func line(_ agent: ConfigState.AgentConfig) -> String {
@@ -546,6 +536,36 @@ struct AgentsPage: View {
         if let bank = agent.bank, bank != config.memory?.bank { parts.append("bank \(bank)") }
         if !agent.promptText.isEmpty { parts.append("own instructions") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// The agent form and the remove question, put on the whole Settings page. A modifier on a Form's
+/// Section goes onto every row in it, so a `.sheet` there was one presenter per row, each lazily
+/// built and rebuilt with the list: when the config or the models came in while the form was
+/// being presented (the page loads both as it opens), the row that presented it was rebuilt and
+/// the form never showed, so the row needed a second tap (AgentFormTests).
+struct AgentPresentations: ViewModifier {
+    @Binding var editing: AgentEdit?
+    @Binding var removing: ConfigState.AgentConfig?
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $editing) { edit in
+                if let config = app.config {
+                    AgentForm(edit: edit, config: config)
+                }
+            }
+            .confirmationDialog(
+                "Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                titleVisibility: .visible, presenting: removing
+            ) { agent in
+                Button("Remove \(agent.name)", role: .destructive) {
+                    Task { await app.changeConfig(["agents": .object([agent.id: .null])]) }
+                }
+            } message: { _ in
+                Text("Its sessions stay.")
+            }
     }
 }
 

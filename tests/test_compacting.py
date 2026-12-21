@@ -408,3 +408,69 @@ def test_a_new_threshold_is_what_the_next_message_is_compacted_by(small_api, pro
     with api.stream("POST", f"/v1/sessions/{session}/turns", json={"text": "og så?"}) as r:
         kinds = [e["type"] for e in events(r)]
     assert "context_compacted" in kinds
+
+
+def test_pressing_compact_uses_the_sessions_own_agent(provider, home, monkeypatch):
+    """POST /compact compacts with the agent the session belongs to (its tools, its config),
+    as a compaction inside one of its turns does, not with Gary's."""
+    from gary.agent.loop import Agent
+
+    (home / "config.toml").write_text(
+        base.CONFIG
+        + f"\n[compression]\ncontext_window = {WINDOW}\n"
+        + '\n[agents.merlin]\nmodel = "fake/fake-2"\ntools = ["read_file"]\n',
+        encoding="utf-8",
+    )
+    used: list[tuple[str, int]] = []
+    original = Agent.compact
+
+    async def spy(self, session_id: str):
+        used.append((self.agent_id, len(self.compressor.tool_specs())))
+        return await original(self, session_id)
+
+    monkeypatch.setattr(Agent, "compact", spy)
+    running = base.Daemon().start()
+    try:
+        token = (home / base.TOKEN_FILE).read_text(encoding="ascii").strip()
+        with httpx2.Client(
+            base_url=f"http://127.0.0.1:{running.port}",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=20,
+        ) as api:
+            made = api.post("/v1/sessions", json={"agent": "merlin"}).json()
+            store = Store(home / "gary.db")
+            fill(store, made["id"])
+            store.close()
+            provider.turns = [summary_turn()]
+            result = api.post(f"/v1/sessions/{made['id']}/compact").json()["result"]
+    finally:
+        running.close()
+    assert result is not None and result["summarized"]
+    assert used == [("merlin", 1)]
+    # the summary was written by the session's model, as inside a turn
+    assert provider.requests[-1]["model"] == "fake-2"
+
+
+def test_compress_in_the_terminal_uses_the_sessions_own_agent(provider, home, monkeypatch):
+    """The terminal's /compress without a daemon (LocalBackend.compact) likewise."""
+    from gary.agent.loop import Agent
+    from gary.cli.backend import LocalBackend
+    from gary.config import load_config
+
+    (home / "config.toml").write_text(
+        base.CONFIG + '\n[agents.merlin]\nmodel = "fake/fake-2"\n', encoding="utf-8"
+    )
+    used: list[str] = []
+
+    async def spy(self, session_id: str):
+        used.append(self.agent_id)
+        return None
+
+    monkeypatch.setattr(Agent, "compact", spy)
+    backend = LocalBackend(load_config(home), can_ask=False)
+    try:
+        session = backend.store.create_session(model="fake/fake-2", profile="merlin")
+        asyncio.run(backend.compact(session.id))
+    finally:
+        backend.close()
+    assert used == ["merlin"]

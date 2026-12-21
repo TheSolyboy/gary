@@ -36,10 +36,12 @@ struct VoiceTraceTests {
         trace.add("speech_start", ["db": .number(-31.234), "floor": .number(-52.06)])
         trace.add("speak", ["error": .string(String(repeating: "x", count: 500)), "ms": .number(212.37)])
         #expect(box.batches.isEmpty)
-        try await Task.sleep(for: .milliseconds(300))
+        // the timer sends them (settled waits for it rather than for a guessed stretch of time,
+        // which a busy simulator overran)
         await trace.settled()
         #expect(box.batches.count == 1)
-        let events = box.batches[0].events.compactMap(\.objectValue)
+        let events = try #require(box.batches.first).events.compactMap(\.objectValue)
+        try #require(events.count == 3)
         #expect(events[0] == ["t": 12, "kind": "phase", "from": "listening", "to": "hearing", "reason": "speech-start"])
         #expect(events[1]["db"] == .number(-31.2))
         #expect(events[1]["floor"] == .number(-52.1))
@@ -47,7 +49,7 @@ struct VoiceTraceTests {
         #expect(events[2]["ms"] == .number(212.4))
         for _ in 0..<40 { trace.add("level", ["db": .number(-40)]) }
         await trace.settled()
-        #expect(box.batches.count == 2)
+        try #require(box.batches.count == 2)
         #expect(box.batches[1].events.count == 40)
         // one session, one id, as the daemon takes it (6 to 64 of A-Z a-z 0-9 - _)
         #expect(box.batches[1].id == box.batches[0].id)
