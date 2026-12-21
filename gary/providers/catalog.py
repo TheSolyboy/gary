@@ -27,10 +27,17 @@ from gary.net import tls_options
 SUBSCRIPTION, KEY, NO_KEY, MISSING = "subscription", "key", "none", "missing"
 
 # Offered for providers of type "anthropic" when nothing better is known.
-ANTHROPIC_MODELS = ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
+ANTHROPIC_MODELS = (
+    "claude-fable-5-2",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+)
 
 CACHE_FILE = "models.json"
-FRESH_SECONDS = 24 * 3600  # how long an answer is good for
+FRESH_SECONDS = 6 * 3600  # how long an answer is good for: new models show up the same day
 RETRY_SECONDS = 3600  # how long to leave a provider alone after it failed to answer
 TIMEOUT_SECONDS = 8.0
 

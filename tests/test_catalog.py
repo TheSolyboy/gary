@@ -186,7 +186,7 @@ def test_only_providers_that_can_and_should_be_asked_are_asked(home, monkeypatch
     assert saved["providers"]["lokal"]["base_url"] == "http://localhost:11434/v1"
 
 
-def test_an_answer_is_good_for_a_day(home):
+def test_an_answer_is_good_for_six_hours(home):
     write(home, LOCAL)
     now = [1_000_000.0]
     asked = Asked({"lokal": ["a"]})
@@ -195,7 +195,7 @@ def test_an_answer_is_good_for_a_day(home):
     assert cache.known() == {} and [p.name for p in cache.stale()] == ["lokal"]
     assert cache.refresh() == {"lokal": ["a"]}
 
-    now[0] += 23 * 3600
+    now[0] += 5 * 3600
     asked.answers["lokal"] = ["a", "b"]
     assert cache.stale() == [] and cache.refresh() == {"lokal": ["a"]}
     assert asked.names == ["lokal"]  # not asked again, and a new process reads the same file
