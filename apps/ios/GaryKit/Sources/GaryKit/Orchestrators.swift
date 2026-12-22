@@ -11,6 +11,7 @@ public func hasOrchestrators(_ api: Int?) -> Bool { (api ?? 1) >= orchestratorsA
 
 /// The longest instructions an orchestrator takes.
 public let instructionsLimit = 16_000
+public let nameLimit = 80
 
 public struct Orchestrator: Decodable, Sendable, Equatable, Identifiable, Hashable {
     public struct Counts: Decodable, Sendable, Equatable, Hashable {
@@ -56,6 +57,8 @@ public struct Orchestrator: Decodable, Sendable, Equatable, Identifiable, Hashab
     public var unread: Bool
     public var unreadError: Bool
     public var running: Bool
+    /// What its own chat waits for from the owner: approval, question or secret; nil when nothing.
+    public var waitingOn: String?
     public var lastActivity: Double
     /// What it does now, or the first line of its last answer.
     public var status: String
@@ -66,6 +69,7 @@ public struct Orchestrator: Decodable, Sendable, Equatable, Identifiable, Hashab
         case sessionModel = "session_model"
         case sessionEffort = "session_effort"
         case unreadError = "unread_error"
+        case waitingOn = "waiting_on"
         case lastActivity = "last_activity"
         case createdAt = "created_at"
     }
@@ -100,13 +104,15 @@ public struct Orchestrator: Decodable, Sendable, Equatable, Identifiable, Hashab
         unread = (try? c.decodeIfPresent(Bool.self, forKey: .unread)) ?? false
         unreadError = (try? c.decodeIfPresent(Bool.self, forKey: .unreadError)) ?? false
         running = (try? c.decodeIfPresent(Bool.self, forKey: .running)) ?? false
+        waitingOn = try? c.decodeIfPresent(String.self, forKey: .waitingOn)
         lastActivity = (try? c.decodeIfPresent(Double.self, forKey: .lastActivity)) ?? 0
         status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? ""
         createdAt = (try? c.decodeIfPresent(Double.self, forKey: .createdAt)) ?? 0
     }
 
-    /// Its one mark in the list. How many of its sessions wait is a number of its own beside it.
+    /// Its one mark in the list, of its own chat. How many of its sessions wait is a number of its own beside it.
     public var mark: ChatMark {
+        if !(waitingOn ?? "").isEmpty { return .waiting }
         if running { return .working }
         if unread { return unreadError ? .failed : .finished }
         return .quiet
@@ -167,7 +173,7 @@ public struct OrchestratorDraft: Sendable, Equatable {
     /// nil is Auto.
     public var sessionModel: String?
     public var sessionEffort: String?
-    /// The orchestrator's own; nil on a new one is Gary's default.
+    /// The orchestrator's own; nil is Gary's default.
     public var model: String?
     public var effort: String?
 
@@ -195,6 +201,8 @@ public struct OrchestratorDraft: Sendable, Equatable {
         if !mine.isEmpty, others.contains(where: { $0.id != id && $0.name.lowercased() == mine }) {
             return "There is already an orchestrator with that name."
         }
+        if mine.unicodeScalars.count > nameLimit { return "A name is at most \(nameLimit) characters." }
+        if ["main", "inbox", "silent"].contains(mine) { return "Jobs use that word. Choose another name." }
         if length > instructionsLimit {
             return "The instructions are \(length - instructionsLimit) characters too long."
         }
@@ -228,7 +236,7 @@ public struct OrchestratorDraft: Sendable, Equatable {
         }
         if sessionModel != before.sessionModel { fields["session_model"] = sessionModel.map { .string($0) } ?? .null }
         if sessionEffort != before.sessionEffort { fields["session_effort"] = sessionEffort.map { .string($0) } ?? .null }
-        if model != before.model, let model { fields["model"] = .string(model) }
+        if model != before.model { fields["model"] = model.map { .string($0) } ?? .null }
         if effort != before.effort { fields["effort"] = effort.map { .string($0) } ?? .null }
         return fields
     }

@@ -160,12 +160,15 @@ struct GaryHero: View {
             .accessibilityIdentifier("turn-quiff")
             .accessibilityValue("page")
             VStack(alignment: .leading, spacing: 2) {
-                Text(chat.mainName)
-                    .font(Typeface.sans(26, .semibold, relativeTo: .title))
-                    .tracking(-0.4)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("gary-page")
+                HStack(alignment: .center, spacing: 8) {
+                    Text(chat.mainName)
+                        .font(Typeface.sans(26, .semibold, relativeTo: .title))
+                        .tracking(-0.4)
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("gary-page")
+                    if app.orchestrator(chat.id)?.archived == true { Chip(text: "archived") }
+                }
                 Button(action: choose) { line }
                     .buttonStyle(.plain)
                     .accessibilityHint("Change model or effort")
@@ -621,17 +624,18 @@ struct CrewSheet: View {
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 3, leading: 14, bottom: 3, trailing: 14))
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            resolveButton(session, group.resolved).tint(group.resolved ? Palette.planned : Palette.ok)
+            resolveButton(session, group).tint(group.resolved ? Palette.planned : Palette.ok)
         }
-        .contextMenu { resolveButton(session, group.resolved) }
+        .contextMenu { resolveButton(session, group) }
         .accessibilityValue(session.mark(in: group.mark).label ?? (group.resolved ? "Resolved" : "Idle"))
         .accessibilityIdentifier("crew-session")
     }
 
-    /// Resolve, or Reopen; not there on a Gary below API 40.
+    /// Resolve, or Reopen; not there while it works or asks something, nor on a Gary below API 40.
     @ViewBuilder
-    private func resolveButton(_ session: MadeSession, _ resolved: Bool) -> some View {
-        if hasOrchestrators(app.health?.api) {
+    private func resolveButton(_ session: MadeSession, _ group: CrewGroup) -> some View {
+        let resolved = group.resolved
+        if hasOrchestrators(app.health?.api), session.canResolve(in: group.mark) {
             Button {
                 Task { problem = await app.resolve(session.id, !resolved, of: id) }
             } label: {

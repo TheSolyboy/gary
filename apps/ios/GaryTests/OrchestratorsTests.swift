@@ -40,6 +40,8 @@ struct OrchestratorsTests {
         #expect(made.mark == .failed)
         made.running = true
         #expect(made.mark == .working)
+        made.waitingOn = "question"
+        #expect(made.mark == .waiting)
     }
 
     @Test func deletingSaysHowManySessionsGoWithIt() {
@@ -63,7 +65,8 @@ struct OrchestratorsTests {
         var auto = OrchestratorDraft(fixed)
         auto.sessionModel = nil
         auto.effort = nil
-        #expect(auto.changes(from: fixed) == ["session_model": .null, "effort": .null])
+        auto.model = nil
+        #expect(auto.changes(from: fixed) == ["session_model": .null, "effort": .null, "model": .null])
     }
 
     @Test func aNewOneNeedsANameOfItsOwnAndSendsWhatIsFilledIn() throws {
@@ -74,6 +77,10 @@ struct OrchestratorsTests {
         #expect(draft.problem(among: others)?.contains("already") == true && !draft.canSave(among: others))
         // its own name is not taken by itself
         #expect(draft.canSave(among: others, editing: "o1"))
+        draft.name = "Inbox"
+        #expect(!draft.canSave(among: others))
+        draft.name = String(repeating: "n", count: 81)
+        #expect(draft.problem(among: others)?.contains("80") == true)
         draft.name = "Home server "
         #expect(draft.canSave(among: others) && draft.newFields == ["name": "Home server"])
         draft.instructions = String(repeating: "a", count: instructionsLimit + 2)
@@ -140,7 +147,8 @@ struct OrchestratorsTests {
         #expect(panel.groups().map(\.resolved) == [false, true])
         #expect(panel.artifacts.map(\.id) == ["a1"] && panel.artifacts[0].kind == "markdown")
         // one that failed waits on him until he has seen it
-        #expect(panel.waiting[0].mark(in: .waiting) == .failed)
+        #expect(panel.waiting[0].mark(in: .waiting) == .failed && panel.waiting[0].canResolve(in: .waiting))
+        #expect(panel.resolved[0].canResolve(in: .quiet) && !panel.resolved[0].canResolve(in: .working))
         #expect(panel.resolved[0].resolvedWords(by: "Website") == "Resolved by you" && panel.resolved[0].model != nil)
         #expect(panel.resolved[1].resolvedWords(by: "Website")?.contains("7") == true)
         #expect(CrewPanel(resolved: panel.resolved).words == ("2 sessions", "resolved"))

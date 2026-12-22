@@ -22,6 +22,7 @@ import pytest
 from gary.agent.events import from_wire, to_wire
 from gary.providers.base import ToolUseStarted
 from gary.server.info import TOKEN_FILE
+from gary.store import Store
 from tests import test_review as reviewing
 from tests import test_serve as base
 from tests import test_voice as voicing
@@ -1302,48 +1303,89 @@ def test_below_api_40_the_fake_has_the_one_orchestrator_it_had(fake):
 # --- orchestrators, as many as the owner wants (API 40) -------------------------------------------
 
 
-def test_orchestrators_are_made_changed_archived_and_deleted(fake):
-    def ask(method, path, body=None):
+def test_orchestrators_are_made_changed_archived_and_deleted_like_the_daemon(fake, api, tmp_path):
+    """The same asks to the real gary serve and to the fake: the same shapes and refusals."""
+
+    def real(method, path, body=None):
+        answer = api.request(method, path, json=body)
+        return answer.status_code, answer.json()
+
+    def false(method, path, body=None):
         return call(fake, method, path, body)
 
-    config = ask("GET", "/v1/config")[1]["orchestrator"]
-    assert config == {"enabled": True, "compact_at": 200_000, "idle_minutes": 10}
-    assert ask("PATCH", "/v1/config", {"orchestrator": {"compact_at": "x"}})[0] == 400
-    ask("POST", "/v1/_fake", {"orchestrators": "none"})
-    assert ask("GET", "/v1/orchestrators") == (200, {"orchestrators": []})
-    assert ask("POST", "/v1/orchestrator", {})[0] == 409  # an older app starts a new chat
+    call(fake, "POST", "/v1/_fake", {"orchestrators": "none"})
+    try:
+        seen = []
+        for ask, model in ((real, "fake/fake-1"), (false, "claude/claude-haiku-5-5")):
+            log = []
+            assert ask("PATCH", "/v1/config", {"orchestrator": {"enabled": True}})[0] == 200
+            assert ask("GET", "/v1/orchestrators") == (200, {"orchestrators": []})
+            assert ask("GET", "/v1/status")[1]["orchestrators_waiting"] == 0
+            assert ask("POST", "/v1/orchestrator", {})[0] == 409  # an older app starts a new chat
+            assert ask("GET", "/v1/orchestrator/sessions")[0] == 409
 
-    status, made = ask("POST", "/v1/orchestrators", {"name": "Website", "folder": "/srv/site"})
-    assert status == 201 and made["name"] == "Website" and made["folder"] == "/srv/site"
-    assert made["session_model"] is None and made["archived"] is False
-    assert made["counts"] == {"waiting": 0, "working": 0, "idle": 0, "resolved": 0}
-    path = f"/v1/orchestrators/{made['id']}"
-    assert ask("POST", "/v1/orchestrators", {"name": "website"})[0] == 409
-    assert ask("POST", "/v1/orchestrators", {"name": " "})[0] == 400
-    assert ask("POST", "/v1/orchestrators", {"name": "a", "folder": "/missing/x"})[0] == 400
-    assert ask("PATCH", path, {"session_model": "bare"})[0] == 400
-    assert ask("PATCH", path, {"instructions": "x" * 16_001})[0] == 400
+            ask_new = {"name": "Website", "folder": str(tmp_path)}
+            status, made = ask("POST", "/v1/orchestrators", ask_new)
+            assert status == 201 and made["name"] == "Website" and made["folder"] == str(tmp_path)
+            assert made["session_model"] is None and made["archived"] is False
+            assert made["counts"] == {"waiting": 0, "working": 0, "idle": 0, "resolved": 0}
+            log.append(sorted(made))
+            path = f"/v1/orchestrators/{made['id']}"
+            for method, where, body in (
+                ("POST", "/v1/orchestrators", {"name": "website"}),
+                ("POST", "/v1/orchestrators", {"name": " "}),
+                ("POST", "/v1/orchestrators", {"name": "Inbox"}),
+                ("POST", "/v1/orchestrators", {"name": "n" * 81}),
+                ("POST", "/v1/orchestrators", {"name": "a", "folder": "/missing/x"}),
+                ("POST", "/v1/orchestrators", {"name": "a", "archived": True}),
+                ("PATCH", path, {"session_model": "bare"}),
+                ("PATCH", path, {"session_effort": "turbo"}),
+                ("PATCH", path, {"instructions": "x" * 16_001}),
+                ("PATCH", path, {"colour": "red"}),
+                ("DELETE", f"/v1/sessions/{made['id']}", None),
+                ("POST", f"/v1/sessions/{made['id']}/resolve", {"resolved": True}),
+                ("GET", "/v1/orchestrators/nobody", None),
+            ):
+                status, answer = ask(method, where, body)
+                assert status >= 400 and answer["error"]
+                log.append((method, sorted(body or {}), status))
 
-    status, changed = ask(
-        "PATCH", path, {"name": "Shop", "session_model": "claude/claude-haiku-5-5", "folder": None}
-    )
-    assert status == 200 and changed["name"] == "Shop" and changed["folder"] is None
-    assert changed["session_model"] == "claude/claude-haiku-5-5"
-    session = ask("GET", f"/v1/sessions/{made['id']}")[1]
-    assert session["orchestrator"] is True and session["title"] == "Shop"
+            change = {"name": "Shop", "session_model": model, "folder": None, "instructions": "Go."}
+            status, changed = ask("PATCH", path, change)
+            assert status == 200 and {key: changed[key] for key in change} == change
+            session = ask("GET", f"/v1/sessions/{made['id']}")[1]
+            assert session["orchestrator"] is True and session["title"] == "Shop"
+            assert session["orchestrator_ref"] is None
+            assert ask("PATCH", path, {"session_model": None})[1]["session_model"] is None
+            assert ask("GET", path + "/sessions")[1] == {
+                "waiting": [],
+                "working": [],
+                "idle": [],
+                "resolved": [],
+                "artifacts": [],
+            }
 
-    assert ask("PATCH", path, {"archived": True})[1]["archived"] is True
-    assert ask("GET", "/v1/orchestrators")[1] == {"orchestrators": []}
-    assert len(ask("GET", "/v1/orchestrators?archived=1")[1]["orchestrators"]) == 1
-    assert ask("DELETE", path) == (200, {"deleted": True, "sessions": 0})
-    assert ask("GET", path)[0] == 404
+            assert ask("PATCH", path, {"archived": True})[1]["archived"] is True
+            assert ask("GET", "/v1/orchestrators")[1] == {"orchestrators": []}
+            assert len(ask("GET", "/v1/orchestrators?archived=1")[1]["orchestrators"]) == 1
+            turn = ask("POST", f"/v1/sessions/{made['id']}/turns", {"text": "hi"})
+            assert turn[0] == 409 and "archived" in turn[1]["error"]
+            assert ask("DELETE", path) == (200, {"deleted": True, "sessions": 0})
+            assert ask("GET", path)[0] == 404
 
-    ask("PATCH", "/v1/config", {"orchestrator": {"enabled": False}})
-    assert ask("GET", "/v1/orchestrators") == (200, {"orchestrators": []})
-    assert ask("POST", "/v1/orchestrators", {"name": "x"})[0] == 409
-    ask("PATCH", "/v1/config", {"orchestrator": {"enabled": True}})
-    ask("POST", "/v1/_fake", {"orchestrators": "reset"})
-    assert len(ask("GET", "/v1/orchestrators")[1]["orchestrators"]) == 2
+            ask("PATCH", "/v1/config", {"orchestrator": {"enabled": False}})
+            assert ask("GET", "/v1/orchestrators") == (200, {"orchestrators": []})
+            assert ask("POST", "/v1/orchestrators", {"name": "x"})[0] == 409
+            ask("PATCH", "/v1/config", {"orchestrator": {"enabled": True}})
+            config = ask("GET", "/v1/config")[1]["orchestrator"]
+            assert config == {"enabled": True, "compact_at": 200_000, "idle_minutes": 10}
+            assert ask("PATCH", "/v1/config", {"orchestrator": {"compact_at": "x"}})[0] == 400
+            seen.append(log)
+        assert seen[0] == seen[1]
+    finally:
+        call(fake, "PATCH", "/v1/config", {"orchestrator": {"enabled": True}})
+        call(fake, "POST", "/v1/_fake", {"orchestrators": "reset"})
+    assert len(call(fake, "GET", "/v1/orchestrators")[1]["orchestrators"]) == 2
 
 
 # --- finished, not seen yet, and Gary's own page (API 38, 39) ------------------------------------
@@ -1383,7 +1425,7 @@ def test_a_turn_leaves_the_chat_unread_until_it_is_seen_like_the_daemon(fake, ap
         assert ask("DELETE", path)[0] == 200
 
 
-def test_each_orchestrator_has_its_own_sessions_and_they_are_in_no_list(fake):
+def test_each_orchestrator_has_its_own_sessions_and_they_are_in_no_list(fake, api, home):
     """What an orchestrator's page and its sheet read, once the fake's crew is on."""
     call(fake, "POST", "/v1/_fake", {"crew": "on"})
     try:
@@ -1399,6 +1441,18 @@ def test_each_orchestrator_has_its_own_sessions_and_they_are_in_no_list(fake):
         assert all(
             set(a) == {"id", "title", "kind", "session", "updated_at"} for a in panel["artifacts"]
         )
+        # as the real panel has them
+        api.patch("/v1/config", json={"orchestrator": {"enabled": True}})
+        main = api.post("/v1/orchestrators", json={"name": "Website"}).json()["id"]
+        store = Store(home / "gary.db")
+        made = new_session(api)
+        store.mark_made(made, main)
+        store.close()
+        real = api.get(f"/v1/orchestrators/{main}/sessions").json()
+        assert set(real) == set(panel)
+        entry = set(real["idle"][0])
+        for state in ("waiting", "working", "idle", "resolved"):
+            assert all(set(row) == entry for row in panel[state])
         _, other = call(fake, "GET", "/v1/orchestrators/s-web/sessions")
         assert [row["id"] for row in other["working"]] == ["s-web-form"]
         assert not (other["waiting"] or other["idle"] or other["resolved"] or other["artifacts"])
@@ -1412,11 +1466,15 @@ def test_each_orchestrator_has_its_own_sessions_and_they_are_in_no_list(fake):
         assert call(fake, "GET", "/v1/sessions?q=website")[1]["sessions"][0]["orchestrator"] is True
 
         path = "/v1/sessions/s-made-notes/resolve"
-        assert call(fake, "POST", path, {"resolved": True}) == (200, {"resolved": True})
+        status, answer = call(fake, "POST", path, {"resolved": True})
+        assert status == 200 and set(answer) == entry and answer["resolved_by"] == "owner"
         panel = call(fake, "GET", "/v1/orchestrators/s-main/sessions")[1]
         assert len(panel["resolved"]) == 3 and len(panel["idle"]) == 1
         assert call(fake, "POST", path, {"resolved": False})[0] == 200
-        assert call(fake, "POST", "/v1/sessions/s-old/resolve", {"resolved": True})[0] >= 400
+        # not while it works or waits, nor a chat no orchestrator made
+        for other_id in ("s-made-pumps", "s-made-db", "s-old"):
+            where = f"/v1/sessions/{other_id}/resolve"
+            assert call(fake, "POST", where, {"resolved": True})[0] == 409
 
         # an older Gary has one, whose sessions are in the list, and says nothing of the rest
         call(fake, "POST", "/v1/_fake", {"api": 39})

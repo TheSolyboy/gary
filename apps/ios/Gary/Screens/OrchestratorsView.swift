@@ -211,6 +211,7 @@ struct OrchestratorRow: View {
                     if one.counts.working > 0 {
                         Chip(text: "\(one.counts.working) working", tone: .running)
                     }
+                    if one.waitingOn != nil { Chip(text: "asks you", tone: .running) }
                     if one.counts.waiting > 0 { WaitingBadge(count: one.counts.waiting) }
                 }
             }
@@ -391,7 +392,7 @@ struct OrchestratorForm: View {
 
     private var ownSection: some View {
         Section {
-            ModelChoice(title: "Model", selection: draft.model) { draft.model = $0 ?? draft.model }
+            ModelChoice(title: "Model", selection: draft.model, allowDefault: "Gary's default") { draft.model = $0 }
                 .accessibilityIdentifier("orchestrator-model")
             effortPicker("Effort", none: "Default", $draft.effort)
                 .accessibilityIdentifier("orchestrator-effort")

@@ -2292,6 +2292,35 @@ def show_crew(on):
     MESSAGES["s-main"] = json.loads(json.dumps(CREW_TALK if on else QUIET_TALK))
 
 
+def crew_entry(s):
+    """A session an orchestrator made, as the panel has it."""
+    many = SHOWN_API["level"] >= 40
+    # one that failed waits on the owner until he has seen it (API 40)
+    failed = many and s["unread"] and s["unread_error"]
+    if s["_resolved_by"]:
+        state = "resolved"
+    elif s["waiting_on"] or failed:
+        state = "waiting"
+    else:
+        state = "working" if s["running"] else "idle"
+    entry = {
+        "id": s["id"],
+        "title": s["title"],
+        "agent": s["agent"],
+        "made_by": s["made_by"],
+        "state": state,
+        "waiting_on": s["waiting_on"],
+        "status": s.get("_status", ""),
+        "last_activity": s["updated_at"],
+        "queued": 0,
+    }
+    if SHOWN_API["level"] >= 39:
+        entry.update(unread=s["unread"], unread_error=s["unread_error"])
+    if many:
+        entry.update(model=s["model"], resolved_by=s["_resolved_by"])
+    return entry
+
+
 def crew_panel(owner="s-main"):
     """GET /v1/orchestrators/{id}/sessions (API 40; the one's at 38 and 39): the sessions the
     orchestrator made, by state, the last active first. None until `_fake {"crew": "on"}`."""
@@ -2301,36 +2330,10 @@ def crew_panel(owner="s-main"):
         panel["resolved"] = []
     made = [s for s in SESSIONS if (s["orchestrator_ref"] or {}).get("id") == owner]
     for s in sorted(made, key=lambda s: -s["updated_at"]):
-        resolved = s["_resolved_by"]
-        if resolved and not many:
+        if s["_resolved_by"] and not many:
             continue  # an older Gary knows none
-        # one that failed waits on the owner until he has seen it (API 40)
-        failed = many and s["unread"] and s["unread_error"]
-        state = (
-            "resolved"
-            if resolved
-            else "waiting"
-            if s["waiting_on"] or failed
-            else "working"
-            if s["running"]
-            else "idle"
-        )
-        entry = {
-            "id": s["id"],
-            "title": s["title"],
-            "agent": s["agent"],
-            "made_by": s["made_by"],
-            "state": state,
-            "waiting_on": s["waiting_on"],
-            "status": s.get("_status", ""),
-            "last_activity": s["updated_at"],
-            "queued": 0,
-        }
-        if SHOWN_API["level"] >= 39:
-            entry.update(unread=s["unread"], unread_error=s["unread_error"])
-        if many:
-            entry.update(model=s["model"], resolved_by=resolved)
-        panel[state].append(entry)
+        entry = crew_entry(s)
+        panel[entry["state"]].append(entry)
     if many:
         ids = {s["id"] for s in made}
         panel["artifacts"] = [
@@ -2428,6 +2431,7 @@ def orchestrator_view(sid):
         "unread": s["unread"],
         "unread_error": s["unread_error"],
         "running": s["running"],
+        "waiting_on": s["waiting_on"],
         "last_activity": s["updated_at"],
         "status": words[0].splitlines()[0] if words else "",
         "created_at": s["created_at"],
@@ -2455,18 +2459,20 @@ def check_orchestrator_fields(data, sid=None):
         *(("archived",) if sid else ()),
     }
     if set(data) - allowed:
-        return f"there is no setting {sorted(set(data) - allowed)[0]}", 400
+        return f"unknown settings: {', '.join(sorted(set(data) - allowed))}", 400
     if sid is None or "name" in data:
         name = data.get("name")
         if not isinstance(name, str) or not name.strip():
-            return "an orchestrator needs a name", 400
+            return "name must be a non-empty string", 400
+        if len(name.strip()) > 80 or name.strip().lower() in ("main", "inbox", "silent"):
+            return f"'{name.strip()}' cannot be a name", 400
         taken = {s["title"].lower() for s in SESSIONS if s["orchestrator"] and s["id"] != sid}
         if name.strip().lower() in taken:
             return f"there is already an orchestrator named {name.strip()}", 409
     if len(data.get("instructions") or "") > 16_000:
         return "instructions can be 16,000 characters", 400
     folder = data.get("folder")
-    if folder and (not folder.startswith(("/", "~")) or folder.startswith("/missing")):
+    if folder and (not folder.startswith(("/", "~/")) or folder.startswith("/missing")):
         return f"there is no folder {folder}", 400
     for key in ("session_model", "model"):
         if data.get(key) and (problem := check_model(data[key])):
@@ -3361,6 +3367,15 @@ class Handler(BaseHTTPRequestHandler):
             if found is None:
                 return self.send_json({"error": f"no session matches '{rest[1]}'"}, 404)
             action = rest[2:]
+            if (
+                not action
+                and method == "DELETE"
+                and SHOWN_API["level"] >= 40
+                and found["orchestrator"]
+            ):
+                return self.send_json(
+                    {"error": "This is an orchestrator: delete it from its own menu."}, 409
+                )
             if not action and method == "DELETE":
                 if found["running"]:
                     return self.send_json(
@@ -3379,6 +3394,11 @@ class Handler(BaseHTTPRequestHandler):
                 if found["id"] != "s-live":
                     return self.send_json({"error": "no turn to attach to"}, 404)
                 return self.sse(LIVE, int(query.get("after", 0)))
+            home = (found["orchestrator_ref"] or {}).get("id") or found["id"]
+            if action == ["turns"] and ORCHESTRATORS.get(home, {}).get("archived"):
+                return self.send_json(
+                    {"error": "This orchestrator is archived. Bring it back to write here."}, 409
+                )
             if action == ["turns"]:
                 data = json.loads(body or b"{}")
                 label, words, problem = check_step(data)
@@ -3452,12 +3472,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if action == ["resolve"] and method == "POST" and SHOWN_API["level"] >= 40:
                 if not found["orchestrator_ref"]:
-                    return self.send_json({"error": "no orchestrator made this session"}, 400)
+                    return self.send_json(
+                        {"error": "This session was not made by an orchestrator."}, 409
+                    )
                 resolved = json.loads(body or b"{}").get("resolved")
                 if not isinstance(resolved, bool):
                     return self.send_json({"error": "send {resolved} as true or false"}, 400)
+                if resolved and (found["running"] or found["waiting_on"]):
+                    return self.send_json({"error": "A turn runs there. Stop it first."}, 409)
                 found["_resolved_by"] = "owner" if resolved else None
-                return self.send_json({"resolved": resolved})
+                if resolved:
+                    found.update(unread=False, unread_error=False)
+                return self.send_json(crew_entry(found))
             if action == ["seen"] and method == "POST":
                 found.update(unread=False, unread_error=False)
                 return self.send_json({"unread": False})

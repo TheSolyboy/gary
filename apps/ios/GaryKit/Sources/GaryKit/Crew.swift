@@ -169,6 +169,12 @@ public struct MadeSession: Sendable, Equatable, Identifiable, Hashable {
         resolvedBy = value["resolved_by"]?.stringValue
     }
 
+    /// It can be resolved now: nothing runs there and it asks nothing (Gary refuses it else). One
+    /// that failed can.
+    public func canResolve(in group: ChatMark) -> Bool {
+        group == .quiet || (group == .waiting && (waitingOn ?? "").isEmpty)
+    }
+
     /// "Resolved by you", for its row under Resolved.
     public func resolvedWords(by name: String) -> String? {
         switch resolvedBy {
