@@ -63,6 +63,14 @@ final class GaryPageUITests: XCTestCase {
         let more = app.buttons["made-more"].firstMatch
         for _ in 0..<4 where !(more.exists && more.isHittable) { app.swipeUp() }
         XCTAssertTrue(more.exists, "the group shows no \"1 more\"")
+        // iOS 18 can leave it under the group's heading, where it counts as hittable all the same
+        let heading = any(app, "made-new")
+        for _ in 0..<3 where heading.exists && more.frame.minY < heading.frame.maxY + 8 {
+            let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            middle.press(
+                forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 120)),
+                withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         XCTAssertEqual(more.label, "1 more")
         keep(app, "gary-group")
         more.tap()

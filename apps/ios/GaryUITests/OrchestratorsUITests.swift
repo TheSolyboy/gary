@@ -76,7 +76,8 @@ final class OrchestratorsUITests: XCTestCase {
         XCTAssertTrue(artifact.waitForExistence(timeout: 10), "no artifacts over the groups")
         artifact.tap()
         XCTAssertTrue(app.navigationBars["Focus timer"].waitForExistence(timeout: 15), "the artifact did not open")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        // its own bar: on iOS 18 the first bar is the one of the page behind the sheet
+        app.navigationBars["Focus timer"].buttons.element(boundBy: 0).tap()
         XCTAssertTrue(artifact.waitForExistence(timeout: 10))
 
         let rows = app.buttons.matching(identifier: "crew-session")
