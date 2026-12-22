@@ -152,7 +152,11 @@ export function SessionCards({ rows, openSession }: { rows: MadeItem[]; openSess
                 {row.act === "started" && agent && <em>with</em>}
                 {agent && <AgentName agent={agent} />}
               </span>
-              {row.act !== "started" && row.text && <span className="gcs">{row.text}</span>}
+              {row.act !== "started" && row.text && (
+                <span className="gcs" title={row.text}>
+                  {row.text}
+                </span>
+              )}
             </span>
             <Icon name="chevron" small className="gcc" />
           </button>
@@ -270,7 +274,9 @@ export function MadePanel({
                         <StateIcon session={session} seen={seen} />
                         <span className="gst">{session.title || "Untitled"}</span>
                         <em>{ago(session.last_activity)}</em>
-                        <span className="gsl">{session.status}</span>
+                        <span className="gsl" title={session.status}>
+                          {session.status}
+                        </span>
                         <AgentName agent={agentOf(agents, session.agent)} />
                       </button>
                     );

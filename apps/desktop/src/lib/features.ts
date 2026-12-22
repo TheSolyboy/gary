@@ -137,7 +137,7 @@ export const FEATURES: Feature[] = [
   {
     id: "orchestrator",
     name: "Orchestrator",
-    description: "One standing chat with Gary, first in the list. Home and chosen jobs write there.",
+    description: "One standing chat with Gary, on a page of its own. Home and chosen jobs write there.",
     detail: "Off: it is hidden everywhere, Home starts a new chat, and nothing in it reaches your phone. Nothing is deleted.",
     read: (c) => (c.orchestrator ? c.orchestrator.enabled : undefined),
     patch: (on) => ({ orchestrator: { enabled: on } }),

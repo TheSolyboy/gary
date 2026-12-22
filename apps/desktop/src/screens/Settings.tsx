@@ -695,7 +695,7 @@ function OrchestratorSettings({
         Orchestrator
         <Info text="Gary's one standing chat. He hands work to subagents from it, keeps the overview, and writes there himself when something is worth telling. Hidden, it is in no list, Home starts a new chat, and nothing in it reaches your phone. Nothing is deleted." />
       </h3>
-      <Row label="Show the orchestrator" hint="First in the list of chats, and where Home writes.">
+      <Row label="Show the orchestrator" hint="Gary's own page in the side bar, and where Home writes.">
         <Switch
           on={settings.enabled}
           label="Show the orchestrator"

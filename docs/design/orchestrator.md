@@ -1,6 +1,6 @@
 # The orchestrator
 
-Gary's main thread: one standing chat, first in every list and on Home. The owner talks to Gary
+Gary's main thread: one standing chat with a page of its own, first on Home and in `gary sessions`. The owner talks to Gary
 there. Gary does no work in it: he starts ordinary sessions with an agent, talks to them as the
 owner talks to him, reads what they answer and reports. The owner can open any of those sessions
 and talk to the agent there directly. It is also the one chat Gary writes in by himself.
@@ -101,6 +101,22 @@ A turn that tells reports is not saved: the sessions saved those answers themsel
 question, the tool that runs, or the first line of the last answer. The orchestrator's `/watch` has the
 same shape as `sessions` in `hello`, and sends `orchestrator_sessions` (whole, at most 5 times a second)
 when one changes. Streamed text sends nothing.
+
+## His page and the lists
+
+In the desktop app and the web UI (API 38; an older Gary has the chat first in the list instead):
+
+- **"Gary" in the side bar**, under Home, with the number of sessions that wait on the owner. With none,
+  the mark of his own chat (below). `#/gary`; an old link to the chat goes there.
+- **The page** is the chat without the list of chats: his name at the top with what his sessions need, and
+  the panel on the right, as Waiting on you, Working and Idle. "Context" is its second tab. Under 1000
+  pixels the panel is a drawer behind a button in the top bar.
+- **Cards** instead of tool rows for `start` and `send`, and for what comes back (`sessions_reported`).
+  Each opens its session. `read`, `list` and `stop` are tool rows, and so is a call that was refused.
+- **A session opened from the page** (`#/gary/<id>`) keeps the panel. Opened from the list of chats it is
+  an ordinary chat. Both have a line that says Gary made it, and each message says who wrote it.
+- **In the list of chats** his sessions are a group of their own, after Jobs: how many are new, the first
+  five, then "N more". A pinned one is in Pinned.
 
 ## Outside content and the trust check
 
@@ -270,6 +286,7 @@ To an older app it is an ordinary chat. A silent turn shows there as "[SILENT]".
 In the terminal, `gary chat` shows its calls with the session's id, which sessions reported, and "Gary
 (main thread) >" over what it wrote in a session. `gary sessions` marks its sessions "[by Gary]".
 
-Code: `gary/orchestrator.py`, `gary/orchestration.py`, `gary/tools/sessions.py`, `gary/tools/jobs.py`.
+Code: `gary/orchestrator.py`, `gary/orchestration.py`, `gary/tools/sessions.py`, `gary/tools/jobs.py`,
+and in `apps/desktop/src` `screens/Gary.tsx`, `components/Made.tsx`, `lib/made.ts` and `lib/marks.ts`.
 Tests: `tests/test_orchestrator.py`, `tests/test_orchestration.py`, `tests/test_unread.py`,
-`apps/desktop/e2e/orchestrator.spec.ts`, `apps/ios/GaryTests/OrchestratorTests.swift`.
+`apps/desktop/e2e/orchestrator.spec.ts`, `apps/desktop/e2e/gary.spec.ts`, `apps/ios/GaryTests/OrchestratorTests.swift`.

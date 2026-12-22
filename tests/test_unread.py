@@ -17,7 +17,7 @@ from gary.providers.base import ProviderError
 from gary.store import Store
 from tests.conftest import text_turn, tool_turn
 from tests.test_compacting import eventually
-from tests.test_orchestration import MADE, MAIN, one_made, routed, start_call
+from tests.test_orchestration import MADE, MAIN, draw, one_made, routed, start_call
 from tests.test_orchestrator import (  # noqa: F401
     add_job,
     idle,
@@ -72,6 +72,15 @@ def test_a_finished_turn_is_unread_until_it_is_seen_on_any_device(api, provider)
     assert marks(api, chat) == (False, False)
     run_turn(api, chat, "again")
     assert marks(api, chat) == (True, False)
+
+
+def test_a_turn_followed_in_the_terminal_is_seen(api, home, provider):
+    provider.turns = [text_turn("One."), text_turn("Two.")]
+    chat = new_session(api)
+    run_turn(api, chat, "elsewhere")
+    assert marks(api, chat) == (True, False)
+    assert "Two." in draw(api, home, chat, say="count")
+    assert marks(api, chat) == (False, False)
 
 
 def test_a_search_hit_has_the_marks_too(api, provider):

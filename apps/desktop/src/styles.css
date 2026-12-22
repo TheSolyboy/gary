@@ -9388,8 +9388,16 @@ html[data-shape="square"] :is(.ab, .gen, .tb, .pill, .hold) {
   flex: none;
   width: 15px;
 }
-.srow > .gmark {
-  margin-right: -1px;
+/* two lines, so his mark and the agent's name do not eat the title */
+.srow-w[data-made] > .srow {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 3px 7px;
+}
+.srow-w[data-made] > .srow > .sagent {
+  grid-row: 2;
+  grid-column: 3;
+  justify-self: start;
 }
 
 /* the rail: how many of his sessions wait on you, or the mark of his own chat */
@@ -9820,8 +9828,17 @@ html[data-shape="square"] :is(.ab, .gen, .tb, .pill, .hold) {
   font-weight: 600;
   color: var(--hi);
 }
+/* what he must decide on is worth two lines */
 .gsrow.waiting .gsl {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--o2);
+}
+.gsrow.waiting .gagent {
+  align-self: start;
 }
 .gsrow.sel em {
   color: var(--o2);

@@ -144,12 +144,16 @@ More in [docs/security.md](docs/security.md).
 continue, and the answer lands in your inbox or as a push on your phone. A job can run as another
 agent, with its own skills and model.
 
-**The orchestrator** is Gary's main thread: one standing chat, first in the list, that Home writes
-into. Gary does no work there himself: he starts sessions with your agents, talks to them, and tells
-you what came of it. Those sessions are marked in the list, and you can open one and talk to the agent
-directly. He writes first when a session, a job or a reminder gives him something worth telling you.
+**The orchestrator** is Gary's main thread: one standing chat, with a page of its own in the side bar,
+that Home writes into. Gary does no work there himself: he starts sessions with your agents, talks to
+them, and tells you what came of it. The page shows which of them wait on you, work or are done. In the
+list of chats they are a group of their own, and you can open one and talk to the agent directly. He writes first when a session, a job or a reminder gives him something worth telling you.
 Say which jobs report there ("put the backup check in the main thread"). It compacts itself while
 you are away, and [you can hide it](docs/config.md#the-orchestrator).
+
+**You see what you missed.** A chat that finished while you were elsewhere has a green mark in the
+list, a red one when it failed, and an orange one when it waits for your answer. The green goes when you
+open the chat, on any of your devices.
 
 <p align="center">
   <img src="docs/readme/jobs.webp" alt="Jobs: a morning briefing, a backup check and a weekly review" width="100%">
