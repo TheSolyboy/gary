@@ -9,11 +9,13 @@
  *   python -m tests.fake_compaction_model --port 7772
  *   GARY_HOME=<throwaway> gary serve --port 7771
  *       # its config: as for e2e/orchestrator.spec.ts on these ports, and two agents:
- *       # [agents.percival] name = "Percival", [agents.merlin] name = "Merlin"
+ *       # [agents.percival] name = "Percival", [agents.merlin] name = "Merlin", and a rule that
+ *       # makes a program that does not exist wait for approval (nothing real is ever run):
+ *       # [[approval.rules]] pattern = 'pg-switch', reason = "Restarts the database."
  *   GARY_E2E_GARY_HOME=<that home> npm run e2e:gary
  *
  *   GARY_E2E_GARY_URL / _MODEL   the daemon and the fake model
- *   GARY_E2E_SHOTS               where the PNGs go
+ *   GARY_E2E_SHOTS               where the PNGs go, named with GARY_E2E_THEME_NAME ("dark")
  */
 
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
@@ -87,7 +89,7 @@ const RULES = [
   {
     when: "Upgrade PostgreSQL",
     first: "The dump is good: 1.8 GB, and it opens. Only the switch is left. It needs a restart.",
-    calls: [{ name: "terminal", arguments: { command: "sudo systemctl restart postgresql" } }],
+    calls: [{ name: "terminal", arguments: { command: "pg-switch --to 17" } }],
     says: "Restarted.",
   },
   {
@@ -144,12 +146,9 @@ async function chat(title: string, first?: string): Promise<string> {
 }
 
 async function shot(page: Page, info: TestInfo, name: string) {
-  for (const theme of ["dark", "light"]) {
-    await api("/v1/themes/active", { method: "PUT", body: JSON.stringify({ id: theme === "dark" ? "gary" : "paper" }) }).catch(() => undefined);
-    await page.waitForTimeout(900);
-    await page.screenshot({ path: join(SHOTS, `${info.project.name}-${theme}-${name}.png`) });
-    if (!process.env.GARY_E2E_LIGHT) break;
-  }
+  await page.waitForTimeout(900);
+  const theme = process.env.GARY_E2E_THEME_NAME ?? "dark";
+  await page.screenshot({ path: join(SHOTS, `${info.project.name}-${theme}-${name}.png`) });
 }
 
 test("a chat that finishes while another is open is green until it is opened", async ({ page }, info) => {
@@ -238,14 +237,14 @@ test("Gary's own page: the cards, the panel by state, and a session opened besid
   await page.getByTestId("send").click();
 
   // what he sent: one panel, a card for each
-  const cards = page.getByTestId("session-cards");
-  await expect(cards.first().getByTestId("session-card")).toHaveCount(5);
+  const cards = page.getByTestId("made-cards");
+  await expect(cards.first().getByTestId("made-card")).toHaveCount(5);
   await expect(cards.first()).toContainText("Fix the nightly backup");
   await expect(cards.first()).toContainText("Percival");
   // what came back: the answer as one line, and those that wait
-  const backup = page.locator('[data-testid="session-card"][data-act="done"]');
+  const backup = page.locator('[data-testid="made-card"][data-act="done"]');
   await expect(backup.first()).toContainText("Works again. The disk was renamed");
-  await expect(page.locator('[data-testid="session-card"][data-act="waits"]')).toHaveCount(2);
+  await expect(page.locator('[data-testid="made-card"][data-act="waits"]')).toHaveCount(2);
   await expect(page.getByTestId("process-note")).toHaveCount(0);
   await expect(page.getByTestId("gary-state")).toContainText("2 sessions wait on you, 1 working");
 
@@ -255,17 +254,20 @@ test("Gary's own page: the cards, the panel by state, and a session opened besid
   await expect(group("waiting")).toHaveCount(2);
   await expect(group("working")).toHaveCount(1);
   await expect(group("idle")).toHaveCount(2);
-  await expect(group("waiting").filter({ hasText: "Upgrade the database" })).toContainText("systemctl restart postgresql");
+  await expect(group("waiting").filter({ hasText: "Upgrade the database" })).toContainText("pg-switch --to 17");
   await expect(group("idle").filter({ hasText: "Fix the nightly backup" }).getByTestId("chat-mark")).toHaveAttribute("data-mark", "new");
   await expect(group("idle").filter({ hasText: "Sort the photos" }).getByTestId("chat-mark")).toHaveAttribute("data-mark", "error");
   if (phone) await shot(page, info, "gary-panel");
-  if (phone) await page.getByTestId("made-toggle").click({ force: true }).catch(() => page.keyboard.press("Escape"));
+  if (phone) await page.getByTestId("made-close").click();
   await shot(page, info, "gary");
 
   // the same cards after a reload
-  const drawn = await page.getByTestId("session-card").count();
+  await expect.poll(async () => (await api("/v1/sessions?limit=1")).sessions[0].running).toBe(false);
+  await expect(page.getByTestId("send")).toBeVisible();
+  const drawn = await page.getByTestId("made-card").allInnerTexts();
   await page.reload();
-  await expect(page.getByTestId("session-card")).toHaveCount(drawn);
+  await expect(page.getByTestId("made-card").first()).toBeVisible();
+  expect(await page.getByTestId("made-card").allInnerTexts()).toEqual(drawn);
   await expect(backup.first()).toContainText("Works again. The disk was renamed");
 
   // open one from the page: his sessions stay beside it

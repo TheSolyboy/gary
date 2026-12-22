@@ -1,6 +1,6 @@
 /**
  * The orchestrator (docs/design/orchestrator.md, API 37) in the web UI against a real daemon and
- * a fake model (no real model call): Home's message lands in it and it is first in the list; a
+ * a fake model (no real model call): Home's message lands in it, on Gary's own page; a
  * job that delivers there gives a turn in it, and one Gary finds not worth a word leaves nothing
  * to see; a message from Home waits for a turn that runs; it is compacted while idle; hidden in
  * Settings it is gone and Home starts a new chat, and shown again it is as it was. Desktop at
@@ -68,6 +68,7 @@ const at = (page: Page, hash: string) =>
     window.location.hash = to;
   }, hash);
 const box = (page: Page) => page.locator('[data-part~="composer-input"], [data-testid="rich-input"]').first();
+/** The chat on screen, or "gary" on his own page. */
 const here = (page: Page) => page.evaluate(() => window.location.hash.split("/").pop());
 
 async function fromHome(page: Page, text: string) {
@@ -101,39 +102,33 @@ async function job(name: string, says: string) {
   return made.id as string;
 }
 
-test("Home writes to the orchestrator, first in the list; New chat is still a new chat", async ({ page }, info) => {
-  const main = (await post("/v1/orchestrator")).id;
+test("Home writes to the orchestrator, on its page; New chat is still a new chat", async ({ page }, info) => {
   await signIn(page);
   await expect(page.getByTestId("sessions-table").locator("button.tr").first()).toContainText("Gary");
   await shot(page, info, "home");
   await fromHome(page, "Keep an eye on things");
-  expect(await here(page)).toBe(main);
+  expect(await here(page)).toBe("gary");
   await expect(page.getByTestId("user-message")).toHaveText(/Keep an eye on things/);
   await expect(page.locator(".m.gary").last()).toContainText("Noted.");
 
   // a second message from Home lands in the same chat
   await fromHome(page, "And on the backup");
-  expect(await here(page)).toBe(main);
+  expect(await here(page)).toBe("gary");
   await expect(page.getByTestId("user-message")).toHaveCount(2);
 
+  await at(page, "#/chat");
   const pane = await list(page, info);
   await pane.getByTestId("new-chat").click();
   await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
   await box(page).fill("A chat of its own");
   await page.getByTestId("send").click();
   await expect(page.locator(".m.gary").last()).toContainText("Noted.");
-  expect(await here(page)).not.toBe(main);
+  expect(await here(page)).not.toBe("gary");
+  // it has a row in the side bar, not one among the chats
   const again = await list(page, info);
-  const rows = again.getByTestId("session-row");
-  await expect(rows.first()).toHaveAttribute("data-orchestrator", "true");
-  await expect(rows.first()).toContainText("Gary");
-  await expect(again.locator('[data-orchestrator="true"]')).toHaveCount(1);
+  await expect(again.getByTestId("session-row").first()).toContainText("A chat of its own");
+  await expect(again.locator('[data-orchestrator="true"]')).toHaveCount(0);
   await shot(page, info, "list");
-  // its menu has no Pin: it stands first anyway
-  await rows.first().getByTestId("session-more").click({ force: true });
-  await expect(page.getByTestId("session-delete")).toBeVisible();
-  await expect(page.getByTestId("session-pin")).toHaveCount(0);
-  await page.keyboard.press("Escape");
 });
 
 test("a job that delivers there gives a turn, and nothing when Gary says nothing", async ({ page }, info) => {
@@ -208,7 +203,7 @@ test("hidden in Settings it is gone, and shown again it is as it was", async ({ 
   await expect.poll(async () => (await api("/v1/config")).orchestrator.enabled).toBe(false);
 
   await fromHome(page, "Somewhere else");
-  expect(await here(page)).not.toBe(main);
+  expect(await here(page)).not.toBe("gary");
   await expect(page.locator(".m.gary").last()).toContainText("Noted.");
   const pane = await list(page, info);
   await expect(pane.getByTestId("session-row").first()).toContainText("Somewhere else");

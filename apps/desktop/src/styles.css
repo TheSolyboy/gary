@@ -9697,8 +9697,17 @@ html[data-shape="square"] :is(.ab, .gen, .tb, .pill, .hold) {
   flex: 1;
   min-height: 0;
 }
+.gtop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
 .gtabs {
-  align-self: stretch;
+  flex: 1;
+}
+.gclose {
+  display: none;
   flex: none;
 }
 .gtabs button {
@@ -9881,7 +9890,8 @@ html[data-shape="square"] :is(.ab, .gen, .tb, .pill, .hold) {
   .win .cgrid.gpage.art-on {
     grid-template-columns: minmax(0, var(--chat-fr, 0.55fr)) 10px minmax(0, var(--art-fr, 0.45fr));
   }
-  .win .tb.gside {
+  .win .tb.gside,
+  .win .tb.gclose {
     display: grid;
   }
   .win .cgrid.gpage > .cscrim {

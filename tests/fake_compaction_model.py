@@ -130,7 +130,12 @@ def serve(port: int) -> ThreadingHTTPServer:
                 if rule is not None:
                     tokens = int(state["context"])
                     if rule.get("error"):
-                        self.send_error(400, "no credit left")
+                        raw = json.dumps({"error": {"message": "no credit left"}}).encode()
+                        self.send_response(400)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(raw)))
+                        self.end_headers()
+                        self.wfile.write(raw)
                         return
                     if rule.get("calls") and not has_result:
                         calls, text = list(rule["calls"]), str(rule.get("first") or "")

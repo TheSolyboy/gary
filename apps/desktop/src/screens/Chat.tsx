@@ -165,6 +165,12 @@ export function Chat({
   const [tab, setTab] = useState<"sessions" | "context">("sessions");
   const [sideOpen, setSideOpen] = useState(false);
   useEffect(() => setSideOpen(false), [id]);
+  useEffect(() => {
+    if (!sideOpen) return;
+    const shut = (event: KeyboardEvent) => event.key === "Escape" && setSideOpen(false);
+    window.addEventListener("keydown", shut);
+    return () => window.removeEventListener("keydown", shut);
+  }, [sideOpen]);
   /** A phone: the context card has no column of its own there, it opens from the top bar. */
   const narrow = useMediaQuery("(max-width: 760px)");
   const [contextOpen, setContextOpen] = useState(false);
@@ -175,6 +181,8 @@ export function Chat({
   const config = useCached<ConfigState>(configKey, () => client.config(), [client], undefined, { persist: true });
   const compression = (health.api ?? 1) >= COMPACT_API ? (config.data?.compression ?? null) : null;
   const agentic = (health.api ?? 1) >= AGENTIC_API;
+  /** The chat where a turn of the daemon's own started before this window was done with the last. */
+  const missed = useRef<string | null>(null);
   const runningNow = useRef(false);
   runningNow.current = t.running;
   const follow = useRef<AbortController | null>(null);
@@ -275,6 +283,8 @@ export function Chat({
     [client],
   );
 
+  /** `followElsewhere` below, for the code above it. */
+  const followNow = useRef<() => Promise<void>>(async () => undefined);
   /** Read a turn's events until it ends, attaching again if the stream drops. */
   const run = useCallback(
     async (
@@ -319,6 +329,12 @@ export function Chat({
       setT((prev) => ({ ...prev, running: false }));
       touch();
       void refreshSession();
+      if (missed.current === sessionId) {
+        // the daemon went straight on with a turn of its own (what his sessions reported): that one
+        missed.current = null;
+        runningNow.current = false;
+        void followNow.current();
+      }
       watchMemory(sessionId);
     },
     [client, touch, refreshSession, watchMemory, artifactMade, titled],
@@ -536,7 +552,6 @@ export function Chat({
     }
   }, [client, id, run]);
 
-  const followNow = useRef(followElsewhere);
   followNow.current = followElsewhere;
   // a turn of Gary's own in which he chose to say nothing: what is stored says so, draw that
   useEffect(() => {
@@ -584,6 +599,7 @@ export function Chat({
             }
             // is it unread now? (the turn may have been too short for this window to follow)
             if (event.type === "turn_ended" && !runningNow.current) void refreshSession();
+            if (event.type === "turn_started" && runningNow.current && event.source !== "user") missed.current = id;
             if (event.type === "turn_started" || (event.type === "hello" && event.running)) {
               void followElsewhere();
             }
@@ -665,7 +681,7 @@ export function Chat({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && t.running && !voice.on && !document.querySelector(".pop")) void interrupt();
+      if (event.key === "Escape" && t.running && !voice.on && !document.querySelector(".pop, .side-open")) void interrupt();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1450,6 +1466,7 @@ export function Chat({
                 setSideOpen(false);
                 go({ name: "gary", id: sessionId });
               }}
+              onClose={() => setSideOpen(false)}
             />
           )}
           {(!page || tab === "context") && <>

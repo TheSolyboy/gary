@@ -115,7 +115,7 @@ export function SessionCards({ rows, openSession }: { rows: MadeItem[]; openSess
   const made = useMade(client, health.api ?? 1, 0);
   const known = allMade(made);
   return (
-    <div className="gcalls glass" {...part("session-cards")} data-testid="session-cards">
+    <div className="gcalls glass" {...part("session-cards")} data-testid="made-cards">
       {rows.map((row) => {
         const now = known.find((s) => s.id === row.session);
         const out = goesOut(row);
@@ -130,7 +130,7 @@ export function SessionCards({ rows, openSession }: { rows: MadeItem[]; openSess
             className={`gcall ${waits ? "waits" : row.act === "waits" ? "waited" : row.act}`}
             onClick={() => row.session && openSession?.(row.session)}
             disabled={!row.session || !openSession}
-            data-testid="session-card"
+            data-testid="made-card"
             data-act={row.act}
           >
             {waits ? (
@@ -194,6 +194,7 @@ export function MadePanel({
   tab,
   setTab,
   open,
+  onClose,
 }: {
   made: MadeState;
   name: string;
@@ -204,6 +205,8 @@ export function MadePanel({
   tab: "sessions" | "context";
   setTab: (tab: "sessions" | "context") => void;
   open: (id: string) => void;
+  /** Shut the panel, where it is a drawer (a narrow window). */
+  onClose: () => void;
 }) {
   const { client, health } = useGary();
   const agents = useAgents(client, health.api ?? 1);
@@ -215,12 +218,17 @@ export function MadePanel({
   const none = !allMade(made).some(shown);
   return (
     <div className={`gpanel${tab === "sessions" ? " full" : ""}`} data-testid="made-panel" {...part("gary-sessions")}>
-      <div className="seg gtabs" role="radiogroup" aria-label="Show">
-        <button role="radio" aria-checked={tab === "sessions"} onClick={() => setTab("sessions")}>
-          Sessions
-        </button>
-        <button role="radio" aria-checked={tab === "context"} onClick={() => setTab("context")} data-testid="tab-context">
-          Context
+      <div className="gtop">
+        <div className="seg gtabs" role="radiogroup" aria-label="Show">
+          <button role="radio" aria-checked={tab === "sessions"} onClick={() => setTab("sessions")}>
+            Sessions
+          </button>
+          <button role="radio" aria-checked={tab === "context"} onClick={() => setTab("context")} data-testid="tab-context">
+            Context
+          </button>
+        </div>
+        <button {...part("button", "button-icon")} className="tb gclose" aria-label="Close" onClick={onClose} data-testid="made-close">
+          <Icon name="x" small />
         </button>
       </div>
       {tab === "sessions" && (
