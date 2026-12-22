@@ -263,7 +263,7 @@ struct SideBar: View {
             }
         } header: {
             HStack(spacing: 6) {
-                Text("\(possessive(app.mainAgent.name)) sessions").foregroundStyle(Palette.dim)
+                Text(app.mainAgent.name).foregroundStyle(Palette.dim)
                 if bar.madeNew > 0 {
                     Text("\(bar.madeNew) new").foregroundStyle(Palette.ok)
                         .accessibilityIdentifier("made-new")
