@@ -125,6 +125,10 @@ public enum NoticeTone: String, Sendable, Equatable {
 
 public enum Item: Sendable, Equatable, Identifiable {
     case user(key: String, text: String, attachments: [AttachmentRef])
+    /// Gary wrote it from his main thread, in a session he made (API 38): not the owner's words.
+    case fromMain(key: String, text: String)
+    /// What came back from the sessions he made, on his own page: a card for each.
+    case reports(key: String, cards: [CrewCard])
     case text(key: String, text: String)
     case tools(key: String, rows: [ToolRow])
     case recall(key: String, ms: Int, results: Int, outcome: String)
@@ -148,8 +152,16 @@ public enum Item: Sendable, Equatable, Identifiable {
             .recall(let key, _, _, _), .compacted(let key, _, _, _), .summary(let key, _),
             .skill(let key, _),
             .notice(let key, _, _), .artifact(let key, _), .sent(let key, _), .review(let key, _),
-            .steps(let key, _):
+            .steps(let key, _), .fromMain(let key, _), .reports(let key, _):
             return key
+        }
+    }
+
+    /// A message the turn after it answers: the owner's, or Gary's own in a session he made.
+    public var isMessage: Bool {
+        switch self {
+        case .user, .fromMain: true
+        default: false
         }
     }
 
@@ -157,6 +169,8 @@ public enum Item: Sendable, Equatable, Identifiable {
     public var kind: String {
         switch self {
         case .user: "user"
+        case .fromMain: "fromMain"
+        case .reports: "reports"
         case .text: "text"
         case .tools: "tools"
         case .recall: "recall"
@@ -308,6 +322,8 @@ public struct Transcript: Sendable, Equatable {
                     if let line = delegateNoteLine(text) { items.append(.notice(key: newKey(), tone: .note, text: line)) }
                     // and so is each job's that delivered in the orchestrator
                     for line in jobNoteLines(text) { items.append(.notice(key: newKey(), tone: .note, text: line)) }
+                    // what his sessions answered: cards
+                    report(storedReports(message, note: text))
                     continue
                 } else if part.type == "text", let text = part.text, !text.isEmpty {
                     texts.append(text)
@@ -321,6 +337,8 @@ public struct Transcript: Sendable, Equatable {
                 // a review's fix message is Gary's, not the owner's: the review card says it
             } else if text.hasPrefix(summaryPrefix) {
                 items.append(.summary(key: newKey(), text: String(text.dropFirst(summaryPrefix.count))))
+            } else if message.meta?["from"]?.stringValue == "orchestrator" {
+                fromMain(text)
             } else if !text.isEmpty || !files.isEmpty {
                 items.append(.user(key: newKey(), text: text, attachments: files))
             }
@@ -530,6 +548,11 @@ public struct Transcript: Sendable, Equatable {
                     items.append(.notice(key: newKey(), tone: .note, text: text))
                 }
             }
+        case "sessions_reported":
+            // what came back from his sessions starts this turn (API 38)
+            report((event["sessions"]?.arrayValue ?? []).compactMap { CrewCard(report: $0) })
+        case "from_orchestrator":
+            fromMain(event.string("text"))
         case "turn_silent":
             silent = true
         case "approval_needed":
@@ -731,7 +754,7 @@ public struct Transcript: Sendable, Equatable {
     /// The same note was drawn since the last message of the user (a turn followed again).
     func noteSinceUser(_ text: String) -> Bool {
         for item in items.reversed() {
-            if case .user = item { return false }
+            if item.isMessage { return false }
             if case .notice(_, _, let drawn) = item, drawn == text { return true }
         }
         return false

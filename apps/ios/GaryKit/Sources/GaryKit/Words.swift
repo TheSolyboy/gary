@@ -81,11 +81,12 @@ public func greeting(hour: Int) -> (hello: String, first: String, second: String
     return ("Good evening", "What should we fix", "tonight?")
 }
 
-/// The transcript as the chat lays it out: a message the user sent is a block of its own, and
-/// everything the agent did and said until the next one is one block under the agent's name.
+/// The transcript as the chat lays it out: a message the user (or Gary, in a session he made)
+/// sent is a block of its own, and everything the agent did and said until the next one is one
+/// block under the agent's name.
 public struct ChatBlock: Sendable, Equatable, Identifiable {
     public var id: String
-    /// The user's message, for a user block.
+    /// The user's message (or Gary's own in a session he made), for a message block.
     public var user: Item?
     /// The agent's items, for an agent block.
     public var items: [Item]
@@ -94,7 +95,7 @@ public struct ChatBlock: Sendable, Equatable, Identifiable {
 public func chatBlocks(_ items: [Item]) -> [ChatBlock] {
     var out: [ChatBlock] = []
     for item in items {
-        if case .user = item {
+        if item.isMessage {
             out.append(ChatBlock(id: item.id, user: item, items: []))
         } else if let last = out.indices.last, out[last].user == nil {
             out[last].items.append(item)

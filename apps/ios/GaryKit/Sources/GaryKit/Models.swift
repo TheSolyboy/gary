@@ -170,12 +170,22 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
     public var orchestrator: Bool?
     /// Gary wrote here by himself and nobody has opened it since.
     public var unread: Bool?
+    /// The turn he has not seen ended with an error (API 39).
+    public var unreadError: Bool?
+    /// It waits for the owner: approval, question (or secret); nil when it does not, and from a
+    /// daemon below API 39.
+    public var waitingOn: String?
+    /// Who made it (API 38): orchestrator, owner, job or subagent.
+    public var madeBy: String?
     /// A subagent's session names its parent; a dream's or a job's has a kind.
     public var parentID: String?
     public var kind: String?
 
     /// A job's chat: it belongs on the Jobs page, not in the chat list.
     public var isJob: Bool { (job ?? "").isEmpty == false || isJobSession(title) }
+
+    /// Gary made it from his main thread: it stands in his own group.
+    public var isMade: Bool { madeBy == "orchestrator" }
 
     public init(
         id: String, title: String, model: String = "", agent: String? = nil,
@@ -198,6 +208,9 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
     enum CodingKeys: String, CodingKey {
         case id, profile, agent, title, model, cwd, effort, running, snippet, pinned, job, answered, kind
         case orchestrator, unread
+        case unreadError = "unread_error"
+        case waitingOn = "waiting_on"
+        case madeBy = "made_by"
         case parentID = "parent_id"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -221,6 +234,9 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
         answered = try? c.decodeIfPresent(Bool.self, forKey: .answered)
         orchestrator = try? c.decodeIfPresent(Bool.self, forKey: .orchestrator)
         unread = try? c.decodeIfPresent(Bool.self, forKey: .unread)
+        unreadError = try? c.decodeIfPresent(Bool.self, forKey: .unreadError)
+        waitingOn = try? c.decodeIfPresent(String.self, forKey: .waitingOn)
+        madeBy = try? c.decodeIfPresent(String.self, forKey: .madeBy)
         parentID = try? c.decodeIfPresent(String.self, forKey: .parentID)
         kind = try? c.decodeIfPresent(String.self, forKey: .kind)
     }
