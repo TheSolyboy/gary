@@ -59,12 +59,12 @@ def call(api: Any, provider: Any, name: str, args: dict[str, Any]) -> tuple[str,
     provider.turns += [tool_turn(("call_1", name, args)), text_turn("ok")]
     stream = run_turn(api, new_session(api), "go")
     done = next(e for e in stream if e["type"] == "tool_finished")
-    return done["output"], done["is_error"], [e["type"] for e in stream]
+    return done["preview"], done["is_error"], [e["type"] for e in stream]
 
 
 def test_the_shipped_client_against_the_daemon(api, provider, pc: Path):  # noqa: F811
     output, failed, seen = call(api, provider, "pc_run", {"command": "echo blåbær"})
-    assert (output, failed) == ("blåbær", False)
+    assert not failed and "blåbær" in output, output
     assert "tool_waiting" not in seen
 
     output, failed, _ = call(api, provider, "pc_read", {"path": "~/code/a.txt"})

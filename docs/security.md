@@ -29,6 +29,9 @@ What Gary protects, and what it doesn't. The design is in
   Gary doesn't see what you type while you have control. Sign-ins survive a crash of its
   browser: they are in the container's profile volume, and the ones that last only as long as the
   browser are kept in the memory of the process that drives it, never on disk or in a chat.
+- **Your PCs.** A PC you pair ([docs/design/pc.md](design/pc.md)) decides itself what Gary may do on
+  it. Its lists are kept there, and what they don't cover waits for a yes at that PC. Gary, his
+  token or his server cannot change that.
 
 ## What is not protected
 
@@ -43,6 +46,8 @@ What Gary protects, and what it doesn't. The design is in
 - **A compromised Telegram or Discord account** on your allow-list is you, as far as Gary can
   tell.
 - **An MCP server that lies** about a tool being read-only skips the check.
+- **On a paired PC an approved command runs as you**, with no sandbox, and a listed program that
+  runs what a project says (`npm *`, `make *`) can do anything you can.
 - **The checker is a model.** It can say no when you did ask (Gary asks you then), and it can
   misjudge what your words cover. It can never allow an action without quoting you.
 - **A website receives what Gary submits to it**, and a site can hide what a button does behind
