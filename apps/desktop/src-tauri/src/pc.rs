@@ -21,7 +21,7 @@ const WINDOW: &str = "pc";
 const TRAY: &str = "pc";
 
 /// None when the app's own folder cannot be used: then there is no PC control.
-struct Control(Option<Arc<Pc>>);
+pub struct Control(Option<Arc<Pc>>);
 
 impl Control {
     fn pc(&self) -> Result<&Arc<Pc>, String> {

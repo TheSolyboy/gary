@@ -1006,7 +1006,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
 def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
-    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 40
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 41
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (

@@ -117,6 +117,13 @@ pub fn inside(path: &Path, folder: &Path) -> bool {
     parts(path).starts_with(&parts(folder))
 }
 
+/// Like `inside`, whatever the case of the letters: for the folders that are never opened. A Mac
+/// has one file under both `Library` and `library`.
+pub fn inside_any_case(path: &Path, folder: &Path) -> bool {
+    let low = |path: &Path| parts(path).iter().map(|part| part.to_lowercase()).collect::<Vec<_>>();
+    low(path).starts_with(&low(folder))
+}
+
 const SECRET: &[&str] = &[
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".gary", ".password-store", "keychains",
     ".netrc", "_netrc", ".git-credentials", ".npmrc", ".pypirc", ".pgpass", "login data", "cookies",
@@ -161,6 +168,8 @@ mod tests {
         assert!(inside(Path::new("/a/b"), Path::new("/a/b")));
         assert!(!inside(Path::new("/a/bc"), Path::new("/a/b")));
         assert!(!inside(Path::new("/a"), Path::new("/a/b")));
+        assert!(inside_any_case(Path::new("/A/b/C"), Path::new("/a/B")));
+        assert!(!inside_any_case(Path::new("/a/bc"), Path::new("/a/b")));
     }
 
     #[test]

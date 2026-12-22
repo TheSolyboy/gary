@@ -239,6 +239,11 @@ fn reaches_out(word: &str, cwd: &Path, rules: &Rules, place: &Place, windows: bo
         Some(flag) => &flag[flag.find(['/', '\\']).unwrap_or(flag.len())..],
         None => value,
     };
+    // @/etc/passwd: the file's content, to curl and others
+    let value = value.trim_start_matches('@');
+    if value.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("file:")) {
+        return Some("it names a file as an address".into());
+    }
     if value.is_empty() || (windows && value.len() <= 5 && value.starts_with('/')) {
         return None; // a switch such as /s
     }
@@ -254,7 +259,7 @@ fn reaches_out(word: &str, cwd: &Path, rules: &Rules, place: &Place, windows: bo
     let Ok(path) = paths::real(&path) else {
         return Some(format!("it is not clear what {value} is"));
     };
-    if place.own.iter().any(|own| paths::inside(&path, own)) {
+    if place.own.iter().any(|own| paths::inside_any_case(&path, own)) {
         return Some("it names Gary's own settings on this PC".into());
     }
     match rules.folder(&path) {
@@ -275,7 +280,7 @@ fn about_file(
         return Ok((path, ask("it is on another machine")));
     }
     let path = paths::real(&path)?;
-    if place.own.iter().any(|own| paths::inside(&path, own)) {
+    if place.own.iter().any(|own| paths::inside_any_case(&path, own)) {
         return Ok((path, Verdict::Refuse("Gary's own settings on this PC are not his to touch.".into())));
     }
     let folder = match rules.folder(&path) {
@@ -395,6 +400,8 @@ mod tests {
         assert!(asks(world.run("cat ../other/c.txt", "~/code")));
         assert!(asks(world.run(&format!("cat \"{secret}\""), "~/code")));
         assert!(asks(world.run(&format!("cat \"--file={secret}\""), "~/code")));
+        assert!(asks(world.run(&format!("cat \"@{secret}\""), "~/code")));
+        assert!(asks(world.run("cat file:///x", "~/code")));
         assert!(asks(world.run("cat .env", "~/code")));
         assert!(asks(world.run("cat own/pc.json", "~")));
     }

@@ -46,7 +46,7 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`,
 below 36 no background delegation, below 37 no orchestrator, below 38 no `made_by` or panel of
 the orchestrator's sessions, below 39 no `unread` on ordinary chats, below 40 one orchestrator);
-`{"api": 40}` puts it back (36: delegation in the background, see `s-deleg`, whose two subagents
+`{"api": 41}` puts it back (36: delegation in the background, see `s-deleg`, whose two subagents
 of a delegate call work on after its turn). The screenshot script uses it for "needs a newer Gary".
 
 The orchestrator (API 37): `s-main`, first in the list, with a job's delivery and Gary's own
@@ -90,7 +90,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 40
+API = 41
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -105,6 +105,7 @@ API = 40
 # empty until `_fake {"crew": "on"}`) and `sessions` in the hello of its /watch. API 39: `unread`,
 # `unread_error` and `waiting_on` on every session. API 40: many orchestrators, each with settings
 # and sessions of its own, which are in no list of chats (`orchestrator_ref` says whose they are).
+# API 41 (the owner's PCs, /v1/nodes) is not in the phone app, so not here.
 SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.

@@ -9,7 +9,7 @@ final class OrchestratorsUITests: XCTestCase {
         continueAfterFailure = false
         try XCTSkipUnless(
             request("GET", "/v1/health").contains("\"ok\""), "the fake gary serve is not running on 127.0.0.1:7517")
-        fake(#"{"api": 40, "orchestrators": "reset"}"#)
+        fake(#"{"api": 41, "orchestrators": "reset"}"#)
     }
 
     override func tearDownWithError() throws {
