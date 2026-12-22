@@ -22,7 +22,11 @@ final class CompactionMeterTests: XCTestCase {
         let meter = app.descendants(matching: .any).matching(identifier: "compaction-threshold").firstMatch
         XCTAssertTrue(meter.waitForExistence(timeout: 15), "no context meter in the sheet")
         XCTAssertEqual(meter.label, "Compaction threshold")
-        XCTAssertTrue(meter.value as? String == "50 percent of the context window", "\(String(describing: meter.value))")
+        // the meter is drawn before the settings have come
+        let shown = NSPredicate(format: "value == %@", "50 percent of the context window")
+        let settled = XCTNSPredicateExpectation(predicate: shown, object: meter)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [settled], timeout: 10), .completed, "\(String(describing: meter.value))")
         meter.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
         let moved = NSPredicate(format: "value == %@", "30 percent of the context window")
         expectation(for: moved, evaluatedWith: meter)
