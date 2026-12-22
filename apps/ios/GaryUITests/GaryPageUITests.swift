@@ -66,11 +66,13 @@ final class GaryPageUITests: XCTestCase {
         keep(app, "gary-group")
         more.tap()
         XCTAssertTrue(waitUntil { more.label == "Fewer" })
-        // from the list it is an ordinary chat: the side bar's button, not the way back
-        let backup = row(app, "Fix the nightly backup")
-        XCTAssertTrue(backup.waitForExistence(timeout: 5))
-        XCTAssertEqual(backup.value as? String, finished)
-        backup.tap()
+        XCTAssertEqual(row(app, "Fix the nightly backup").value as? String, finished)
+        // from the list it is an ordinary chat: the side bar's button, not the way back. (The row
+        // that "1 more" uncovered: the first ones may lie under the group's own heading now.)
+        let notes = row(app, "Write the release notes")
+        XCTAssertTrue(notes.waitForExistence(timeout: 5))
+        for _ in 0..<3 where !notes.isHittable { app.swipeUp() }
+        notes.tap()
         XCTAssertTrue(any(app, "made-by-gary").waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["sidebar"].exists)
         XCTAssertFalse(app.buttons["back-to-gary"].exists)

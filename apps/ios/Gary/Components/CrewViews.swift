@@ -27,7 +27,7 @@ struct StateMark: View {
                     dot
                         .padding(1.5)
                         .background(Circle().fill(Palette.ground))
-                        .offset(x: 5, y: 4)
+                        .offset(x: 6, y: 5)
                 }
             } else {
                 dot
@@ -60,6 +60,9 @@ struct MiniQuiff: View {
     var body: some View {
         QuiffView(state: .idle, colour: nil, size: .compact, scale: 1)
             .environment(\.garyMotion, false)
+            // the sprite's box has room for the marks beside him: only he is drawn here
+            .frame(width: 15, height: 10, alignment: .topLeading)
+            .clipped()
             .accessibilityHidden(true)
     }
 }
@@ -83,11 +86,18 @@ struct AgentTag: View {
 /// The right end of a chat's row: what it does now, or when something last happened there.
 struct RowEnd: View {
     let session: SessionSummary
+    /// The row has an agent's name too: a spinner says it runs, so the title keeps its room.
+    var tight = false
 
     var body: some View {
         switch chatMark(session) {
         case .waiting: Chip(text: "waits", tone: .running)
-        case .working: Chip(text: "running", tone: .running)
+        case .working:
+            if tight {
+                StatusIcon(status: .running)
+            } else {
+                Chip(text: "running", tone: .running)
+            }
         default:
             if isJobSession(session.title) {
                 Chip(text: "job", tone: .planned)

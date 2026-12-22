@@ -336,8 +336,9 @@ struct SideBar: View {
                 }
                 Spacer(minLength: 4)
                 // whose it is: always on Gary's, and on a chat with another agent
-                if session.isMade || agent.id != app.mainAgent.id { AgentTag(agent: agent) }
-                RowEnd(session: session)
+                let named = session.isMade || agent.id != app.mainAgent.id
+                if named { AgentTag(agent: agent) }
+                RowEnd(session: session, tight: named)
             }
             .padding(.vertical, CGFloat(spaced(8, .listRow, Look.shared.paint.theme)))
             .padding(.horizontal, 10)
