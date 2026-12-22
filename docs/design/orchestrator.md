@@ -85,6 +85,10 @@ follows up, tells the owner, or answers `[SILENT]`.
 - **A restart** loses none. A report leaves the table when the turn that tells it has ended. A turn
   in a session that Gary's stop cut off is reported as cut off, and queued messages are sent. Nothing
   is started again by itself: the orchestrator decides.
+- **The turn that tells it fails** (no model answers): the chat is unread, and the reports are in it.
+
+In long-term memory and in dreams the orchestrator's messages stand as its own, never as the user's.
+A turn that tells reports is not saved: the sessions saved those answers themselves.
 
 ## The right panel
 

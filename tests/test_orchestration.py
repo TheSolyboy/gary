@@ -609,6 +609,66 @@ def test_what_waits_while_it_is_hidden_is_told_when_it_is_shown(api, routed):
     assert "Built it." in text(reported(api, main)[0])
 
 
+def test_a_report_it_could_not_read_leaves_the_chat_unread(api, routed):
+    from gary.providers.base import ProviderError
+
+    routed[MAIN] += [start_call(), text_turn("On it."), [ProviderError("no credit left")]]
+    routed[MADE] += [text_turn("Built it.")]
+    main = main_id(api)
+    run_turn(api, main, "build it")
+    assert "Built it." in text(reported(api, main)[0])
+    eventually(lambda: api.get(f"/v1/sessions/{main}").json()["unread"])
+
+
+# memory and learning ------------------------------------------------------------------------------
+
+
+def test_its_words_are_not_the_users_in_memory_or_in_dreams(start, home, routed, monkeypatch):
+    from types import SimpleNamespace
+
+    from gary.learning.dream import session_lines
+    from gary.runtime import Runtime
+
+    said: list[str] = []
+
+    class Memory:
+        settings = SimpleNamespace(recall_timeout_ms=0, auto_retain=True)
+
+        def retain_turn(self, session_id, text, answer, speaker="User") -> None:
+            said.append(f"{speaker}: {text}")
+
+        def __getattr__(self, name: str) -> Any:
+            return lambda *a, **k: None
+
+    wire = Runtime._wire
+
+    def with_memory(self) -> None:
+        wire(self)
+        for agent in (self.agent, getattr(self, "orchestrator_agent", None)):
+            if agent is not None:
+                agent.memory = Memory()
+
+    monkeypatch.setattr(Runtime, "_wire", with_memory)
+    api = start()
+    routed[MAIN] += [start_call(), text_turn("On it."), text_turn("It is built.")]
+    routed[MADE] += [text_turn("Built it."), text_turn("Blue now.")]
+    main = main_id(api)
+    run_turn(api, main, "build it")
+    reported(api, main)
+    session = one_made(api)["id"]
+    run_turn(api, session, "make it blue")
+    assert "User: build it" in said and "User: make it blue" in said
+    assert "The user's agent, from its main thread (not the user): build the thing" in said
+    assert not any("Your sessions reported" in s for s in said)
+    store = Store(home / "gary.db")
+    try:
+        lines = session_lines(store, store.get_session(session), 0, time.time() + 1)
+    finally:
+        store.close()
+    assert lines[0].startswith("[main thread, not the user msg ") and "build the thing" in lines[0]
+    assert any(ln.startswith("[user msg ") and "make it blue" in ln for ln in lines)
+
+
 # the terminal ------------------------------------------------------------------------------------
 
 

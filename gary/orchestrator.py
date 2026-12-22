@@ -177,6 +177,8 @@ class Orchestrator:
         """A turn here is over. One a person started counts as use. In one Gary started, his
         silence hides the turn (the event for the clients that follow it is returned), and an
         answer makes the chat unread. A job turn that failed puts its runs in the Inbox."""
+        from gary.orchestration import REPORT_SOURCE
+
         if not self.owns(turn.session_id):
             return None
         runs = self._telling.pop(turn.session_id, [])
@@ -188,6 +190,8 @@ class Orchestrator:
         answer = self.store.last_answer(turn.session_id, turn.after)
         if runs and (failed or (stopped and not answer)):
             self._inbox(runs)
+        if failed and turn.source == REPORT_SOURCE:
+            self.store.mark_delivered(turn.session_id)  # a session has news, and he was not told
         if stopped or failed:
             return None
         if is_silent(answer):

@@ -836,6 +836,8 @@ class TurnHub:
                 **({"language": language} if voice and language else {}),
                 **({"tainted": True} if tainted else {}),
                 **({"meta": meta} if meta else {}),
+                # its sessions saved what they answered: once in memory, and never as his words
+                **({"auto_memory": False} if turn.source == "sessions" else {}),
             ):
                 turn.keep(event)
                 wire = to_wire(event)

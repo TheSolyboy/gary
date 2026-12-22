@@ -897,6 +897,9 @@ class Agent:
         if voice:
             # spoken (never the notes themselves), with the language it was heard in
             meta = {**(meta or {}), "voice": True, **({"language": language} if language else {})}
+        # in memory the orchestrator's words are its own, not the owner's
+        ours = (meta or {}).get("from") == "orchestrator"
+        who = {"speaker": t("orchestration.in_memory")} if ours else {}
         opened = append(
             "user", user_content, speaker=speaker, said=typed if speaker else None, meta=meta
         )
@@ -1068,7 +1071,9 @@ class Agent:
                 if ends_spoken:
                     answer = _text_of(final.content)
                     if auto_memory and self.memory is not None:
-                        self.memory.retain_turn(session_id, said, answer)  # in the background
+                        self.memory.retain_turn(
+                            session_id, said, answer, **who
+                        )  # in the background
                     if shared is not None:
                         shared["answer"] = answer
                     yield TurnDone(wire.END_TURN, final.detail)
@@ -1110,7 +1115,9 @@ class Agent:
                         answer = "\n".join(
                             b.get("text", "") for b in final.content if b.get("type") == "text"
                         )
-                        self.memory.retain_turn(session_id, said, answer)  # in the background
+                        self.memory.retain_turn(
+                            session_id, said, answer, **who
+                        )  # in the background
                     if shared is not None:
                         shared["answer"] = "\n".join(
                             b.get("text", "") for b in final.content if b.get("type") == "text"

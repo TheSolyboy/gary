@@ -888,10 +888,11 @@ class Store:
         return int(row[0]) if row else None
 
     def message_rows(self, session_id: str, *, after: float = 0.0) -> list[dict[str, Any]]:
-        """Stored messages with their ids and times, oldest first (for dreaming)."""
+        """Stored messages with their ids and times, oldest first (for dreaming). ``ours``: the
+        orchestrator wrote it, not the user."""
         rows = self.conn.execute(
-            "SELECT id, role, content, created_at FROM messages WHERE session_id = ?"
-            " AND created_at > ? ORDER BY id",
+            'SELECT id, role, content, created_at, meta LIKE \'%"from": "orchestrator"%\' AS ours'
+            " FROM messages WHERE session_id = ? AND created_at > ? ORDER BY id",
             (session_id, after),
         ).fetchall()
         return [
@@ -900,6 +901,7 @@ class Store:
                 "role": r["role"],
                 "content": json.loads(r["content"]),
                 "at": r["created_at"],
+                "ours": bool(r["ours"]),
             }
             for r in rows
         ]

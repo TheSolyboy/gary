@@ -207,24 +207,27 @@ class MemoryManager:
 
     # saving turns ------------------------------------------------------------------------------
 
-    def retain_turn(self, session_id: str, user_text: str, answer: str) -> None:
+    def retain_turn(
+        self, session_id: str, user_text: str, answer: str, speaker: str = "User"
+    ) -> None:
         """Save a finished turn to memory without making anybody wait for it.
 
         The same shape Hermes uses: the turn as two messages, appended to one document per
         session, so Hindsight sees the conversation as a whole and extracts the facts itself.
+        ``speaker``: who wrote ``user_text``, when it was not the user.
         """
         if not self.settings.auto_retain or not user_text.strip() or not answer.strip():
             return
         self._saves.setdefault(session_id, SaveState()).saving += 1
         task = asyncio.create_task(
-            self._retain_turn(self._last_retain, session_id, user_text, answer)
+            self._retain_turn(self._last_retain, session_id, f"{speaker}: {user_text}", answer)
         )
         self._last_retain = task
         self._retaining.add(task)
         task.add_done_callback(self._retaining.discard)
 
     async def _retain_turn(
-        self, previous: asyncio.Task[None] | None, session_id: str, user_text: str, answer: str
+        self, previous: asyncio.Task[None] | None, session_id: str, said: str, answer: str
     ) -> None:
         try:
             # Turns are appended to one document, so they have to arrive in the order they
@@ -233,7 +236,7 @@ class MemoryManager:
                 await asyncio.wait({previous})
             now = datetime.now(UTC).isoformat(timespec="seconds")
             turn = [
-                {"role": "user", "content": f"User: {user_text}", "timestamp": now},
+                {"role": "user", "content": said, "timestamp": now},
                 {"role": "assistant", "content": f"Assistant: {answer}", "timestamp": now},
             ]
             if not await self.service.ensure_running(TOOL_START_SECONDS):

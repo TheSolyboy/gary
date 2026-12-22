@@ -323,6 +323,7 @@ EN: dict[str, str] = {
         "## The agents you can start sessions with\n{agents}\n"
         "Use the id as agent in the sessions tool."
     ),
+    "orchestration.in_memory": "The user's agent, from its main thread (not the user)",
     "orchestration.no_daemon": (
         "Sessions can only be started from the main thread while Gary runs as a daemon "
         "(gary serve)."
