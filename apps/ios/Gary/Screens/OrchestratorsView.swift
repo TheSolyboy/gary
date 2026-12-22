@@ -191,6 +191,22 @@ struct OrchestratorsView: View {
 /// One in the list: its mark, its name, one line of what it does, and how many wait.
 struct OrchestratorRow: View {
     let one: Orchestrator
+    @Environment(\.dynamicTypeSize) private var size
+
+    private var line: some View {
+        Text(one.line).font(Typeface.small).foregroundStyle(Palette.muted)
+    }
+
+    /// What is at work, and how much waits; under the line at the largest text sizes.
+    private var counts: some View {
+        HStack(alignment: .center, spacing: 8) {
+            if one.counts.working > 0 { Chip(text: "\(one.counts.working) working", tone: .running) }
+            if one.waitingOn != nil { Chip(text: "asks you", tone: .running) }
+            if one.counts.waiting > 0 { WaitingBadge(count: one.counts.waiting) }
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -205,14 +221,15 @@ struct OrchestratorRow: View {
                         Text(ago(one.lastActivity)).font(Typeface.chip).foregroundStyle(Palette.dim)
                     }
                 }
-                HStack(alignment: .center, spacing: 8) {
-                    Text(one.line).font(Typeface.small).foregroundStyle(Palette.muted).lineLimit(1)
-                    Spacer(minLength: 4)
-                    if one.counts.working > 0 {
-                        Chip(text: "\(one.counts.working) working", tone: .running)
+                if size.isAccessibilitySize {
+                    line.lineLimit(3)
+                    counts
+                } else {
+                    HStack(alignment: .center, spacing: 8) {
+                        line.lineLimit(1)
+                        Spacer(minLength: 4)
+                        counts
                     }
-                    if one.waitingOn != nil { Chip(text: "asks you", tone: .running) }
-                    if one.counts.waiting > 0 { WaitingBadge(count: one.counts.waiting) }
                 }
             }
         }
