@@ -389,6 +389,17 @@ def test_a_script_without_end_is_stopped_so_the_page_can_be_read(box):
     assert got["text"] == "Hello" and spent < 5  # a stuck page isn't in the way of the next
 
 
+def test_the_live_view_skips_a_busy_page_and_leaves_its_script_alone(box):
+    module, chrome, clock = box
+    ask(box, op="open", url=SHOP)
+    chrome.tabs[0].state = "stuck"
+    words, spent = trouble(box, op="screenshot", format="jpeg", quick=True)
+    assert "busy" in words and spent < 2
+    got, spent = ask(box, op="tabs")
+    assert got["url"] == SHOP and spent < 1
+    assert not any(m == "Runtime.terminateExecution" for m, _ in chrome.sent)
+
+
 def test_a_server_that_never_answers_ends_after_12_seconds(box):
     module, chrome, clock = box
     ask(box, op="open", url=SHOP)

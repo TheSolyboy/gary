@@ -573,6 +573,11 @@ class Browser:
             for t in self._ordered(self.pages())
         ]
 
+    def strip(self) -> dict:
+        """The tabs and the shown one's address, from the browser: a busy page isn't asked."""
+        tabs = self.tabs()
+        return {"tabs": tabs, "url": next((t["url"] for t in tabs if t["active"]), self.url)}
+
     def _ordered(self, pages: list) -> list:
         """Oldest first, like a tab strip. The browser lists the last used first, which would
         reorder the strip on every switch."""
@@ -1363,16 +1368,16 @@ def handle(req: dict) -> dict:
             time.sleep(0.2)
         return {"closed": False}
     if op == "tabs":
-        return {"tabs": B.tabs(), "url": B.js("location.href")}
+        return B.strip()
     if op == "tab_switch":
         B.switch(str(req["tab"]))
-        return {"tabs": B.tabs(), "url": B.js("location.href")}
+        return B.strip()
     if op == "tab_new":
         B.new_tab(str(req.get("url") or "about:blank"))
-        return {"tabs": B.tabs(), "url": B.js("location.href")}
+        return B.strip()
     if op == "tab_close":
         B.close_tab(str(req["tab"]))
-        return {"tabs": B.tabs(), "url": B.js("location.href")}
+        return B.strip()
     if op == "fill":
         boxes = []
         for field in req.get("fields", []):
@@ -1473,7 +1478,7 @@ def run(req: dict) -> dict:
             if op == "open" or op in LOOKS:
                 continue
             if op == "tab_switch":  # the tab that was chosen, alive again
-                return {"tabs": B.tabs(), "url": B.url}
+                return B.strip()
             if req.get("sent"):
                 if not lost:  # the step closed its own tab, like a finished sign-in popup
                     return after(req, 5)
