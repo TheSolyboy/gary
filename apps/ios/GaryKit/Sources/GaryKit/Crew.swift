@@ -93,10 +93,18 @@ public struct SideBarChats: Sendable, Equatable {
     public var madeNew: Int { made.filter { chatMark($0).unseen }.count }
 }
 
-/// The side bar's lists from GET /v1/sessions. A search shows every chat it found, by date.
+/// The chats that are the owner's own: no orchestrator and none of their sessions (API 40).
+public func ownChats(_ sessions: [SessionSummary], api: Int?) -> [SessionSummary] {
+    hasOrchestrators(api) ? sessions.filter { $0.orchestrator != true && !$0.isMade } : sessions
+}
+
+/// The side bar's lists from GET /v1/sessions. A search shows every chat it found, by date. From
+/// API 40 the orchestrators and their sessions are in no list, only in a search.
 public func sideBarChats(
-    _ sessions: [SessionSummary], searching: Bool = false, now: Date = Date(), calendar: Calendar = .current
+    _ sessions: [SessionSummary], searching: Bool = false, api: Int? = unseenAPI, now: Date = Date(),
+    calendar: Calendar = .current
 ) -> SideBarChats {
+    let sessions = searching ? sessions : ownChats(sessions, api: api)
     if searching {
         return SideBarChats(
             main: nil, made: [], groups: groupSessions(sessions, now: now, calendar: calendar), jobsNew: 0)
@@ -134,9 +142,15 @@ public struct MadeSession: Sendable, Equatable, Identifiable, Hashable {
     /// A turn there ended and he has not seen it (API 39).
     public var unread: Bool
     public var unreadError: Bool
+    /// What it runs on (API 40).
+    public var model: String?
+    /// Who resolved it (API 40): owner, orchestrator or time; nil while it is not resolved.
+    public var resolvedBy: String?
 
-    /// Its mark in one of the panel's groups: a done one may not be seen yet.
+    /// Its mark in one of the panel's groups: a done one may not be seen yet, and one that failed
+    /// waits on the owner until he has seen it.
     public func mark(in group: ChatMark) -> ChatMark {
+        if group == .waiting, (waitingOn ?? "").isEmpty, unreadError { return .failed }
         guard group == .quiet, unread else { return group }
         return unreadError ? .failed : .finished
     }
@@ -151,6 +165,36 @@ public struct MadeSession: Sendable, Equatable, Identifiable, Hashable {
         lastActivity = value["last_activity"]?.numberValue ?? 0
         unread = value["unread"]?.boolValue ?? false
         unreadError = value["unread_error"]?.boolValue ?? false
+        model = value["model"]?.stringValue
+        resolvedBy = value["resolved_by"]?.stringValue
+    }
+
+    /// "Resolved by you", for its row under Resolved.
+    public func resolvedWords(by name: String) -> String? {
+        switch resolvedBy {
+        case "owner": "Resolved by you"
+        case "orchestrator": "Resolved by \(name)"
+        case "time": "Resolved after 7 quiet days"
+        default: nil
+        }
+    }
+}
+
+/// An artifact one of its sessions made (API 40), newest first in the panel.
+public struct MadeArtifact: Sendable, Equatable, Identifiable, Hashable {
+    public var id: String
+    public var title: String
+    public var kind: String
+    public var session: String?
+    public var updatedAt: Double
+
+    init?(_ value: JSONValue) {
+        guard let id = value["id"]?.stringValue, !id.isEmpty else { return nil }
+        self.id = id
+        title = value["title"]?.stringValue ?? ""
+        kind = value["kind"]?.stringValue ?? "code"
+        session = value["session"]?.stringValue
+        updatedAt = value["updated_at"]?.numberValue ?? 0
     }
 }
 
@@ -158,11 +202,19 @@ public struct CrewPanel: Sendable, Equatable {
     public var waiting: [MadeSession]
     public var working: [MadeSession]
     public var idle: [MadeSession]
+    /// Finished with (API 40): by the owner, the orchestrator or time.
+    public var resolved: [MadeSession]
+    public var artifacts: [MadeArtifact]
 
-    public init(waiting: [MadeSession] = [], working: [MadeSession] = [], idle: [MadeSession] = []) {
+    public init(
+        waiting: [MadeSession] = [], working: [MadeSession] = [], idle: [MadeSession] = [],
+        resolved: [MadeSession] = [], artifacts: [MadeArtifact] = []
+    ) {
         self.waiting = waiting
         self.working = working
         self.idle = idle
+        self.resolved = resolved
+        self.artifacts = artifacts
     }
 
     /// From an object with the three lists; nil when it is something else.
@@ -170,7 +222,9 @@ public struct CrewPanel: Sendable, Equatable {
         guard fields["waiting"]?.arrayValue != nil || fields["working"]?.arrayValue != nil || fields["idle"]?.arrayValue != nil
         else { return nil }
         func list(_ key: String) -> [MadeSession] { (fields[key]?.arrayValue ?? []).compactMap { MadeSession($0) } }
-        self.init(waiting: list("waiting"), working: list("working"), idle: list("idle"))
+        self.init(
+            waiting: list("waiting"), working: list("working"), idle: list("idle"), resolved: list("resolved"),
+            artifacts: (fields["artifacts"]?.arrayValue ?? []).compactMap { MadeArtifact($0) })
     }
 
     /// From an event of the main thread's /watch: `hello` has it as `sessions`,
@@ -187,7 +241,9 @@ public struct CrewPanel: Sendable, Equatable {
         }
     }
 
-    public var isEmpty: Bool { waiting.isEmpty && working.isEmpty && idle.isEmpty }
+    public var isEmpty: Bool {
+        waiting.isEmpty && working.isEmpty && idle.isEmpty && resolved.isEmpty && artifacts.isEmpty
+    }
 
     /// The strip's words: what needs him first, then the rest.
     public var words: (lead: String, rest: String) {
@@ -199,6 +255,13 @@ public struct CrewPanel: Sendable, Equatable {
             return (lead, [work, rest].compactMap { $0 }.joined(separator: ", "))
         }
         if let work { return (work, rest ?? "") }
+        // nothing is open: what is finished with, or only what was made
+        if idle.isEmpty, !resolved.isEmpty {
+            return (resolved.count == 1 ? "1 session" : "\(resolved.count) sessions", "resolved")
+        }
+        if idle.isEmpty, !artifacts.isEmpty {
+            return (artifacts.count == 1 ? "1 artifact" : "\(artifacts.count) artifacts", "")
+        }
         return (idle.count == 1 ? "1 session" : "\(idle.count) sessions", idle.isEmpty ? "" : "idle")
     }
 
@@ -212,6 +275,7 @@ public struct CrewPanel: Sendable, Equatable {
             CrewGroup(mark: .waiting, title: "Waiting on you", sessions: keep(waiting)),
             CrewGroup(mark: .working, title: "Working", sessions: keep(working)),
             CrewGroup(mark: .quiet, title: "Idle", sessions: keep(idle)),
+            CrewGroup(mark: .quiet, title: "Resolved", sessions: keep(resolved), resolved: true),
         ].filter { !$0.sessions.isEmpty }
     }
 }
@@ -220,6 +284,8 @@ public struct CrewGroup: Sendable, Equatable, Identifiable {
     public var mark: ChatMark
     public var title: String
     public var sessions: [MadeSession]
+    /// The last group, collapsed until it is opened or searched.
+    public var resolved = false
 
     public var id: String { title }
 }

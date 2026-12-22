@@ -93,9 +93,9 @@ public let features: [Feature] = [
         detail: "Off: Gary no longer has the suggest tool, and the system prompt leaves out its line.",
         read: { $0.suggestions?.enabled }, patch: { nested("suggestions", "enabled", $0) }),
     Feature(
-        id: "orchestrator", name: "Orchestrator",
-        description: "One standing chat with Gary, first in the list. Home and chosen jobs write there.",
-        detail: "Off: it is hidden everywhere, Home starts a new chat, and nothing in it reaches your phone. Nothing is deleted.",
+        id: "orchestrator", name: "Orchestrators",
+        description: "A standing conversation for each project, which hands the work to sessions of its own.",
+        detail: "Off: they are hidden everywhere, Home starts a new chat, and nothing in them reaches your phone. Nothing is deleted.",
         read: { $0.orchestrator?.enabled }, patch: { nested("orchestrator", "enabled", $0) }, section: .general),
     Feature(
         id: "telegram", name: "Telegram", description: "Talk to Gary from Telegram.",
