@@ -207,8 +207,8 @@ final class VoiceInput: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
-    private var analyzer: SpeechAnalyzer?
-    private var feed: AsyncStream<AnalyzerInput>.Continuation?
+    // Keep iOS 26 types out of the stored properties used by both recognisers.
+    private var finishAnalyzer: (@Sendable () -> Void)?
     private var tapped = false
     /// Goes up at every start and stop: a start that was overtaken while it waited gives up.
     private var round = 0
@@ -228,7 +228,7 @@ final class VoiceInput: @unchecked Sendable {
 
     /// How `id` ("" for the phone's language) is recognised on this iPhone.
     static func engine(for id: String) async -> SpeechEngine {
-        guard await SpeechTranscriber.isAvailable else { return .old }
+        guard #available(iOS 26, *), await SpeechTranscriber.isAvailable else { return .old }
         return await SpeechTranscriber.supportedLocale(equivalentTo: speechLocale(id)) == nil ? .old : .new
     }
 
@@ -247,7 +247,7 @@ final class VoiceInput: @unchecked Sendable {
             return round
         }
         meter.clear()
-        if await SpeechTranscriber.isAvailable,
+        if #available(iOS 26, *), await SpeechTranscriber.isAvailable,
             let known = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
         {
             do {
@@ -271,6 +271,7 @@ final class VoiceInput: @unchecked Sendable {
 
     // --- the recogniser of iOS 26 -------------------------------------------------------------
 
+    @available(iOS 26, *)
     private func startNew(
         locale: Locale, round mine: Int, meter: VoiceMeter,
         onPreparing: @escaping @Sendable () -> Void,
@@ -321,8 +322,10 @@ final class VoiceInput: @unchecked Sendable {
             throw error
         }
         lock.withLock {
-            self.analyzer = analyzer
-            self.feed = feed
+            finishAnalyzer = {
+                feed.finish()
+                Task { try? await analyzer.finalizeAndFinishThroughEndOfInput() }
+            }
         }
         Task {
             // what is final stays; what is not yet is replaced by the next guess
@@ -451,17 +454,15 @@ final class VoiceInput: @unchecked Sendable {
     private struct Running {
         var request: SFSpeechAudioBufferRecognitionRequest?
         var task: SFSpeechRecognitionTask?
-        var analyzer: SpeechAnalyzer?
-        var feed: AsyncStream<AnalyzerInput>.Continuation?
+        var finishAnalyzer: (@Sendable () -> Void)?
     }
 
     func stop() {
         let running = lock.withLock { () -> Running in
-            let now = Running(request: request, task: task, analyzer: analyzer, feed: feed)
+            let now = Running(request: request, task: task, finishAnalyzer: finishAnalyzer)
             request = nil
             task = nil
-            analyzer = nil
-            feed = nil
+            finishAnalyzer = nil
             round += 1
             return now
         }
@@ -469,10 +470,7 @@ final class VoiceInput: @unchecked Sendable {
         running.request?.endAudio()
         running.task?.finish()
         // no more sound is coming; the recogniser finishes what it has, and the last words arrive
-        running.feed?.finish()
-        if let analyzer = running.analyzer {
-            Task { try? await analyzer.finalizeAndFinishThroughEndOfInput() }
-        }
+        running.finishAnalyzer?()
     }
 }
 

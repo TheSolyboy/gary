@@ -1,6 +1,18 @@
 import GaryKit
 import SwiftUI
 
+private extension View {
+    @ViewBuilder
+    func garyChatScrollEdge() -> some View {
+        if #available(iOS 26, *) {
+            scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            toolbarBackground(.regularMaterial, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+        }
+    }
+}
+
 /// The chat: the app's one main screen. Opens the session with everything so far and attaches to
 /// a turn that runs there, also one started on the PC; reads it all again when the app comes
 /// back from the background. A new chat stores nothing until its first message.
@@ -269,7 +281,7 @@ struct ChatScreen: View {
         }
         .modifier(GaryPage(chat: chat, choose: choose))
         // the transcript showed through the title bar when scrolled; a hard edge keeps it clean
-        .scrollEdgeEffectStyle(.hard, for: .top)
+        .garyChatScrollEdge()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

@@ -57,10 +57,10 @@ struct ComposerField: UIViewRepresentable {
             view.refreshPlaceholder()
             view.paintLinks()
         }
+        // UIKit starts editing on tap. Reapplying stale focus here can reopen the
+        // keyboard as the sidebar appears on iOS 18.
         if !focused, view.isFirstResponder {
             view.resignFirstResponder()
-        } else if focused, !view.isFirstResponder, view.window != nil {
-            view.becomeFirstResponder()
         }
     }
 

@@ -612,6 +612,14 @@ final class AppModel {
     func dismissKeyboard() {
         keyboardDismissals += 1
         keyboardProbe?.note("dismiss")
+        if #unavailable(iOS 26) {
+            // on iOS 18 the first responder is not always in the chain an action without a target
+            // walks, so the window is asked first
+            let window = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }?.keyWindow
+            if window?.endEditing(true) == true { return }
+        }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
