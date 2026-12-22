@@ -107,12 +107,17 @@ struct ChatScreen: View {
                 if let origin = chat.session?.forkedFrom {
                     ForkedFromRow(origin: origin) { id in app.open(session: id) }
                 }
+                if chat.isMade {
+                    MadeNote(maker: app.mainAgent, agent: chat.agent)
+                }
                 ForEach(blocks) { block in
-                    if case .user(_, let text, let files)? = block.user {
+                    if case .fromMain(_, let text)? = block.user {
+                        FromMainBubble(text: text, maker: app.mainAgent)
+                    } else if case .user(_, let text, let files)? = block.user {
                         // what was typed lands on the newest message as pixels
                         UserBubble(
                             text: text, attachments: files, session: chat.session?.id,
-                            landing: block.id == newest ? chat : nil)
+                            landing: block.id == newest ? chat : nil, named: chat.isMade)
                     } else {
                         // the newest answer has the live Quiff under it instead of a portrait
                         let who = chat.transcript.answerModels(of: block.items)
@@ -128,7 +133,9 @@ struct ChatScreen: View {
                             onOpenArtifact: { ref in openArtifact(ref) },
                             session: chat.session?.id,
                             onStep: block.id == stepsIn ? { step in chat.sendStep(step) } : nil,
-                            onStopChild: stopChild)
+                            onStopChild: stopChild,
+                            headed: !chat.isMain,
+                            onOpenSession: { id in app.open(session: id, from: chat.isMain ? chat.id : nil) })
                     }
                 }
                 if chat.loading {
@@ -139,7 +146,8 @@ struct ChatScreen: View {
                     }
                 }
                 // once the chat has started, Quiff works here, under the newest content
-                if !chat.quiffInComposer {
+                // (on Gary's own page he is at the top)
+                if !chat.quiffInComposer && !chat.isMain {
                     LiveQuiffRow(chat: chat)
                 }
             }
@@ -257,23 +265,17 @@ struct ChatScreen: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
+        .modifier(GaryPage(chat: chat, choose: choose))
         // the transcript showed through the title bar when scrolled; a hard edge keeps it clean
         .scrollEdgeEffectStyle(.hard, for: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    app.setSidebar(true)
-                } label: {
-                    Image(systemName: "sidebar.left")
-                }
-                .accessibilityLabel("Chats and settings")
-                .accessibilityIdentifier("sidebar")
+                leading
             }
             ToolbarItem(placement: .principal) {
-                ChoiceChip(chat: chat) {
-                    app.dismissKeyboard()
-                    choosing = true
+                if !chat.isMain {
+                    ChoiceChip(chat: chat, action: choose)
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -336,6 +338,7 @@ struct ChatScreen: View {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
+                chat.seeIfShown()
                 app.push?.setWatch(nil)
                 if wasAway {
                     // the phone kept a stale chat (and "Gary does not answer") until another
@@ -358,6 +361,35 @@ struct ChatScreen: View {
             default:
                 break
             }
+        }
+    }
+
+    /// Model, effort and context (and on an ordinary chat the agent), in a sheet.
+    private func choose() {
+        app.dismissKeyboard()
+        choosing = true
+    }
+
+    /// The side bar's button, or in a session opened from Gary's page the way back to it (the
+    /// side bar still opens with a swipe).
+    @ViewBuilder
+    private var leading: some View {
+        if let page = app.cameFrom {
+            Button {
+                app.open(session: page)
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .accessibilityLabel("Back to \(app.mainAgent.name)")
+            .accessibilityIdentifier("back-to-gary")
+        } else {
+            Button {
+                app.setSidebar(true)
+            } label: {
+                Image(systemName: "sidebar.left")
+            }
+            .accessibilityLabel("Chats and settings")
+            .accessibilityIdentifier("sidebar")
         }
     }
 
@@ -464,7 +496,8 @@ struct ChoiceSheet: View {
                             .listRowBackground(Palette.error.opacity(0.08))
                             .accessibilityIdentifier("choice-problem")
                     }
-                    agents
+                    // his own page is his: no other agent answers there
+                    if !chat.isMain { agents }
                     models
                     efforts
                     if !chat.isNew { ContextSection(chat: chat) }
@@ -746,6 +779,7 @@ struct Composer: View {
                 }
             }
             ProcessStrip(chat: chat)
+            if chat.isMain { CrewStrip() }
             if chat.compacting {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).tint(Palette.orange)

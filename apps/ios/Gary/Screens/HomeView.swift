@@ -187,20 +187,19 @@ struct HomeView: View {
                     app.open(session: session.id)
                 } label: {
                     HStack(spacing: 10) {
-                        Circle().fill(Palette.agent(app.agent(session.agentID))).frame(width: 7, height: 7)
+                        StateMark(mark: chatMark(session), made: session.isMade || session.orchestrator == true)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(sessionTitle(session.title, id: session.id)).font(Typeface.callout).lineLimit(1)
+                            Text(sessionTitle(session.title, id: session.id))
+                                .font(Typeface.sans(15, chatMark(session).unseen ? .semibold : .regular, relativeTo: .callout))
+                                .lineLimit(1)
                             Text((session.orchestrator == true ? "Main thread · " : "") + modelLabel(session.model))
                                 .font(Typeface.chip).foregroundStyle(Palette.dim)
                         }
                         Spacer()
-                        if session.running == true {
-                            Chip(text: "running", tone: .running)
-                        } else if isJobSession(session.title) {
-                            Chip(text: "job", tone: .planned)
-                        } else {
-                            Text(ago(session.updatedAt)).font(Typeface.chip).foregroundStyle(Palette.dim)
+                        if session.isMade || session.agentID != "gary" {
+                            AgentTag(agent: app.agent(session.agentID))
                         }
+                        RowEnd(session: session)
                     }
                     .padding(.vertical, 8)
                     .padding(.horizontal, 12)
@@ -208,6 +207,7 @@ struct HomeView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(chatMark(session).label ?? "")
             }
         }
     }

@@ -14,6 +14,8 @@ struct UserBubble: View {
     /// The chat, for the newest message only: what was typed lands on it as pixels
     /// (TextFlightOverlay), and until they have landed its own text is held back.
     var landing: ChatModel? = nil
+    /// In a session Gary made, where he writes too: "You" over the owner's own words.
+    var named = false
 
     var body: some View {
         let awaited = landing?.sentFlight?.text == text
@@ -21,6 +23,9 @@ struct UserBubble: View {
         VStack(alignment: plain ? .leading : .trailing, spacing: 6) {
             if plain {
                 Text("You").font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
+                    .accessibilityHidden(true)
+            } else if named {
+                Text("You").font(Typeface.label).foregroundStyle(Palette.muted)
                     .accessibilityHidden(true)
             }
             if !attachments.isEmpty {
@@ -73,27 +78,48 @@ struct AgentBlock: View {
     var onStep: ((NextStep) -> Void)? = nil
     /// Stop a subagent that works (API 36); without it its row has no Stop.
     var onStopChild: ((String) -> Void)? = nil
+    /// On Gary's own page his name stands at the top, not on each answer.
+    var headed = true
+    /// Open a session Gary made, from its card.
+    var onOpenSession: ((String) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                if portrait {
-                    QuiffView(state: .idle, colour: agent.colour, size: .compact, scale: 2)
-                        .environment(\.garyMotion, false)
-                }
-                Text(agent.name).font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
-                Text(label).font(Typeface.chip).foregroundStyle(Palette.dim)
-                    .accessibilityIdentifier("answer-model")
-                if let answeredBy {
-                    Text("answered by \(modelLabel(answeredBy))").font(Typeface.chip).foregroundStyle(Palette.dim)
-                        .accessibilityIdentifier("answered-by")
-                }
-            }
+            if headed { header }
             ForEach(items) { item in
                 row(item)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            if portrait {
+                QuiffView(state: .idle, colour: agent.colour, size: .compact, scale: 2)
+                    .environment(\.garyMotion, false)
+            }
+            Text(agent.name).font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
+            Text(label).font(Typeface.chip).foregroundStyle(Palette.dim)
+                .accessibilityIdentifier("answer-model")
+            if let answeredBy {
+                Text("answered by \(modelLabel(answeredBy))").font(Typeface.chip).foregroundStyle(Palette.dim)
+                    .accessibilityIdentifier("answered-by")
+            }
+        }
+    }
+
+    /// A run of tool calls: what Gary sent to his sessions as cards, everything else as rows.
+    private func calls(_ rows: [ToolRow]) -> some View {
+        ForEach(Array(crewRuns(rows).enumerated()), id: \.offset) { _, run in
+            switch run {
+            case .cards(let cards):
+                CrewCardsView(cards: cards) { id in onOpenSession?(id) }
+            case .rows(let rows):
+                ToolGroupView(
+                    rows: rows, startOpen: openTools, onAnswer: onAnswer, onReply: onReply, onStopChild: onStopChild)
+            }
+        }
     }
 
     @ViewBuilder
@@ -102,7 +128,9 @@ struct AgentBlock: View {
         case .text(_, let text):
             if !sayingNothing(text) { MarkdownView(source: text) }
         case .tools(_, let rows):
-            ToolGroupView(rows: rows, startOpen: openTools, onAnswer: onAnswer, onReply: onReply, onStopChild: onStopChild)
+            calls(rows)
+        case .reports(_, let cards):
+            CrewCardsView(cards: cards) { id in onOpenSession?(id) }
         case .recall(_, let ms, let results, let outcome):
             NoteRow(icon: "brain", text: recallText(outcome: outcome, results: results, ms: ms))
         case .compacted(_, let before, let after, let summarized):
@@ -126,7 +154,7 @@ struct AgentBlock: View {
             ReviewCardView(review: review)
         case .steps(_, let steps):
             if let onStep { NextStepsView(steps: steps, onStep: onStep) }
-        case .user:
+        case .user, .fromMain:
             EmptyView()
         }
     }

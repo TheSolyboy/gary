@@ -1,9 +1,11 @@
 import GaryKit
 import SwiftUI
+import UIKit
 
-/// The side bar: search and New chat, the desktop rail's pages (Home, Jobs, Skills, Learning,
-/// Memory, Artifacts), the orchestrator, every chat (Pinned, Today, Yesterday, Earlier; swipe to pin, fork or delete,
-/// or a long press for its menu), and at the bottom Settings, the connection and the Claude plan.
+/// The side bar: search and New chat, the desktop rail's pages (Home, Gary's own page, Jobs,
+/// Skills, Learning, Memory, Artifacts), the sessions Gary made in a group of their own, every
+/// other chat (Pinned, Today, Yesterday, Earlier; swipe to pin, fork or delete, or a long press for
+/// its menu), and at the bottom Settings, the connection and the Claude plan.
 struct SideBar: View {
     /// How much of the pixel-wave edge shows: 1 while the bar is out, 0 once it is closed, so
     /// the edge leaves with the bar instead of staying over the chat.
@@ -12,8 +14,10 @@ struct SideBar: View {
     @Environment(AppModel.self) private var app
     @State private var sessions: [SessionSummary] = []
 
-    /// Job chats live on the Jobs page; a search still finds them.
-    private var listed: [SessionSummary] { query.isEmpty ? sessions.filter { !$0.isJob } : sessions }
+    /// Gary's own chat, from the last list without a search: his row stays while one is typed.
+    @State private var main: SessionSummary?
+    /// Every session Gary made is listed, not the first few.
+    @State private var allMade = false
     @State private var query = ""
     @State private var problem: String?
     @State private var loaded = false
@@ -24,32 +28,21 @@ struct SideBar: View {
     @FocusState private var searching: Bool
 
     var body: some View {
+        // job chats live on the Jobs page; a search still finds them
+        let bar = sideBarChats(sessions, searching: !query.isEmpty)
         VStack(spacing: 0) {
             search
             List {
                 newChatRow
-                pageRow(.home, "Home", icon: "house", id: "sidebar-home")
-                pageRow(.jobs, "Jobs", icon: "clock.arrow.circlepath", id: "sidebar-jobs", count: jobs?.count,
-                        alert: jobs?.contains(where: { $0.lastRun?.status == "error" }) == true)
-                pageRow(.skills, "Skills", icon: "book.closed", id: "sidebar-skills", count: app.status?.skills)
-                pageRow(.learning, "Learning", icon: "graduationcap", id: "sidebar-learning")
-                pageRow(.memory, "Memory", icon: "circle.hexagongrid", id: "sidebar-memory",
-                        note: app.status?.memory == false ? "off" : nil)
-                pageRow(.artifacts, "Artifacts", icon: "square.on.square", id: "sidebar-artifacts",
-                        count: app.status?.artifacts)
-                    .padding(.bottom, app.canTheme ? 0 : 6)
-                // a Gary below API 24 has no themes: the row is left out, as on the desktop
-                if app.canTheme {
-                    pageRow(.themes, "Themes", icon: "paintpalette", id: "sidebar-themes")
-                        .padding(.bottom, 6)
-                }
+                pages(bar)
                 if let problem {
                     NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .onTapGesture { self.problem = nil }
                 }
-                ForEach(groupSessions(listed)) { group in
+                if !bar.made.isEmpty { madeGroup(bar) }
+                ForEach(bar.groups) { group in
                     Section {
                         ForEach(group.sessions) { session in
                             row(session)
@@ -104,6 +97,12 @@ struct SideBar: View {
             await loadJobs()
             await app.refreshPlan()
             await app.refreshStatus()
+            // while the bar is out the marks follow what the chats do
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled, UIApplication.shared.applicationState == .active else { continue }
+                await load()
+            }
         }
         .alert(
             "Rename chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
@@ -181,10 +180,103 @@ struct SideBar: View {
         .accessibilityIdentifier("sidebar-new-chat")
     }
 
-    /// One of the desktop rail's pages, pushed over the chat.
+    @ViewBuilder
+    private func pages(_ bar: SideBarChats) -> some View {
+        pageRow(.home, "Home", icon: "house", id: "sidebar-home")
+        if let main { mainRow(main) }
+        pageRow(.jobs, "Jobs", icon: "clock.arrow.circlepath", id: "sidebar-jobs", count: jobs?.count,
+                alert: jobs?.contains(where: { $0.lastRun?.status == "error" }) == true, fresh: bar.jobsNew)
+        pageRow(.skills, "Skills", icon: "book.closed", id: "sidebar-skills", count: app.status?.skills)
+        pageRow(.learning, "Learning", icon: "graduationcap", id: "sidebar-learning")
+        pageRow(.memory, "Memory", icon: "circle.hexagongrid", id: "sidebar-memory",
+                note: app.status?.memory == false ? "off" : nil)
+        pageRow(.artifacts, "Artifacts", icon: "square.on.square", id: "sidebar-artifacts",
+                count: app.status?.artifacts)
+            .padding(.bottom, app.canTheme ? 0 : 6)
+        // a Gary below API 24 has no themes: the row is left out, as on the desktop
+        if app.canTheme {
+            pageRow(.themes, "Themes", icon: "paintpalette", id: "sidebar-themes")
+                .padding(.bottom, 6)
+        }
+    }
+
+    /// Gary's own page (docs/design/orchestrator.md): his Quiff with the state of his chat, and how
+    /// many of his sessions wait on the owner.
+    private func mainRow(_ session: SessionSummary) -> some View {
+        let name = app.mainAgent.name
+        let mark = chatMark(session)
+        let waiting = app.crew?.waiting.count ?? sessions.filter { $0.isMade && chatMark($0) == .waiting }.count
+        return Button {
+            app.open(session: session.id)
+        } label: {
+            HStack(spacing: 10) {
+                StateMark(mark: mark, made: true).frame(width: 22)
+                Text(name).font(Typeface.sans(15, mark.unseen ? .semibold : .medium, relativeTo: .body))
+                Spacer()
+                if waiting > 0 {
+                    Text("\(waiting)")
+                        .font(Typeface.mono(12, .semibold, relativeTo: .caption))
+                        .foregroundStyle(ButtonPart.main.foreground)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 20, minHeight: 20)
+                        .background { ButtonGround(part: .main, corner: 6) }
+                }
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.dim)
+            }
+            .padding(.vertical, 9)
+            .padding(.horizontal, 12)
+            .garyCard(12, selected: app.route == .session(session.id) && app.path.isEmpty)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
+        .contextMenu {
+            forkItem(session)
+            Button(role: .destructive) {
+                deleting = session
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+        .accessibilityLabel(mainRowLabel(name: name, waiting: waiting, mark: mark))
+        .accessibilityIdentifier("session-main")
+    }
+
+    /// The sessions Gary made, as the desktop's Jobs group: how many are new, the first few, and
+    /// the rest on a tap.
+    private func madeGroup(_ bar: SideBarChats) -> some View {
+        Section {
+            ForEach(allMade ? bar.made : Array(bar.made.prefix(madeShown))) { session in
+                row(session)
+            }
+            if bar.made.count > madeShown {
+                Button(allMade ? "Fewer" : "\(bar.made.count - madeShown) more") { allMade.toggle() }
+                    .font(Typeface.small)
+                    .foregroundStyle(Palette.muted)
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 48, bottom: 6, trailing: 8))
+                    .accessibilityIdentifier("made-more")
+            }
+        } header: {
+            HStack(spacing: 6) {
+                Text("\(possessive(app.mainAgent.name)) sessions").foregroundStyle(Palette.dim)
+                if bar.madeNew > 0 {
+                    Text("\(bar.madeNew) new").foregroundStyle(Palette.ok)
+                        .accessibilityIdentifier("made-new")
+                }
+            }
+            .font(Typeface.label)
+        }
+    }
+
+    /// One of the desktop rail's pages, pushed over the chat. `fresh`: results there not seen yet.
     private func pageRow(
         _ page: AppPage, _ title: String, icon: String, id: String, count: Int? = nil, alert: Bool = false,
-        note: String? = nil
+        note: String? = nil, fresh: Int = 0
     ) -> some View {
         let current = app.path.count == 1 && openPage == page
         return Button {
@@ -198,6 +290,7 @@ struct SideBar: View {
                 Text(title).font(Typeface.sans(15, .medium, relativeTo: .body))
                 Spacer()
                 if let note { Chip(text: note) }
+                if fresh > 0 { Chip(text: "\(fresh) new", tone: .ok) }
                 if let count {
                     Text("\(count)")
                         .font(Typeface.dot(14, relativeTo: .caption))
@@ -217,7 +310,7 @@ struct SideBar: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
-        .accessibilityLabel(count.map { "\(title), \($0)" } ?? title)
+        .accessibilityLabel((count.map { "\(title), \($0)" } ?? title) + (fresh > 0 ? ", \(fresh) new" : ""))
         .accessibilityIdentifier(id)
     }
 
@@ -227,32 +320,24 @@ struct SideBar: View {
     private func row(_ session: SessionSummary) -> some View {
         let agent = app.agent(session.agentID)
         let current = app.route == .session(session.id)
+        let mark = chatMark(session)
         return Button {
             app.open(session: session.id)
         } label: {
             HStack(alignment: .center, spacing: 10) {
-                Circle().fill(Palette.agent(agent)).frame(width: 7, height: 7)
+                StateMark(mark: mark, made: session.isMade)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(sessionTitle(session.title, id: session.id))
-                        .font(Typeface.sans(15, current ? .semibold : .regular, relativeTo: .body))
+                        .font(Typeface.sans(15, current || mark.unseen ? .semibold : .regular, relativeTo: .body))
                         .lineLimit(1)
                     if let snippet = session.snippet, !snippet.isEmpty {
                         Text(snippet).font(Typeface.small).foregroundStyle(Palette.muted).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 4)
-                // Gary wrote there by himself and it was not opened since
-                if session.orchestrator == true, session.unread == true, !current {
-                    Circle().fill(Palette.orange).frame(width: 7, height: 7)
-                        .accessibilityLabel("Unread")
-                }
-                if session.running == true {
-                    Chip(text: "running", tone: .running)
-                } else if isJobSession(session.title) {
-                    Chip(text: "job", tone: .planned)
-                } else {
-                    Text(ago(session.updatedAt)).font(Typeface.chip).foregroundStyle(Palette.dim)
-                }
+                // whose it is: always on Gary's, and on a chat with another agent
+                if session.isMade || agent.id != app.mainAgent.id { AgentTag(agent: agent) }
+                RowEnd(session: session)
             }
             .padding(.vertical, CGFloat(spaced(8, .listRow, Look.shared.paint.theme)))
             .padding(.horizontal, 10)
@@ -305,7 +390,8 @@ struct SideBar: View {
             }
         }
         .accessibilityAddTraits(current ? .isSelected : [])
-        .accessibilityIdentifier(session.orchestrator == true ? "session-main" : "session-row")
+        .accessibilityValue(mark.label ?? "")
+        .accessibilityIdentifier("session-row")
     }
 
     /// Pin or Unpin; not there for the orchestrator, which stands first anyway.
@@ -396,20 +482,31 @@ struct SideBar: View {
     private func load() async {
         // the chats as they were last time first (no wait, no empty list), then fresh ones
         if !loaded, query.isEmpty, let kept = try? await app.kept?.sessions(limit: 60, query: nil) {
-            sessions = kept
+            take(kept)
             loaded = true
         }
         guard let client = app.client else { return }
         do {
-            sessions = try await client.sessions(limit: 60, query: query)
+            let asked = query
+            let found = try await client.sessions(limit: 60, query: asked)
+            guard asked == query else { return }  // typed on meanwhile: that search has its own answer
+            take(found)
             problem = nil
             app.online = true
+            await app.refreshCrew()
         } catch {
             // kept chats stay on screen without an error; with nothing to show, say why
             if sessions.isEmpty { problem = (error as? ApiError)?.message ?? error.localizedDescription }
             app.noteFailure(error)
         }
         loaded = true
+    }
+
+    private func take(_ found: [SessionSummary]) {
+        if found != sessions { sessions = found }
+        guard query.isEmpty else { return }
+        main = splitMain(found).main
+        app.mainID = main?.id
     }
 
     private func loadJobs() async {

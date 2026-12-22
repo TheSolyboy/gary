@@ -150,6 +150,20 @@ struct CrewPanelTests {
         #expect(CrewPanel().isEmpty && !all.isEmpty)
     }
 
+    @Test func aDoneSessionHeHasNotSeenIsMarkedInTheSheet() throws {
+        func idle(_ unread: Bool, _ error: Bool) throws -> MadeSession {
+            let fields: JSONValue = ["id": "a", "title": "A", "unread": .bool(unread), "unread_error": .bool(error)]
+            return try #require(CrewPanel(["idle": .array([fields])])?.idle.first)
+        }
+        #expect(try idle(true, false).mark(in: .quiet) == .finished)
+        #expect(try idle(true, true).mark(in: .quiet) == .failed)
+        #expect(try idle(false, false).mark(in: .quiet) == .quiet)
+        // while it waits or works, that is what it says
+        #expect(try idle(true, false).mark(in: .waiting) == .waiting)
+        // API 38 says nothing of it
+        #expect(Self.entry("a", "A")["unread"] == nil)
+    }
+
     @Test func theSheetGroupsThemAndTheSearchFindsTitleAgentAndStatus() throws {
         let all = try #require(CrewPanel(Self.lists))
         #expect(all.groups().map(\.title) == ["Waiting on you", "Working", "Idle"])
@@ -247,6 +261,18 @@ struct CrewCardTests {
         live.apply(Self.event(text: nil))
         live.apply(WireEvent("text_delta", ["text": "The backup works again."]))
         #expect(Self.cards(live) == Self.cards(kept))
+    }
+
+    @Test func aStoredNoteWithItsSessionsDrawsThoseWithTheirText() {
+        let sessions = Self.event(text: "Works again.")["sessions"] ?? .null
+        let kept = Transcript.from(messages: Self.stored(meta: ["sessions_reported": sessions]))
+        var live = Transcript()
+        live.apply(Self.event(text: "Works again."))
+        #expect(Self.cards(kept) == Self.cards(live))
+        #expect(Self.cards(kept).map(\.text) == ["Works again.", "Works again."])
+        // a turn in which he said nothing draws none
+        let silent = Transcript.from(messages: Self.stored(meta: ["sessions_reported": sessions, "silent": true]))
+        #expect(Self.cards(silent).isEmpty)
     }
 
     @Test func aTurnFollowedFromItsStoredNoteDrawsThemOnce() {

@@ -130,6 +130,15 @@ public struct MadeSession: Sendable, Equatable, Identifiable, Hashable {
     /// One line: what it waits for, the tool that runs, or the start of the last answer.
     public var status: String
     public var lastActivity: Double
+    /// A turn there ended and he has not seen it (API 39).
+    public var unread: Bool
+    public var unreadError: Bool
+
+    /// Its mark in one of the panel's groups: a done one may not be seen yet.
+    public func mark(in group: ChatMark) -> ChatMark {
+        guard group == .quiet, unread else { return group }
+        return unreadError ? .failed : .finished
+    }
 
     init?(_ value: JSONValue) {
         guard let id = value["id"]?.stringValue, !id.isEmpty else { return nil }
@@ -139,6 +148,8 @@ public struct MadeSession: Sendable, Equatable, Identifiable, Hashable {
         waitingOn = value["waiting_on"]?.stringValue
         status = value["status"]?.stringValue ?? ""
         lastActivity = value["last_activity"]?.numberValue ?? 0
+        unread = value["unread"]?.boolValue ?? false
+        unreadError = value["unread_error"]?.boolValue ?? false
     }
 }
 
