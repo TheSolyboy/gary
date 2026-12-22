@@ -295,12 +295,34 @@ final class ChatModel: FileTray {
         keepDraft()
     }
 
-    /// The orchestrator is on screen: it is not unread, here or on the desktop.
-    private func markSeen() {
-        guard session?.summary.orchestrator == true, let id, let client,
-            UIApplication.shared.applicationState == .active
+    /// What ended here and was not on screen yet (API 39).
+    @ObservationIgnored private var unseen = Unseen()
+
+    /// Gary's own page: the orchestrator's chat.
+    var isMain: Bool {
+        guard let id else { return false }
+        return session?.summary.orchestrator ?? (id == app?.mainID)
+    }
+
+    /// Gary made this session from his page.
+    var isMade: Bool { session?.summary.isMade == true }
+
+    /// Tell Gary that what ended here was seen, on every device: when the chat shows, with the
+    /// app in front. Behind the side bar, a page or another app it waits until it does.
+    func seeIfShown() {
+        guard let id, let client, let app, let summary = session?.summary,
+            canMarkSeen(summary, api: app.health?.api),
+            unseen.take(onScreen: app.chatOnScreen && UIApplication.shared.applicationState == .active)
         else { return }
-        Task { try? await client.seen(id) }
+        session?.summary.unread = false
+        Task { [weak self] in
+            do {
+                try await client.seen(id)
+                app.forget("/v1/sessions")
+            } catch {
+                self?.unseen.turnEnded()  // not told: again the next time the chat shows
+            }
+        }
     }
 
     /// Draw what is stored, and attach to the session's turn if one runs.
@@ -313,7 +335,9 @@ final class ChatModel: FileTray {
             session = detail
             problem = nil
             app?.compactions.seed(id, compacting: detail.compacting)
-            if detail.summary.unread == true { markSeen() }
+            if isMain { app?.mainID = id }
+            unseen.read(detail.summary.unread)
+            seeIfShown()
             watchProcesses()
             if compactionWatch == nil { watchCompaction() }
             if detail.running {
@@ -347,7 +371,16 @@ final class ChatModel: FileTray {
             follow(client.attach(id, after: transcript.seq), after: transcript.seq)
         } else if session?.running == true || link == .lost {
             Task { await open() }
+        } else {
+            Task { await lookAgain() }
         }
+    }
+
+    /// A page covered the chat, and a turn may have run here meanwhile (another device, Gary
+    /// himself): read it again when Gary says so.
+    private func lookAgain() async {
+        guard let id, let client, let detail = try? await client.session(id) else { return }
+        if !transcript.running, detail.running || detail.summary.unread == true { await open() }
     }
 
     /// The app was in the background (the PC may have been used meanwhile): read the session
@@ -584,7 +617,8 @@ final class ChatModel: FileTray {
             }
             return
         }
-        markSeen()
+        unseen.turnEnded()
+        seeIfShown()
         if waits { Task { await sendWaiting() } }
         ending = transcript.quiffEndState
         if ending == .done { turnsDone += 1 }
@@ -604,6 +638,8 @@ final class ChatModel: FileTray {
         if let detail = try? await client.session(id) {
             session = detail
             app?.compactions.seed(id, compacting: detail.compacting)
+            unseen.read(detail.summary.unread)
+            seeIfShown()
         }
     }
 
@@ -634,6 +670,11 @@ final class ChatModel: FileTray {
 
     private func compactionEvent(_ event: WireEvent, session watched: String) {
         guard watched == id else { return }  // not this chat's: never touches it
+        // his page: the sessions he made, whole, at once and each time one changes (API 38)
+        if let panel = CrewPanel(event: event) {
+            if app?.crew != panel { app?.crew = panel }
+            if event.type == "orchestrator_sessions" { return }
+        }
         // subagents working in the background while no turn runs here (API 36): their rows
         if event.type == "subagent_update" || event.type == "subagent_finished" {
             var plain = event

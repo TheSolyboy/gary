@@ -206,7 +206,7 @@ extension Transcript {
     public func quiffState(memory: Bool = false) -> QuiffState {
         guard running else { return .idle }
         for item in items.reversed() {
-            if case .user = item { break }
+            if item.isMessage { break }
             if case .tools(_, let rows) = item, rows.contains(where: { $0.status == .waiting }) {
                 return .waiting
             }
@@ -221,7 +221,7 @@ extension Transcript {
             return .writing
         case .artifact(_, let card)?:
             return card.status == .writing || card.status == .running ? .writing : .thinking
-        case .user?:
+        case .user?, .fromMain?:
             return memory ? .memory : .thinking
         default:
             return .thinking
@@ -244,7 +244,7 @@ extension Transcript {
     /// How a finished turn ended: an error notice after the last message means it went wrong.
     public var quiffEndState: QuiffState {
         for item in items.reversed() {
-            if case .user = item { break }
+            if item.isMessage { break }
             if case .notice(_, let tone, _) = item { return tone == .error ? .error : .done }
         }
         return .done

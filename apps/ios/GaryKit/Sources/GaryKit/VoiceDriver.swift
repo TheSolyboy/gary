@@ -725,7 +725,7 @@ func voiceMillis(_ duration: Duration) -> Double {
 func openQuestion(_ t: Transcript) -> (id: String, text: String, choices: [String])? {
     for item in t.items.reversed() {
         switch item {
-        case .user:
+        case .user, .fromMain:
             return nil
         case .tools(_, let rows):
             for row in rows.reversed() {

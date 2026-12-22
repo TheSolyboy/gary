@@ -10,6 +10,8 @@ struct JobsView: View {
     @State private var problem: String?
     @State private var loaded = false
     @State private var adding = false
+    /// The mark of each job's chat, by the job's id: a result not seen yet is green (or red).
+    @State private var marks: [String: ChatMark] = [:]
     /// A Run now or Resume that asks first.
     @State private var asking: JobAsk?
 
@@ -21,7 +23,7 @@ struct JobsView: View {
             }
             ForEach(jobs) { job in
                 NavigationLink(value: job.id) {
-                    JobRow(job: job)
+                    JobRow(job: job, mark: marks[job.id] ?? .quiet)
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -118,6 +120,10 @@ struct JobsView: View {
             app.noteFailure(error)
         }
         loaded = true
+        if let chats = try? await client.sessions(limit: 60) {
+            marks = Dictionary(
+                chats.compactMap { chat in chat.job.map { ($0, chatMark(chat)) } }, uniquingKeysWith: { first, _ in first })
+        }
     }
 
     private func toggle(_ job: Job) async {
@@ -164,10 +170,13 @@ struct JobAsk {
 
 struct JobRow: View {
     let job: Job
+    /// The state of its chat (only what is not seen yet is drawn: a run has its own chip).
+    var mark: ChatMark = .quiet
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
+                if mark.unseen { StateMark(mark: mark) }
                 Text(job.name).font(Typeface.sans(15, .semibold, relativeTo: .body)).lineLimit(1)
                 Spacer()
                 if !job.enabled {
@@ -193,6 +202,7 @@ struct JobRow: View {
         .padding(12)
         .garyCard(14)
         .opacity(job.enabled ? 1 : 0.7)
+        .accessibilityValue(mark.unseen ? mark.label ?? "" : "")
     }
 }
 

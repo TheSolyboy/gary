@@ -22,6 +22,7 @@ import pytest
 from gary.agent.events import from_wire, to_wire
 from gary.providers.base import ToolUseStarted
 from gary.server.info import TOKEN_FILE
+from gary.store import Store
 from tests import test_review as reviewing
 from tests import test_serve as base
 from tests import test_voice as voicing
@@ -1006,7 +1007,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
 def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
-    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 38
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 39
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (
@@ -1147,7 +1148,7 @@ def test_the_fake_can_say_a_chat_is_compacting_for_a_screenshot(fake):
     call(fake, "POST", "/v1/_fake", {"api": 31})
     assert "compression" not in call(fake, "GET", "/v1/config")[1]
     assert "compacting" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 38})
+    call(fake, "POST", "/v1/_fake", {"api": 39})
 
 
 def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
@@ -1177,7 +1178,7 @@ def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
     call(fake, "POST", "/v1/_fake", {"api": 33})
     assert call(fake, "POST", "/v1/sessions/s-tools/fork", {"message": 3})[0] != 201
     assert "forked_from" not in call(fake, "GET", f"/v1/sessions/{fake_fork['id']}")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 38})
+    call(fake, "POST", "/v1/_fake", {"api": 39})
     call(fake, "DELETE", f"/v1/sessions/{fake_fork['id']}")
 
 
@@ -1222,7 +1223,7 @@ def test_the_fake_says_answered_and_refuses_a_fork_while_a_turn_runs_like_the_da
     call(fake, "POST", "/v1/_fake", {"api": 34})
     assert all("answered" not in s for s in call(fake, "GET", "/v1/sessions")[1]["sessions"])
     assert "answered" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 38})
+    call(fake, "POST", "/v1/_fake", {"api": 39})
 
 
 def test_the_live_turn_streams_and_waits_for_its_approval(fake):
@@ -1274,8 +1275,7 @@ def test_the_fake_has_an_orchestrator_like_the_daemon(fake, api):
         assert status == 200
         status, main = ask("POST", "/v1/orchestrator", {})
         assert status == 200 and main["orchestrator"] is True and main["made_by"] == "owner"
-        # the daemon names it after Gary (API 38); the fake keeps the title its iPhone tests find
-        assert main["title"] in ("Gary", "Orchestrator")
+        assert main["title"] == "Gary"  # the daemon names it after Gary (API 38)
         status, panel = ask("GET", "/v1/orchestrator/sessions")
         assert status == 200 and set(panel) == {"waiting", "working", "idle"}
         rows = ask("GET", "/v1/sessions")[1]["sessions"]
@@ -1301,4 +1301,76 @@ def test_the_fake_has_an_orchestrator_like_the_daemon(fake, api):
     rows = call(fake, "GET", "/v1/sessions")[1]["sessions"]
     assert all("orchestrator" not in row for row in rows)
     assert "orchestrator" not in call(fake, "GET", "/v1/config")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 38})
+    call(fake, "POST", "/v1/_fake", {"api": 39})
+
+
+# --- finished, not seen yet, and Gary's own page (API 38, 39) ------------------------------------
+
+
+def test_a_turn_leaves_the_chat_unread_until_it_is_seen_like_the_daemon(fake, api, provider):
+    """The green mark in the iPhone's lists: `unread` from the end of a turn until POST .../seen."""
+    provider.turns = [text_turn("Hello.")]
+
+    def real(method, path, body=None):
+        answer = api.request(method, path, json=body)
+        return answer.status_code, answer.json()
+
+    def run(ask, session_id):
+        if ask is real:
+            run_turn(api, session_id, "hello")
+            return
+        request = urllib.request.Request(
+            f"{fake}/v1/sessions/{session_id}/turns", data=b'{"text": "hello"}', method="POST"
+        )
+        request.add_header("Authorization", f"Bearer {TOKEN}")
+        with urllib.request.urlopen(request, timeout=20) as stream:
+            stream.read()
+
+    for ask in (real, lambda method, path, body=None: call(fake, method, path, body)):
+        session_id = ask("POST", "/v1/sessions", {})[1]["id"]
+        path = f"/v1/sessions/{session_id}"
+        run(ask, session_id)
+        for row in (
+            ask("GET", path)[1],
+            next(s for s in ask("GET", "/v1/sessions")[1]["sessions"] if s["id"] == session_id),
+        ):
+            marks = {key: row[key] for key in ("unread", "unread_error", "waiting_on")}
+            assert marks == {"unread": True, "unread_error": False, "waiting_on": None}
+        assert ask("POST", f"{path}/seen", {}) == (200, {"unread": False})
+        assert ask("GET", path)[1]["unread"] is False
+        assert ask("DELETE", path)[0] == 200
+
+
+def test_the_sessions_gary_made_are_in_the_daemons_shape(fake, api, home):
+    """What the page, its sheet and the side bar's group read, once the fake's crew is on."""
+    call(fake, "POST", "/v1/_fake", {"crew": "on"})
+    try:
+        _, panel = call(fake, "GET", "/v1/orchestrator/sessions")
+        assert {state: len(rows) for state, rows in panel.items()} == {
+            "waiting": 2,
+            "working": 1,
+            "idle": 3,
+        }
+        store = Store(home / "gary.db")
+        store.mark_made(new_session(api))
+        store.close()
+        real = api.get("/v1/orchestrator/sessions").json()
+        keys = set(real["idle"][0])
+        assert all(set(row) == keys for rows in panel.values() for row in rows)
+        rows = call(fake, "GET", "/v1/sessions?limit=60")[1]["sessions"]
+        assert sum(row["made_by"] == "orchestrator" for row in rows) == 6
+        assert not any("_status" in row for row in rows)
+        # an older Gary says nothing of what is not seen
+        call(fake, "POST", "/v1/_fake", {"api": 38})
+        rows = call(fake, "GET", "/v1/sessions?limit=60")[1]["sessions"]
+        assert not any(row["unread"] or "waiting_on" in row for row in rows if row["made_by"])
+        panel = call(fake, "GET", "/v1/orchestrator/sessions")[1]
+        assert all("unread" not in row for part in panel.values() for row in part)
+    finally:
+        call(fake, "POST", "/v1/_fake", {"api": 39})
+        call(fake, "POST", "/v1/_fake", {"crew": "off"})
+    assert call(fake, "GET", "/v1/orchestrator/sessions")[1] == {
+        "waiting": [],
+        "working": [],
+        "idle": [],
+    }

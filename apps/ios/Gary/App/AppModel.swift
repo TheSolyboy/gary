@@ -137,6 +137,7 @@ final class AppModel {
             case "jobs"?: show(.jobs)
             case "settings"?: show(.settings)
             case "home"?: show(.home)
+            case "gary"?: try? await openMain()
             case "skills"?: show(.skills)
             case "learning"?: show(.learning)
             case "artifacts"?: show(.artifacts)
@@ -181,6 +182,8 @@ final class AppModel {
             models = nil
             config = nil
             compactions = CompactionBoard()
+            crew = nil
+            mainID = nil
             plan = []
             previewSha = nil
             previewTried = nil
@@ -254,6 +257,8 @@ final class AppModel {
         models = nil
         config = nil
         compactions = CompactionBoard()
+        crew = nil
+        mainID = nil
         plan = []
         // signed out: back to Gary's own look, and nothing of this Gary's theme is kept
         themeList = nil
@@ -465,7 +470,9 @@ final class AppModel {
     private func mainThread() async throws -> String? {
         guard let client, hasOrchestrator(health?.api) else { return nil }
         do {
-            return try await client.orchestrator().id
+            let id = try await client.orchestrator().id
+            mainID = id
+            return id
         } catch let error as ApiError where error.status == 409 || error.status == 404 {
             return nil
         }
@@ -589,11 +596,34 @@ final class AppModel {
         sidebarOpen = open
     }
 
+    // --- Gary's own page (docs/design/orchestrator.md) ---------------------------------------------
+
+    /// The sessions he made, by state: his page's stream keeps it fresh, the side bar reads it.
+    var crew: CrewPanel? = nil
+    /// The orchestrator's session, once a list or his page named it.
+    var mainID: String? = nil
+    /// Gary's page, when the open session was opened from it: the way back.
+    private(set) var cameFrom: String? = nil
+
+    /// The agent whose page it is.
+    var mainAgent: Agent { agent("gary") }
+
+    /// The chat shows: no page is pushed over it and the side bar is closed. With the app in
+    /// front as well, what ends there is seen.
+    var chatOnScreen: Bool { path.isEmpty && !sidebarOpen }
+
+    func refreshCrew() async {
+        guard let client, hasCrew(health?.api) else { return }
+        if let panel = try? await client.madeSessions() { crew = panel }
+    }
+
     // --- navigation ----------------------------------------------------------------------------
 
-    /// Open a session (from the side bar, a notification, a job run or a deep link).
-    func open(session: String) {
+    /// Open a session (from the side bar, a notification, a job run or a deep link; `from`: from
+    /// Gary's page, which it then leads back to).
+    func open(session: String, from page: String? = nil) {
         dismissKeyboard()
+        cameFrom = page
         route = .session(session)
         chatKey = UUID()
         path = NavigationPath()
@@ -618,6 +648,7 @@ final class AppModel {
     /// A fresh new chat; nothing is stored until its first message.
     func newChat(agent: String? = nil) {
         dismissKeyboard()
+        cameFrom = nil
         route = .new(agent: agent)
         chatKey = UUID()
         path = NavigationPath()
@@ -769,7 +800,7 @@ final class KeyboardProbe {
 /// (`-garyURL http://127.0.0.1:7517 -garyToken t -garyPage memory -garySession s1 -garyDemo x`).
 struct LaunchOptions {
     let connection: Connection?
-    /// sidebar, home, jobs, skills, learning, memory, memory-list, artifacts, artifact-<id>,
+    /// sidebar, gary (his own page), home, jobs, skills, learning, memory, memory-list, artifacts, artifact-<id>,
     /// settings or settings-<page>.
     let page: String?
     let session: String?

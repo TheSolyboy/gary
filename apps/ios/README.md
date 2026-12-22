@@ -16,10 +16,22 @@ with the serve token, the same routes the desktop app uses.
 
 ## Layout
 
-One chat screen, no tab bar. The app opens on a new chat. Top left: the side bar (search, Jobs,
-the chats by Pinned / Today / Yesterday / Earlier with swipe to pin or delete, and Settings, the
+One chat screen, no tab bar. The app opens on a new chat. Top left: the side bar (search, Home,
+Gary's own page, Jobs and the other pages, the sessions Gary made in a group of their own, the
+chats by Pinned / Today / Yesterday / Earlier with swipe to pin or delete, and Settings, the
 connection and the Claude plan at the bottom; a drag from the left edge opens it too). Top middle:
 the agent, model and effort; a tap opens the picker. Top right: new chat and Memory.
+
+Gary's own page (`docs/design/orchestrator.md`; `Components/CrewViews.swift`, GaryKit `Crew.swift`)
+is the same chat screen without a chat's title: his name and the live Quiff at the top, cards for
+what he sends to his sessions and what comes back, and over the message field a strip ("2 wait on
+you") that opens them in a sheet. A session he made says so, and his messages there are outlined,
+"from Gary". Opened from his page it leads back to it.
+
+Every chat's row has one mark (GaryKit `chatMark`, API 39): waits on you (accent), works (light
+accent), ended with an error and not seen (red), finished and not seen (green, the title in a
+stronger weight). The app says a chat was seen only while it shows: not behind the side bar or a
+page, and not in the background (`Unseen`, `ChatModel.seeIfShown`).
 
 Quiff waits in a new chat's composer (where the agent is picked). With the first message it jumps
 into the transcript (crouch, arc, land; a fade under Reduced motion) and from then on works under
@@ -68,10 +80,10 @@ ignores every one, so nothing handed to the process can point the app at a serve
 | argument | what |
 |---|---|
 | `-garyURL http://127.0.0.1:7517 -garyToken t` | connect to this daemon |
-| `-garyPage memory` | open over the chat: `sidebar`, `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `themes`, `settings-<page>` (`settings-features`, `settings-voice`, `settings-appearance`, ...) |
+| `-garyPage memory` | open over the chat: `sidebar`, `gary` (his own page), `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `themes`, `settings-<page>` (`settings-features`, `settings-voice`, `settings-appearance`, ...) |
 | `-garySpeech nb-NO` | start with this speech language for voice input |
 | `-garySession s-live` | open this session instead of a new chat |
-| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not), `voice-handover` (a subagent works for the voice model), `draft` and `home-draft` (a draft typed in the composer, to show Talk over it), and the chat's sheet scrolled to its Context part: `context` (at rest), `context-drag` (a finger on the meter at 35 %, not let go) and `context-save` (the mark moved to 30 % and saved through the daemon) |
+| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `crew-sheet` (on Gary's page: the sheet of his sessions), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not), `voice-handover` (a subagent works for the voice model), `draft` and `home-draft` (a draft typed in the composer, to show Talk over it), and the chat's sheet scrolled to its Context part: `context` (at rest), `context-drag` (a finger on the meter at 35 %, not let go) and `context-save` (the mark moved to 30 % and saved through the daemon) |
 | `-gary.voice.visualizer columns` | voice mode's visualizer: `ember`, `columns`, `trace` |
 | `-garyMotion reduced` | full, system, reduced |
 | `-garyOpen 'gary://connect?url=...&token=...'` | hand the app a link at start, as if the system had opened it (`AppModel.handle`): what a stranger's link does, in every state |

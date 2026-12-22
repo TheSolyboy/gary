@@ -45,13 +45,19 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 `voice`, below 28 `voice` has no model, effort or read_only, below 29 no trace or fast, below 31
 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`,
 below 36 no background delegation, below 37 no orchestrator, below 38 no `made_by` or panel of
-the orchestrator's sessions); `{"api": 38}` puts it back (36:
-delegation in the background, see `s-deleg`, whose two subagents of a delegate call work on after
-its turn). The screenshot script uses it for "needs a newer Gary".
+the orchestrator's sessions, below 39 no `unread` on ordinary chats); `{"api": 39}` puts it
+back (36: delegation in the background, see `s-deleg`, whose two subagents of a delegate call
+work on after its turn). The screenshot script uses it for "needs a newer Gary".
 
 The orchestrator (API 37): `s-main`, first in the list, with a job's delivery and Gary's own
 message in it; `POST /v1/orchestrator` answers it, or 409 when PATCH /v1/config has hidden it
-(`orchestrator: {"enabled": false}`), and then it is in no list.
+(`orchestrator: {"enabled": false}`), and then it is in no list. API 38: `POST /v1/_fake {"crew":
+"on"}` gives it six sessions it made, by state, and a talk in which it started two of them and heard
+from them; "off" takes them away again (so the other tests and screenshots see the lists as before).
+
+Finished, not seen yet (API 39): a turn that ends here leaves its chat `unread` until POST .../seen.
+`{"ended": "s-old"}` in `_fake` ends one out of sight, `{"ended": "s-old", "error": true}` with an
+error.
 
 The model that wrote an answer (API 30): each turn starts with `step_started {model}`, as the
 daemon's does before every model step, and the answers of the chats that were written by a model
@@ -78,7 +84,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 38
+API = 39
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -89,9 +95,9 @@ API = 38
 # without a message it forks from the last answer, and not while a turn runs (409). API 35:
 # `answered` on each session (Gary has answered in it, so there is an answer to fork from).
 # API 37: the orchestrator (`orchestrator` on each session and in /v1/config). API 38: it works
-# through sessions: `made_by` on each session ("owner" for all of these; the fake's orchestrator
-# has made none), GET /v1/orchestrator/sessions (its sessions by state, empty here) and `sessions`
-# in the hello of its /watch.
+# through sessions: `made_by` on each session, GET /v1/orchestrator/sessions (its sessions by state,
+# empty until `_fake {"crew": "on"}`) and `sessions` in the hello of its /watch. API 39: `unread`,
+# `unread_error` and `waiting_on` on every session.
 SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.
@@ -153,6 +159,8 @@ def session(sid, title, agent="gary", ago=60, running=False, model="claude/claud
         "pinned_at": None,
         "job": None,
         "unread": False,
+        "unread_error": False,
+        "waiting_on": None,
         "orchestrator": False,
         "made_by": "owner",
     }
@@ -183,7 +191,7 @@ SESSIONS[1].update(pinned=True, pinned_at=NOW - 3000)  # the side bar's Pinned g
 # API 36: a chat whose delegate call returned at once; one subagent works on, one is done
 SESSIONS.append(session("s-deleg", "Check both servers", ago=40))
 # API 37: Gary's main thread
-SESSIONS.append(session("s-main", "Orchestrator", ago=900))
+SESSIONS.append(session("s-main", "Gary", ago=900))
 SESSIONS[-1]["orchestrator"] = True
 CHILDREN = {
     "s-deleg": [
@@ -2003,20 +2011,246 @@ def has_answer(sid):
 
 def listed_row(s):
     """A session as GET /v1/sessions lists it."""
-    row = {k: v for k, v in s.items() if k != "forked_from"}  # only GET /v1/sessions/{id} says it
+    # only GET /v1/sessions/{id} says where a fork came from; `_status` is the panel's
+    row = {k: v for k, v in s.items() if k not in ("forked_from", "_status")}
     if SHOWN_API["level"] >= 35:
         row["answered"] = has_answer(s["id"])
     if SHOWN_API["level"] < 37:
         row.pop("orchestrator", None)
     if SHOWN_API["level"] < 38:
         row.pop("made_by", None)
+    without_marks(row)
     return row
 
 
+def without_marks(row):
+    """Below API 39 only the orchestrator and job chats say `unread`."""
+    if SHOWN_API["level"] < 39:
+        row.pop("unread_error", None)
+        row.pop("waiting_on", None)
+        if not row.get("job") and not row.get("orchestrator"):
+            row["unread"] = False
+
+
+def made_session(sid, title, status, **more):
+    made = session(sid, title, **{k: more.pop(k) for k in ("agent", "ago", "running") if k in more})
+    return {**made, "made_by": "orchestrator", "_status": status, **more}
+
+
+def from_main(words):
+    """A message the orchestrator wrote in a session it made."""
+    return {"role": "user", "content": [text(words)], "meta": {"from": "orchestrator"}}
+
+
+# what the orchestrator has made once `_fake {"crew": "on"}` was asked
+CREW = [
+    made_session(
+        "s-made-db",
+        "Upgrade the database",
+        "Waits for your approval: terminal systemctl restart postgresql",
+        agent="seneca",
+        ago=240,
+        running=True,
+        waiting_on="approval",
+    ),
+    made_session(
+        "s-made-trip",
+        "Plan the Lisbon trip",
+        "Asks you: Fly out Thursday or Friday?",
+        agent="merlin",
+        ago=660,
+        running=True,
+        waiting_on="question",
+    ),
+    made_session(
+        "s-made-pumps",
+        "Compare heat pumps",
+        "Running web_fetch",
+        agent="merlin",
+        ago=5,
+        running=True,
+    ),
+    made_session(
+        "s-made-backup",
+        "Fix the nightly backup",
+        "Done, it keeps 14 days now. The disk has room for about 40.",
+        agent="seneca",
+        ago=540,
+        unread=True,
+    ),
+    made_session(
+        "s-made-photos",
+        "Sort the photo folder",
+        "The disk is full.",
+        ago=3 * 3600,
+        unread=True,
+        unread_error=True,
+    ),
+    made_session(
+        "s-made-notes", "Write the release notes", "The draft is ready, 14 changes.", ago=5 * 3600
+    ),
+]
+CREW_MESSAGES = {
+    "s-made-db": [
+        from_main("Move the database to version 17. Say when it is ready to switch."),
+        {"role": "assistant", "content": [text("The copy is on 17. Next is the switch itself.")]},
+    ],
+    "s-made-trip": [
+        from_main("Plan four days in Lisbon in March, flights and a place to stay."),
+        {"role": "assistant", "content": [text("Two flights fit. I need to know which day.")]},
+    ],
+    "s-made-pumps": [
+        from_main("Compare the heat pumps that fit a house of 140 square metres."),
+        {"role": "assistant", "content": [text("Six tests found, I read them now.")]},
+    ],
+    "s-made-backup": [
+        from_main("Fix the path, run the backup once, and tell me how it went."),
+        {
+            "role": "assistant",
+            "content": [
+                tool_use("m1", "terminal", "restic backup /srv"),
+                tool_use("m2", "patch_file", "/etc/restic/backup.sh"),
+            ],
+        },
+        {
+            "role": "user",
+            "content": [tool_result("m1", "14 folders, 6 minutes"), tool_result("m2", "changed")],
+        },
+        {
+            "role": "assistant",
+            "content": [text("Fixed. The full run went through: 14 folders in 6 minutes.")],
+        },
+        {
+            "role": "user",
+            "content": [text("Keep the last 14 days instead of 7 while you're in there.")],
+        },
+        {
+            "role": "assistant",
+            "content": [text("Done, it keeps 14 days now. The disk has room for about 40.")],
+        },
+    ],
+    "s-made-photos": [
+        from_main("Sort the photo folder by year."),
+        {"role": "assistant", "content": [text("The disk is full.")]},
+    ],
+    "s-made-notes": [
+        from_main("Write the release notes for the next version."),
+        {"role": "assistant", "content": [text("The draft is ready, 14 changes.")]},
+    ],
+}
+
+
+def started(title, sid, agent):
+    return (
+        f'Started the session "{title}" ({sid}) with {agent}. Its turn runs now; its answer comes'
+        " back here as a note when the turn ends. Do not wait for it."
+    )
+
+
+CREW_TALK = [
+    {
+        "role": "user",
+        "content": [text("The backup failed again, and I want the database on version 17.")],
+    },
+    {
+        "role": "assistant",
+        "content": [
+            text("Two jobs, so each gets its own session."),
+            tool_use(
+                "c1", "sessions", 'start "Fix the nightly backup" (seneca): Fix the path, run the'
+            ),
+            tool_use(
+                "c2", "sessions", 'start "Upgrade the database" (seneca): Move the database to'
+            ),
+        ],
+    },
+    {
+        "role": "user",
+        "content": [
+            tool_result("c1", started("Fix the nightly backup", "s-made-backup", "Seneca")),
+            tool_result("c2", started("Upgrade the database", "s-made-db", "Seneca")),
+        ],
+    },
+    {"role": "assistant", "content": [text("Both are on it. I'll tell you when they answer.")]},
+    {
+        "role": "user",
+        "content": [
+            text(
+                "[Gary note] Your sessions reported: Fix the nightly backup (done), Upgrade the"
+                " database (waits for the user)\n\n## Fix the nightly backup (s-made-backup,"
+                " Seneca): done\nIt answered your message.\nIts answer:\nFixed. The full run went"
+                " through: 14 folders in 6 minutes.\n\n## Upgrade the database (s-made-db, Seneca):"
+                " waits for the user\nIt asks the user to approve: terminal systemctl restart"
+                " postgresql\n\nThis note comes from Gary, not from the user."
+            )
+        ],
+        "meta": {
+            "sessions_reported": [
+                {
+                    "session": "s-made-backup",
+                    "title": "Fix the nightly backup",
+                    "agent": "Seneca",
+                    "kind": "ended",
+                    "state": "done",
+                    "by": "orchestrator",
+                    "text": "Fixed. The full run went through: 14 folders in 6 minutes.",
+                },
+                {
+                    "session": "s-made-db",
+                    "title": "Upgrade the database",
+                    "agent": "Seneca",
+                    "kind": "waits",
+                    "state": "waits",
+                    "by": "orchestrator",
+                    "text": "terminal systemctl restart postgresql",
+                },
+            ]
+        },
+    },
+    {
+        "role": "assistant",
+        "content": [
+            text(
+                "The backup works again. The database is ready to switch, but that takes it down"
+                " for a minute. Seneca waits for your yes."
+            )
+        ],
+    },
+]
+
+
+def show_crew(on):
+    """`_fake {"crew": "on" | "off"}`: the sessions the orchestrator made, and its talk of them."""
+    ids = {s["id"] for s in CREW}
+    SESSIONS[:] = [s for s in SESSIONS if s["id"] not in ids]
+    if on:
+        SESSIONS.extend(json.loads(json.dumps(CREW)))
+        MESSAGES.update(json.loads(json.dumps(CREW_MESSAGES)))
+    MESSAGES["s-main"] = json.loads(json.dumps(CREW_TALK if on else QUIET_TALK))
+
+
 def crew_panel():
-    """GET /v1/orchestrator/sessions (API 38): the sessions the orchestrator made, by state. The
-    fake's orchestrator has made none."""
-    return {"waiting": [], "working": [], "idle": []}
+    """GET /v1/orchestrator/sessions (API 38): the sessions the orchestrator made, by state, the
+    last active first. None until `_fake {"crew": "on"}`."""
+    panel = {"waiting": [], "working": [], "idle": []}
+    made = [s for s in SESSIONS if s["made_by"] == "orchestrator"]
+    for s in sorted(made, key=lambda s: -s["updated_at"]):
+        state = "waiting" if s["waiting_on"] else "working" if s["running"] else "idle"
+        entry = {
+            "id": s["id"],
+            "title": s["title"],
+            "agent": s["agent"],
+            "made_by": s["made_by"],
+            "state": state,
+            "waiting_on": s["waiting_on"],
+            "status": s.get("_status", ""),
+            "last_activity": s["updated_at"],
+            "queued": 0,
+        }
+        if SHOWN_API["level"] >= 39:
+            entry.update(unread=s["unread"], unread_error=s["unread_error"])
+        panel[state].append(entry)
+    return panel
 
 
 def shows_main():
@@ -2089,6 +2323,7 @@ MESSAGES["s-main"] = [
         ],
     },
 ]
+QUIET_TALK = json.loads(json.dumps(MESSAGES["s-main"]))
 
 
 def detail(s):
@@ -2120,6 +2355,8 @@ def detail(s):
         out.pop("orchestrator", None)
     if SHOWN_API["level"] < 38:
         out.pop("made_by", None)
+    without_marks(out)
+    out.pop("_status", None)
     out["children"] = CHILDREN.get(s["id"], []) if SHOWN_API["level"] >= 36 else []
     origin = out.pop("forked_from", None)
     if origin and SHOWN_API["level"] >= 34:
@@ -2231,7 +2468,8 @@ class Handler(BaseHTTPRequestHandler):
     def authorized(self):
         return self.headers.get("authorization") == f"Bearer {TOKEN}"
 
-    def sse(self, script, after=0):
+    def sse(self, script, after=0, chat=None):
+        """Send a turn's events; `chat` is unread from its end until it is seen (API 39)."""
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.send_header("cache-control", "no-store")
@@ -2246,6 +2484,8 @@ class Handler(BaseHTTPRequestHandler):
                 if seq <= after:
                     continue
                 time.sleep(delay)
+                if chat is not None and event["type"] == "stream_end":
+                    chat.update(unread=True, unread_error=False)
                 self.wfile.write(
                     f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
                 )
@@ -2659,6 +2899,12 @@ class Handler(BaseHTTPRequestHandler):
             if "compacting" in ask:
                 COMPACTING.clear()
                 COMPACTING.update(ask["compacting"])
+            if "crew" in ask:
+                show_crew(ask["crew"] == "on")
+            if "ended" in ask:  # a turn ended there while nobody looked
+                for s in SESSIONS:
+                    if s["id"] == ask["ended"]:
+                        s.update(unread=True, unread_error=ask.get("error") is True)
             if "voice" in ask:
                 CONFIG["voice"]["enabled"] = ask["voice"] != "off"
                 CONFIG["secrets"]["ELEVENLABS_API_KEY"] = ask["voice"] == "on"
@@ -2780,7 +3026,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             main = next((s for s in SESSIONS if s["orchestrator"]), None)
             if main is None:  # deleted: a new, empty one
-                main = session(f"s-main-{int(time.time() * 1000)}", "Orchestrator", ago=0)
+                main = session(f"s-main-{int(time.time() * 1000)}", "Gary", ago=0)
                 main["orchestrator"] = True
                 SESSIONS.append(main)
             return self.send_json(detail(main))
@@ -2887,14 +3133,15 @@ class Handler(BaseHTTPRequestHandler):
                         (0.6, {"type": "text_delta", "text": "Here is what I found."}),
                         (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
                         (0.1, {"type": "stream_end"}),
-                    ]
+                    ],
+                    chat=found,
                 )
             if action[0] == "approvals":
                 answered.set()
                 return self.send_json({"ok": True})
             if action == ["seen"] and method == "POST":
-                found["unread"] = False
-                return self.send_json(detail(found))
+                found.update(unread=False, unread_error=False)
+                return self.send_json({"unread": False})
             if action == ["interrupt"]:
                 return self.send_json({"interrupted": True})
             if action == ["compact"] and method == "POST":

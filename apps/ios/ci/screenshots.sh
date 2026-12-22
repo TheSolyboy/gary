@@ -183,7 +183,7 @@ shot 138-context-compaction-off 6 "${GARY[@]}" -garySession s-long -garyDemo con
 fake POST /v1/_fake '{"compression": {"enabled": true}}'
 fake POST /v1/_fake '{"api": 31}'
 shot 139-context-older-daemon 6 "${GARY[@]}" -garySession s-long -garyDemo context
-fake POST /v1/_fake '{"api": 38}'
+fake POST /v1/_fake '{"api": 39}'
 section delegate
 # Delegation in the background (API 36, docs/design/agentic.md): the delegate call returned at
 # once and Gary answered; under its row one subagent works on (with Stop) and one is done.
@@ -286,7 +286,7 @@ fake PATCH /v1/config '{"voice": {"model": null}}'
 fake POST /v1/_fake '{"api": 28}'
 shot 120-voice-api-28 5 "${GARY[@]}" -garySession s-tools -garyDemo voice-speaking
 shot 121-settings-voice-api-28 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 38}'
+fake POST /v1/_fake '{"api": 39}'
 # Voice, fourth round (API 31): while he is heard, Send now sends what was heard (a tap on the
 # light does too); Settings > Voice's "Hearing you" (hearing model, key terms, kept recordings)
 # is below the fold: the UI test VoiceFourTests scrolls to it and keeps a picture (the artifact ios-ui-test-pictures)
@@ -320,17 +320,38 @@ shot 108-talk-too-old-home 6 "${GARY[@]}" -garyPage home
 shot 109-settings-voice-too-old 6 "${GARY[@]}" -garyPage settings-voice
 fake POST /v1/_fake '{"api": 27}'
 shot 110-settings-voice-api-27 6 "${GARY[@]}" -garyPage settings-voice
-fake POST /v1/_fake '{"api": 38}'
+fake POST /v1/_fake '{"api": 39}'
 
 section orchestrator
-# the orchestrator (API 37): 03-sidebar and 20-home have it first; here its own chat with a job's
+# the orchestrator (API 37): 03-sidebar has its row under Home, 20-home has it first; here its own chat with a job's
 # delivery in it, its settings, a job that delivers there, and the side bar and Home without it
-shot 131-orchestrator 5 "${GARY[@]}" -garySession s-main
+shot 131-orchestrator 5 "${GARY[@]}" -garyPage gary
 shot 132-settings-general-orchestrator 5 "${GARY[@]}" -garyPage settings-general
 fake PATCH /v1/config '{"orchestrator": {"enabled": false}}'
 shot 133-sidebar-orchestrator-hidden 5 "${GARY[@]}" -garyPage sidebar
 shot 134-home-orchestrator-hidden 5 "${GARY[@]}" -garyPage home
 fake PATCH /v1/config '{"orchestrator": {"enabled": true}}'
+section crew
+# Gary's own page (API 38, 39): the page with the strip and the cards, the sheet of his sessions, a
+# session he made (from the side bar), the side bar with his group and every mark: one chat of the
+# owner's finished and one failed out of sight. The same in Paper.
+fake POST /v1/_fake '{"crew": "on"}'
+fake POST /v1/_fake '{"ended": "s-files"}'
+fake POST /v1/_fake '{"ended": "s-deleg", "error": true}'
+shot 170-gary-page 6 "${GARY[@]}" -garyPage gary
+shot 171-gary-sheet 7 "${GARY[@]}" -garyPage gary -garyDemo crew-sheet
+shot 172-gary-sidebar 6 "${GARY[@]}" -garyPage sidebar
+shot 173-gary-session 6 "${GARY[@]}" -garySession s-made-backup
+fake PUT /v1/themes/active '{"id": "gary-themes/paper"}'
+fake POST /v1/_fake '{"ended": "s-made-backup"}'
+shot 174-paper-gary-page 7 "${GARY[@]}" -garyPage gary
+shot 175-paper-gary-sheet 8 "${GARY[@]}" -garyPage gary -garyDemo crew-sheet
+shot 176-paper-gary-sidebar 7 "${GARY[@]}" -garyPage sidebar
+shot 177-paper-gary-session 7 "${GARY[@]}" -garySession s-made-backup
+fake PUT /v1/themes/active '{"id": "gary"}'
+fake POST /v1/_fake '{"crew": "off"}'
+fake POST /v1/sessions/s-files/seen '{}'
+fake POST /v1/sessions/s-deleg/seen '{}'
 
 section large-type
 # Dynamic Type at a large accessibility size

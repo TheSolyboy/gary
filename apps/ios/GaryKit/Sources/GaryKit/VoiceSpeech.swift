@@ -442,7 +442,7 @@ private func withStop(_ words: String) -> String {
 public func answerSoFar(_ items: [Item]) -> String {
     var start = items.count
     while start > 0 {
-        if case .user = items[start - 1] { break }
+        if items[start - 1].isMessage { break }
         start -= 1
     }
     var texts: [String] = []
@@ -459,7 +459,7 @@ public func textClosed(_ items: [Item]) -> Bool {
     var after = false
     for item in items.reversed() {
         switch item {
-        case .user:
+        case .user, .fromMain:
             return false
         case .text:
             return after
