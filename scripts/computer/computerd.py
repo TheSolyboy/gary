@@ -256,6 +256,7 @@ class Browser:
         except (websocket.WebSocketException, OSError) as exc:
             raise Gone(str(exc)) from exc
         self.target = chosen["id"]
+        self._at(chosen.get("url", ""))  # known before it is asked: it may be dead
         self.known.add(chosen["id"])
         self.shown_at[chosen["id"]] = time.monotonic()
         # sent together: a page that is busy answers them when it can, and only the last is
@@ -397,6 +398,7 @@ class Browser:
             self.connect()
         while self._read(0) is not None:
             pass
+        self.free_memory()
 
     # after something died -------------------------------------------------------------------
 
@@ -494,7 +496,7 @@ class Browser:
         """When the box is nearly full, close tabs in the background, the longest unseen first,
         before the system picks a page to kill. The tab that opened the shown one stays: a
         sign-in popup needs it."""
-        if memory_used() < 0.85:
+        if memory_used() < 0.8:
             return
         try:
             infos = self.call("Target.getTargets", limit=2).get("targetInfos", [])
@@ -508,7 +510,7 @@ class Browser:
             self._close(tab["id"])
             closed.append(tab.get("url", "")[:100])
             time.sleep(0.3)
-            if memory_used() < 0.7:
+            if memory_used() < 0.65:
                 break
         if closed:
             self.note(
@@ -794,7 +796,7 @@ DESCRIBE = r"""
     const same = (h) => target.contains(h) || h.contains(target) || (h.closest("label") && h.closest("label").control === target) ||
       (target.tagName === "LABEL" && control(h) === target.control);
     if (hit && !same(hit)) {
-      covers = (target.getAttribute("aria-label") || target.innerText || target.tagName).trim().slice(0, 80);
+      covers = (target.getAttribute("aria-label") || target.innerText || target.getAttribute("placeholder") || target.tagName).trim().slice(0, 80);
       target = control(hit);
     }
   } else if (!ref) {
@@ -1332,6 +1334,8 @@ def run(req: dict) -> dict:
             B.deadline = max(B.deadline, time.monotonic() + 8)
             if op == "open" or op in LOOKS:
                 continue
+            if op == "tab_switch":  # the tab that was chosen, alive again
+                return {"tabs": B.tabs(), "url": B.url}
             if req.get("sent"):
                 if not lost:  # the step closed its own tab, like a finished sign-in popup
                     return after(req, 5)

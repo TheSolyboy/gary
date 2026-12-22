@@ -186,6 +186,17 @@ async def _step(
             url=comp.url,
             error=True,
         )
+    if target and target.get("covers") and action in CLICKS:
+        # the click would land on something else than the model means
+        top = " ".join(x for x in (target.get("tag"), target.get("name")) if x)
+        return _result(
+            f"{note}[{args.get('ref')}] '{target['covers']}' is under something else: {top}. "
+            "Nothing was clicked. Close or answer what is on top first (often a cookie or sign-up "
+            f"box), or click the spot as it is with x={target.get('cx'):.0f}, "
+            f"y={target.get('cy'):.0f}.",
+            url=comp.url,
+            error=True,
+        )
     kind, why = classify(target, action, combo)
     shown = (
         {
@@ -228,8 +239,7 @@ async def _step(
     done = await comp.call(step)
     after = await comp.picture(ctx.session_id)
     comp.log(ctx.session_id, {"action": action, "target": shown}, decision, before, after)
-    covers = f" It is on top of '{point['covers']}'." if point.get("covers") else ""
-    text = f"{note}Done: {summary}.{covers} Now at {comp.url}.{_came_of(done)}"
+    text = f"{note}Done: {summary}. Now at {comp.url}.{_came_of(done)}"
     return dataclasses.replace(_result(text, url=comp.url), trust=trusted)
 
 
