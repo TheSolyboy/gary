@@ -83,6 +83,10 @@ def target(**kw: Any) -> dict[str, Any]:
         (target(tag="input", field=True, in_form=True), "key", "Enter", "checked"),
         (target(tag="input", field=True, in_form=True), "key", "Tab", "free"),
         (None, "click", "", "checked"),
+        # in a frame (another site's box, often): a link or a field, or it is checked
+        (target(tag="button", type="button", name="Reject", framed=True), "click", "", "checked"),
+        (target(tag="input", type="text", field=True, framed=True), "click", "", "free"),
+        (target(name="Pay", submits=True, framed=True), "click", "", "payment"),
     ],
 )
 def test_which_steps_are_checked(t, action, combo, kind):
@@ -808,6 +812,14 @@ def test_a_real_page_and_a_real_browser_that_die_come_back(tmp_path):
             await comp.call({"op": "open", "url": f"{site}/bad/confirm", "report": True})
             out["asks"] = await timed(op="click", ref="1", report=True)
             out["answered"] = await timed(op="key", combo="Escape", report=True)
+            out["frames"] = await timed(op="open", url=f"{site}/bad/framed", report=True)
+            reject = [x for x in out["frames"]["text"].splitlines() if "Reject" in x]
+            for n, line in enumerate(reject):  # one frame of this site, one of another
+                ref = line[1:].split("]")[0]
+                out[f"frame {n}"] = await timed(op="click", ref=ref, report=True)
+            out["frame fill"] = await comp.call(
+                {"op": "fill", "fields": [{"ref": "f1.1", "field": "number", "value": "1"}]}
+            )
             await comp.call({"op": "open", "url": f"{site}/bad/long"})
             text = (await comp.call({"op": "page"}))["text"]
             last = text.rsplit("[", 1)[1].split("]")[0]  # a button far below the window
@@ -826,6 +838,9 @@ def test_a_real_page_and_a_real_browser_that_die_come_back(tmp_path):
     assert out["asks"]["asking"] and out["asks"]["spent"] < 2
     assert "kept 1" in out["answered"]["text"]
     assert out["below"]["text"] == "pressed 1"
+    assert "private words" not in out["frames"]["text"] and out["frames"]["spent"] < 3
+    assert out["frame 0"]["text"] == "rejected" and out["frame 1"]["text"] == "rejected"
+    assert "frame can't be filled" in out["frame fill"]["error"]
 
 
 def test_the_image_files_are_found_in_a_checkout():

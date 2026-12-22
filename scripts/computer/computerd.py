@@ -10,6 +10,7 @@ only. Standard library plus python3-websocket. Never prints a value it was asked
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -186,6 +187,8 @@ class Browser:
         self.loading = False
         self.ready = True  # the page's own text is there (DOMContentLoaded)
         self.requests: dict[str, float] = {}
+        self.outer: dict[str, str] = {}  # frames from another site: frame -> DevTools session
+        self.frame_ids: list[str] = []  # frames given to the model; [f2.7] is in the second
         self.seen: Counter[str] = Counter()  # the lines of the page the model has been given
         self.seen_doc = ""
 
@@ -264,6 +267,15 @@ class Browser:
         # browser keep and send everything the page logs.)
         self._send("Inspector.enable")
         self._send("Page.enable")
+        self._send(
+            "Target.setAutoAttach",
+            {
+                "autoAttach": True,
+                "waitForDebuggerOnStart": False,
+                "flatten": True,
+                "filter": [{"type": "iframe"}],
+            },
+        )
         self._send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_PASSKEYS})
         self._send("Runtime.evaluate", {"expression": NO_PASSKEYS})
         self._send(
@@ -285,7 +297,7 @@ class Browser:
 
     def _drop(self) -> None:
         ws, self.ws = self.ws, None
-        self.dialog, self.requests = None, {}
+        self.dialog, self.requests, self.outer = None, {}, {}
         self.loading, self.ready = False, True
         if ws is not None:
             try:
@@ -310,10 +322,13 @@ class Browser:
 
     # the connection -------------------------------------------------------------------------
 
-    def _send(self, method: str, params: dict | None = None) -> int:
+    def _send(self, method: str, params: dict | None = None, session: str = "") -> int:
         self.next_id += 1
+        message = {"id": self.next_id, "method": method, "params": params or {}}
+        if session:
+            message["sessionId"] = session
         try:
-            self.ws.send(json.dumps({"id": self.next_id, "method": method, "params": params or {}}))
+            self.ws.send(json.dumps(message))
         except (websocket.WebSocketException, OSError, AttributeError) as exc:
             self._drop()
             raise Gone(str(exc)) from exc
@@ -335,7 +350,7 @@ class Browser:
             self._drop()
             raise Gone("closed")
         message = json.loads(raw)
-        if "method" in message:
+        if "method" in message and "sessionId" not in message:  # a frame's own events aside
             self._event(message["method"], message.get("params") or {})
         return message
 
@@ -353,6 +368,10 @@ class Browser:
                 self.dialog, self.prompt_text = {"type": kind, "message": words}, ""
         elif method == "Page.javascriptDialogClosed":
             self.dialog = None
+        elif method == "Target.attachedToTarget":
+            self.outer[p["targetInfo"]["targetId"]] = p["sessionId"]
+        elif method == "Target.detachedFromTarget":
+            self.outer = {f: s for f, s in self.outer.items() if s != p.get("sessionId")}
         elif method == "Page.frameStartedLoading" and p.get("frameId") == self.target:
             self.loading, self.ready = True, False
         elif method == "Page.frameNavigated" and not p["frame"].get("parentId"):
@@ -366,13 +385,17 @@ class Browser:
         ):
             self.loading, self.ready = False, True
         elif method == "Network.requestWillBeSent":
-            if p.get("type") in WAITED_FOR:
+            # (a frame of another site reports the end of its own document elsewhere)
+            framed = p.get("type") == "Document" and p.get("frameId") != self.target
+            if p.get("type") in WAITED_FOR and not framed:
                 self.requests[p["requestId"]] = time.monotonic()
         elif method in ("Network.loadingFinished", "Network.loadingFailed"):
             self.requests.pop(p.get("requestId", ""), None)
 
-    def _call(self, method: str, params: dict | None = None, limit: float = 0) -> dict:
-        wanted = self._send(method, params)
+    def _call(
+        self, method: str, params: dict | None = None, limit: float = 0, session: str = ""
+    ) -> dict:
+        wanted = self._send(method, params, session)
         end = min(self.deadline, time.monotonic() + limit) if limit else self.deadline
         while True:
             if self.dialog and method != "Page.handleJavaScriptDialog":
@@ -607,6 +630,101 @@ class Browser:
             self._drop()
             raise Gone("no answer from the browser") from exc
 
+    # frames ---------------------------------------------------------------------------------
+
+    def in_frame(self, frame: str, expression: str, limit: float = 1.5):
+        """Evaluate inside an embedded frame, in this page's process or in one of its own."""
+        params = {"expression": expression, "returnByValue": True, "awaitPromise": True}
+        session = self.outer.get(frame, "")
+        if not session:
+            world = self._call("Page.createIsolatedWorld", {"frameId": frame}, limit)
+            params["contextId"] = world["executionContextId"]
+        result = self._call("Runtime.evaluate", params, limit, session)
+        if result.get("exceptionDetails"):
+            raise RuntimeError("script failed in the frame")
+        return result.get("result", {}).get("value")
+
+    def frame_box(self, frame: str) -> list[float]:
+        """Where a frame's content is in the window: left, top, right, bottom."""
+        owner = self._call("DOM.getFrameOwner", {"frameId": frame}, 1)
+        box = self._call("DOM.getBoxModel", {"backendNodeId": owner["backendNodeId"]}, 1)
+        quad = box["model"]["content"]
+        return [min(quad[0::2]), min(quad[1::2]), max(quad[0::2]), max(quad[1::2])]
+
+    def frames(self) -> list[tuple[str, list[float]]]:
+        """The frames one can see: in the window and with nothing on top (a cookie box, a payment
+        form). One the owner typed into, or that was filled, stays out."""
+        self._send("DOM.enable")
+        tree = self._call("Page.getFrameTree", limit=1)["frameTree"]
+        ids = [c["frame"]["id"] for c in tree.get("childFrames") or []]
+        out = []
+        for frame in dict.fromkeys(ids + list(self.outer)):
+            try:
+                left, top, right, bottom = box = self.frame_box(frame)
+            except RuntimeError:  # not shown, or gone
+                continue
+            if right - left < 60 or bottom - top < 30:
+                continue
+            x = (max(left, 0) + min(right, WIDTH)) / 2
+            y = (max(top, 0) + min(bottom, HEIGHT)) / 2
+            if self.js(f"{OPEN_FRAME}({x}, {y})", limit=1):
+                out.append((frame, box))
+            if len(out) == 5:
+                break
+        return out
+
+    def snapshot(self) -> dict:
+        """The page's text, with the embedded frames one can see above it."""
+        snap = self.look(lambda s: self.js(SNAPSHOT, s))
+        try:
+            parts = []
+            for frame, _ in self.frames() if snap.pop("frames", 0) else []:
+                inner = self.in_frame(frame, SNAPSHOT)
+                if not inner["text"]:
+                    continue
+                if frame not in self.frame_ids:
+                    self.frame_ids.append(frame)
+                n = self.frame_ids.index(frame) + 1
+                # refs as [f2.7]; and never what a field in there holds (a card number, say)
+                text = re.sub(r"^\[(\d+)\]", rf"[f{n}.\1]", inner["text"], flags=re.M)
+                text = re.sub(r' value=".*"$', "", text, flags=re.M)[:1500]
+                parts.append(f"In a frame on the page ({inner['origin']}):\n{text}")
+            if parts:
+                snap["text"] = "\n".join([*parts, "The page itself:", snap["text"]])
+        except (Busy, RuntimeError, KeyError):
+            pass
+        return snap
+
+    def describe(self, x: float, y: float, ref: str = "") -> dict | None:
+        """What is under a point or behind a ref, also inside a frame. In a frame it says so
+        (``framed``), and its place is given as a place in the window."""
+        if ref.startswith("f") and "." in ref:
+            number, _, inner = ref[1:].partition(".")
+            try:
+                frame = self.frame_ids[int(number) - 1]
+                got = self.in_frame(frame, f"{DESCRIBE}(0, 0, {json.dumps(inner)})", 3)
+                left, top, *_ = self.frame_box(frame)
+            except (ValueError, IndexError, RuntimeError):
+                return {"missing": True}
+            if not got or got.get("missing"):
+                return {"missing": True}
+            got["cx"], got["cy"] = got["cx"] + left, got["cy"] + top
+            if not self.js(f"{OPEN_FRAME}({got['cx']}, {got['cy']})", limit=2):
+                over = self.js(f"{DESCRIBE}({got['cx']}, {got['cy']}, '')", limit=2) or {}
+                return {**over, "covers": got["name"] or got["tag"], "cx": got["cx"], "cy": got["cy"]}
+            return {**got, "framed": True}
+        got = self.js(f"{DESCRIBE}({x}, {y}, {json.dumps(ref)})", limit=6)
+        if got and got.get("tag") == "iframe" and not ref:
+            try:
+                for frame, (left, top, right, bottom) in self.frames():
+                    if left <= x < right and top <= y < bottom:
+                        inner = self.in_frame(frame, f"{DESCRIBE}({x - left}, {y - top}, '')")
+                        if inner:
+                            return {**inner, "framed": True, "cx": x, "cy": y}
+            except (Busy, RuntimeError, KeyError):
+                pass
+        return got
+
     def look(self, ask, limit: float = 5):
         """Something that only reads the page. A page that moved on meanwhile is read again. A
         script that has kept the page for all of ``limit`` is stopped, like the browser's own
@@ -708,7 +826,7 @@ class Browser:
 
     def report(self) -> dict:
         """What the model hasn't been given yet: a whole new page, or the lines that are new."""
-        snap = self.look(lambda s: self.js(SNAPSHOT, s))
+        snap = self.snapshot()
         lines = [x for x in snap["text"].split("\n") if x]
         new_page = snap["doc"] != self.seen_doc
         fresh = lines if new_page else unseen(lines, self.seen)
@@ -774,8 +892,16 @@ SNAPSHOT = r"""
     }
   };
   if (document.body) walk(document.body, 0);
-  return { url: location.href, origin: location.origin, title: document.title, text: lines.join("\n").slice(0, 200000), doc: String(performance.timeOrigin) };
+  return { url: location.href, origin: location.origin, title: document.title, text: lines.join("\n").slice(0, 200000), doc: String(performance.timeOrigin), frames: document.querySelectorAll("iframe").length };
 })()
+"""
+
+# Whether the thing on top at a point is a frame nobody typed private things into.
+OPEN_FRAME = r"""
+((x, y) => {
+  const el = document.elementFromPoint(x, y);
+  return !!el && el.tagName === "IFRAME" && !el.dataset.garyOwner && !el.dataset.garyFilled;
+})
 """
 
 DESCRIBE = r"""
@@ -966,7 +1092,7 @@ def place(req: dict) -> tuple[float, float]:
     x, y = float(req.get("x") or 0), float(req.get("y") or 0)
     if not ref and not expect:
         return x, y
-    now = B.js(f"{DESCRIBE}({x}, {y}, {json.dumps(ref)})", limit=6)
+    now = B.describe(x, y, ref)
     if ref and (now or {}).get("missing"):
         raise Trouble(f"[{ref}] isn't on the page any more. Nothing was clicked. {LOOK_AGAIN}")
     if expect is not None:
@@ -1038,7 +1164,7 @@ def waited(seconds: float, text: str) -> dict:
     end = began + seconds
     before, last = Counter(kinds(B.seen.elements())), None
     while True:
-        snap = B.look(lambda s: B.js(SNAPSHOT, s))
+        snap = B.snapshot()
         lines = snap["text"].split("\n")
         if text:
             if text.lower() in snap["text"].lower():
@@ -1089,7 +1215,7 @@ def handle(req: dict) -> dict:
         B.keep_cookies()
         return got
     if op == "page":
-        got = B.look(lambda s: B.js(SNAPSHOT, s))
+        got = B.snapshot()
         text = got["text"]
         B.seen, B.seen_doc = Counter(text.split("\n")), got.pop("doc")
         if len(text) > PAGE_CHARS:
@@ -1108,10 +1234,8 @@ def handle(req: dict) -> dict:
                     "card_on_page": B.card,
                 }
             }
-        target = B.js(
-            f"{DESCRIBE}({float(req.get('x', 0))}, {float(req.get('y', 0))}, "
-            f"{json.dumps(str(req.get('ref') or ''))})",
-            limit=6,
+        target = B.describe(
+            float(req.get("x", 0)), float(req.get("y", 0)), str(req.get("ref") or "")
         )
         B.card = bool((target or {}).get("card_on_page"))
         return {"target": target}
@@ -1166,8 +1290,19 @@ def handle(req: dict) -> dict:
         if B.dialog:
             B.prompt_text += text
             raise Asking
-        if req.get("ref"):
-            wrong = B.js(f"{FOCUS}({json.dumps(str(req['ref']))})", limit=6)
+        ref = str(req.get("ref") or "")
+        if ref.startswith("f"):  # in a frame only a real click gives a field the focus
+            there = B.describe(0, 0, ref) or {}
+            if there.get("missing"):
+                raise Trouble(f"[{ref}] isn't on the page any more. {LOOK_AGAIN}")
+            if there.get("covers") or not there.get("field"):
+                raise Trouble(f"[{ref}] isn't a field one can type in now. Nothing was typed.")
+            for kind in ("mousePressed", "mouseReleased"):
+                mouse(kind, there["cx"], there["cy"], "left", 1)
+            number, _, inner = ref[1:].partition(".")
+            B.in_frame(B.frame_ids[int(number) - 1], f"{FOCUS}({json.dumps(inner)})")
+        elif ref:
+            wrong = B.js(f"{FOCUS}({json.dumps(ref)})", limit=6)
             if wrong == "missing":
                 raise Trouble(f"[{req['ref']}] isn't on the page any more. {LOOK_AGAIN}")
             if wrong:
@@ -1241,6 +1376,9 @@ def handle(req: dict) -> dict:
     if op == "fill":
         boxes = []
         for field in req.get("fields", []):
+            if str(field.get("ref") or "").startswith("f"):
+                # the item is saved for the page's site, and a frame may be another's
+                return {"error": "fields in a frame can't be filled from the Vault", "boxes": boxes}
             got = B.js(
                 f"{FILL}({json.dumps(str(field.get('ref') or ''))}, "
                 f"{json.dumps(str(field.get('field') or ''))}, {json.dumps(str(field['value']))})"

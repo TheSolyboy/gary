@@ -78,6 +78,8 @@ def classify(target: dict[str, Any] | None, action: str, combo: str = "") -> tup
     tag = str(target.get("tag") or "")
     if target.get("field") or tag in ("a", "label", "option", "select", "summary"):
         return "free", "a link or a field"
+    if target.get("framed"):  # often another site's box: cookies, a payment, a sign-up
+        return "checked", f"'{name or tag}' is in a frame on the page"
     if tag in ("button", "input") or target.get("role") == "button":
         return "free", "a button that doesn't send a form"
     return "checked", f"an unclear control ({tag})"

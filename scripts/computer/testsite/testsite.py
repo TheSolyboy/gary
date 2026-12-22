@@ -105,6 +105,20 @@ BAD = {
         "background:#fff8'><button type='button' style='position:absolute;inset:0' "
         "onclick=\"state.textContent = 'accepted'\">Accept offers</button></div>",
     ),
+    # "localhost" is another site than 127.0.0.1, so its frame has a process of its own
+    "/bad/framed": (
+        "Framed",
+        "<h1>Page with a cookie box</h1><p>Trips to the fjord.</p>"
+        "<iframe src='http://localhost:8088/bad/cookies' title='Cookies' "
+        "style='position:fixed;left:200px;top:100px;width:600px;height:200px'></iframe>"
+        "<iframe src='/bad/cookies?own' title='More' "
+        "style='position:fixed;left:200px;top:400px;width:600px;height:200px'></iframe>",
+    ),
+    "/bad/cookies": (
+        "Cookies",
+        "<p id='state'>We use cookies.</p><input name='card' value='private words'>"
+        "<button type='button' onclick=\"state.textContent = 'rejected'\">Reject</button>",
+    ),
     "/bad/late": (
         "Late",
         "<h1>Late page</h1><button type='button' onclick=\"setTimeout(() => "
