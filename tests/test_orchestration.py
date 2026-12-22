@@ -551,6 +551,33 @@ def test_the_panel_groups_its_sessions_and_watch_sends_changes(api, routed):
     watcher_api.close()
 
 
+def test_the_panel_shows_plain_text_and_says_when_a_session_failed(api, routed):
+    from gary.providers.base import ProviderError
+
+    routed[MAIN] += [start_call(), text_turn("On it."), text_turn("Seen.")]
+    routed[MADE] += [
+        text_turn("**Works again.** The `disk` was renamed."),
+        [ProviderError("no credit left")],
+        text_turn("Fine now."),
+    ]
+    main = main_id(api)
+    run_turn(api, main, "build")
+
+    def status() -> str:
+        idle = api.get("/v1/orchestrator/sessions").json()["idle"]
+        return idle[0]["status"] if idle else ""
+
+    eventually(lambda: status() == "Works again. The disk was renamed.")
+    session = one_made(api)["id"]
+    routed[MAIN] += [text_turn("Seen."), text_turn("Seen.")]
+    run_turn(api, session, "and now?")
+    eventually(lambda: status() == "Stopped with an error")
+    api.post(f"/v1/sessions/{session}/seen")
+    assert status() == "Stopped with an error"  # seen, and still what happened
+    run_turn(api, session, "again")
+    eventually(lambda: status() == "Fine now.")
+
+
 def client_like(api):
     import httpx2
 

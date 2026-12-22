@@ -358,6 +358,15 @@ class Store:
             (time.time(), session_id),
         )
 
+    def ended_in_error(self, session_id: str) -> bool:
+        """Whether the last turn there ended with an error, seen or not."""
+        row = self.conn.execute(
+            "SELECT error AND COALESCE(ended_at, 0) >= COALESCE(stopped_at, 0)"
+            " FROM session_ends WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        return bool(row and row[0])
+
     def was_stopped(self, session_id: str, before: float) -> bool:
         """Whether the last turn there ``before`` that time was stopped: no message came later."""
         row = self.conn.execute(

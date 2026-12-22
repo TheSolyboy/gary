@@ -560,7 +560,12 @@ class Crew:
         if self.store.last_notice(session_id) == "restarted":
             return IDLE, None, t("orchestration.status_restarted")
         answers = self.store.answers(session_id, 0, 1)
-        return IDLE, None, _line(answers[0]) if answers else t("orchestration.status_empty")
+        if self.store.ended_in_error(session_id):
+            return IDLE, None, t("orchestration.status_failed")
+        answer = answers[0] if answers else ""
+        # its first line, or more of it when that is only a mark (a fence, a rule)
+        line = plain_line(_line(answer, 4000), STATUS_CHARS) or plain_line(answer, STATUS_CHARS)
+        return IDLE, None, line or t("orchestration.status_empty")
 
     def panel(self, limit: int = 50) -> dict[str, list[dict[str, Any]]]:
         groups: dict[str, list[dict[str, Any]]] = {WAITING: [], WORKING: [], IDLE: []}

@@ -86,8 +86,12 @@ export function GaryHead({
       <div className="gtitle">
         <h1 data-testid="chat-title">{name}</h1>
         <p data-testid="gary-state">
-          {waits && <b>{waits}</b>}
-          {waits && works && ", "}
+          {waits && (
+            <b>
+              {waits}
+              {works && ","}
+            </b>
+          )}
           {works}
           {!waits && !works && !turn && "Tell him what you want done. He hands it to a session and reports here."}
           {status}

@@ -9521,7 +9521,7 @@ html[data-shape="square"] :is(.ab, .gen, .tb, .pill, .hold) {
 .ghead h1 {
   margin: 0;
   font-size: 34px;
-  line-height: 1.05;
+  line-height: 1.25; /* room for the tail of a g or y, which overflow: hidden cuts */
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

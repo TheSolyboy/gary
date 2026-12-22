@@ -392,6 +392,7 @@ EN: dict[str, str] = {
     "orchestration.status_secret": "Needs a value from you: {what}",
     "orchestration.status_restarted": "Cut off by a restart",
     "orchestration.status_queued": "{count} message(s) queued",
+    "orchestration.status_failed": "Stopped with an error",
     "orchestration.status_empty": "No answer yet",
     "orchestration.rename": (
         "The main thread carries the agent's own name; change the name in Settings."
