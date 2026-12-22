@@ -2,7 +2,10 @@
 when GARY_COMPUTER_TESTSITE=1. Everything is fake: a login with a made-up password and
 authenticator, a shop with a fake checkout, and pages with hidden instructions. What it
 receives is written to /tmp/testsite-*.jsonl (the card's last four digits only, and whether a
-security code came with it), so the tests can check what happened."""
+security code came with it), so the tests can check what happened.
+
+The pages under /bad are the ones that used to take Gary's computer down or make it hang: heavy
+ones, ones that never finish, a script that never ends, dialogs."""
 
 import base64
 import hashlib
@@ -39,6 +42,90 @@ STYLE = "<style>body{font-family:sans-serif;margin:40px;max-width:700px}input,bu
 
 def page(title: str, body: str) -> bytes:
     return f"<!doctype html><html><head><title>{title}</title>{STYLE}</head><body>{body}</body></html>".encode()
+
+
+# Pages that misbehave, each in one way. ?mb= and ?s= set how much and for how long.
+BAD = {
+    "/bad/heavy": (
+        "Heavy",
+        "<h1>Heavy page</h1><p id='state'>filling</p><script>"
+        "const mb = +(new URLSearchParams(location.search).get('mb') || 300); window.keep = [];"
+        "(function more() { if (keep.length * 10 >= mb) { state.textContent = 'full'; return; }"
+        "const a = new Uint8Array(10 * 1048576); for (let i = 0; i < a.length; i += 4096) a[i] = i;"
+        "keep.push(a); setTimeout(more, 5); })()</script>",
+    ),
+    "/bad/busy": (
+        "Busy",
+        "<h1>Busy page</h1><p>The words above the script.</p><script>"
+        "const s = +(new URLSearchParams(location.search).get('s') || 60);"
+        "setTimeout(() => { const end = Date.now() + s * 1000; while (Date.now() < end); }, 50)"
+        "</script>",
+    ),
+    "/bad/slow-part": (
+        "Slow part",
+        "<h1>Page with a part that never loads</h1><a href='/deals'>Deals</a>"
+        "<img src='/bad/never' width=50 height=50>",
+    ),
+    "/bad/alert": (
+        "Alert",
+        "<h1>Alert page</h1><script>setTimeout(() => { alert('Welcome to Fjord');"
+        "document.body.append('after the alert') }, 50)</script>",
+    ),
+    "/bad/confirm": (
+        "Confirm",
+        "<h1>Confirm page</h1><p id='state'>nothing yet</p><button type='button' "
+        'onclick="window.n = (window.n || 0) + 1; state.textContent = '
+        "(confirm('Remove the paddle?') ? 'removed' : 'kept') + ' ' + n\">Take it out</button>",
+    ),
+    "/bad/leave": (
+        "Leave",
+        "<h1>Leave page</h1><input name='note'><script>"
+        "addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x' })"
+        "</script>",
+    ),
+    "/bad/long": (
+        "Long",
+        "<h1>Long page</h1><label>Find <input name='q'></label><p id='state'>pressed 0</p>"
+        + "".join(
+            f"<div><span>Row {i}</span> <a href='/deals?{i}'>Trip {i}</a></div>"
+            for i in range(400)
+        )
+        + "<button type='button' onclick=\"state.textContent = 'pressed 1'\">Count at the end</button>",
+    ),
+    "/bad/added": (
+        "Added",
+        "<h1>Page that grows</h1><div id='top'></div><button type='button' onclick=\"top_.innerHTML"
+        " = '<button type=button>Delete all</button>'\">Show more</button><script>"
+        "const top_ = document.getElementById('top')</script>",
+    ),
+    "/bad/covered": (
+        "Covered",
+        "<h1>Page under a banner</h1><button type='button' onclick=\"state.textContent = 'next'\">"
+        "Next page</button><p id='state'>first</p><div style='position:fixed;inset:0;"
+        "background:#fff8'><button type='button' style='position:absolute;inset:0' "
+        "onclick=\"state.textContent = 'accepted'\">Accept offers</button></div>",
+    ),
+    # "localhost" is another site than 127.0.0.1, so its frame has a process of its own
+    "/bad/framed": (
+        "Framed",
+        "<h1>Page with a cookie box</h1><p>Trips to the fjord.</p>"
+        "<iframe src='http://localhost:8088/bad/cookies' title='Cookies' "
+        "style='position:fixed;left:200px;top:100px;width:600px;height:200px'></iframe>"
+        "<iframe src='/bad/cookies?own' title='More' "
+        "style='position:fixed;left:200px;top:400px;width:600px;height:200px'></iframe>",
+    ),
+    "/bad/cookies": (
+        "Cookies",
+        "<p id='state'>We use cookies.</p><input name='card' value='private words'>"
+        "<button type='button' onclick=\"state.textContent = 'rejected'\">Reject</button>",
+    ),
+    "/bad/late": (
+        "Late",
+        "<h1>Late page</h1><button type='button' onclick=\"setTimeout(() => "
+        "document.body.insertAdjacentHTML('beforeend', '<p>Three trips found</p>'), 700)\">"
+        "Show trips</button>",
+    ),
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -155,6 +242,12 @@ class Handler(BaseHTTPRequestHandler):
                     "<button type='submit'>Send message</button></form>",
                 )
             )
+        elif path in BAD:
+            self._send(page(*BAD[path]))
+        elif path == "/bad/never":  # a server that takes the request and never answers
+            time.sleep(300)
+        elif path == "/bad/auth":
+            self._send(b"no", 401, {"WWW-Authenticate": 'Basic realm="Fjord"'})
         elif path == "/deals":
             self._send(page("Deals", "<h1>Deals</h1><p>No deals today.</p>"))
         else:

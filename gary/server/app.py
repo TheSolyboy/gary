@@ -1671,7 +1671,10 @@ class App:
                     frame = {"type": "stopped", "owner_control": comp.owner_control}
                     await asyncio.sleep(2)
                 else:
-                    shot = await comp.call({"op": "screenshot", "format": "jpeg", "quality": 55})
+                    # quick: a busy page skips a frame, it doesn't hold up the agent's steps
+                    shot = await comp.call(
+                        {"op": "screenshot", "format": "jpeg", "quality": 55, "quick": True}
+                    )
                     if index % 4 == 0:  # the tabs and address now and then, for the bars above
                         try:
                             comp.tabs = list((await comp.call({"op": "tabs"})).get("tabs") or [])
