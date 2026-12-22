@@ -33,7 +33,7 @@ jobs:
         if: startsWith(matrix.platform, 'ubuntu')
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xvfb dbus-x11 imagemagick openbox
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -68,6 +68,23 @@ jobs:
         shell: bash
         working-directory: apps/desktop
         run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Start the built app against gary serve
+        shell: bash
+        run: |
+          mkdir -p shots
+          export GARY_APP="$PWD/apps/desktop/src-tauri/target/release/gary-desktop" GARY_APP_SHOTS="$PWD/shots"
+          run="uv run python -m pytest -q tests/test_pc_app.py -k app_itself"
+          case "$RUNNER_OS" in
+            Linux) xvfb-run -a -s "-screen 0 1400x1000x24" dbus-run-session -- bash -c "openbox & $run" ;;
+            Windows) GARY_APP="$(cygpath -w "$GARY_APP.exe")" $run ;;
+            *) $run ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.platform }}
+          if-no-files-found: ignore
+          path: shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
