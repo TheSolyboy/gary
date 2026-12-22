@@ -104,7 +104,7 @@ export function GaryHead({
           {waits && (
             <b>
               {waits}
-              {works && ","}
+              {works && ", "}
             </b>
           )}
           {works}

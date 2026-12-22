@@ -52,7 +52,25 @@ describe("the window in front", () => {
   });
 });
 
-describe("Gary's sessions and his page", () => {
+describe("an orchestrator and its sessions (API 40)", () => {
+  it("have addresses of their own, a session beside its orchestrator", () => {
+    expect(parseRoute("#/orchestrators")).toEqual({ name: "orchestrators", id: null, session: null });
+    expect(parseRoute("#/orchestrators/m/s%201")).toEqual({ name: "orchestrators", id: "m", session: "s 1" });
+    expect(routeHash({ name: "orchestrators" })).toBe("#/orchestrators");
+    expect(routeHash({ name: "orchestrators", id: "m", session: null })).toBe("#/orchestrators/m");
+    expect(routeHash({ name: "orchestrators", id: "m", session: "s 1" })).toBe("#/orchestrators/m/s%201");
+  });
+
+  it("open there from a search, a push or an old link; every other session is a chat", () => {
+    const main = { id: "m", orchestrator: true, made_by: "owner", orchestrator_ref: null };
+    expect(routeOf(main)).toEqual({ name: "orchestrators", id: "m" });
+    const made = { id: "s", made_by: "orchestrator", orchestrator_ref: { id: "m", name: "Garden" } };
+    expect(routeOf(made)).toEqual({ name: "orchestrators", id: "m", session: "s" });
+    expect(routeOf({ id: "c", orchestrator: false, made_by: "owner", orchestrator_ref: null })).toEqual({ name: "chat", id: "c" });
+  });
+});
+
+describe("Gary's sessions and his one page (API 38 and 39)", () => {
   it("are a group of their own, the last active first", () => {
     const rows = [
       { id: "a", updated_at: 1, made_by: "owner" },

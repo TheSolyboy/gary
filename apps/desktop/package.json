@@ -17,6 +17,7 @@
     "e2e:delegate": "playwright test -c playwright.delegate.config.ts",
     "e2e:orchestrator": "playwright test -c playwright.orchestrator.config.ts",
     "e2e:gary": "playwright test -c playwright.gary.config.ts",
+    "e2e:orchestrators": "playwright test -c playwright.orchestrators.config.ts",
     "tauri": "tauri"
   },
   "dependencies": {

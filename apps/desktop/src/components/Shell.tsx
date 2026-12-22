@@ -269,7 +269,7 @@ function Rail({
 function TabBar({ route, go }: { route: Route; go: (r: Route) => void }) {
   const { all, waits, mainMark } = useGaryPlace(route);
   return (
-    <nav className="tabbar glass" aria-label="Screens" data-testid="tabbar" {...part("tabbar")}>
+    <nav className={`tabbar glass${all.some((place) => place.route.name === "orchestrators") ? " long" : ""}`} aria-label="Screens" data-testid="tabbar" {...part("tabbar")}>
       {all.map((place) => (
         <button
           key={place.label}

@@ -1,5 +1,6 @@
 /**
- * Gary's own page and the marks in the chat lists (docs/design/orchestrator.md, API 38 and 39) in
+ * The marks in the chat lists (docs/design/orchestrator.md, API 39) and, on a Gary with one
+ * orchestrator (API 38 and 39; from API 40 see e2e/orchestrators.spec.ts), Gary's own page in
  * the web UI against a real daemon and a fake model (no real model call): a chat that finishes
  * while another is open is green in the list until it is opened, also after a reload; one that
  * failed is red; one that ends in a window behind another waits until that window is in front; the
@@ -110,6 +111,12 @@ test.beforeAll(async () => {
     await api(`/v1/sessions/${s.id}`, { method: "DELETE" }).catch(() => undefined);
   }
 });
+
+/** The one page is what an app shows of a Gary with one orchestrator. */
+async function onePage() {
+  const { api: level } = await api("/v1/health");
+  test.skip(level >= 40, "this Gary has several orchestrators: e2e/orchestrators.spec.ts");
+}
 
 async function signIn(page: Page) {
   await page.goto(URL + "/");
@@ -228,6 +235,7 @@ test("a turn he stops is not something to see", async ({ page }, info) => {
 });
 
 test("Gary's own page: the cards, the panel by state, and a session opened beside it", async ({ page }, info) => {
+  await onePage();
   const phone = info.project.name === "phone";
   await signIn(page);
   await (phone ? page.getByTestId("tabbar") : page.getByTestId("rail")).getByRole("button", { name: /^Gary/ }).last().click();
@@ -298,6 +306,7 @@ test("Gary's own page: the cards, the panel by state, and a session opened besid
 });
 
 test("the sessions he made are a group of their own in the chat list", async ({ page }, info) => {
+  await onePage();
   const open = await chat("My own chat");
   const made = (await api("/v1/sessions?limit=100")).sessions.filter((s: any) => s.made_by === "orchestrator");
   await signIn(page);
@@ -327,6 +336,7 @@ test("the sessions he made are a group of their own in the chat list", async ({ 
 });
 
 test("an old link to his chat opens his page, and hidden he has none", async ({ page }, info) => {
+  await onePage();
   const main = (await post("/v1/orchestrator")).id;
   await signIn(page);
   await at(page, `#/chat/${main}`);

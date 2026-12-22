@@ -4455,6 +4455,10 @@ textarea.ta:focus {
     border-radius: 0;
     border-top: 1px solid var(--line);
   }
+  /* "Orchestrators" is longer than a seventh of a phone: each column as wide as its words need */
+  .win .tabbar.long {
+    grid-template-columns: repeat(7, auto);
+  }
   .win .tabbar button {
     display: flex;
     flex-direction: column;

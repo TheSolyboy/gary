@@ -373,15 +373,15 @@ export function OrchestratorSettings({
   one,
   onClose,
   ask,
-  onSaved,
 }: {
   one: Orchestrator;
   onClose: () => void;
   ask: (what: OrchestratorAsk) => void;
-  onSaved?: (one: Orchestrator) => void;
 }) {
   const { client } = useGary();
   const [text, setText] = useState({ name: one.name, instructions: one.instructions, folder: one.folder ?? "" });
+  /** What the daemon has, as far as this dialog knows. */
+  const kept = useRef({ name: one.name, instructions: one.instructions, folder: one.folder ?? "" });
   const [problems, setProblems] = useState<Partial<Record<string, string>>>({});
   const [saved, setSaved] = useState<string | null>(null);
 
@@ -389,7 +389,7 @@ export function OrchestratorSettings({
     try {
       const next = await client.changeOrchestrator(one.id, change);
       putOrchestrator(client, next);
-      onSaved?.(next);
+      kept.current = { name: next.name, instructions: next.instructions, folder: next.folder ?? "" };
       setProblems((all) => ({ ...all, [field]: undefined }));
       setSaved(field);
       return true;
@@ -401,7 +401,7 @@ export function OrchestratorSettings({
   };
   const leave = async (field: TextField): Promise<boolean> => {
     const value = field === "name" ? text.name.split(/\s+/).filter(Boolean).join(" ") : text[field].trim();
-    if (value === (one[field] ?? "")) return true;
+    if (value === kept.current[field]) return true;
     if (field === "name" && !value) {
       setText((all) => ({ ...all, name: one.name }));
       return true;
