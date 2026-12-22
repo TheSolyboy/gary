@@ -114,7 +114,7 @@ function PairRow({ name, onCode }: { name: string; onCode: (code: string) => voi
       <div className="pcs-code">
         <input
           id="pc-code"
-          className="mono"
+          className="finput mono"
           inputMode="numeric"
           autoComplete="off"
           value={code}
