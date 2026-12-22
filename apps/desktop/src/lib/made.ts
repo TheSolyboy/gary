@@ -68,7 +68,24 @@ export function madeEvent(client: GaryClient, event: WireEvent): void {
   if (panel) publish(client.base, { ...(states.get(client.base) ?? EMPTY), ...panel });
 }
 
-async function load(client: GaryClient): Promise<void> {
+const loading = new Map<string, { again: boolean }>();
+
+/** Ask the daemon, once for everyone who asks at the same time. `changed`: something is different
+ * now, so an answer already on its way may be old and it is asked again after it. */
+async function load(client: GaryClient, changed = false): Promise<void> {
+  const going = loading.get(client.base);
+  if (going) {
+    going.again ||= changed;
+    return;
+  }
+  const mine = { again: false };
+  loading.set(client.base, mine);
+  await ask(client);
+  loading.delete(client.base);
+  if (mine.again) await load(client);
+}
+
+async function ask(client: GaryClient): Promise<void> {
   try {
     const [{ sessions }, raw] = await Promise.all([client.sessions(1), client.madeSessions()]);
     const main = sessions.find((session) => session.orchestrator) ?? null; // it is first in the list
@@ -86,7 +103,8 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** His chat and his sessions, asked for when `deps` change and every `every` ms (0: once). */
+/** His chat and his sessions, asked for every `every` ms and when `version` changes (0: only when
+ * nothing is known yet). */
 export function useMade(client: GaryClient, api: number, every: number, version = 0): MadeState {
   const has = api >= GARY_PAGE_API;
   const state = useSyncExternalStore(
@@ -96,11 +114,12 @@ export function useMade(client: GaryClient, api: number, every: number, version 
   );
   useEffect(() => {
     if (!has) return;
-    void load(client);
+    // a card that only looks something up does not ask again for what is known
+    if (every || !states.get(client.base)?.loaded) void load(client);
     const timer = every ? window.setInterval(() => void load(client), every) : undefined;
     // a chat was seen, renamed or deleted, or Settings changed
     const stops = [cacheKey(client, "sessions:made"), cacheKey(client, "config:made")].map((key) =>
-      watch(key, () => void load(client)),
+      watch(key, () => void load(client, true)),
     );
     return () => {
       window.clearInterval(timer);

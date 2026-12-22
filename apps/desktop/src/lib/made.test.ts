@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { StoredMessage } from "./api";
-import { madeSummary, panelOf } from "./made";
+import type { GaryClient, StoredMessage } from "./api";
+import { cacheKey, invalidate } from "./cache";
+import { madeSummary, panelOf, useMade } from "./made";
 import { applyEvent, emptyTranscript, fromMessages, type Item } from "./transcript";
 
 // Gary's own page (API 38 and 39): the cards of what he sent and what came back, live and stored
@@ -116,8 +119,9 @@ describe("a session he made", () => {
   });
 });
 
+const row = { id: ID, title: "x", agent: "gary", state: "idle", waiting_on: null, status: "", last_activity: 1, queued: 0 } as const;
+
 describe("the panel", () => {
-  const row = { id: ID, title: "x", agent: "gary", state: "idle", waiting_on: null, status: "", last_activity: 1, queued: 0 } as const;
   it("is taken whole or not at all", () => {
     expect(panelOf({ waiting: [], working: [], idle: [row], type: "orchestrator_sessions" })?.idle).toHaveLength(1);
     expect(panelOf({ waiting: [] })).toBeNull();
@@ -129,5 +133,30 @@ describe("the panel", () => {
       waits: "2 sessions wait on you",
       works: "1 working",
     });
+  });
+});
+
+describe("asking for the panel", () => {
+  it("is done once for everyone on screen, and not again by the cards", async () => {
+    let asked = 0;
+    const client = {
+      base: "http://gary.test",
+      sessions: async () => (asked++, { sessions: [{ id: "main", orchestrator: true, title: "Gary" }] }),
+      madeSessions: async () => ({ waiting: [], working: [], idle: [row] }),
+    } as unknown as GaryClient;
+    const rail = renderHook(() => useMade(client, 39, 60_000));
+    const bar = renderHook(() => useMade(client, 39, 60_000));
+    await waitFor(() => expect(rail.result.current.loaded).toBe(true));
+    expect(bar.result.current.idle).toHaveLength(1);
+    expect(bar.result.current.main?.id).toBe("main");
+    const cards = [1, 2, 3].map(() => renderHook(() => useMade(client, 39, 0)));
+    expect(cards.every((c) => c.result.current.loaded)).toBe(true);
+    expect(asked).toBe(1);
+    // a chat was seen: every list of sessions is asked again
+    act(() => invalidate(cacheKey(client, "sessions")));
+    await waitFor(() => expect(asked).toBeGreaterThan(1));
+    // an older Gary has no page, and is not asked
+    const old = renderHook(() => useMade({ ...client, base: "http://old.test" } as GaryClient, 37, 60_000));
+    expect(old.result.current.hidden).toBe(true);
   });
 });
