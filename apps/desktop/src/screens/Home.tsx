@@ -5,9 +5,9 @@ import { HomeMemory } from "../components/HomeMemory";
 import { Icon, Spinner } from "../components/Icons";
 import { Quiff } from "../components/Quiff";
 import type { QuiffState } from "../lib/quiff";
-import { AgentPicker, ModelPicker } from "../components/Pickers";
+import { AgentPicker, DestinationPicker, ModelPicker } from "../components/Pickers";
 import { TopBar, uptime } from "../components/Shell";
-import { ATTACH_API, ApiError, ORCHESTRATOR_API, VOICE_API, type PlanWindow, type SessionSummary, type VoiceSettings } from "../lib/api";
+import { ATTACH_API, ApiError, ORCHESTRATORS_API, ORCHESTRATOR_API, VOICE_API, type PlanWindow, type SessionSummary, type VoiceSettings } from "../lib/api";
 import { requestVoice, voiceKey } from "../lib/voice";
 import { handOff, openSettings, routeOf, useGary, type Route } from "../lib/context";
 import { centreOf, pageWave } from "../lib/wave";
@@ -16,6 +16,8 @@ import type { Agent } from "../lib/api";
 import { useCached, useThemeStamp } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
 import { markLabel, markOf, unseen } from "../lib/marks";
+import { loadOrchestrators, ofOrchestrator, orchestratorsNow, useOrchestrators } from "../lib/orchestrators";
+import { usePref } from "../lib/prefs";
 import { cellDate, levelColours } from "../lib/usageMonth";
 import { halfGrid, type YearCell } from "../lib/usageHalf";
 import { PLAN_LABEL, PLAN_REFRESH_MS, PLAN_USAGE_DAYS, PLAN_USAGE_KEY } from "../lib/plan";
@@ -84,10 +86,30 @@ export function Home({ go }: { go: (r: Route) => void }) {
 
   const hello = greeting();
 
-  /** Where Home writes: Gary's one standing chat, the orchestrator, unless another agent is
-   * picked, it is hidden, or this Gary is older. Then a new chat, as before. */
-  const hasMain = (health.api ?? 1) >= ORCHESTRATOR_API && agent.id === "gary";
-  const target = async () => {
+  /** Where the message goes (API 40): the orchestrator chosen here last, or a new chat. One that is
+   * gone, archived or hidden since is a new chat again. */
+  const several = (health.api ?? 1) >= ORCHESTRATORS_API;
+  const orchestrators = useOrchestrators(client, health.api ?? 1, 0, version);
+  const [homeTo, setHomeTo] = usePref("homeTo");
+  const there = orchestrators.list.find((one) => one.id === homeTo?.id);
+  const to = several && homeTo ? (orchestrators.loaded ? (there ?? null) : homeTo) : null;
+
+  /** Where Home writes on a Gary with one orchestrator (API 37 to 39): there, unless another agent
+   * is picked or it is hidden. Then a new chat, as on an older one. */
+  const hasMain = !several && (health.api ?? 1) >= ORCHESTRATOR_API && agent.id === "gary";
+  const target = async (chosen: boolean): Promise<Route & { id: string }> => {
+    if (chosen && to) {
+      // the choice was remembered, and the list has not come yet
+      if (!orchestratorsNow(client).loaded) await loadOrchestrators(client);
+      const now = orchestratorsNow(client);
+      if (!now.loaded) throw new Error(now.error ?? `${to.name} could not be reached.`);
+      if (!now.list.some((one) => one.id === to.id)) throw new Error(`${to.name} is not here any more. Choose where to send this.`);
+      return { name: "orchestrators", id: to.id };
+    }
+    const session = await chat();
+    return { ...routeOf(session), id: session.id } as Route & { id: string };
+  };
+  const chat = async () => {
     if (hasMain) {
       try {
         const main = await client.orchestrator();
@@ -103,6 +125,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
     });
   };
 
+  /** `chosen`: to where the composer sends; a quick action (API 40) is a new chat of its own. */
   const send = async (prompt: string, withFiles = true, from: Element | null = sendButton.current) => {
     const clean = prompt.trim();
     const attachments = withFiles ? pending.ready : [];
@@ -111,8 +134,8 @@ export function Home({ go }: { go: (r: Route) => void }) {
     setError(null);
     const origin = centreOf(from);
     try {
-      const session = await target();
-      handOff(session.id, { text: clean, attachments });
+      const place = await target(withFiles);
+      handOff(place.id, { text: clean, attachments });
       // one wave of pixels rolls out from the button: ahead of it Home, behind it the new chat
       const wave = pageWave(origin, document.querySelector<HTMLElement>(".main"));
       if (withFiles) {
@@ -120,7 +143,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
         pending.clear();
       }
       touch();
-      go(routeOf(session));
+      go(place.name === "gary" ? { name: "gary" } : place);
       wave?.();
     } catch (e) {
       setError((e as Error).message);
@@ -128,7 +151,8 @@ export function Home({ go }: { go: (r: Route) => void }) {
     }
   };
 
-  const all = sessions.data?.sessions ?? [];
+  // the list kept from before an upgrade may still have the orchestrators' sessions
+  const all = (sessions.data?.sessions ?? []).filter((s) => !several || !ofOrchestrator(s));
   const shown = all
     .filter((s) =>
       filter === "all" ? true : filter === "jobs" ? isJobSession(s.title, s.job) : !isJobSession(s.title, s.job),
@@ -160,8 +184,10 @@ export function Home({ go }: { go: (r: Route) => void }) {
                 boxRef={box}
                 rows={2}
                 value={text}
-                placeholder={`Ask ${agent.name}, or give ${agent.id === "gary" ? "him" : "it"} a job …`}
-                ariaLabel={`Ask ${agent.name}`}
+                placeholder={
+                  to ? `Tell ${to.name} what you want done …` : `Ask ${agent.name}, or give ${agent.id === "gary" ? "him" : "it"} a job …`
+                }
+                ariaLabel={to ? `Tell ${to.name}` : `Ask ${agent.name}`}
                 onChange={type}
                 onFiles={canAttach ? pending.add : undefined}
                 menu="down"
@@ -175,7 +201,11 @@ export function Home({ go }: { go: (r: Route) => void }) {
               <div className="prow">
                 <div className="pchips">
                   {canAttach && <AttachButtons onFiles={pending.add} onPaste={() => void pending.paste()} />}
-                  <AgentPicker
+                  {several && (orchestrators.list.length > 0 || to) && (
+                    <DestinationPicker list={orchestrators.list} to={to} onPick={setHomeTo} />
+                  )}
+                  {/* an orchestrator is Gary's, and has a model of its own in its settings */}
+                  {!to && <AgentPicker
                     agents={agents.length ? agents : [agent]}
                     agent={agent}
                     up={false}
@@ -185,8 +215,8 @@ export function Home({ go }: { go: (r: Route) => void }) {
                       setModel(null);
                     }}
                     onManage={() => openSettings(go, "agents")}
-                  />
-                  {chosenModel && (
+                  />}
+                  {!to && chosenModel && (
                     <ModelPicker model={chosenModel} onPick={setModel} className="pc" up={false} />
                   )}
                   {error && <span className="row-note err">{error}</span>}
@@ -198,7 +228,8 @@ export function Home({ go }: { go: (r: Route) => void }) {
                       // voice mode opens inside this tap (sound needs it), in the orchestrator,
                       // or in a new chat when there is none
                       requestVoice(client);
-                      if (hasMain && main) go(routeOf(main));
+                      if (to) go({ name: "orchestrators", id: to.id });
+                      else if (hasMain && main) go(routeOf(main));
                       else go({ name: "chat", id: null, ...(agent.id !== "gary" ? { agent: agent.id } : {}) });
                     }}
                     aria-label="Talk with Gary"

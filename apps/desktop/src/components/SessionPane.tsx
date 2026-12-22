@@ -1,6 +1,8 @@
 /**
- * The sessions beside a chat: search, New chat, and the sessions in groups (Jobs, the ones Gary
- * made, Pinned, then by time: Today, Yesterday, ...), the open one marked. Each row has a menu (the ⋯ button, or a
+ * The sessions beside a chat: search, New chat, and the sessions in groups (Jobs, Pinned, then by
+ * time: Today, Yesterday, ...), the open one marked. The orchestrators and their sessions are not
+ * among them, but a search finds those and says whose they are (below API 40 the sessions Gary made
+ * are a group here). Each row has a menu (the ⋯ button, or a
  * right-click) to rename, pin, fork or delete it; rename edits the title in the row itself, fork
  * opens the new chat, and delete asks there too. While a chat is open, the Claude plan's 5-hour and weekly use sit at its foot.
  * It belongs to Chat; the window itself has no session sidebar.
@@ -8,13 +10,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { GARY_PAGE_API, RENAME_API, SESSIONS_API, type SessionSummary } from "../lib/api";
-import { forgetChat, useGary, type Route } from "../lib/context";
+import { GARY_PAGE_API, ORCHESTRATORS_API, RENAME_API, SESSIONS_API, type SessionSummary } from "../lib/api";
+import { forgetChat, routeOf, useGary, type Route } from "../lib/context";
 import { agentOf, useAgents } from "../lib/agents";
 import { useCached } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
 import { useInFront } from "../lib/front";
 import { markOf, unseen } from "../lib/marks";
+import { ofOrchestrator } from "../lib/orchestrators";
 import { INBOX_SHOWN, ago, groupSessions, sessionTitle, splitInbox, splitMade, splitMain } from "../lib/strings";
 import { FORK_RUNNING, forkOffer } from "../lib/fork";
 import { ChatMark } from "./ChatMark";
@@ -50,6 +53,7 @@ export function SessionPane({
   // an older daemon cannot pin or delete: no menu at all
   const manage = api >= SESSIONS_API;
   const canRename = api >= RENAME_API;
+  const several = api >= ORCHESTRATORS_API;
   const [query, setQuery] = useState("");
   const [shown, setShown] = useState("");
   const [menu, setMenu] = useState<MenuAt | null>(null);
@@ -113,7 +117,7 @@ export function SessionPane({
   }, [menu]);
 
   const sessions: SessionSummary[] = (list.data?.sessions ?? [])
-    .filter((s) => !gone.has(s.id))
+    .filter((s) => !gone.has(s.id) && (shown !== "" || api < ORCHESTRATORS_API || !ofOrchestrator(s)))
     .map((s) => (s.id in pins ? { ...s, pinned: pins[s.id] } : s))
     .map((s) => (s.id in names ? { ...s, title: names[s.id] } : s));
   // the Inbox: job chats a run delivered into, apart from the chats (Pinned ones stay pinned)
@@ -302,7 +306,11 @@ export function SessionPane({
     }
     const state = mark(session);
     const unread = unseen(state);
+    // an orchestrator has its menu in the list of them
+    const menus = manage && !(several && session.orchestrator);
     const byGary = session.made_by === "orchestrator";
+    // a hit of a search from API 40: whose session it is
+    const owner = session.orchestrator_ref?.name ?? (several && session.orchestrator ? "Orchestrator" : null);
     return (
       <div
         key={session.id}
@@ -312,9 +320,10 @@ export function SessionPane({
         data-pinned={session.pinned ? "true" : undefined}
         data-orchestrator={session.orchestrator ? "true" : undefined}
         data-unread={unread ? "true" : undefined}
-        data-made={byGary ? "true" : undefined}
+        data-made={byGary && !owner ? "true" : undefined}
+        data-owner={owner ? "true" : undefined}
         onContextMenu={
-          manage
+          menus
             ? (event) => {
                 event.preventDefault();
                 openMenu(session.id, event.clientX, event.clientY);
@@ -325,13 +334,22 @@ export function SessionPane({
         <button
           className={`srow${session.id === current ? " sel" : ""}${unread ? " unread" : ""}`}
           aria-current={session.id === current ? "true" : undefined}
-          onClick={() => open(session.id)}
+          onClick={() => {
+            onOpen?.();
+            go(ofOrchestrator(session) ? routeOf(session) : { name: "chat", id: session.id });
+          }}
           title={session.snippet ? session.snippet.replace(/[[\]]/g, "") : session.title}
         >
           <ChatMark mark={state} waitingOn={session.waiting_on} />
-          {byGary && <GaryMark />}
+          {byGary && !owner && <GaryMark />}
           <span>{title}</span>
-          {session.agent && (byGary || session.agent !== "gary") && (
+          {owner && (
+            <i className="sowner" data-testid="session-orchestrator">
+              <Icon name="lead" small />
+              <span>{owner}</span>
+            </i>
+          )}
+          {!owner && session.agent && (byGary || session.agent !== "gary") && (
             <i
               className="sagent"
               style={
@@ -346,7 +364,7 @@ export function SessionPane({
           )}
           <em>{ago(session.job ? (session.delivered_at ?? session.updated_at) : session.updated_at)}</em>
         </button>
-        {manage && (
+        {menus && (
           <button
             className="smore"
             aria-label={`More for ${title}`}
@@ -477,7 +495,7 @@ export function SessionPane({
                 Rename
               </button>
             )}
-            {!target.orchestrator && (
+            {!target.orchestrator && !target.orchestrator_ref && (
               <button role="menuitem" onClick={() => void pin(target)} data-testid="session-pin">
                 <Icon name="pin" small />
                 {target.pinned ? "Unpin" : "Pin"}

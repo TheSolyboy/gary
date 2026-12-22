@@ -128,8 +128,8 @@ describe("the panel", () => {
     expect(panelOf(undefined)).toBeNull();
   });
   it("is counted in words", () => {
-    expect(madeSummary({ waiting: [row], working: [], idle: [] })).toEqual({ waits: "1 session waits on you", works: "" });
-    expect(madeSummary({ waiting: [row, row], working: [row], idle: [] })).toEqual({
+    expect(madeSummary({ waiting: [row], working: [] })).toEqual({ waits: "1 session waits on you", works: "" });
+    expect(madeSummary({ waiting: [row, row], working: [row] })).toEqual({
       waits: "2 sessions wait on you",
       works: "1 working",
     });

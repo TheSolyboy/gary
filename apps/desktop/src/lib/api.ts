@@ -56,6 +56,9 @@ export const DELEGATE_BG_API = 36;
 export const ORCHESTRATOR_API = 37;
 /** The orchestrator works through sessions: `made_by`, its panel, Gary's own page. */
 export const GARY_PAGE_API = 38;
+/** Orchestrators: as many as the owner wants, each with its settings and sessions (`/v1/orchestrators`);
+ * their sessions are in no list of chats (`orchestrator_ref` says whose they are). */
+export const ORCHESTRATORS_API = 40;
 
 /** GET /v1/voice and `voice` in /v1/config (API 25). */
 export interface VoiceSettings {
@@ -600,6 +603,8 @@ export interface Status {
   inbox_unread?: number;
   /** How many artifacts there are (API 15). */
   artifacts?: number;
+  /** How many of the orchestrators' sessions wait on the owner (API 40). */
+  orchestrators_waiting?: number;
 }
 
 export interface UsageTotals {
@@ -680,14 +685,46 @@ export interface SessionSummary {
   /** API 38: "orchestrator" for one Gary made, else "owner", "job" or "subagent". */
   made_by?: string;
   delivered_at?: number | null;
-  /** API 37: Gary's one standing chat (docs/design/orchestrator.md). */
+  /** An orchestrator itself (docs/design/orchestrator.md): the one of API 37, or one of several. */
   orchestrator?: boolean;
+  /** API 40: the orchestrator that made this session, null for the rest. */
+  orchestrator_ref?: { id: string; name: string } | null;
   /** API 35: Gary has answered in it, so there is an answer to fork from. */
   answered?: boolean;
   /** A subagent's session names its parent; a dream's or a job's has a kind. */
   parent_id?: string | null;
   kind?: string | null;
 }
+
+/** An orchestrator (API 40): one standing conversation, its settings and its sessions. Its id is
+ * its session's, so everything that works on a chat works on it. */
+export interface Orchestrator {
+  id: string;
+  name: string;
+  archived: boolean;
+  /** Given to it and to every new session it starts. */
+  instructions: string;
+  /** Where its new sessions start; null: Gary's usual place. */
+  folder: string | null;
+  /** The model and effort of its sessions; null: it picks for each piece of work (Auto). */
+  session_model: string | null;
+  session_effort: string | null;
+  /** Its own. */
+  model: string;
+  effort: string | null;
+  counts: { waiting: number; working: number; idle: number; resolved: number };
+  unread: boolean;
+  unread_error: boolean;
+  running: boolean;
+  last_activity: number;
+  /** One line of plain text: what it does now, or the first line of its last answer. */
+  status: string;
+  created_at: number;
+}
+
+export type OrchestratorFields = Partial<
+  Pick<Orchestrator, "name" | "instructions" | "folder" | "session_model" | "session_effort" | "model" | "effort">
+>;
 
 export interface TodoItem {
   content: string;
@@ -949,6 +986,8 @@ export interface Job {
   skills?: string[];
   effort?: string | null;
   deliver?: Delivery;
+  /** API 40: with "main", which orchestrator. */
+  deliver_to?: { id: string; name: string } | null;
   push?: boolean;
   continue?: boolean;
   session_id?: string | null;
@@ -956,8 +995,8 @@ export interface Job {
   running?: boolean;
 }
 
-/** Where a job's results go: its chat in the Inbox, nowhere (kept on the job), or the main thread,
- * the orchestrator (API 37). */
+/** Where a job's results go: its chat in the Inbox, nowhere (kept on the job), or an orchestrator
+ * (API 37; from API 40 `deliver_to` says which). */
 export type Delivery = "inbox" | "silent" | "main";
 
 export interface JobsAnswer {
@@ -988,6 +1027,8 @@ export interface JobFields {
   agent?: string | null;
   push?: boolean;
   deliver?: Delivery;
+  /** With "main" (API 40): the orchestrator's id. */
+  deliver_to?: string;
   continue?: boolean;
   once_at?: number | null;
   timezone?: string;
@@ -1269,6 +1310,29 @@ export class GaryClient {
   /** The sessions Gary made, by state (API 38): lib/made.ts. */
   madeSessions() {
     return this.get<unknown>("/v1/orchestrator/sessions");
+  }
+  /** Every orchestrator (API 40), the last active first, those put away (archived) too. Empty
+   * while the feature is off. */
+  orchestrators() {
+    return this.get<{ orchestrators: Orchestrator[] }>("/v1/orchestrators?archived=1");
+  }
+  createOrchestrator(fields: OrchestratorFields) {
+    return this.request<Orchestrator>("POST", "/v1/orchestrators", fields);
+  }
+  changeOrchestrator(id: string, change: OrchestratorFields & { archived?: boolean }) {
+    return this.request<Orchestrator>("PATCH", `/v1/orchestrators/${enc(id)}`, change);
+  }
+  /** Delete one with its sessions, for good. */
+  deleteOrchestrator(id: string) {
+    return this.request<{ deleted: boolean; sessions: number }>("DELETE", `/v1/orchestrators/${enc(id)}`);
+  }
+  /** Its sessions by state and their artifacts: lib/made.ts. */
+  orchestratorSessions(id: string) {
+    return this.get<unknown>(`/v1/orchestrators/${enc(id)}/sessions`);
+  }
+  /** Put a session an orchestrator made among the resolved, or take it back. */
+  resolveSession(id: string, resolved: boolean) {
+    return this.request<{ resolved: boolean }>("POST", `/v1/sessions/${enc(id)}/resolve`, { resolved });
   }
   /** Delete a session for good (API 12); a running turn is refused with 409. */
   deleteSession(id: string) {

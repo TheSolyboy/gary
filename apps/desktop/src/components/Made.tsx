@@ -1,19 +1,24 @@
-/** Gary's own page (docs/design/orchestrator.md): its head, the cards of what he sends to his
- * sessions and what comes back, the panel of his sessions, and the line over one he made. */
+/** An orchestrator's page (docs/design/orchestrator.md), each one's from API 40, Gary's one before
+ * that: its head, the cards of what it sends to its sessions and what comes back, the panel of its
+ * sessions and their artifacts, and the line over one it made. */
 
 import { useState, type ReactNode } from "react";
 import { agentOf, useAgents } from "../lib/agents";
-import type { Agent } from "../lib/api";
-import { useGary } from "../lib/context";
-import { allMade, madeSummary, useMade, type MadeSession, type MadeState, type MadeWork } from "../lib/made";
+import type { Agent, Orchestrator } from "../lib/api";
+import { kindChip, kindIcon } from "../lib/artifacts";
+import { cacheKey, invalidate } from "../lib/cache";
+import { parseRoute, useGary } from "../lib/context";
+import { allMade, madeSummary, resolvedText, useMade, type MadeSession, type MadeState, type MadeWork } from "../lib/made";
 import { markOf, unseen } from "../lib/marks";
+import { putOrchestrator } from "../lib/orchestrators";
 import { part } from "../lib/parts";
-import { ago } from "../lib/strings";
+import { ago, modelLabel } from "../lib/strings";
 import type { MadeItem } from "../lib/transcript";
 import { ChatMark } from "./ChatMark";
 import { GaryMark } from "./GaryMark";
 import { Icon, Spinner } from "./Icons";
 import { Quiff } from "./Quiff";
+import { RowMenu, RowMore, useRowMenu } from "./RowMenu";
 import type { TurnQuiffState } from "./Transcript";
 
 /** An agent by its colour and name, wherever one of Gary's sessions is named. */
@@ -36,6 +41,13 @@ function WaitIcon({ on }: { on?: string | null }) {
 
 /** A session's state in the panel: the same colours as the mark in the chat list. */
 function StateIcon({ session, seen }: { session: MadeSession; seen: boolean }) {
+  // one that failed waits on the owner too, until he has seen it (API 40)
+  if (session.state === "waiting" && !session.waiting_on)
+    return (
+      <span className="tic err" role="img" aria-label="ended with an error">
+        <Icon name="x" small />
+      </span>
+    );
   if (session.state === "waiting") return <WaitIcon on={session.waiting_on} />;
   if (session.state === "working")
     return (
@@ -63,6 +75,7 @@ export function GaryHead({
   name,
   turn,
   status,
+  onSettings,
 }: {
   made: MadeState;
   name: string;
@@ -70,6 +83,8 @@ export function GaryHead({
   turn?: TurnQuiffState | null;
   /** The words for that: the state and the seconds, or what memory does after it. */
   status?: ReactNode;
+  /** Its settings, behind the gear (API 40). */
+  onSettings?: () => void;
 }) {
   const { waits, works } = madeSummary(made);
   return (
@@ -93,10 +108,27 @@ export function GaryHead({
             </b>
           )}
           {works}
-          {!waits && !works && !turn && "Tell him what you want done. He hands it to a session and reports here."}
+          {!waits &&
+            !works &&
+            !turn &&
+            (onSettings
+              ? "Say what you want done. It goes to a session, and the answer comes here."
+              : "Tell him what you want done. He hands it to a session and reports here.")}
           {status}
         </p>
       </div>
+      {onSettings && (
+        <button
+          {...part("button", "button-icon")}
+          className="tb ggear"
+          aria-label={`${name}: settings`}
+          title="Settings"
+          onClick={onSettings}
+          data-testid="orchestrator-gear"
+        >
+          <Icon name="settings" small />
+        </button>
+      )}
     </header>
   );
 }
@@ -116,7 +148,9 @@ export const goesOut = (item: MadeItem) => item.act === "started" || item.act ==
 export function SessionCards({ rows, openSession }: { rows: MadeItem[]; openSession?: (id: string) => void }) {
   const { client, health } = useGary();
   const agents = useAgents(client, health.api ?? 1);
-  const made = useMade(client, health.api ?? 1, 0);
+  // what is known of them now, without asking: from API 40 the page they are on is in the address
+  const route = parseRoute(window.location.hash);
+  const made = useMade(client, health.api ?? 1, 0, 0, route.name === "orchestrators" ? (route.id ?? null) : null);
   const known = allMade(made);
   return (
     <div className="gcalls glass" {...part("session-cards")} data-testid="made-cards">
@@ -187,32 +221,96 @@ export function MadeStrip({ name, agent, onPage }: { name: string; agent: string
   );
 }
 
+/** Over the conversation of an orchestrator that was put away. */
+export function ArchivedStrip({ one }: { one: Orchestrator }) {
+  const { client } = useGary();
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <div className="gstrip" data-testid="archived-strip">
+      <Icon name="archive" small />
+      <span>{problem ?? "Archived. Its jobs deliver to the Inbox."}</span>
+      <button
+        className="kopen"
+        onClick={() =>
+          client.changeOrchestrator(one.id, { archived: false }).then(
+            (next) => putOrchestrator(client, next),
+            (error: Error) => setProblem(error.message),
+          )
+        }
+        data-testid="bring-back"
+      >
+        Bring back
+      </button>
+    </div>
+  );
+}
+
+/** How many of its sessions' artifacts show before "N more". */
+const ARTIFACTS_SHOWN = 3;
+
+/** What its sessions made, over their groups, the newest first. */
+function MadeArtifacts({ made, open }: { made: MadeState; open: (id: string) => void }) {
+  const [all, setAll] = useState(false);
+  const more = made.artifacts.length - ARTIFACTS_SHOWN;
+  const sessions = allMade(made);
+  return (
+    <section className="ggroup garts" data-testid="made-artifacts" {...part("session-artifacts")}>
+      <h4>
+        Artifacts
+        <i>{made.artifacts.length}</i>
+      </h4>
+      {(all ? made.artifacts : made.artifacts.slice(0, ARTIFACTS_SHOWN)).map((artifact) => {
+        const from = sessions.find((session) => session.id === artifact.session)?.title;
+        return (
+          <button key={artifact.id} className="gart" onClick={() => open(artifact.id)} title={from ? `From ${from}` : undefined} data-testid="made-artifact">
+            <Icon name={kindIcon(artifact.kind)} small />
+            <span className="gst">{artifact.title || "Untitled"}</span>
+            <em>{kindChip(artifact.kind)}</em>
+            <em>{ago(artifact.updated_at)}</em>
+          </button>
+        );
+      })}
+      {more > 0 && (
+        <button className="smorejobs" onClick={() => setAll(!all)} data-testid="artifacts-more">
+          {all ? "Fewer" : `${more} more`}
+        </button>
+      )}
+    </section>
+  );
+}
+
 const GROUPS: [MadeWork, string][] = [
   ["waiting", "Waiting on you"],
   ["working", "Working"],
   ["idle", "Idle"],
+  ["resolved", "Resolved"],
 ];
 
 /** The right panel: his sessions by state, or what else stands beside a chat (its second tab). */
 export function MadePanel({
   made,
   name,
+  several = false,
   current,
   front,
   tab,
   setTab,
   open,
+  openArtifact,
   onClose,
 }: {
   made: MadeState;
   name: string;
-  /** The session in the middle, null for his own chat. */
+  /** API 40: one of several orchestrators; its sessions can be resolved. */
+  several?: boolean;
+  /** The session in the middle, null for its own conversation. */
   current: string | null;
   /** This window is the one in front: what is open in it is seen. */
   front: boolean;
   tab: "sessions" | "context";
   setTab: (tab: "sessions" | "context") => void;
   open: (id: string) => void;
+  openArtifact: (id: string) => void;
   /** Shut the panel, where it is a drawer (a narrow window). */
   onClose: () => void;
 }) {
@@ -224,6 +322,76 @@ export function MadePanel({
   const shown = (session: MadeSession) =>
     !q || `${session.title} ${session.status} ${agentOf(agents, session.agent).name}`.toLowerCase().includes(q);
   const none = !allMade(made).some(shown);
+  const menu = useRowMenu(80);
+  const [showResolved, setShowResolved] = useState(false);
+  const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
+  const target = allMade(made).find((session) => session.id === menu.id);
+  const resolve = async (session: MadeSession) => {
+    menu.close();
+    setProblem(null);
+    try {
+      await client.resolveSession(session.id, session.state !== "resolved");
+      invalidate(cacheKey(client, "sessions"));
+    } catch (error) {
+      setProblem({ id: session.id, text: (error as Error).message });
+    }
+  };
+  const row = (session: MadeSession) => {
+    const state = session.state;
+    const seen = front && session.id === current;
+    const news = unseen(markOf({ unread: session.unread }, seen)) && state === "idle";
+    const agent = agentOf(agents, session.agent);
+    const model = session.model ? modelLabel(session.model) : "";
+    // what one that is at work or waits runs on is worth a line; of the rest the tooltip says it
+    const lively = Boolean(model) && (state === "waiting" || state === "working");
+    const line = state === "resolved" ? resolvedText(session.resolved_by, name) : session.status;
+    const inner = (
+      <button
+        key={session.id}
+        className={`gsrow ${state}${state === "waiting" && !session.waiting_on ? " failed" : ""}${session.id === current ? " sel" : ""}${news ? " unread" : ""}`}
+        aria-current={session.id === current ? "true" : undefined}
+        onClick={() => open(session.id)}
+        data-testid="made-row"
+        {...part("session")}
+      >
+        <StateIcon session={session} seen={seen} />
+        <span className="gst">{session.title || "Untitled"}</span>
+        <em>{ago(session.last_activity)}</em>
+        <span className={`gsl${lively ? " wide" : ""}`} title={session.status}>
+          {line || (session.unread_error ? "It ended with an error" : "")}
+        </span>
+        {lively ? (
+          <span className="gsm" data-testid="made-model">
+            <AgentName agent={agent} />
+            <span>{model}</span>
+          </span>
+        ) : (
+          <span title={model || undefined}>
+            <AgentName agent={agent} />
+          </span>
+        )}
+      </button>
+    );
+    if (!several) return inner;
+    return (
+      <div
+        key={session.id}
+        className={`srow-w gsrow-w${menu.id === session.id ? " menu" : ""}`}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          menu.open(session.id, event.clientX, event.clientY);
+        }}
+      >
+        {inner}
+        <RowMore menu={menu} id={session.id} label={`More for ${session.title || "Untitled"}`} testId="made-more-menu" />
+        {problem?.id === session.id && (
+          <div className="srow-err" role="alert">
+            {problem.text}
+          </div>
+        )}
+      </div>
+    );
+  };
   return (
     <div className={`gpanel${tab === "sessions" ? " full" : ""}`} data-testid="made-panel" {...part("gary-sessions")}>
       <div className="gtop">
@@ -254,37 +422,30 @@ export function MadePanel({
             </label>
           )}
           <div className="glist">
+            {made.artifacts.length > 0 && !q && <MadeArtifacts made={made} open={openArtifact} />}
             {GROUPS.map(([state, title]) => {
               const rows = made[state].filter(shown);
               if (!rows.length) return null;
               return (
                 <section key={state} className={`ggroup ${state}`} data-testid="made-group" data-state={state}>
-                  <h4>
-                    {title}
-                    <i>{rows.length}</i>
-                  </h4>
-                  {rows.map((session) => {
-                    const seen = front && session.id === current;
-                    const news = unseen(markOf({ unread: session.unread }, seen)) && state === "idle";
-                    return (
-                      <button
-                        key={session.id}
-                        className={`gsrow ${state}${session.id === current ? " sel" : ""}${news ? " unread" : ""}`}
-                        aria-current={session.id === current ? "true" : undefined}
-                        onClick={() => open(session.id)}
-                        data-testid="made-row"
-                        {...part("session")}
-                      >
-                        <StateIcon session={session} seen={seen} />
-                        <span className="gst">{session.title || "Untitled"}</span>
-                        <em>{ago(session.last_activity)}</em>
-                        <span className="gsl" title={session.status}>
-                          {session.status}
-                        </span>
-                        <AgentName agent={agentOf(agents, session.agent)} />
-                      </button>
-                    );
-                  })}
+                  {state === "resolved" ? (
+                    <button
+                      className="ofold"
+                      aria-expanded={showResolved || Boolean(q)}
+                      onClick={() => setShowResolved((now) => !now)}
+                      data-testid="made-resolved"
+                    >
+                      <Icon name="chevron" small />
+                      {title}
+                      <i>{rows.length}</i>
+                    </button>
+                  ) : (
+                    <h4>
+                      {title}
+                      <i>{rows.length}</i>
+                    </h4>
+                  )}
+                  {(state !== "resolved" || showResolved || q) && rows.map(row)}
                 </section>
               );
             })}
@@ -295,6 +456,14 @@ export function MadePanel({
             )}
           </div>
         </div>
+      )}
+      {target && (
+        <RowMenu menu={menu} label={target.title || "Untitled"} testId="made-menu">
+          <button role="menuitem" onClick={() => void resolve(target)} data-testid="made-resolve">
+            <Icon name={target.state === "resolved" ? "refresh" : "check"} small />
+            {target.state === "resolved" ? "Reopen" : "Resolve"}
+          </button>
+        </RowMenu>
       )}
     </div>
   );

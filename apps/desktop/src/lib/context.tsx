@@ -104,7 +104,11 @@ export function GaryProvider({
  * view before it had chat) still opens that session's chat. */
 export type Route =
   | { name: "home" }
-  /** Gary's own page (the orchestrator), or one of his sessions opened from it (`#/gary/<id>`). */
+  /** An orchestrator (`#/orchestrators/<id>`; without an id the one opened last), or one of its
+   * sessions beside it (`#/orchestrators/<id>/<session>`). */
+  | { name: "orchestrators"; id?: string | null; session?: string | null }
+  /** Below API 40, Gary's own page (the one orchestrator), or one of his sessions opened from it
+   * (`#/gary/<id>`). A newer Gary sends such a link on to the orchestrator it means. */
   | { name: "gary"; id?: string | null }
   | { name: "chat"; id: string | null; /** A new chat with this agent (`#/chat/@<agent>`). */ agent?: string }
   | { name: "jobs" }
@@ -121,6 +125,8 @@ export type Route =
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(safeDecode);
   switch (parts[0]) {
+    case "orchestrators":
+      return { name: "orchestrators", id: parts[1] ?? null, session: parts[2] ?? null };
     case "gary":
       return { name: "gary", id: parts[1] ?? null };
     case "chat":
@@ -145,9 +151,17 @@ export function parseRoute(hash: string): Route {
   }
 }
 
-/** Where a session opens from a list: the orchestrator has a page of its own (API 38, the level
- * from which every session says who made it). */
-export function routeOf(session: { id: string; orchestrator?: boolean; made_by?: string }): Route {
+/** Where a session opens from a list. An orchestrator has a page of its own, and from API 40 (every
+ * session says whose it is) its sessions open there, beside it. API 38 and 39 (every session says
+ * who made it) have Gary's one page. */
+export function routeOf(session: {
+  id: string;
+  orchestrator?: boolean;
+  made_by?: string;
+  orchestrator_ref?: { id: string } | null;
+}): Route {
+  if (session.orchestrator_ref) return { name: "orchestrators", id: session.orchestrator_ref.id, session: session.id };
+  if (session.orchestrator && session.orchestrator_ref !== undefined) return { name: "orchestrators", id: session.id };
   return session.orchestrator && session.made_by ? { name: "gary" } : { name: "chat", id: session.id };
 }
 
@@ -164,6 +178,10 @@ export function routeHash(route: Route): string {
     if (route.id) return `#/chat/${encodeURIComponent(route.id)}`;
     if (route.agent) return `#/chat/@${encodeURIComponent(route.agent)}`;
     return "#/chat";
+  }
+  if (route.name === "orchestrators") {
+    const path = [route.id, route.id && route.session].filter(Boolean).map((id) => `/${encodeURIComponent(id as string)}`);
+    return `#/orchestrators${path.join("")}`;
   }
   if (route.name === "gary") return route.id ? `#/gary/${encodeURIComponent(route.id)}` : "#/gary";
   if (route.name === "memory" && route.session) {

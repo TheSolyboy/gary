@@ -189,7 +189,8 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `server` | The server and whether it answers, in the top bar. |
 | `screen` | The screen shown (with one of the screen-* names below). |
 | `screen-home` | Home. |
-| `screen-gary` | Gary's own page (a chat too, with his sessions beside it). |
+| `screen-orchestrators` | Orchestrators: the list of them, a conversation (a chat too), and its sessions. |
+| `screen-gary` | The same screen by its older name. |
 | `screen-chat` | A chat. |
 | `screen-jobs` | Jobs. |
 | `screen-skills` | Skills. |
@@ -207,7 +208,7 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `home-memory` | Home's band about memory. |
 | `chat-columns` | A chat's columns, side by side: the list of chats, the chat, the side panel. |
 | `sessions` | The list of chats beside a chat. |
-| `session` | One chat in that list, or one of Gary's sessions on his page. |
+| `session` | One chat in that list, or one of an orchestrator's sessions in its panel. |
 | `session-mark` | The mark at the left of a chat's row: waiting, working, finished and not seen, an error. |
 | `new-chat` | The New chat button. |
 | `transcript` | A chat's messages, scrolling. |
@@ -217,9 +218,12 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `message-head` | The name and the model above an answer. |
 | `bubble` | The bubble your words are in. |
 | `avatar` | Gary's portrait beside an answer. |
-| `gary-head` | The top of Gary's own page: him, his name and what his sessions need. |
-| `gary-sessions` | Gary's sessions on the right of his page, by state. |
-| `session-cards` | What Gary sent to his sessions, or what came back from them, in his chat. |
+| `orchestrators` | The list of orchestrators beside a conversation. |
+| `orchestrator` | One orchestrator in that list. |
+| `gary-head` | The top of an orchestrator's conversation: Gary, its name and what its sessions need. |
+| `gary-sessions` | An orchestrator's sessions on the right, by state. |
+| `session-artifacts` | The artifacts those sessions made, over them. |
+| `session-cards` | What an orchestrator sent to its sessions, or what came back from them, in its conversation. |
 | `live` | Gary at work, under the newest answer: the mascot and what he is doing. |
 | `tool-group` | A run of tool calls, in one panel. |
 | `tool` | One tool call's row. |
@@ -238,6 +242,7 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `table` | A table of rows (recent sessions, jobs). |
 | `palette` | Ctrl K: go to a screen or a session. |
 | `menu` | A menu that pops up (the pickers', a session's). |
+| `dialog` | A dialog over the window (a new orchestrator, its settings). |
 | `button` | Any button of the app's kinds below. |
 | `button-primary` | The main action of a place (New chat, Send, Use, Save). |
 | `button-danger` | An action that removes or stops something. |
@@ -447,6 +452,10 @@ that nothing reaches the daemon before the answer or after Cancel.
 | Chat | Approve / Deny (a chat's, a subagent's, voice mode's) | runs a tool call | zone: hold, place and ink checked |
 | Chat | a secret's Send / Cancel | gives Gary a value once | zone: click, place and ink checked |
 | Chat | a chat's Delete | deletes it, its subagents' chats, uploads; stops its processes | asks (click) |
+| Orchestrators | Delete (the row's menu, its settings) | deletes it, its conversation and every session it made; stops what runs there | asks (click), after the dialog that says how many sessions go |
+| Orchestrators | Archive, Bring back | hides it and stops what runs in its sessions | none needed: nothing is lost, and it can be brought back |
+| Orchestrators | New orchestrator, its instructions, folder and models | words in the prompt, where sessions start, which model answers | none needed: the owner types them, and none of them changes approvals or the sandbox |
+| Orchestrators | a session's Resolve, Reopen | moves it between groups in the panel | none needed |
 | Chat | a process's Stop | kills a background process | asks (click) |
 | Chat | a question's answer (a choice, an own answer, "Let Gary decide") | words to the model, and a refusal turned into consent if a button is relabelled | zone: the question is asked in Gary's own card, click, place and ink checked |
 | Chat | a next-step button | sends the step's prompt as the owner's message | asks (click): Gary's card shows the exact message first |

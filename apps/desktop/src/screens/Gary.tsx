@@ -1,10 +1,11 @@
-/** Gary's own page: his standing chat (the orchestrator) or one of his sessions in the middle, and
- * his sessions on the right. It is the Chat screen with another head and another side panel. */
+/** Gary's own page on a Gary with one orchestrator (API 38 and 39): his standing chat or one of his
+ * sessions in the middle, and his sessions on the right. It is the Chat screen with another head
+ * and another side panel. From API 40 an old link here goes on to the orchestrator it means. */
 
 import { useEffect, useState } from "react";
 import { TopBar } from "../components/Shell";
-import { ApiError, GARY_PAGE_API } from "../lib/api";
-import { openSettings, useGary, type Route } from "../lib/context";
+import { ApiError, GARY_PAGE_API, ORCHESTRATORS_API } from "../lib/api";
+import { openSettings, routeHash, routeOf, useGary, type Route } from "../lib/context";
 import { useMade } from "../lib/made";
 import { part } from "../lib/parts";
 import { Chat } from "./Chat";
@@ -17,7 +18,7 @@ export function GaryPage({ id, go }: { id: string | null; go: (r: Route) => void
   const [why, setWhy] = useState<string | null>(null);
   // it is made when it is first needed (after it was deleted, say)
   useEffect(() => {
-    if (known || api < GARY_PAGE_API) return;
+    if (known || api < GARY_PAGE_API || api >= ORCHESTRATORS_API) return;
     let gone = false;
     client.orchestrator().then(
       (session) => !gone && setAsked(session.id),
@@ -31,6 +32,21 @@ export function GaryPage({ id, go }: { id: string | null; go: (r: Route) => void
       gone = true;
     };
   }, [client, api, known]);
+
+  useEffect(() => {
+    if (api < ORCHESTRATORS_API) return;
+    const to = (route: Route) => window.location.replace(routeHash(route));
+    if (!id) return to({ name: "orchestrators" });
+    let gone = false;
+    client.session(id).then(
+      (session) => !gone && to(routeOf(session)),
+      () => !gone && to({ name: "orchestrators" }),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [client, api, id]);
+  if (api >= ORCHESTRATORS_API) return <TopBar crumbs={<b>Orchestrators</b>} />;
 
   const main = known ?? asked;
   if (main) return <Chat id={id ?? main} page={{ main }} go={go} />;

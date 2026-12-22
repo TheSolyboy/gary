@@ -9972,5 +9972,401 @@ html[data-shape="square"] :is(.ab, .gen, .tb, .pill, .hold) {
     font-size: 26px;
   }
 }
+
+/* Orchestrators: the list of them on the left, as beside a chat, one's conversation in the middle,
+   its sessions on the right */
+.cgrid.gpage.opage {
+  grid-template-columns: 232px minmax(0, 1fr) 316px;
+  gap: 18px;
+}
+.cgrid.gpage.opage.art-on {
+  grid-template-columns: 232px minmax(0, var(--chat-fr, 0.55fr)) 10px minmax(0, var(--art-fr, 0.45fr));
+  gap: 8px 10px;
+}
+.srow.orow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 7px;
+  padding-top: 7px;
+  padding-bottom: 8px;
+}
+.srow.orow > .on {
+  line-height: 1.35; /* room for the tails: overflow is hidden */
+  font-weight: 500;
+}
+.srow.orow > .os {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  color: var(--mut);
+}
+.srow.orow.sel > .os {
+  color: var(--txt-soft);
+}
+.owaits {
+  min-width: 17px;
+  padding: 0 5px;
+  border-radius: calc(6px * var(--rk));
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  color: var(--on-o);
+  background: linear-gradient(180deg, var(--o2), var(--o-end));
+}
+.orow-w > .smore,
+.gsrow-w > .smore {
+  top: 6px;
+  margin-top: 0;
+}
+.srow-w.orow-w:hover > .srow .owaits,
+.srow-w.orow-w.menu > .srow .owaits {
+  visibility: hidden;
+}
+.oarch {
+  margin-top: 12px;
+}
+/* a group's heading that opens and shuts it */
+.ofold {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  border-radius: calc(7px * var(--rk));
+  background: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mut);
+}
+.ofold:hover {
+  color: var(--txt);
+}
+.ofold .ic {
+  width: 11px;
+  height: 11px;
+  transition: transform 0.15s ease;
+}
+.ofold[aria-expanded="true"] .ic {
+  transform: rotate(90deg);
+}
+:root[data-motion="reduced"] .ofold .ic {
+  transition: none;
+}
+.ofold i {
+  font-family: var(--dot);
+  font-size: 15px;
+  font-style: normal;
+  font-weight: 900;
+  letter-spacing: 0;
+}
+.ggroup + .ggroup > .ofold {
+  margin-top: 8px;
+}
+.ghead .gtitle {
+  flex: 1;
+}
+.ghead .ggear {
+  flex: none;
+  align-self: center;
+}
+.crumb-back > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* its panel: the menu of a row, what a session runs on, the artifacts */
+.gsrow-w:hover > .gsrow > em,
+.gsrow-w.menu > .gsrow > em {
+  visibility: hidden;
+}
+.gsrow .gsl.wide {
+  grid-column: 2 / -1;
+}
+.gsm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  grid-column: 2 / -1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--mut);
+}
+.gsrow .gsm .gagent {
+  flex: none;
+  align-self: center;
+}
+.gsm > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gsrow.sel .gsm {
+  color: var(--txt-soft);
+}
+.gsrow.waiting.failed .gsl {
+  color: var(--err-text);
+}
+.gsrow.resolved .gst {
+  font-weight: 400;
+  color: var(--txt-low);
+}
+.gart {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: calc(9px * var(--rk));
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--txt);
+}
+.gart:hover {
+  background: rgba(var(--hi-rgb), 0.035);
+}
+.gart .ic {
+  justify-self: center;
+  color: var(--o2);
+}
+.gart em {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-style: normal;
+  color: var(--mut);
+}
+
+/* whose session a hit of the search is */
+.srow-w[data-owner] > .srow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 3px 7px;
+}
+.sowner {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  grid-row: 2;
+  grid-column: 2 / -1;
+  min-width: 0;
+  font-size: 11px;
+  font-style: normal;
+  color: var(--mut);
+}
+.srow .sowner span {
+  flex: 0 1 auto;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.sowner .ic {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  color: var(--o2);
+}
+
+/* the page while there is none */
+.ogrid {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+}
+.ogrid.listed {
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 18px;
+}
+.oempty {
+  max-width: 460px;
+  padding: 0 16px 60px;
+}
+.oempty > .ic {
+  width: 34px;
+  height: 34px;
+  color: var(--o2);
+}
+.oempty p {
+  line-height: 1.55;
+}
+.oempty .gen {
+  margin-top: 12px;
+}
+
+/* where Home's message goes */
+.dest > span {
+  max-width: 180px;
+  overflow: hidden;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+}
+.dest > .ic:first-child {
+  color: var(--o2);
+}
+
+/* a dialog over the window */
+.dlg-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 8vh 12px 12px;
+  background: rgba(var(--deep-rgb), 0.55);
+}
+.dlg {
+  display: flex;
+  flex-direction: column;
+  width: min(480px, 100%);
+  max-height: min(84vh, calc(100dvh - 8vh - 12px - var(--kb, 0px)));
+  padding: 16px 18px 18px;
+  overflow-y: auto;
+  border-radius: calc(16px * var(--rk-card));
+  background: linear-gradient(180deg, var(--pop-top), var(--pop-end));
+  box-shadow:
+    inset 0 1px 0 rgba(var(--hl-rgb), 0.07),
+    0 0 0 1px var(--line2),
+    0 30px 80px -20px var(--shade);
+}
+.dlg.wide {
+  width: min(580px, 100%);
+}
+.dlg:focus {
+  outline: none;
+}
+.dlg > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.dlg > header h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+  color: var(--hi);
+}
+.dlg p {
+  margin: 0 0 10px;
+  line-height: 1.5;
+  color: var(--txt-soft);
+}
+.dlg p.hint {
+  font-size: 11.5px;
+  color: var(--mut);
+}
+.dlg .field .finput {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+}
+.dlg .field .finput.mono {
+  font-family: var(--mono);
+}
+.dlg .field textarea.finput.prompt {
+  height: auto;
+  min-height: 96px;
+  max-height: 40vh;
+  margin-top: 0;
+  line-height: 1.5;
+}
+.dlg .field label i {
+  margin-left: 4px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--mut);
+}
+.dlg .flabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--txt-soft);
+}
+.dlg .field .hint,
+.dlg .hint {
+  font-size: 11.5px;
+  color: var(--mut);
+}
+.dlg .hint.bad {
+  color: var(--err-text);
+}
+.dlg .hint.good {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ok-text);
+}
+.dlg .ssub {
+  margin-top: 20px;
+}
+.dlg .acts {
+  align-items: center;
+  margin-top: 16px;
+}
+.dlg .row-note.err {
+  color: var(--err-text);
+}
+.dlg-foot {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 1180px) {
+  .cgrid.gpage.opage {
+    grid-template-columns: 212px minmax(0, 1fr) 280px;
+    gap: 16px;
+  }
+}
+@media (max-width: 1000px) {
+  .win .cgrid.gpage.opage {
+    position: static;
+    grid-template-columns: 212px minmax(0, 1fr);
+  }
+  .win .cgrid.gpage.opage.art-on {
+    grid-template-columns: 212px minmax(0, var(--chat-fr, 0.55fr)) 10px minmax(0, var(--art-fr, 0.45fr));
+  }
+  .win .cgrid.gpage.opage > .spane {
+    display: flex;
+  }
+}
+@media (max-width: 760px) {
+  .win .cgrid.gpage.opage,
+  .win .cgrid.gpage.opage.art-on,
+  .win .ogrid.listed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .win .ogrid.listed > .spane {
+    order: 2;
+  }
+  .dlg-wrap {
+    padding: max(12px, env(safe-area-inset-top)) 8px 8px;
+  }
+  .dlg,
+  .dlg.wide {
+    width: 100%;
+    max-height: calc(100dvh - 20px - env(safe-area-inset-top) - var(--kb, 0px));
+  }
+  /* 16px: Safari on the iPhone zooms into a smaller field */
+  .dlg .field .finput {
+    height: 42px;
+    font-size: 16px;
+  }
+}
 }
 /* end of @layer app */

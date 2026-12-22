@@ -16,9 +16,12 @@ export interface Prefs {
   visualizer: string;
   /** Voice mode: talking over Gary stops him (off: only a tap, Space or Esc do). */
   bargeIn: boolean;
+  /** Where Home's composer sends: an orchestrator (with its name, to show before the list is
+   * there), or null for a new chat. */
+  homeTo: { id: string; name: string } | null;
 }
 
-const DEFAULTS: Prefs = { toolsOpen: false, railOpen: false, artifactShare: 0.45, visualizer: "ember", bargeIn: false };
+const DEFAULTS: Prefs = { toolsOpen: false, railOpen: false, artifactShare: 0.45, visualizer: "ember", bargeIn: false, homeTo: null };
 const KEY = "gary.prefs";
 
 let cached: Prefs | null = null;

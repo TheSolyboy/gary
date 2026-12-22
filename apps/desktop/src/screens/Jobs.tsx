@@ -11,12 +11,13 @@ import { Icon, Spinner } from "../components/Icons";
 import { Markdown } from "../components/Markdown";
 import { ModelPicker } from "../components/Pickers";
 import { TopBar } from "../components/Shell";
-import { ORCHESTRATOR_API, type Job, type JobFields, type JobKind, type JobRun, type JobsAnswer } from "../lib/api";
+import { ORCHESTRATORS_API, ORCHESTRATOR_API, type Job, type JobFields, type JobKind, type JobRun, type JobsAnswer } from "../lib/api";
 import { agentOf, useAgents } from "../lib/agents";
 import { useGary, type Route } from "../lib/context";
 import { describeCron, looksLikeCron } from "../lib/cron";
 import { useCached, useTicker } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
+import { useOrchestrators } from "../lib/orchestrators";
 import { ago, deliveryText, duration, homePath, modelLabel, until } from "../lib/strings";
 import { part } from "../lib/parts";
 import { runsScript, runsUnboxed } from "../lib/jobkind";
@@ -453,7 +454,7 @@ function JobCard({
       <div className="kv">
         <span>Delivers to</span>
         <b>
-          {deliveryText(job.deliver)}
+          {deliveryText(job.deliver, job.deliver_to)}
           {job.continue ? ", one chat" : ""}
         </b>
       </div>
@@ -623,7 +624,12 @@ function JobEditor({
   onSaved: (job: Job) => void;
 }) {
   const { client, status, health } = useGary();
-  const hasMain = (health.api ?? 1) >= ORCHESTRATOR_API;
+  const several = (health.api ?? 1) >= ORCHESTRATORS_API;
+  const hasMain = !several && (health.api ?? 1) >= ORCHESTRATOR_API;
+  const { list: inUse } = useOrchestrators(client, health.api ?? 1, 0);
+  // the one it delivers to now stays a choice when it was archived
+  const kept = job?.deliver_to;
+  const orchestrators = kept && !inUse.some((one) => one.id === kept.id) ? [...inUse, kept] : inUse;
   const [fields, setFields] = useState<JobFields>({
     name: job?.name ?? "",
     schedule: job && job.schedule !== "once" ? job.schedule : "0 7 * * *",
@@ -636,6 +642,7 @@ function JobEditor({
     agent: job?.agent ?? null,
     push: job?.push ?? true,
     deliver: job?.deliver ?? "inbox",
+    ...(job?.deliver === "main" && job.deliver_to ? { deliver_to: job.deliver_to.id } : {}),
     continue: job?.continue ?? false,
     once_at: job?.once_at ?? null,
   });
@@ -662,6 +669,7 @@ function JobEditor({
         once_at: once ? fields.once_at : null,
         cwd: fields.cwd.trim(),
       };
+      if (body.deliver !== "main") delete body.deliver_to;
       // a script that will now run outside the sandbox (a new one, or another script): Gary asks
       // in his own card first while a theme's stylesheet is worn (Guard.tsx)
       const unboxed = runsUnboxed(fields);
@@ -862,7 +870,21 @@ function JobEditor({
             />
             To the Inbox
           </label>
-          {(hasMain || fields.deliver === "main") && (
+          {several &&
+            orchestrators.map((one) => (
+              <label key={one.id} title={`${one.name} gets the result in its conversation and decides whether to write to you`}>
+                <input
+                  type="checkbox"
+                  checked={fields.deliver === "main" && fields.deliver_to === one.id}
+                  onChange={(e) =>
+                    setFields({ ...fields, deliver: e.target.checked ? "main" : "inbox", deliver_to: e.target.checked ? one.id : undefined })
+                  }
+                  data-testid="job-to-orchestrator"
+                />
+                To {one.name}
+              </label>
+            ))}
+          {!several && (hasMain || fields.deliver === "main") && (
             <label title="Gary gets the result in his main thread and decides whether to write to you">
               <input
                 type="checkbox"

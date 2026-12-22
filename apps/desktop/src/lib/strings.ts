@@ -156,10 +156,10 @@ export function splitMain<T extends { orchestrator?: boolean }>(sessions: T[]): 
   return { main, rest: main ? sessions.filter((session) => session !== main) : sessions };
 }
 
-/** Where a job's results go, said on its card. */
-export function deliveryText(deliver?: string): string {
+/** Where a job's results go, said on its card; `to`: which orchestrator (API 40). */
+export function deliveryText(deliver?: string, to?: { name: string } | null): string {
   if (deliver === "silent") return "kept on the job (failures to the Inbox)";
-  return deliver === "main" ? "the orchestrator" : "the Inbox";
+  return deliver === "main" ? (to?.name ?? "the orchestrator") : "the Inbox";
 }
 
 /** How many Inbox rows show before "N more". */

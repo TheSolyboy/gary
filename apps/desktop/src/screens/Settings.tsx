@@ -35,6 +35,7 @@ import {
   ATTACH_API,
   MEMORY_EDIT_API,
   MIN_API,
+  ORCHESTRATORS_API,
   VOICE_MODEL_API,
   VOICE_FOUR_API,
   VOICE_THREE_API,
@@ -665,8 +666,8 @@ const IDLE_MINUTES = [5, 10, 30, 60];
 const withValue = (steps: number[], value: number) =>
   steps.includes(value) ? steps : [...steps, value].sort((a, b) => a - b);
 
-/** The orchestrator (docs/design/orchestrator.md): shown or hidden, and when it is compacted
- * while nobody uses it. */
+/** Orchestrators (docs/design/orchestrator.md): shown or hidden, and when one is compacted while
+ * nobody uses it, the same for all. Below API 40 there is one. */
 function OrchestratorSettings({
   settings,
   change,
@@ -674,6 +675,7 @@ function OrchestratorSettings({
   settings: NonNullable<ConfigState["orchestrator"]>;
   change: (changes: Record<string, unknown>) => Promise<void>;
 }) {
+  const several = (useGary().health.api ?? 1) >= ORCHESTRATORS_API;
   const choice = (label: string, field: "compact_at" | "idle_minutes", steps: number[], name: (n: number) => string) => (
     <div className="seg" role="radiogroup" aria-label={label} data-testid={`orchestrator-${field}`}>
       {withValue(steps, settings[field]).map((n) => (
@@ -692,13 +694,22 @@ function OrchestratorSettings({
   return (
     <>
       <h3 className="ssub" id="orchestrator">
-        Orchestrator
-        <Info text="Gary's one standing chat. He hands work to subagents from it, keeps the overview, and writes there himself when something is worth telling. Hidden, it is in no list, Home starts a new chat, and nothing in it reaches your phone. Nothing is deleted." />
+        {several ? "Orchestrators" : "Orchestrator"}
+        <Info
+          text={
+            several
+              ? "One for each project: a standing conversation that hands the work to sessions of its own, keeps the overview, and writes to you when something is worth telling. Each has its own settings on its page. Hidden, they are in no list, and nothing in them reaches your phone. Nothing is deleted."
+              : "Gary's one standing chat. He hands work to subagents from it, keeps the overview, and writes there himself when something is worth telling. Hidden, it is in no list, Home starts a new chat, and nothing in it reaches your phone. Nothing is deleted."
+          }
+        />
       </h3>
-      <Row label="Show the orchestrator" hint="Gary's own page in the side bar, and where Home writes.">
+      <Row
+        label={several ? "Show orchestrators" : "Show the orchestrator"}
+        hint={several ? "In the side bar, and among the places Home can send to." : "Gary's own page in the side bar, and where Home writes."}
+      >
         <Switch
           on={settings.enabled}
-          label="Show the orchestrator"
+          label={several ? "Show orchestrators" : "Show the orchestrator"}
           onChange={(on) => void change({ orchestrator: { enabled: on } })}
           testId="orchestrator-enabled"
         />

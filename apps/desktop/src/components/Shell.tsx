@@ -7,10 +7,11 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { GARY_PAGE_API, THEMES_API, VOICE_API, type SessionSummary } from "../lib/api";
+import { GARY_PAGE_API, ORCHESTRATORS_API, THEMES_API, VOICE_API, type SessionSummary } from "../lib/api";
 import { lastChat, parseRoute, routeOf, useGary, type Route } from "../lib/context";
 import { markOf } from "../lib/marks";
 import { useMade, type MadeState } from "../lib/made";
+import { ofOrchestrator, useOrchestrators, waitingIn } from "../lib/orchestrators";
 import { requestVoice } from "../lib/voice";
 import { useCached } from "../lib/hooks";
 import { useInFront } from "../lib/front";
@@ -65,12 +66,15 @@ export interface Place {
   label: string;
 }
 
-/** The screens, in the order the rail and the bottom bar show them. Themes and Gary's own page
- * only from the API level that has them, and his page (under his name) not while it is hidden. */
+/** The screens, in the order the rail and the bottom bar show them. Themes and Orchestrators only
+ * from the API level that has them, and Orchestrators (`gary`: what it is called; below API 40
+ * Gary's one page, under his name) not while the feature is off. */
 export function places(api = THEMES_API, gary: string | null = null): Place[] {
   return [
     { route: { name: "home" }, icon: "home", label: "Home" },
-    ...(gary && api >= GARY_PAGE_API ? [{ route: { name: "gary" } as Route, icon: "lead", label: gary }] : []),
+    ...(gary && api >= GARY_PAGE_API
+      ? [{ route: { name: api >= ORCHESTRATORS_API ? "orchestrators" : "gary" } as Route, icon: "lead", label: gary }]
+      : []),
     { route: { name: "chat", id: lastChat() }, icon: "chat", label: "Chat" },
     { route: { name: "jobs" }, icon: "jobs", label: "Jobs" },
     { route: { name: "skills" }, icon: "skills", label: "Skills" },
@@ -103,7 +107,7 @@ function RailButton({
   count?: number | null;
   /** The number is of sessions that wait on the owner: said in words, and it stands out. */
   waits?: boolean;
-  /** Something there has not been seen (Gary's own page). */
+  /** Something there has not been seen (Orchestrators). */
   mark?: ReactNode;
   go: (r: Route) => void;
   dot?: "ok" | "err";
@@ -136,13 +140,30 @@ function RailButton({
   );
 }
 
-/** The screens with Gary's own page among them, how many of his sessions wait on the owner, and
- * the mark of the page itself (he works there, or wrote something not seen yet). */
+const LEADS = ["orchestrators", "gary"];
+/** Orchestrators, or Gary's one page below API 40. */
+const isLead = (place: Place) => LEADS.includes(place.route.name);
+
+/** The screens with Orchestrators among them, how many of their sessions wait on the owner, and
+ * the mark of the screen itself (one works, or wrote something not seen yet). */
 function useGaryPlace(route: Route): { all: Place[]; waits: number; mainMark: ReactNode } {
   const { client, health, version } = useGary();
   const front = useInFront();
-  const made: MadeState = useMade(client, health.api ?? 1, 12_000, version);
-  const all = places(health.api, made.hidden ? null : (made.main?.title || "Gary"));
+  const api = health.api ?? 1;
+  const several = api >= ORCHESTRATORS_API;
+  const orchestrators = useOrchestrators(client, api, 12_000, version);
+  const made: MadeState = useMade(client, api, several ? 0 : 12_000, version);
+  if (several) {
+    const { list, off } = orchestrators;
+    // the one whose conversation is open here is seen
+    const seen = front && route.name === "orchestrators" && !route.session ? route.id : null;
+    const marks = list.map((one) =>
+      markOf({ running: one.running || one.counts.working > 0, unread: one.unread, unread_error: one.unread_error }, one.id === seen),
+    );
+    const mark = (["error", "new", "run"] as const).find((state) => marks.includes(state));
+    return { all: places(api, off ? null : "Orchestrators"), waits: waitingIn(list), mainMark: mark ? <ChatMark mark={mark} /> : null };
+  }
+  const all = places(api, made.hidden ? null : (made.main?.title || "Gary"));
   const open = route.name === "gary" && !route.id;
   const mark = made.main ? markOf(made.main, open && front) : "";
   return {
@@ -175,6 +196,7 @@ function Rail({
   const settings = all[all.length - 1];
   const counts: Record<string, number | null | undefined> = {
     gary: waits || null,
+    orchestrators: waits || null,
     jobs: status?.jobs,
     skills: status?.skills,
     memory: memory.data?.total,
@@ -212,8 +234,8 @@ function Rail({
             place={place}
             current={route.name === place.route.name}
             count={counts[place.route.name]}
-            waits={place.route.name === "gary"}
-            mark={place.route.name === "gary" && !waits ? mainMark : undefined}
+            waits={isLead(place)}
+            mark={isLead(place) && !waits ? mainMark : undefined}
             go={go}
           />
         ))}
@@ -258,7 +280,7 @@ function TabBar({ route, go }: { route: Route; go: (r: Route) => void }) {
         >
           <Icon name={place.icon} small />
           <span>{place.label}</span>
-          {place.route.name === "gary" &&
+          {isLead(place) &&
             (waits ? (
               <em className="tbn" aria-label={`${waits} waiting on you`}>
                 {waits}
@@ -293,7 +315,11 @@ function Palette({
   onClose: () => void;
 }) {
   const { client, health, version } = useGary();
-  const hidden = useMade(client, health.api ?? 1, 0, version).hidden;
+  const api = health.api ?? 1;
+  const several = api >= ORCHESTRATORS_API;
+  const alone = useMade(client, api, 0, version).hidden;
+  const { list: orchestrators, off } = useOrchestrators(client, api, 0, version);
+  const hidden = several ? off : alone;
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<SessionSummary[] | null>(null);
   const [at, setAt] = useState(0);
@@ -316,7 +342,7 @@ function Palette({
 
   const choices = useMemo<Choice[]>(() => {
     const q = query.trim().toLowerCase();
-    const screens: Choice[] = places(health.api, hidden ? null : "Gary").map((place) => ({
+    const screens: Choice[] = places(health.api, hidden ? null : several ? "Orchestrators" : "Gary").map((place) => ({
       key: `screen:${place.label}`,
       icon: place.icon,
       label: place.label,
@@ -339,27 +365,37 @@ function Palette({
         icon: "mic",
         label: "Talk with Gary",
         hint: "voice mode",
-        route: here.name === "chat" || here.name === "gary" ? here : { name: "chat", id: null },
+        route: here.name === "chat" || here.name === "gary" || (here.name === "orchestrators" && here.id) ? here : { name: "chat", id: null },
         act: () => requestVoice(client),
       });
     }
-    const sessions: Choice[] = (found ?? []).map((session) => ({
+    // each orchestrator by its name; a search finds their sessions, which say whose they are
+    const leads: Choice[] = orchestrators.map((one) => ({
+      key: `orchestrator:${one.id}`,
+      icon: "lead",
+      label: one.name,
+      hint: "orchestrator",
+      route: { name: "orchestrators", id: one.id },
+      mark: one.unread ? <ChatMark mark={one.unread_error ? "error" : "new"} /> : null,
+    }));
+    const listed = (found ?? []).filter((session) => !several || !(session.orchestrator || (!q && ofOrchestrator(session))));
+    const sessions: Choice[] = listed.map((session) => ({
       key: `session:${session.id}`,
       icon: isJobSession(session.title, session.job) ? "jobs" : "chat",
       label: sessionTitle(session.title, session.id),
-      hint: session.snippet ? session.snippet.replace(/[[\]]/g, "") : undefined,
+      hint: session.orchestrator_ref ? session.orchestrator_ref.name : session.snippet ? session.snippet.replace(/[[\]]/g, "") : undefined,
       route: routeOf(session),
       mark: markOf(session) && markOf(session) !== "job" ? (
         <ChatMark mark={markOf(session)} waitingOn={session.waiting_on} />
       ) : null,
     }));
     return [
-      ...screens.filter(
+      ...[...screens, ...leads].filter(
         (choice) => !q || choice.label.toLowerCase().includes(q),
       ),
       ...sessions,
     ];
-  }, [query, found, health.api, client, hidden]);
+  }, [query, found, health.api, client, hidden, several, orchestrators]);
 
   useEffect(() => setAt(0), [query]);
 
@@ -615,7 +651,7 @@ export function Shell({
     <div className={`win${railOpen ? " rail-open" : ""}`} {...part("window")}>
       <Backdrop />
       <Rail route={route} go={go} open={railOpen} setOpen={setRailOpen} />
-      <main className="main" data-part={`screen screen-${route.name}`}>
+      <main className="main" data-part={`screen screen-${route.name}${route.name === "orchestrators" ? " screen-gary" : ""}`}>
         {children}
       </main>
       <TabBar route={route} go={go} />

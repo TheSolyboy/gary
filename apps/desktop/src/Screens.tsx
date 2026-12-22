@@ -6,6 +6,7 @@ import { useRoute } from "./lib/context";
 import { Chat } from "./screens/Chat";
 import { GaryPage } from "./screens/Gary";
 import { Home } from "./screens/Home";
+import { Orchestrators } from "./screens/Orchestrators";
 import { Jobs } from "./screens/Jobs";
 import { Learning } from "./screens/Learning";
 import { MemoryScreen } from "./screens/Memory";
@@ -29,6 +30,7 @@ export function Screens({
   return (
     <Shell route={route} go={go}>
       {route.name === "home" && <Home go={go} />}
+      {route.name === "orchestrators" && <Orchestrators id={route.id ?? null} session={route.session ?? null} go={go} />}
       {route.name === "gary" && <GaryPage id={route.id ?? null} go={go} />}
       {route.name === "chat" && <Chat id={route.id} agent={route.agent} go={go} />}
       {route.name === "settings" && (

@@ -24,9 +24,9 @@ function namesInApp(): Set<string> {
     }
     for (const attr of text.matchAll(/data-part="([^"]*)"/g)) attr[1].split(/\s+/).forEach((n) => n && names.add(n));
   }
-  // <main data-part={`screen screen-${route.name}`}>: one per route the Shell can show
+  // <main data-part=...>: one per route the Shell can show
   const shell = readFileSync(join(SRC, "components/Shell.tsx"), "utf8");
-  expect(shell).toContain("data-part={`screen screen-${route.name}`}");
+  expect(shell).toContain("`screen screen-${route.name}");
   names.add("screen");
   const routes = readFileSync(join(SRC, "lib/context.tsx"), "utf8");
   const shown = [...routes.matchAll(/name: "([a-z]+)"/g)].map((m) => m[1]);

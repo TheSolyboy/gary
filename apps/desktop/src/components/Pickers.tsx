@@ -9,7 +9,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import type { Agent, MemoryBank, Models } from "../lib/api";
+import type { Agent, MemoryBank, Models, Orchestrator } from "../lib/api";
 import { GARY_COLOUR } from "../lib/quiff";
 import { useGary } from "../lib/context";
 import { useDismiss } from "../lib/hooks";
@@ -412,6 +412,69 @@ export function BankPicker({
               </span>
             </button>
           )}
+        </Popover>
+      )}
+    </div>
+  );
+}
+
+/** Where Home's message goes: a new chat, or one of the orchestrators (API 40). */
+export function DestinationPicker({
+  list,
+  to,
+  onPick,
+}: {
+  list: Orchestrator[];
+  /** Null: a new chat. */
+  to: { id: string; name: string } | null;
+  onPick: (to: { id: string; name: string } | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const panel = useRef<HTMLDivElement>(null);
+  const ref = useDismiss(open, close, panel);
+  const choice = (id: string | null, icon: string, name: string) => {
+    const current = (to?.id ?? null) === id;
+    return (
+      <button
+        key={id ?? "new"}
+        className={current ? "cur" : ""}
+        onClick={() => {
+          setOpen(false);
+          if (!current) onPick(id ? { id, name } : null);
+        }}
+        data-testid="destination"
+        data-to={id ?? "new"}
+      >
+        <span className="agent-opt">
+          <Icon name={icon} small />
+          {name}
+        </span>
+        {current && <em>current</em>}
+      </button>
+    );
+  };
+  return (
+    <div className="pop-wrap" ref={ref}>
+      <button
+        className="pc dest"
+        {...part("picker")}
+        onClick={() => setOpen(!open)}
+        aria-label={`Send to: ${to?.name ?? "New chat"}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Where the message goes"
+        data-testid="destination-picker"
+      >
+        <Icon name={to ? "lead" : "chat"} small />
+        <span>{to?.name ?? "New chat"}</span>
+        <Icon name="down" small className="mut" />
+      </button>
+      {open && (
+        <Popover anchor={ref} panel={panel} minWidth={220} up={false}>
+          <h4>Send to</h4>
+          {choice(null, "chat", "New chat")}
+          {list.map((one) => choice(one.id, "lead", one.name))}
         </Popover>
       )}
     </div>
