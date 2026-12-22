@@ -183,6 +183,22 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   whose turn should notify when it ends ->
                                                   {ok, push}: whether this Gary sends any
     DELETE /v1/devices/{token}
+    GET  /v1/nodes                                the owner's PCs (docs/design/pc.md): {nodes:
+                                                  [{id, name, os, online, default, paired_at}],
+                                                  pairing: [{id, name, os, expires_in}]}
+    POST /v1/nodes                                {name, os, key_hash, code_hash}: a PC asks to
+                                                  be paired -> 201 {id, expires_in}
+    POST /v1/nodes/{id}/confirm                   {code}: the code that PC shows
+    PATCH  /v1/nodes/{id}                         {default: true | false}
+    DELETE /v1/nodes/{id}                         unpair it (also with the PC's own key)
+    GET  /v1/nodes/{id}/calls                     the PC's stream, with its own key as the bearer
+                                                  token: waiting, hello, call {id, tool, args,
+                                                  chat, ask}, answer {id, approved}, cancel {id},
+                                                  removed
+    POST /v1/nodes/{id}/calls/{call}              {state: taken | asking {why, remote} | running
+                                                  | done {output, is_error}}, with the PC's key;
+                                                  409: nobody waits for it, drop it; 410: this
+                                                  Gary does not know that PC
     GET  /v1/themes                               {active, schema, themes: [{id, source: builtin |
                                                   market | file, theme (the whole theme: schema 2
                                                   in full, a schema 1 theme in its own shape),
@@ -296,6 +312,7 @@ from gary.jobs.runner import ERROR as JOB_FAILED
 from gary.jobs.runner import MAIN, Job, JobContext, JobError, JobRun, JobStore, Scheduler
 from gary.learning.dream import DreamScheduler, agent_ids
 from gary.learning.store import YOU, LearningError, LearningStore
+from gary.nodes import NodeError
 from gary.orchestrator import OrchestratorRow, Orchestrators, SettingsError, check_settings
 from gary.orchestrator import create as create_orchestrator
 from gary.providers.registry import parse_model
@@ -557,7 +574,12 @@ USAGE_DAYS_MAX = 366
 #     delivers to one has `deliver_to` {id, name}. `orchestrators_waiting` in /v1/status. While
 #     they are off these answer 409, and the list is empty. An older app gets the one used last
 #     from POST /v1/orchestrator, or a 409.
-API_LEVEL = 40
+# 41: the owner's PCs (docs/design/pc.md): /v1/nodes (list, pair with a code, default, unpair, and
+#     the PC's own stream of calls), the tools pc_run, pc_read, pc_write and pc_list while one is
+#     online, `node` on POST /v1/sessions/{id}/turns (the PC the owner writes from), and the event
+#     tool_waiting {id, where, why}: a call waits for a yes at that PC. An older app shows such a
+#     call as one that is still running.
+API_LEVEL = 41
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -1265,6 +1287,10 @@ class App:
             if not hmac.compare_digest(str(request.query["sig"]), self._artifact_sig(route[1])):
                 raise HttpError(403, "that link is not for this artifact")
             return self._artifact_raw(route[1], request)
+        if route[:1] == ["nodes"] and len(route) > 1:
+            answer = self._node(method, route[1], route[2:], request)
+            if answer is not None:
+                return answer
         if not self._authorized(request):
             return Response(
                 401, {"error": "missing or wrong token"}, {"www-authenticate": "Bearer"}
@@ -1313,6 +1339,8 @@ class App:
             return await self._learning(method, route[1:], request)
         if route[:1] == ["devices"]:
             return self._devices(method, route[1:], request)
+        if route[:1] == ["nodes"]:
+            return self._nodes(method, route[1:], request)
         if route[:1] == ["trust"] and method == "GET":
             return self._trust(route[1:], request)
         if route[:1] == ["vault"]:
@@ -2374,9 +2402,13 @@ class App:
             heard = body.get("language") or ""
             if not isinstance(heard, str) or (heard and not voice_service.short_language(heard)):
                 raise HttpError(400, "language is a short code such as en or no")
+            node = body.get("node")
+            if node is not None and not isinstance(node, str):
+                raise HttpError(400, "node is the id of the PC this is written from")
             if self.hub.running(session.id):
                 raise HttpError(409, "a turn is already running in this session")
             blocks = self._attach(session, ids)
+            self.runtime.nodes.written_from(session.id, node)
             cwd = Path(body["cwd"]) if body.get("cwd") else None
             store.mark_seen(session.id)  # he writes in it: he has read it
             return EventStream(
@@ -3315,6 +3347,59 @@ class App:
             return Response(201, {"ok": True, "push": self.pusher.enabled})
         if method == "DELETE" and len(route) == 1:
             return Response(200, {"removed": self.pusher.devices.remove(route[0])})
+        raise HttpError(404, "not found")
+
+    # the owner's PCs ---------------------------------------------------------------------------
+
+    def _node(
+        self, method: str, node_id: str, route: list[str], request: Request
+    ) -> Response | EventStream | None:
+        """What a PC does with its own key, which opens nothing else in Gary. None: not one of
+        those requests."""
+        nodes = self.runtime.nodes
+        scheme, _, key = request.headers.get("authorization", "").partition(" ")
+        node = nodes.signed_in(node_id, key.strip()) if scheme.lower() == "bearer" else None
+        if route[:1] == ["calls"]:
+            if node is None:
+                raise HttpError(410, t("pc.unknown"))
+            if method == "GET" and len(route) == 1:
+                return EventStream(nodes.stream(node_id))
+            if method == "POST" and len(route) == 2:
+                try:
+                    nodes.report(node_id, route[1], request.json())
+                except NodeError as exc:
+                    raise HttpError(exc.status, str(exc)) from exc
+                return Response(200, {"ok": True})
+            raise HttpError(405, "method not allowed")
+        if node is not None and method == "DELETE" and not route:
+            return Response(200, {"removed": nodes.remove(node_id)})
+        return None
+
+    def _nodes(self, method: str, route: list[str], request: Request) -> Response:
+        nodes = self.runtime.nodes
+        if not route and method == "GET":
+            return Response(200, nodes.state())
+        if request.headers.get("x-gary-agent"):
+            raise HttpError(403, "Gary can't change its own settings")
+        body = request.json() if method in ("POST", "PATCH") else {}
+        try:
+            if not route and method == "POST":
+                return Response(201, nodes.begin(body))
+            if len(route) == 2 and route[1] == "confirm" and method == "POST":
+                nodes.confirm(route[0], str(body.get("code") or ""))
+                return Response(200, nodes.state())
+            if len(route) == 1 and method == "PATCH":
+                if not isinstance(body.get("default"), bool):
+                    raise HttpError(400, "send {default: true | false}")
+                if not nodes.make_default(route[0], body["default"]):
+                    raise HttpError(404, t("pc.unknown"))
+                return Response(200, nodes.state())
+            if len(route) == 1 and method == "DELETE":
+                if not nodes.remove(route[0]):
+                    raise HttpError(404, t("pc.unknown"))
+                return Response(200, nodes.state())
+        except NodeError as exc:
+            raise HttpError(exc.status, str(exc)) from exc
         raise HttpError(404, "not found")
 
     def _turn_event(self, turn: ActiveTurn, event: dict[str, Any]) -> None:

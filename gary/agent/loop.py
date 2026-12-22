@@ -1505,13 +1505,13 @@ class Agent:
 
         if (
             ran
-            and name == "terminal"
+            and name in ("terminal", "pc_run")
             and not result.source
             and isinstance(args, dict)
             and network.reaches_network(str(args.get("command") or ""))
         ):
             # a command that read another machine printed someone else's words
-            result = replace(result, source=f"terminal: {str(args.get('command'))[:120]}")
+            result = replace(result, source=f"{name}: {str(args.get('command'))[:120]}")
         results[call["id"]] = _result_block(call, result)
         if outputs is not None:
             outputs[call["id"]] = result
