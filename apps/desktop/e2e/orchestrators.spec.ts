@@ -132,7 +132,7 @@ async function list(page: Page, info: TestInfo, pane = "orchestrator-pane") {
   return page.getByTestId(pane);
 }
 const shutList = async (page: Page, info: TestInfo) => {
-  if (phone(info)) await page.getByTestId("sessions-toggle").click();
+  if (phone(info)) await page.getByTestId("sessions-scrim").click({ position: { x: 370, y: 400 } });
 };
 async function panel(page: Page, info: TestInfo) {
   if (phone(info) && !(await page.locator(".side-open").count())) await page.getByTestId("made-toggle").click();
@@ -432,6 +432,12 @@ test("archived it is out of the way and can be brought back; deleted it is gone 
   await expect(page.getByTestId("archived-strip")).toHaveCount(0);
   await list(page, info);
   await expect(rowOf(page, "Garden")).toHaveCount(1);
+  if (phone(info)) {
+    // the one on screen already: its list shuts all the same
+    await rowOf(page, "Garden").locator(".srow").click();
+    await expect(page.locator(".panes-open")).toHaveCount(0);
+    await list(page, info);
+  }
 
   await rowOf(page, "Garden").getByTestId("orchestrator-more").click();
   await page.getByTestId("orchestrator-delete").click();

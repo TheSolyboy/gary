@@ -21,7 +21,7 @@ export const faults = (): string[] => {
     range.setStart(own[0], 0);
     range.setEnd(last, last.length);
     const [t, box] = [range.getBoundingClientRect(), e.getBoundingClientRect()];
-    if (!t.width || t.bottom < 0 || t.top > H) continue;
+    if (!t.width || t.bottom < 0 || t.top > H || t.right < 0 || t.left > W) continue;
     // in a shut drawer, or scrolled out of its list
     const x = Math.min(W - 1, Math.max(0, box.left + box.width / 2));
     const y = Math.min(H - 1, Math.max(0, box.top + box.height / 2));
@@ -36,7 +36,7 @@ export const faults = (): string[] => {
     if (box.right > W + 1 || box.left < -1) out.push(`outside: ${id}`);
     if (style.overflowY !== "visible" && style.whiteSpace === "nowrap" && (t.bottom > box.bottom + 1.5 || t.top < box.top - 1.5))
       out.push(`tails cut: ${id}, ${(t.bottom - box.bottom).toFixed(1)} px`);
-    if (cut && style.textOverflow !== "ellipsis" && !e.closest("pre")) out.push(`cut: ${id}`);
+    if (cut && t.right > box.right + 0.5 && style.textOverflow !== "ellipsis" && !e.closest("pre")) out.push(`cut: ${id}, ${e.clientWidth} of ${e.scrollWidth} px`);
     if (cut && style.textOverflow === "ellipsis" && e.clientWidth < 60) out.push(`squeezed: ${id}, ${e.clientWidth} of ${e.scrollWidth} px`);
     if (!e.closest(".feed .m, pre, code") && !typed && /\*\*|__|^#+ |`/.test(text)) out.push(`markdown: ${id}`);
     if (!typed && / [,.](\s|$)/.test(e.textContent ?? "")) out.push(`space before a comma: ${id}`);

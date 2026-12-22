@@ -66,7 +66,18 @@ export function Orchestrators({ id, session, go }: { id: string | null; session:
       )}
     </>
   );
-  const pane = <OrchestratorPane state={state} current={id} open={open} ask={setAsk} />;
+  /** `picked`: one was opened, also the one already on screen (a phone's list shuts). */
+  const pane = (picked?: () => void) => (
+    <OrchestratorPane
+      state={state}
+      current={id}
+      open={(to) => {
+        picked?.();
+        open(to);
+      }}
+      ask={setAsk}
+    />
+  );
 
   if (known)
     return (
@@ -110,7 +121,7 @@ export function Orchestrators({ id, session, go }: { id: string | null; session:
         )
       ) : (
         <div className={`ogrid${state.archived.length || state.list.length ? " listed" : ""}`}>
-          {(state.archived.length > 0 || state.list.length > 0) && pane}
+          {(state.archived.length > 0 || state.list.length > 0) && pane()}
           <div className="empty-chat oempty" data-testid={id ? "orchestrator-gone" : "orchestrators-empty"}>
             {id ? (
               <>

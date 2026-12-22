@@ -117,10 +117,10 @@ export function Chat({
 }: {
   id: string | null;
   /** An orchestrator's page: `main` is its conversation, `id` that or one of its sessions, and its
-   * sessions stand on the right. From API 40 `one` is the orchestrator, `list` all of them, where
-   * the chats are otherwise, and `settings` opens its settings; before that it is Gary's one page,
+   * sessions stand on the right. From API 40 `one` is the orchestrator, `list` draws all of them,
+   * where the chats are otherwise, and `settings` opens its settings; before that it is Gary's one page,
    * with no list. */
-  page?: { main: string; one?: Orchestrator; list?: ReactNode; settings?: () => void };
+  page?: { main: string; one?: Orchestrator; list?: (picked: () => void) => ReactNode; settings?: () => void };
   /** For a new chat: the agent it starts with (from Home's tiles or a link). */
   agent?: string;
   go: (r: Route) => void;
@@ -1133,7 +1133,7 @@ export function Chat({
         style={panel ? ({ "--chat-fr": `${(1 - share).toFixed(3)}fr`, "--art-fr": `${share.toFixed(3)}fr` } as React.CSSProperties) : undefined}
       >
         {page ? (
-          page.list
+          page.list?.(() => setListOpen(false))
         ) : (
           <SessionPane current={id} go={go} onOpen={() => setListOpen(false)} />
         )}
