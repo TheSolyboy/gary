@@ -398,6 +398,31 @@ test("Home sends where it was told last", async ({ page }, info) => {
   expect(await page.evaluate(() => window.location.hash)).toMatch(/^#\/chat\//);
 });
 
+test("a message from Home waits for the turn that runs there", async ({ page }) => {
+  const garden = await byName("Garden, terrace and greenhouse");
+  const hold = (on: boolean) => fetch(`${MODEL}/_fake`, { method: "POST", body: JSON.stringify({ turn_hold: on }) });
+  await signIn(page);
+  await page.getByTestId("destination-picker").click();
+  await page.locator(`[data-testid="destination"][data-to="${garden.id}"]`).click();
+  await hold(true);
+  try {
+    void fetch(`${URL}/v1/sessions/${garden.id}/turns`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Anything new?" }),
+    }).then((answer) => answer.text());
+    await expect.poll(async () => (await byName("Garden, terrace and greenhouse")).running).toBe(true);
+    await page.locator('[data-part~="composer-input"], [data-testid="rich-input"]').first().fill("Water the lawn, this time on Mondays");
+    await page.getByTestId("home-send").click();
+    await expect(page.getByTestId("message-waits")).toContainText("this time on Mondays");
+  } finally {
+    await hold(false);
+  }
+  await expect(page.getByTestId("user-message").last()).toContainText("this time on Mondays");
+  await expect(page.getByTestId("message-waits")).toHaveCount(0);
+  await expect.poll(async () => (await byName("Garden, terrace and greenhouse")).running).toBe(false);
+});
+
 test("a job delivers to the one it was told to", async ({ page }) => {
   const house = await byName("House");
   for (const job of (await api("/v1/jobs")).jobs) await api(`/v1/jobs/${job.id}`, { method: "DELETE" });

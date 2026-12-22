@@ -115,6 +115,23 @@ GARY_E2E_COMPACT_HOME=<home> GARY_E2E_SHOTS=<dir> npm run e2e:compaction
 GARY_E2E_THEME=file/paper ...   # again in a light theme the spec writes into the home
 ```
 
+## Orchestrators
+
+`orchestrators.spec.ts` runs against a throwaway daemon at API 40 or newer and the fake model of the
+compaction test, at 1440 px and on a 390 px phone: two orchestrators made in the dialog, work given to
+each, each panel with its own sessions only, those sessions in no list of chats, settings over a
+reload, Home's choice, a job that delivers to one, old links, archive and delete. The head of the
+file has the rig. Every picture it takes is also looked over by `look.ts` (words cut or on top of
+each other, tails of letters cut, raw Markdown, a space before a comma), and fails on what it finds.
+`gary.spec.ts` and `orchestrator.spec.ts` test the page of a Gary with one orchestrator (API 37 to 39)
+and skip those tests on a newer one.
+
+```bash
+python -m tests.fake_compaction_model --port 7772
+GARY_HOME=<throwaway> gary serve --port 7771
+GARY_E2E_GARY_HOME=<throwaway> npm run e2e:orchestrators
+```
+
 ## The README pictures
 
 `shoot-readme.mjs` takes the README's screenshots against a demo daemon with made-up data
