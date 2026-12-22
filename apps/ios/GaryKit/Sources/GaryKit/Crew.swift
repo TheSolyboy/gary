@@ -89,7 +89,8 @@ public struct SideBarChats: Sendable, Equatable {
     /// Job chats with a result not seen yet: they are on the Jobs page.
     public var jobsNew: Int
 
-    public var madeNew: Int { made.filter { $0.unread == true }.count }
+    /// Those that ended and were not seen yet.
+    public var madeNew: Int { made.filter { chatMark($0).unseen }.count }
 }
 
 /// The side bar's lists from GET /v1/sessions. A search shows every chat it found, by date.
@@ -107,7 +108,7 @@ public func sideBarChats(
     let own = chats.filter { !($0.isMade && $0.pinned != true) }
     return SideBarChats(
         main: split.main, made: made, groups: groupSessions(own, now: now, calendar: calendar),
-        jobsNew: jobs.filter { $0.unread == true }.count)
+        jobsNew: jobs.filter { chatMark($0).unseen }.count)
 }
 
 /// What a count and its words read as: "Gary, 2 waiting on you, finished, not seen yet".

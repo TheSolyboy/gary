@@ -93,11 +93,12 @@ struct SideBarChatsTests {
         let bar = sideBarChats(
             [
                 main, chat("old", made: true, ago: 900_000, unread: true), chat("mine", ago: 5),
-                chat("new", made: true, ago: 3), chat("kept", made: true, pinned: true),
+                chat("new", made: true, ago: 3, running: true, unread: true), chat("kept", made: true, pinned: true),
                 chat("job", unread: true, job: "backup"), chat("job2", job: "certs"),
             ], now: Self.now)
         #expect(bar.main?.id == "main")
         #expect(bar.made.map(\.id) == ["new", "old"])
+        // one that works again is not counted as new
         #expect(bar.madeNew == 1 && bar.jobsNew == 1)
         #expect(bar.groups.map(\.title) == ["Pinned", "Today"])
         #expect(bar.groups.flatMap(\.sessions).map(\.id) == ["kept", "mine"])
