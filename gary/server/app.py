@@ -680,6 +680,7 @@ class TurnHub:
         # told about every event of every turn (gary serve sends some of them to the phone)
         self.on_event: Callable[[ActiveTurn, dict[str, Any]], None] | None = None
         self.main: Orchestrator | None = None  # the app sets it
+        self.closing = False  # Gary stops: a turn that ends now was cut off
 
     def _emit(self, turn: ActiveTurn, event: dict[str, Any]) -> None:
         if self.on_event is None:
@@ -703,6 +704,13 @@ class TurnHub:
         if turn is not None:
             turn.put(event)
         self.tell(session_id, event)
+        self.panel_changed(session_id)
+
+    def panel_changed(self, session_id: str) -> None:
+        """A session looks different now: the orchestrator's panel, if it made it."""
+        if self.main is not None:
+            with contextlib.suppress(Exception):  # a listener must never break what it follows
+                self.main.crew.changed(session_id)
 
     def compaction(self, session_id: str, started: bool, result: Any) -> None:
         """A compaction of a session began or ended, whoever asked for it (the owner's button, a
@@ -716,6 +724,10 @@ class TurnHub:
                 "result": asdict(result) if result is not None else None,
             }
         self.tell(session_id, event)
+        if self.main is not None and self.main.crew.made(session_id):
+            self.panel_changed(session_id)
+            if not started:  # what the orchestrator sent meanwhile goes now
+                self._soon(self.after_turn(session_id))
 
     def _register(self, turn: ActiveTurn) -> None:
         self.turns[turn.session_id] = turn
@@ -723,8 +735,7 @@ class TurnHub:
         for key in finished[: max(0, len(finished) - FINISHED_TURNS_KEPT)]:
             del self.turns[key]
         self.tell(turn.session_id, {"type": "turn_started", "source": turn.source})
-        if self.main is not None:
-            self.main.crew.changed(turn.session_id)
+        self.panel_changed(turn.session_id)
 
     def start(
         self,
@@ -764,6 +775,13 @@ class TurnHub:
             text += self.main.hint(session_id, source)
         elif self.main is not None and self.main.crew.made(session_id):
             turn.after = self.runtime.store.last_message_id(session_id)
+        ours = self.main is not None and (
+            self.main.owns(session_id) or self.main.crew.made(session_id)
+        )
+        if tainted and ours:
+            # what was read outside goes on in words here, not in a data block the next turn
+            # would find: the message says so itself (Store.came_from_outside)
+            meta = {**(meta or {}), "outside": True}
         turn.task = asyncio.create_task(
             self._run(
                 turn,
@@ -978,6 +996,7 @@ class TurnHub:
             await asyncio.shield(turn.publish(closing, last=True))
             self._emit(turn, closing)
             self.tell(turn.session_id, {"type": "turn_ended", "source": turn.source})
+            self.panel_changed(turn.session_id)
             self._soon(self.after_turn(turn.session_id))
 
     async def stop(self, session_id: str) -> dict[str, Any]:
@@ -1018,6 +1037,7 @@ class TurnHub:
         return True
 
     async def aclose(self) -> None:
+        self.closing = True
         await self.delegations.aclose()
         for session_id in list(self.turns):
             await self.interrupt(session_id)
@@ -2112,6 +2132,7 @@ class App:
             if len(title) > 200:
                 raise HttpError(400, "the title is longer than 200 characters")
             store.set_title(session.id, title)
+            self.hub.panel_changed(session.id)
             return Response(200, self._describe(self._session(session.id)))
         if method == "POST" and action == ["fork"]:
             from gary import forks
@@ -2212,6 +2233,7 @@ class App:
             if approval is None or not approval.pending:
                 raise HttpError(404, "no such approval is waiting")
             approval.resolve(bool(request.json().get("approved")))
+            self.hub.panel_changed(session.id)
             return Response(200, {"ok": True})
         if method == "POST" and len(action) == 2 and action[0] == "questions":
             turn = self.hub.running(session.id)
@@ -2222,6 +2244,7 @@ class App:
             if answer is not None and not isinstance(answer, str):
                 raise HttpError(400, "answer must be a string, or null to leave it to Gary")
             question.resolve(answer)
+            self.hub.panel_changed(session.id)
             return Response(200, {"ok": True})
         if method == "POST" and len(action) == 2 and action[0] == "secret":
             # a value for the server only: it is used once and never stored or sent back
@@ -2237,6 +2260,7 @@ class App:
                 if not isinstance(value, str) or not value or len(value) > 4096:
                     raise HttpError(400, "send {value} as a string, or {cancel: true}")
                 secret.resolve(value)
+            self.hub.panel_changed(session.id)
             return Response(200, {"ok": True})
         if method == "GET" and action == ["watch"]:
             return EventStream(self._watch(session.id))
@@ -2273,6 +2297,7 @@ class App:
         for sid in deleted:
             uploads.remove_session(sid)
             self.hub.turns.pop(sid, None)
+            self.hub.panel_changed(sid)
         return {"deleted": deleted}
 
     async def _watch(self, session_id: str):
@@ -2338,6 +2363,7 @@ class App:
                     raise HttpError(400, str(exc)) from exc
                 self.runtime.reconfigure(config)
                 self.main.recover()  # hidden now: what waited for it goes to the Inbox
+                self.main.fresh_prompt()  # its agents may have changed
                 self.scheduler.default_model = config.model
                 self.jobs.default_zone = config.timezone
                 await self.channels.apply(config)

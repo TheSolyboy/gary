@@ -69,13 +69,16 @@ class Orchestrator:
 
     def fresh_prompt(self) -> None:
         """A system prompt written before the orchestrator worked through sessions (or before
-        its part of the prompt last changed) is written again at its next turn: it named tools
-        it no longer has."""
+        its part of the prompt or the agents last changed) is written again at its next turn: it
+        named tools it no longer has."""
         session_id = self.store.orchestrator_id()
         session = self.store.get_session(session_id) if session_id else None
         if session is None or session.system_prompt is None:
             return
-        if t("orchestrator.prompt") in session.system_prompt:
+        from gary.orchestration import agents_section
+
+        parts = (t("orchestrator.prompt"), agents_section(self.runtime.config))
+        if all(part in session.system_prompt for part in parts):
             return
         self.store.set_system_prompt(session.id, None)
         self.store.strip_thinking(session.id)  # signed under the old prompt
@@ -114,8 +117,9 @@ class Orchestrator:
         return True
 
     def recover(self) -> None:
-        """At start, or when it was hidden meanwhile: what still waits is told or put in the
-        Inbox."""
+        """At start, or when it was hidden or shown meanwhile: what still waits is told or put
+        in the Inbox."""
+        self.crew.resume()
         if self.store.orchestrator_waits():
             with contextlib.suppress(RuntimeError):  # no loop (a test): the next turn's end does
                 asyncio.get_running_loop()
@@ -176,6 +180,7 @@ class Orchestrator:
         if not self.owns(turn.session_id):
             return None
         runs = self._telling.pop(turn.session_id, [])
+        self.crew.told()
         if turn.source == "user":
             self.store.orchestrator_used()
             return None

@@ -12,7 +12,7 @@ is refusal: a call runs only when Gary knows it only reads:
   its server marks ``readOnlyHint``, an agent's local tool the owner marked ``read_only``;
 - the computer's looking actions (``COMPUTER_LOOKS``);
 - the turn's own tools, which change nothing outside the conversation (``TURN_TOOLS``), the
-  hand-over to a subagent (``delegate``) among them;
+  hand-over to a subagent (``delegate``) or, in the orchestrator, to a session among them;
 - the terminal, held to reading by the kernel (``gary.sandbox.reading``), never in the
   background and never with a secret, and only where that can be built.
 
@@ -31,7 +31,7 @@ from gary.voice import language_name
 
 # Tools that change nothing outside the conversation: the task list, a question to the person
 # (answered by speech), next-step buttons, a file shown to the person, and the hand-over.
-TURN_TOOLS = frozenset({"todo", "clarify", "suggest", "send_file", "delegate"})
+TURN_TOOLS = frozenset({"todo", "clarify", "suggest", "send_file", "delegate", "sessions"})
 # Gary's browser: what only looks. Opening a page runs its scripts with Gary's logins, so what
 # it does cannot be known; scrolling and moving change what the page shows.
 COMPUTER_LOOKS = ("screenshot", "page", "wait")
@@ -110,12 +110,14 @@ def fast_in(models: Any) -> str | None:
     return None
 
 
-def notes(read_only: bool, language: str = "") -> list[dict[str, Any]]:
+def notes(read_only: bool, language: str = "", *, main: bool = False) -> list[dict[str, Any]]:
     """The text blocks a spoken turn adds to the person's message, in every request of the turn
     and never in the history (see ``gary.agent.loop.spoken``). ``language``: the short code his
     words were heard in (or the one set in [voice] language), so a short "Hallo?" is not
-    answered in a language he did not speak."""
-    blocks = [{"type": "text", "text": t("voice.read_only_note")}] if read_only else []
+    answered in a language he did not speak. ``main``: in the orchestrator, which hands work to
+    a session."""
+    key = "voice.read_only_note_main" if main else "voice.read_only_note"
+    blocks = [{"type": "text", "text": t(key)}] if read_only else []
     blocks.append({"type": "text", "text": t("voice.turn_note")})
     if language:
         blocks.append(
@@ -126,7 +128,11 @@ def notes(read_only: bool, language: str = "") -> list[dict[str, Any]]:
     return blocks
 
 
-def refusal(tool: Tool, args: dict[str, Any]) -> str | None:
+def refused(what: str, *, main: bool = False) -> str:
+    return t("voice.refused", what=what, hand=t("voice.hand_main" if main else "voice.hand"))
+
+
+def refusal(tool: Tool, args: dict[str, Any], *, main: bool = False) -> str | None:
     """Why this call may not run in a read-only spoken turn, for the model; None to run it."""
     name = tool.name
     if name == TERMINAL:
@@ -141,7 +147,7 @@ def refusal(tool: Tool, args: dict[str, Any]) -> str | None:
         action = str(args.get("action") or "")
         if action in COMPUTER_LOOKS:
             return None
-        return t("voice.refused", what=t("voice.refused_computer", action=action or "that"))
+        return refused(t("voice.refused_computer", action=action or "that"), main=main)
     if tool.reads_only(args):
         return None
     if name == "mcp_call":
@@ -150,7 +156,7 @@ def refusal(tool: Tool, args: dict[str, Any]) -> str | None:
         what = t("voice.refused_tool", tool=_call_name(name, args))
     else:
         what = t("voice.refused_unknown", tool=name)
-    return t("voice.refused", what=what)
+    return refused(what, main=main)
 
 
 def _call_name(name: str, args: dict[str, Any]) -> str:

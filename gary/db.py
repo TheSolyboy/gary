@@ -455,8 +455,8 @@ MIGRATIONS: list[str] = [
     CREATE INDEX orchestrator_outbox_session ON orchestrator_outbox (session_id, id);
     -- kind: ended (a turn there ended), waits (it waits on the owner), restarted (a restart
     -- cut its turn off); by: who wrote the message that turn answered (orchestrator, owner,
-    -- gary: the session itself, a background process or its subagents); after: the last
-    -- message before that turn
+    -- gary: the session itself, a background process or its subagents); after and until: the
+    -- last message before that turn and the last one of it
     CREATE TABLE orchestrator_reports (
         id          INTEGER PRIMARY KEY,
         session_id  TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
@@ -464,6 +464,7 @@ MIGRATIONS: list[str] = [
         by          TEXT NOT NULL DEFAULT '',
         state       TEXT NOT NULL DEFAULT '',
         after       INTEGER NOT NULL DEFAULT 0,
+        until       INTEGER NOT NULL DEFAULT 0,
         detail      TEXT NOT NULL DEFAULT '',
         created_at  REAL NOT NULL
     );

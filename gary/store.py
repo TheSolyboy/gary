@@ -574,35 +574,49 @@ class Store:
         by: str = "",
         state: str = "",
         after: int = 0,
+        until: int = 0,
         detail: str = "",
     ) -> None:
         self.conn.execute(
             "INSERT INTO orchestrator_reports"
-            " (session_id, kind, by, state, after, detail, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (session_id, kind, by, state, after, detail, time.time()),
+            " (session_id, kind, by, state, after, until, detail, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (session_id, kind, by, state, after, until, detail, time.time()),
         )
 
     def reports_wait(self) -> bool:
         row = self.conn.execute("SELECT 1 FROM orchestrator_reports LIMIT 1").fetchone()
         return row is not None
 
-    def take_reports(self) -> list[dict[str, Any]]:
-        """What came back from the orchestrator's sessions, oldest first; taken, so each is told
-        once."""
+    def reports(self) -> list[dict[str, Any]]:
+        """What came back from the orchestrator's sessions and was not told yet, oldest first.
+        They stay until ``drop_reports``, so a restart in the turn that tells them loses none."""
         rows = self.conn.execute("SELECT * FROM orchestrator_reports ORDER BY id").fetchall()
-        self.conn.executemany(
-            "DELETE FROM orchestrator_reports WHERE id = ?", [(r["id"],) for r in rows]
-        )
         return [dict(r) for r in rows]
 
-    def answers(self, session_id: str, after: int = 0, limit: int = 1) -> list[str]:
-        """The texts of the newest ``limit`` messages Gary wrote after message ``after`` (those
-        with text), oldest first. A note a client draws (a restart's) is not an answer."""
+    def drop_reports(self, ids: Iterable[int]) -> None:
+        self.conn.executemany("DELETE FROM orchestrator_reports WHERE id = ?", [(i,) for i in ids])
+
+    def came_from_outside(self, session_id: str) -> bool:
+        """Whether a message in the session was written after outside content without holding it
+        as a data block: the orchestrator's into one of its sessions, a report or a job's result
+        in the orchestrator (``meta.outside``, set by the daemon). The trust check goes on from
+        there in every later turn, after a compaction too."""
+        row = self.conn.execute(
+            "SELECT 1 FROM messages WHERE session_id = ? AND meta LIKE '%\"outside\": true%'"
+            " LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        return row is not None
+
+    def answers(self, session_id: str, after: int = 0, limit: int = 1, until: int = 0) -> list[str]:
+        """The texts of the newest ``limit`` messages Gary wrote after message ``after`` and up
+        to ``until`` (0: the last), those with text, oldest first. A note a client draws (a
+        restart's) is not an answer."""
         rows = self.conn.execute(
             "SELECT content, meta FROM messages WHERE session_id = ? AND id > ?"
-            " AND role = 'assistant' ORDER BY id DESC",
-            (session_id, after),
+            " AND (? = 0 OR id <= ?) AND role = 'assistant' ORDER BY id DESC",
+            (session_id, after, until, until),
         )
         out: list[str] = []
         for row in rows:
@@ -630,15 +644,16 @@ class Store:
             return str(notice) if notice else None
         return None
 
-    def last_request(self, session_id: str) -> dict[str, Any] | None:
+    def last_request(self, session_id: str, until: int = 0) -> dict[str, Any] | None:
         """The newest message to the session's agent that someone wrote (not a tool round, not
-        a note): ``{id, said, speaker, from}``; ``said`` is what a human typed, ``from`` is
-        "orchestrator" for the orchestrator's."""
+        a note), up to message ``until`` (0: the last): ``{id, said, speaker, from}``; ``said``
+        is what a human typed, ``from`` is "orchestrator" for the orchestrator's."""
         rows = self.conn.execute(
             "SELECT id, speaker, said, meta FROM messages WHERE session_id = ?"
+            " AND (? = 0 OR id <= ?)"
             " AND role = 'user' AND (speaker IS NOT NULL OR meta LIKE '%\"from\"%')"
             " ORDER BY id DESC LIMIT 1",
-            (session_id,),
+            (session_id, until, until),
         ).fetchone()
         if rows is None:
             return None
@@ -1380,7 +1395,9 @@ class Store:
 
     def owner_words(self, session_id: str, limit: int = 20) -> list[dict[str, Any]]:
         """The messages a human typed in this session and its parents (a subagent works for
-        its parent's owner), newest ``limit``, oldest first. Each is ``{id, at, speaker, text,
+        its parent's owner, and a session the orchestrator made for the orchestrator's), newest
+        ``limit``, oldest first. What the orchestrator itself wrote there has no speaker and is
+        never here. Each is ``{id, at, speaker, text,
         answered}``; ``answered`` is Gary's text right before it in the same session (what the
         human was replying to), or None. A job's prompt counts only when a human created the
         job. Tool results, text Gary added and turns no human started are never here."""
@@ -1391,7 +1408,10 @@ class Store:
             row = self.conn.execute(
                 "SELECT parent_id FROM sessions WHERE id = ?", (current,)
             ).fetchone()
-            current = row["parent_id"] if row else None
+            above = row["parent_id"] if row else None
+            if above is None and current in self.made_by([current]):
+                above = self.orchestrator_id()
+            current = above
         marks = ",".join("?" for _ in chain)
         rows = self.conn.execute(
             f"SELECT id, session_id, created_at, speaker, said FROM messages"

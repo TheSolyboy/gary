@@ -79,8 +79,9 @@ BLOCKED = "This action needs the user's approval, and nobody is here to give it.
 CHANGED = "The action changed after it was checked. It was not run."
 
 # Tools that never go to the trust check, even after outside content: they only organise the
-# turn itself (a subagent's own side effects are checked in its own turn).
-UNCHECKED_TOOLS = frozenset({"todo", "clarify", "delegate", "vault_list", "computer"})
+# turn itself (a subagent's own side effects are checked in its own turn, and so are those of a
+# session the orchestrator starts or writes to, which outside content follows).
+UNCHECKED_TOOLS = frozenset({"todo", "clarify", "delegate", "sessions", "vault_list", "computer"})
 # (the computer tool checks each step itself: only the steps that commit go to the check)
 # Tools whose call is announced while the model is still writing its input (tool_writing), so a
 # client can show it at once: an artifact's content can take a minute to stream.
@@ -150,6 +151,7 @@ def spoken(
     read_only: bool = False,
     foreign: bool = False,
     marked: set[int] | frozenset[int] | dict[int, str] = frozenset(),
+    main: bool = False,
 ) -> list[dict[str, Any]]:
     """The conversation as the model gets it in a voice turn: the person's message of this turn
     ends with the note that the answer is read aloud (`voice.turn_note`), after the note on what
@@ -166,6 +168,8 @@ def spoken(
     one's did and the provider's prompt cache is read, not written again from the first spoken
     message on. A typed turn has no notes anywhere.
 
+    ``main``: the chat is the orchestrator, which hands over with ``sessions``, not ``delegate``.
+
     ``foreign``: the turn runs on another model than the chat's (``[voice] model``). Thinking
     blocks are signed by the model that wrote them, so those of earlier turns are left out of
     the request; the turn's own (after the person's message) stay, as a tool round needs them.
@@ -177,9 +181,9 @@ def spoken(
             continue
         if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
             continue
-        notes = voice_rules.notes(read_only, _heard_in(marked, index))
+        notes = voice_rules.notes(read_only, _heard_in(marked, index), main=main)
         earlier = [
-            _with_notes(m, voice_rules.notes(read_only, _heard_in(marked, position)))
+            _with_notes(m, voice_rules.notes(read_only, _heard_in(marked, position), main=main))
             if position in marked
             else m
             for position, m in enumerate(messages[:index])
@@ -796,6 +800,7 @@ class Agent:
                 or _has_outside_content(
                     [{"content": content} for content in store.summarized_outside(session_id)]
                 )
+                or store.came_from_outside(session_id)
             },
         )
         if voice:
@@ -825,7 +830,7 @@ class Agent:
                 sections=[
                     *self.prompt_sections,
                     *self._persona(),
-                    *([t("orchestrator.prompt")] if store.orchestrator_id() == session_id else []),
+                    *self._main_section(session_id),
                     *self._made_section(session_id),
                     learned.prompt_section(lessons),
                     project.section(found),
@@ -942,6 +947,7 @@ class Agent:
                                         read_only=read_only,
                                         foreign=spec != session.model,
                                         marked=marked,
+                                        main=self.limited,
                                     )
                                     if voice
                                     else messages,
@@ -1411,11 +1417,15 @@ class Agent:
         if result is None:
             assert tool is not None
             reason = self.policy.check(name, summary)
-            refused = voice_rules.refusal(tool, args) if context.state.get("read_only") else None
+            refused = (
+                voice_rules.refusal(tool, args, main=self.limited)
+                if context.state.get("read_only")
+                else None
+            )
             if refused is None and reason and context.state.get("read_only"):
                 # a command that needs an approval cannot be one that only reads: asking the
                 # person to approve what the kernel would then stop helps nobody
-                refused = t("voice.refused", what=t("voice.refused_approval"))
+                refused = voice_rules.refused(t("voice.refused_approval"), main=self.limited)
             if refused is not None:
                 # a read-only spoken turn: never run, never asked about (gary/agent/voice.py)
                 result = ToolResult(refused, True)
@@ -1730,6 +1740,14 @@ class Agent:
         # other, and is never compacted twice at once
         child.compressor.tracker = self.compressor.tracker
         return child
+
+    def _main_section(self, session_id: str) -> list[str]:
+        """The orchestrator: what it is and how it works, and the agents it can start."""
+        if self.store.orchestrator_id() != session_id:
+            return []
+        from gary.orchestration import agents_section
+
+        return [t("orchestrator.prompt"), agents_section(self.config)]
 
     def _made_section(self, session_id: str) -> list[str]:
         """A session the orchestrator made: who writes in it (its system prompt, first turn)."""

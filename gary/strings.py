@@ -319,6 +319,10 @@ EN: dict[str, str] = {
         "and check it. End each turn with a short report: what you did, what you found, what is "
         "open, and which files you changed. Only that last answer goes back to the main thread."
     ),
+    "orchestration.agents": (
+        "## The agents you can start sessions with\n{agents}\n"
+        "Use the id as agent in the sessions tool."
+    ),
     "orchestration.no_daemon": (
         "Sessions can only be started from the main thread while Gary runs as a daemon "
         "(gary serve)."
@@ -968,7 +972,16 @@ EN: dict[str, str] = {
     "voice.refused": (
         "Refused: this is a spoken turn, and voice may only read. {what} Do not try to reach the "
         "same result another way. If the person wants it done, say in one sentence that you are "
-        "handing it over and call delegate with the goal and the context it needs."
+        "handing it over and {hand}."
+    ),
+    "voice.hand": "call delegate with the goal and the context it needs",
+    "voice.hand_main": "start a session with the sessions tool, with all the agent there needs",
+    "voice.read_only_note_main": (
+        "[In this spoken turn you may only read here, and hand work to sessions. For anything "
+        "that needs doing, start a session with the sessions tool, or send to one of yours, with "
+        "all the agent there needs: it works with every tool, and the person approves on screen "
+        "what needs approval. Before you call it, say in one short sentence that you are handing "
+        "it over. Its answer comes back here later.]"
     ),
     "voice.refused_tool": "{tool} can change something.",
     "voice.refused_approval": "This call is one Gary asks the person about first.",

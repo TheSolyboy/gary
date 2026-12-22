@@ -65,6 +65,10 @@ def start_call(title: str = "Build it", message: str = "build the thing", **more
     )
 
 
+def silent() -> list[Any]:
+    return text_turn("[SILENT]")
+
+
 def started_id(request: dict[str, Any]) -> str:
     """The id of the session the orchestrator started, from its tool's result in the request
     (a scripted turn runs inside the daemon: it cannot ask the API)."""
@@ -96,7 +100,7 @@ def users(api, session: str) -> list[dict[str, Any]]:
 
 def tool_result(provider, call: str) -> str:
     for request in reversed(provider.requests):
-        for message in request["messages"]:
+        for message in reversed(request["messages"]):
             for block in message.get("content") or []:
                 if isinstance(block, dict) and block.get("tool_use_id") == call:
                     content = block.get("content")
@@ -226,6 +230,69 @@ def test_two_answers_close_together_come_back_as_one_turn(api, routed, monkeypat
     assert routed[MAIN] == []  # the report turn was the only one
 
 
+def test_each_report_carries_its_own_turns_answer(api, routed, provider, monkeypatch):
+    """Two turns of one session that end before the orchestrator is told: two answers, and the
+    owner's words with his own only."""
+    routed[MAIN] += [start_call(), text_turn("On it."), silent(), silent()]
+    routed[MADE] += [text_turn("First answer."), text_turn("Second answer.")]
+    main = main_id(api)
+    monkeypatch.setattr(gary.orchestration, "REPORT_WAIT", 2.0)
+    run_turn(api, main, "build it")
+    session = one_made(api)["id"]
+    eventually(lambda: idle(api, session))
+    run_turn(api, session, "and in blue")
+    note = text(reported(api, main)[0])
+    first, second = note.split("\n\n## ")[1:]
+    assert "First answer." in first and "It answered your message." in first
+    assert "Second answer." in second and "Their words: and in blue" in second
+    assert "and in blue" not in first and "First answer." not in second
+
+
+def test_over_the_cap_reports_go_with_the_owners_next_message(api, routed, provider, monkeypatch):
+    monkeypatch.setattr("gary.processes.ProcessRegistry.may_notify", lambda *a, **k: False)
+    routed[MAIN] += [start_call(), text_turn("On it."), text_turn("It is built.")]
+    routed[MADE] += [text_turn("Built it.")]
+    main = main_id(api)
+    run_turn(api, main, "build it")
+    session = one_made(api)["id"]
+    eventually(lambda: idle(api, session))
+    time.sleep(1)
+    assert len(users(api, main)) == 1  # no turn of its own
+    run_turn(api, main, "how is it going?")
+    said = text(users(api, main)[-1])
+    assert "Built it." in said and "how is it going?" in said
+
+
+def test_a_message_sent_while_the_session_is_compacted_goes_after_it(
+    api, routed, provider, monkeypatch
+):
+    """The turn that lets a queued message go is not the only thing it waits for."""
+    routed[MAIN] += [start_call(), text_turn("On it."), silent()]
+    routed[MADE] += [text_turn("Built it."), text_turn("Docs too.")]
+    main = main_id(api)
+    run_turn(api, main, "build it")
+    reported(api, main)
+    session = one_made(api)["id"]
+    from gary.agent.compacting import CompactionTracker
+
+    held = {session}
+    active = CompactionTracker.active
+    monkeypatch.setattr(
+        CompactionTracker, "active", lambda self, sid: sid in held or active(self, sid)
+    )
+    routed[MAIN] += [
+        tool_turn(("s2", "sessions", {"action": "send", "session": session, "message": "docs"})),
+        text_turn("Asked."),
+        silent(),
+    ]
+    run_turn(api, main, "docs too")
+    assert "Queued for" in tool_result(provider, "s2")
+    held.clear()
+    api.post(f"/v1/sessions/{session}/compact")  # one that ends (here with nothing to do)
+    reported(api, main, 2)
+    assert [text(m) for m in users(api, session)] == ["build the thing", "docs"]
+
+
 def test_the_owners_own_message_there_is_labelled_when_it_comes_back(api, routed, provider):
     routed[MAIN] += [start_call(), text_turn("On it."), text_turn("[SILENT]"), text_turn("Noted.")]
     routed[MADE] += [text_turn("Built."), text_turn("Renamed it to blue.")]
@@ -330,6 +397,115 @@ def run_events(api, session: str) -> list[dict[str, Any]]:
         return list(events(r))
 
 
+def test_an_approval_answered_before_it_is_told_is_no_news(
+    api, routed, provider, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(gary.orchestration, "REPORT_WAIT", 2.0)
+    (tmp_path / "old").mkdir()
+    routed[MAIN] += [start_call(cwd=str(tmp_path)), text_turn("On it."), text_turn("Cleaned.")]
+    routed[MADE] += [
+        tool_turn(("t1", "terminal", {"command": "rm -rf old && sleep 1.5"})),
+        [_slow(1.5), *text_turn("Deleted.")],
+    ]
+    main = main_id(api)
+    run_turn(api, main, "clean up")
+    session = one_made(api)["id"]
+    panel = lambda: api.get("/v1/orchestrator/sessions").json()  # noqa: E731
+    eventually(lambda: panel()["waiting"], 10)
+    ok = api.post(f"/v1/sessions/{session}/approvals/t1", json={"approved": True})
+    assert ok.status_code == 200
+    assert panel()["waiting"] == [] and panel()["working"][0]["id"] == session
+    note = text(reported(api, main)[0])
+    assert "waits for the user" not in note and "Deleted." in note
+    assert len(reported(api, main)) == 1
+
+
+def test_a_question_there_is_told_and_answered_there(api, routed):
+    routed[MAIN] += [start_call(), text_turn("On it."), text_turn("It asks which."), silent()]
+    routed[MADE] += [
+        tool_turn(("q1", "clarify", {"question": "Blue or red?", "choices": ["Blue", "Red"]})),
+        text_turn("Blue it is."),
+    ]
+    main = main_id(api)
+    run_turn(api, main, "paint it")
+    note = text(reported(api, main)[0])
+    assert "It asks the user: Blue or red?" in note
+    session = one_made(api)["id"]
+    waiting = api.get("/v1/orchestrator/sessions").json()["waiting"]
+    assert waiting[0]["waiting_on"] == "question" and "Blue or red?" in waiting[0]["status"]
+    ok = api.post(f"/v1/sessions/{session}/questions/q1", json={"answer": "Blue"})
+    assert ok.status_code == 200
+    assert "Blue it is." in text(reported(api, main, 2)[-1])
+
+
+# what the orchestrator may do, and the trust check ------------------------------------------------
+
+
+def test_the_agents_it_can_start_are_named_in_its_prompt(start, provider, routed):
+    api = start('\n[agents.coder]\nname = "Ada"\n')
+    routed[MAIN] += [start_call(agent="Ada"), text_turn("Ada has it."), silent()]
+    routed[MADE] += [text_turn("Done.")]
+    main = main_id(api)
+    run_turn(api, main, "let Ada build it")
+    system = str(provider.requests[0]["system"])
+    assert "- gary: Gary" in system and "- coder: Ada" in system
+    assert one_made(api)["agent"] == "coder"  # the name does as well as the id
+    reported(api, main)
+    # another agent there after a restart: the prompt is written again
+    api = start('\n[agents.writer]\nname = "Bo"\n')
+    routed[MAIN] += [start_call(agent="nobody"), text_turn("There is no such agent.")]
+    run_turn(api, main, "let nobody do it")
+    assert "- writer: Bo" in str(provider.requests[-1]["system"])
+    assert "Agents: gary, writer" in tool_result(provider, "s1")
+
+
+def test_a_spoken_turn_there_hands_work_to_a_session(api, routed, provider):
+    """Voice may only read by default: the hand-over is the way to work, here with sessions."""
+    routed[MAIN] += [start_call(), text_turn("I handed it over."), silent()]
+    routed[MADE] += [text_turn("Done.")]
+    main = main_id(api)
+    with api.stream(
+        "POST", f"/v1/sessions/{main}/turns", json={"text": "build it", "voice": True}
+    ) as r:
+        assert list(events(r))[-1]["type"] == "stream_end"
+    assert tool_result(provider, "s1").startswith("Started the session")
+    asked = str(provider.requests[0]["messages"])
+    assert "sessions tool" in asked and "call delegate" not in asked
+    reported(api, main)
+
+
+def test_outside_content_follows_into_the_session_and_back(home, start, routed, provider):
+    """What the orchestrator writes after outside content is not the owner's words and does not
+    wash it clean: every later turn there is checked, and its answer comes back as data."""
+    api = start()
+    provider.turns = [text_turn("Hi.")]
+    routed[MAIN] += [start_call(), text_turn("On it."), silent()]
+    routed[MADE] += [text_turn("Read it."), text_turn("Fine.")]
+    main = main_id(api)
+    store = Store(home / "gary.db")
+    try:
+        # a job's result there, from a turn before this one
+        store.add_message(
+            main, "user", [{"type": "text", "text": "[Gary note] a job"}], meta={"outside": True}
+        )
+        store.add_message(main, "assistant", [{"type": "text", "text": "Seen."}])
+        run_turn(api, main, "go on")
+        session = one_made(api)["id"]
+        note = reported(api, main)[0]
+        assert users(api, session)[0]["meta"] == {"from": "orchestrator", "outside": True}
+        assert store.came_from_outside(session)
+        assert "<untrusted_data" in text(note) and note["meta"]["outside"] is True
+        # the check there sees the owner's own words from the orchestrator, never its words
+        words = [w["text"] for w in store.owner_words(session)]
+        assert words == ["go on"]
+        mine = new_session(api)
+        run_turn(api, mine, "hello")
+        assert not store.came_from_outside(mine)
+        assert [w["text"] for w in store.owner_words(mine)] == ["hello"]
+    finally:
+        store.close()
+
+
 # the right panel ----------------------------------------------------------------------------------
 
 
@@ -397,10 +573,40 @@ def test_a_restart_while_its_session_runs_is_told_there(start, home, provider, r
     api = start()
     note = text(reported(api, main)[0])
     assert "cut off by a restart" in note and "Build it" in note
+    assert note.count("## Build it") == 1  # told once, not as stopped too
     detail = api.get(f"/v1/sessions/{session}").json()
     assert detail["made_by"] == "orchestrator" and not detail["running"]
     panel = api.get("/v1/orchestrator/sessions").json()
     assert panel["idle"][0]["status"] == "Cut off by a restart"
+
+
+def test_a_restart_in_the_turn_that_tells_loses_no_report(start, home, provider, routed):
+    api = start()
+    routed[MAIN] += [start_call(), text_turn("On it."), [_slow(30), *text_turn("never")]]
+    routed[MADE] += [text_turn("Built it.")]
+    main = main_id(api)
+    run_turn(api, main, "build")
+    eventually(lambda: len(users(api, main)) == 2)  # the report's turn runs
+    start.stop()
+    routed[MAIN] += [text_turn("It is built.")]
+    api = start()
+    notes = reported(api, main, 2)
+    assert "Built it." in text(notes[-1])
+    assert messages(api, main)[-1]["content"][0]["text"] == "It is built."
+
+
+def test_what_waits_while_it_is_hidden_is_told_when_it_is_shown(api, routed):
+    routed[MAIN] += [start_call(), text_turn("On it."), text_turn("It is built.")]
+    routed[MADE] += [[_slow(1.0), *text_turn("Built it.")]]
+    main = main_id(api)
+    run_turn(api, main, "build")
+    api.patch("/v1/config", json={"orchestrator": {"enabled": False}})
+    session = made(api)[0]["id"]  # its sessions are ordinary chats: still listed
+    eventually(lambda: idle(api, session))
+    time.sleep(1)
+    assert len(users(api, main)) == 1
+    api.patch("/v1/config", json={"orchestrator": {"enabled": True}})
+    assert "Built it." in text(reported(api, main)[0])
 
 
 # what the database keeps ------------------------------------------------------------------------

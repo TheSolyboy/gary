@@ -581,16 +581,22 @@ def test_the_notes_say_what_the_voice_model_may_do():
         t("voice.turn_note"),
         t("voice.language_unsure"),
     ]
+    # the orchestrator has no delegate: it hands over to a session
+    main = voice.notes(True, main=True)[0]["text"]
+    assert "sessions tool" in main and "delegate" not in main
+    assert "sessions tool" in voice.refused("x", main=True)
+    assert "delegate" in voice.refused("x") and "delegate" not in voice.refused("x", main=True)
     for key in (
         "voice.read_only_note",
+        "voice.read_only_note_main",
         "voice.refused",
         "voice.refused_terminal_extra",
         "voice.refused_terminal_machine",
         "voice.terminal_hint",
         "voice.bad_model",
     ):
-        assert "—" not in t(key, what="x", model="m", error="e")
-        assert "–" not in t(key, what="x", model="m", error="e")
+        assert "—" not in t(key, what="x", model="m", error="e", hand="y")
+        assert "–" not in t(key, what="x", model="m", error="e", hand="y")
 
 
 def test_the_launcher_refuses_to_run_reading_on_an_unknown_cpu(tmp_path, monkeypatch):
