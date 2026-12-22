@@ -45,15 +45,21 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 `voice`, below 28 `voice` has no model, effort or read_only, below 29 no trace or fast, below 31
 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`,
 below 36 no background delegation, below 37 no orchestrator, below 38 no `made_by` or panel of
-the orchestrator's sessions, below 39 no `unread` on ordinary chats); `{"api": 39}` puts it
-back (36: delegation in the background, see `s-deleg`, whose two subagents of a delegate call
-work on after its turn). The screenshot script uses it for "needs a newer Gary".
+the orchestrator's sessions, below 39 no `unread` on ordinary chats, below 40 one orchestrator);
+`{"api": 40}` puts it back (36: delegation in the background, see `s-deleg`, whose two subagents
+of a delegate call work on after its turn). The screenshot script uses it for "needs a newer Gary".
 
 The orchestrator (API 37): `s-main`, first in the list, with a job's delivery and Gary's own
 message in it; `POST /v1/orchestrator` answers it, or 409 when PATCH /v1/config has hidden it
 (`orchestrator: {"enabled": false}`), and then it is in no list. API 38: `POST /v1/_fake {"crew":
 "on"}` gives it six sessions it made, by state, and a talk in which it started two of them and heard
 from them; "off" takes them away again (so the other tests and screenshots see the lists as before).
+
+Orchestrators (API 40): `s-main` ("Gary", the one there was) and `s-web` ("Website"), each with its
+settings in ORCHESTRATORS; `/v1/orchestrators` makes, changes, archives and deletes them. With the
+crew on, `s-main` has two resolved sessions and artifacts too, and `s-web` a session of its own.
+`{"orchestrators": "reset"}` in `_fake` puts back the two, `{"orchestrators": "none"}` leaves none.
+Below 40 only `s-main` is there, as it was at API 39.
 
 Finished, not seen yet (API 39): a turn that ends here leaves its chat `unread` until POST .../seen.
 `{"ended": "s-old"}` in `_fake` ends one out of sight, `{"ended": "s-old", "error": true}` with an
@@ -84,7 +90,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 39
+API = 40
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -97,7 +103,8 @@ API = 39
 # API 37: the orchestrator (`orchestrator` on each session and in /v1/config). API 38: it works
 # through sessions: `made_by` on each session, GET /v1/orchestrator/sessions (its sessions by state,
 # empty until `_fake {"crew": "on"}`) and `sessions` in the hello of its /watch. API 39: `unread`,
-# `unread_error` and `waiting_on` on every session.
+# `unread_error` and `waiting_on` on every session. API 40: many orchestrators, each with settings
+# and sessions of its own, which are in no list of chats (`orchestrator_ref` says whose they are).
 SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.
@@ -163,6 +170,7 @@ def session(sid, title, agent="gary", ago=60, running=False, model="claude/claud
         "waiting_on": None,
         "orchestrator": False,
         "made_by": "owner",
+        "orchestrator_ref": None,
     }
 
 
@@ -192,6 +200,9 @@ SESSIONS[1].update(pinned=True, pinned_at=NOW - 3000)  # the side bar's Pinned g
 SESSIONS.append(session("s-deleg", "Check both servers", ago=40))
 # API 37: Gary's main thread
 SESSIONS.append(session("s-main", "Gary", ago=900))
+SESSIONS[-1]["orchestrator"] = True
+# API 40: a second one
+SESSIONS.append(session("s-web", "Website", ago=300))
 SESSIONS[-1]["orchestrator"] = True
 CHILDREN = {
     "s-deleg": [
@@ -484,6 +495,7 @@ JOBS = [
         "schedule": "0 7 * * 1-5",
         "prompt": "Summarize the night.",
         "deliver": "inbox",
+        "deliver_to": None,
         "model": None,
         "cwd": "/home/alex",
         "enabled": True,
@@ -507,6 +519,7 @@ JOBS = [
         "schedule": "0 9 * * 1",
         "prompt": "Check certs.",
         "deliver": "main",
+        "deliver_to": {"id": "s-main", "name": "Gary"},
         "model": "claude/claude-haiku-5-5",
         "cwd": "/home/alex",
         "enabled": True,
@@ -2011,14 +2024,16 @@ def has_answer(sid):
 
 def listed_row(s):
     """A session as GET /v1/sessions lists it."""
-    # only GET /v1/sessions/{id} says where a fork came from; `_status` is the panel's
-    row = {k: v for k, v in s.items() if k not in ("forked_from", "_status")}
+    # only GET /v1/sessions/{id} says where a fork came from; what starts with _ is the panel's
+    row = {k: v for k, v in s.items() if k != "forked_from" and not k.startswith("_")}
     if SHOWN_API["level"] >= 35:
         row["answered"] = has_answer(s["id"])
     if SHOWN_API["level"] < 37:
         row.pop("orchestrator", None)
     if SHOWN_API["level"] < 38:
         row.pop("made_by", None)
+    if SHOWN_API["level"] < 40:
+        row.pop("orchestrator_ref", None)
     without_marks(row)
     return row
 
@@ -2034,7 +2049,14 @@ def without_marks(row):
 
 def made_session(sid, title, status, **more):
     made = session(sid, title, **{k: more.pop(k) for k in ("agent", "ago", "running") if k in more})
-    return {**made, "made_by": "orchestrator", "_status": status, **more}
+    return {
+        **made,
+        "made_by": "orchestrator",
+        "orchestrator_ref": {"id": "s-main", "name": "Gary"},
+        "_status": status,
+        "_resolved_by": None,
+        **more,
+    }
 
 
 def from_main(words):
@@ -2089,6 +2111,31 @@ CREW = [
     made_session(
         "s-made-notes", "Write the release notes", "The draft is ready, 14 changes.", ago=5 * 3600
     ),
+    # from API 40 only: two that are finished with, and one of the other orchestrator's
+    made_session(
+        "s-made-certs",
+        "Renew the certificates",
+        "All 13 are good for 90 days.",
+        agent="seneca",
+        ago=2 * 86400,
+        _resolved_by="owner",
+    ),
+    made_session(
+        "s-made-disk",
+        "Find what fills the disk",
+        "Old builds, 41 GB. They are gone now.",
+        ago=8 * 86400,
+        _resolved_by="time",
+    ),
+    made_session(
+        "s-web-form",
+        "Repair the contact form",
+        "Running npm test",
+        agent="seneca",
+        ago=30,
+        running=True,
+        orchestrator_ref={"id": "s-web", "name": "Website"},
+    ),
 ]
 CREW_MESSAGES = {
     "s-made-db": [
@@ -2137,6 +2184,22 @@ CREW_MESSAGES = {
         from_main("Write the release notes for the next version."),
         {"role": "assistant", "content": [text("The draft is ready, 14 changes.")]},
     ],
+    "s-made-certs": [
+        from_main("Renew every certificate that runs out this month."),
+        {"role": "assistant", "content": [text("All 13 are good for 90 days.")]},
+    ],
+    "s-made-disk": [
+        from_main("Find out what fills the disk and clear it."),
+        {"role": "assistant", "content": [text("Old builds, 41 GB. They are gone now.")]},
+    ],
+    "s-web-form": [
+        from_main("The contact form sends nothing. Find out why and repair it."),
+        {"role": "assistant", "content": [text("The endpoint moved. I am testing the change.")]},
+    ],
+}
+# what those sessions made, for the panel (API 40): ids of artifacts the fake has
+CREW_ARTIFACTS = {
+    "s-main": [("art-52a5a17a", "s-made-pumps"), ("art-7472f1f1", "s-made-notes")],
 }
 
 
@@ -2229,13 +2292,29 @@ def show_crew(on):
     MESSAGES["s-main"] = json.loads(json.dumps(CREW_TALK if on else QUIET_TALK))
 
 
-def crew_panel():
-    """GET /v1/orchestrator/sessions (API 38): the sessions the orchestrator made, by state, the
-    last active first. None until `_fake {"crew": "on"}`."""
+def crew_panel(owner="s-main"):
+    """GET /v1/orchestrators/{id}/sessions (API 40; the one's at 38 and 39): the sessions the
+    orchestrator made, by state, the last active first. None until `_fake {"crew": "on"}`."""
+    many = SHOWN_API["level"] >= 40
     panel = {"waiting": [], "working": [], "idle": []}
-    made = [s for s in SESSIONS if s["made_by"] == "orchestrator"]
+    if many:
+        panel["resolved"] = []
+    made = [s for s in SESSIONS if (s["orchestrator_ref"] or {}).get("id") == owner]
     for s in sorted(made, key=lambda s: -s["updated_at"]):
-        state = "waiting" if s["waiting_on"] else "working" if s["running"] else "idle"
+        resolved = s["_resolved_by"]
+        if resolved and not many:
+            continue  # an older Gary knows none
+        # one that failed waits on the owner until he has seen it (API 40)
+        failed = many and s["unread"] and s["unread_error"]
+        state = (
+            "resolved"
+            if resolved
+            else "waiting"
+            if s["waiting_on"] or failed
+            else "working"
+            if s["running"]
+            else "idle"
+        )
         entry = {
             "id": s["id"],
             "title": s["title"],
@@ -2249,12 +2328,173 @@ def crew_panel():
         }
         if SHOWN_API["level"] >= 39:
             entry.update(unread=s["unread"], unread_error=s["unread_error"])
+        if many:
+            entry.update(model=s["model"], resolved_by=resolved)
         panel[state].append(entry)
+    if many:
+        ids = {s["id"] for s in made}
+        panel["artifacts"] = [
+            {
+                "id": a["id"],
+                "title": a["title"],
+                "kind": a["kind"],
+                "session": session_id,
+                "updated_at": a["saved"][-1],
+            }
+            for artifact_id, session_id in CREW_ARTIFACTS.get(owner, [])
+            if session_id in ids
+            for a in ARTIFACTS
+            if a["id"] == artifact_id
+        ][:12]
     return panel
+
+
+HIDDEN = "the orchestrator is hidden ([orchestrator] enabled = false)"
+
+
+def last_orchestrator():
+    """The one POST /v1/orchestrator answers: the last used, before API 40 the only one."""
+    found = [
+        s
+        for s in SESSIONS
+        if s["orchestrator"]
+        and (not ORCHESTRATORS[s["id"]]["archived"])
+        and (SHOWN_API["level"] >= 40 or s["id"] != "s-web")
+    ]
+    return max(found, key=lambda s: s["updated_at"], default=None)
 
 
 def shows_main():
     return SHOWN_API["level"] >= 37 and CONFIG["orchestrator"]["enabled"]
+
+
+# --- orchestrators (API 40) -----------------------------------------------------------------------
+
+
+def orchestrator_settings(**more):
+    return {
+        "archived": False,
+        "instructions": "",
+        "folder": None,
+        "session_model": None,
+        "session_effort": None,
+        **more,
+    }
+
+
+def two_orchestrators():
+    return {
+        "s-main": orchestrator_settings(),
+        "s-web": orchestrator_settings(
+            instructions="Deploy to staging first. Ask before anything goes to production.",
+            folder="/srv/website",
+        ),
+    }
+
+
+ORCHESTRATORS = two_orchestrators()
+
+
+def reset_orchestrators(which):
+    """`_fake {"orchestrators": "reset" | "none"}`."""
+    ids = {s["id"] for s in SESSIONS if s["orchestrator"]}
+    SESSIONS[:] = [s for s in SESSIONS if s["id"] not in ids]
+    for sid in ids:
+        MESSAGES.pop(sid, None)
+    ORCHESTRATORS.clear()
+    if which == "none":
+        return
+    ORCHESTRATORS.update(two_orchestrators())
+    for sid, name, ago in (("s-main", "Gary", 900), ("s-web", "Website", 300)):
+        SESSIONS.append({**session(sid, name, ago=ago), "orchestrator": True})
+    MESSAGES["s-main"] = json.loads(json.dumps(QUIET_TALK))
+    MESSAGES["s-web"] = json.loads(json.dumps(WEB_TALK))
+
+
+def orchestrator_view(sid):
+    s = next(x for x in SESSIONS if x["id"] == sid)
+    panel = crew_panel(sid)
+    said = [m for m in MESSAGES.get(sid, []) if m["role"] == "assistant"]
+    words = [b["text"] for b in said[-1]["content"] if b.get("type") == "text"] if said else []
+    return {
+        "id": sid,
+        "name": s["title"],
+        **ORCHESTRATORS[sid],
+        "model": s["model"],
+        "effort": s["effort"],
+        "counts": {
+            state: len(panel[state]) for state in ("waiting", "working", "idle", "resolved")
+        },
+        "unread": s["unread"],
+        "unread_error": s["unread_error"],
+        "running": s["running"],
+        "last_activity": s["updated_at"],
+        "status": words[0].splitlines()[0] if words else "",
+        "created_at": s["created_at"],
+    }
+
+
+def orchestrators_waiting():
+    return sum(
+        len(crew_panel(sid)["waiting"])
+        for sid, settings in ORCHESTRATORS.items()
+        if not settings["archived"]
+    )
+
+
+def check_orchestrator_fields(data, sid=None):
+    """What POST and PATCH /v1/orchestrators refuse: (the reason, the status) or None."""
+    allowed = {
+        "name",
+        "instructions",
+        "folder",
+        "session_model",
+        "session_effort",
+        "model",
+        "effort",
+        *(("archived",) if sid else ()),
+    }
+    if set(data) - allowed:
+        return f"there is no setting {sorted(set(data) - allowed)[0]}", 400
+    if sid is None or "name" in data:
+        name = data.get("name")
+        if not isinstance(name, str) or not name.strip():
+            return "an orchestrator needs a name", 400
+        taken = {s["title"].lower() for s in SESSIONS if s["orchestrator"] and s["id"] != sid}
+        if name.strip().lower() in taken:
+            return f"there is already an orchestrator named {name.strip()}", 409
+    if len(data.get("instructions") or "") > 16_000:
+        return "instructions can be 16,000 characters", 400
+    folder = data.get("folder")
+    if folder and (not folder.startswith(("/", "~")) or folder.startswith("/missing")):
+        return f"there is no folder {folder}", 400
+    for key in ("session_model", "model"):
+        if data.get(key) and (problem := check_model(data[key])):
+            return problem, 400
+    for key in ("session_effort", "effort"):
+        if problem := check_effort(data.get(key)):
+            return problem, 400
+    return None
+
+
+def change_orchestrator(sid, data):
+    s = next(x for x in SESSIONS if x["id"] == sid)
+    for key, value in data.items():
+        if key == "name":
+            s["title"] = value.strip()
+            for made in SESSIONS:
+                if (made["orchestrator_ref"] or {}).get("id") == sid:
+                    made["orchestrator_ref"]["name"] = s["title"]
+        elif key in ("model", "effort"):
+            s[key] = value or (AGENTS[0]["model"] if key == "model" else None)
+        elif key == "instructions":
+            ORCHESTRATORS[sid][key] = value or ""
+        else:
+            ORCHESTRATORS[sid][key] = value if key == "archived" else value or None
+    if data.get("archived"):  # its sessions stop
+        for made in SESSIONS:
+            if (made["orchestrator_ref"] or {}).get("id") == sid:
+                made.update(running=False, waiting_on=None)
 
 
 def deleg_messages():
@@ -2324,6 +2564,14 @@ MESSAGES["s-main"] = [
     },
 ]
 QUIET_TALK = json.loads(json.dumps(MESSAGES["s-main"]))
+WEB_TALK = [
+    {"role": "user", "content": [text("The contact form sends nothing. Look into it.")]},
+    {
+        "role": "assistant",
+        "content": [text("A session is on it. I'll tell you when the form sends again.")],
+    },
+]
+MESSAGES["s-web"] = json.loads(json.dumps(WEB_TALK))
 
 
 def detail(s):
@@ -2355,8 +2603,10 @@ def detail(s):
         out.pop("orchestrator", None)
     if SHOWN_API["level"] < 38:
         out.pop("made_by", None)
+    if SHOWN_API["level"] < 40:
+        out.pop("orchestrator_ref", None)
     without_marks(out)
-    out.pop("_status", None)
+    out = {k: v for k, v in out.items() if not k.startswith("_")}
     out["children"] = CHILDREN.get(s["id"], []) if SHOWN_API["level"] >= 36 else []
     origin = out.pop("forked_from", None)
     if origin and SHOWN_API["level"] >= 34:
@@ -2517,9 +2767,8 @@ class Handler(BaseHTTPRequestHandler):
         hello = {"type": "hello", "running": False, "source": None, "processes": []}
         if SHOWN_API["level"] >= 32:
             hello["compacting"] = sid in COMPACTING
-        main = next((x for x in SESSIONS if x["orchestrator"]), None)
-        if SHOWN_API["level"] >= 38 and main is not None and main["id"] == sid:
-            hello["sessions"] = crew_panel()  # the right panel, at once
+        if SHOWN_API["level"] >= 38 and any(s["id"] == sid and s["orchestrator"] for s in SESSIONS):
+            hello["sessions"] = crew_panel(sid)  # the right panel, at once
         was = hello.get("compacting", False)
         try:
             self.wfile.write(f"id: 1\nevent: hello\ndata: {json.dumps(hello)}\n\n".encode())
@@ -2839,6 +3088,48 @@ class Handler(BaseHTTPRequestHandler):
             (0.1, {"type": "stream_end"}),
         ]
 
+    # orchestrators (API 40) ---------------------------------------------------------------------
+
+    def orchestrators(self, method, rest, query, data):
+        if not rest and method == "GET":
+            shown = [
+                orchestrator_view(sid)
+                for sid, settings in ORCHESTRATORS.items()
+                if shows_main() and (query.get("archived") or not settings["archived"])
+            ]
+            shown.sort(key=lambda o: -o["last_activity"])
+            return self.send_json({"orchestrators": shown})
+        if not shows_main():
+            return self.send_json({"error": HIDDEN}, 409)
+        if not rest and method == "POST":
+            if refused := check_orchestrator_fields(data):
+                return self.send_json({"error": refused[0]}, refused[1])
+            sid = f"s-orch-{int(time.time() * 1000)}"
+            SESSIONS.append({**session(sid, "", ago=0), "orchestrator": True})
+            MESSAGES[sid] = []
+            ORCHESTRATORS[sid] = orchestrator_settings()
+            change_orchestrator(sid, data)
+            return self.send_json(orchestrator_view(sid), 201)
+        sid = rest[0] if rest else ""
+        if sid not in ORCHESTRATORS:
+            return self.send_json({"error": f"there is no orchestrator '{sid}'"}, 404)
+        if rest[1:] == ["sessions"] and method == "GET":
+            return self.send_json(crew_panel(sid))
+        if rest[1:]:
+            return self.send_json({"error": "not found"}, 404)
+        if method == "PATCH":
+            if refused := check_orchestrator_fields(data, sid):
+                return self.send_json({"error": refused[0]}, refused[1])
+            change_orchestrator(sid, data)
+        if method == "DELETE":
+            made = {s["id"] for s in SESSIONS if (s["orchestrator_ref"] or {}).get("id") == sid}
+            SESSIONS[:] = [s for s in SESSIONS if s["id"] not in made | {sid}]
+            for gone in made | {sid}:
+                MESSAGES.pop(gone, None)
+            del ORCHESTRATORS[sid]
+            return self.send_json({"deleted": True, "sessions": len(made)})
+        return self.send_json(orchestrator_view(sid))
+
     # routes -----------------------------------------------------------------------------------
 
     def do_GET(self):
@@ -2901,6 +3192,8 @@ class Handler(BaseHTTPRequestHandler):
                 COMPACTING.update(ask["compacting"])
             if "crew" in ask:
                 show_crew(ask["crew"] == "on")
+            if "orchestrators" in ask:
+                reset_orchestrators(ask["orchestrators"])
             if "ended" in ask:  # a turn ended there while nobody looked
                 for s in SESSIONS:
                     if s["id"] == ask["ended"]:
@@ -2928,6 +3221,11 @@ class Handler(BaseHTTPRequestHandler):
                     "jobs": 3,
                     "artifacts": len(ARTIFACTS),
                     **({"compacting": sorted(COMPACTING)} if SHOWN_API["level"] >= 32 else {}),
+                    **(
+                        {"orchestrators_waiting": orchestrators_waiting() if shows_main() else 0}
+                        if SHOWN_API["level"] >= 40
+                        else {}
+                    ),
                 }
             )
         if rest == ["agents"]:
@@ -3004,11 +3302,16 @@ class Handler(BaseHTTPRequestHandler):
         if rest == ["sessions"] and method == "GET":
             q = query.get("q", "").lower()
             # like gary serve: a session with no messages is in no list, pinned ones come first
-            # and the orchestrator before them, unless it is hidden (API 37)
+            # and the orchestrator before them, unless it is hidden (API 37). From API 40 the
+            # orchestrators and their sessions are only in what a search finds.
+            many = SHOWN_API["level"] >= 40
             listed = [
                 s
                 for s in SESSIONS
-                if MESSAGES.get(s["id"]) and (shows_main() or not s["orchestrator"])
+                if MESSAGES.get(s["id"])
+                and (shows_main() or not s["orchestrator"])
+                and (many or (s["id"] not in ("s-web", "s-web-form") and not s.get("_resolved_by")))
+                and (q or not many or not (s["orchestrator"] or s["orchestrator_ref"]))
             ]
             listed.sort(
                 key=lambda s: (not s["orchestrator"], not s.get("pinned"), -s["updated_at"])
@@ -3017,18 +3320,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 {"sessions": [listed_row(s) for s in found[: int(query.get("limit", 30))]]}
             )
+        if rest and rest[0] == "orchestrators" and SHOWN_API["level"] >= 40:
+            return self.orchestrators(method, rest[1:], query, json.loads(body or b"{}"))
         if rest == ["orchestrator", "sessions"] and method == "GET" and SHOWN_API["level"] >= 38:
-            return self.send_json(crew_panel())
+            main = last_orchestrator()
+            if main is None or not shows_main():
+                if SHOWN_API["level"] >= 40:
+                    return self.send_json({"error": HIDDEN}, 409)
+                return self.send_json({"waiting": [], "working": [], "idle": []})
+            return self.send_json(crew_panel(main["id"]))
         if rest == ["orchestrator"] and method == "POST" and SHOWN_API["level"] >= 37:
-            if not shows_main():
-                return self.send_json(
-                    {"error": "the orchestrator is hidden ([orchestrator] enabled = false)"}, 409
-                )
-            main = next((s for s in SESSIONS if s["orchestrator"]), None)
+            main = last_orchestrator()
+            # from API 40 none is made by itself
+            if not shows_main() or (main is None and SHOWN_API["level"] >= 40):
+                return self.send_json({"error": HIDDEN}, 409)
             if main is None:  # deleted: a new, empty one
                 main = session(f"s-main-{int(time.time() * 1000)}", "Gary", ago=0)
                 main["orchestrator"] = True
                 SESSIONS.append(main)
+                ORCHESTRATORS[main["id"]] = orchestrator_settings()
             return self.send_json(detail(main))
         if rest == ["sessions"] and method == "POST":
             data = json.loads(body or b"{}")
@@ -3057,6 +3367,7 @@ class Handler(BaseHTTPRequestHandler):
                         {"error": "a turn is running in this session; stop it first"}, 409
                     )
                 SESSIONS.remove(found)
+                ORCHESTRATORS.pop(found["id"], None)
                 MESSAGES.pop(found["id"], None)
                 return self.send_json({"deleted": [found["id"]]})
             if not action:
@@ -3139,6 +3450,14 @@ class Handler(BaseHTTPRequestHandler):
             if action[0] == "approvals":
                 answered.set()
                 return self.send_json({"ok": True})
+            if action == ["resolve"] and method == "POST" and SHOWN_API["level"] >= 40:
+                if not found["orchestrator_ref"]:
+                    return self.send_json({"error": "no orchestrator made this session"}, 400)
+                resolved = json.loads(body or b"{}").get("resolved")
+                if not isinstance(resolved, bool):
+                    return self.send_json({"error": "send {resolved} as true or false"}, 400)
+                found["_resolved_by"] = "owner" if resolved else None
+                return self.send_json({"resolved": resolved})
             if action == ["seen"] and method == "POST":
                 found.update(unread=False, unread_error=False)
                 return self.send_json({"unread": False})
@@ -3288,11 +3607,15 @@ class Handler(BaseHTTPRequestHandler):
                 "last_run_at": None,
                 "last_run": None,
                 "deliver": data.get("deliver") or "inbox",
+                "deliver_to": None,
             }
             JOBS.append(job)
             return self.send_json(job, 201)
         if rest == ["jobs"]:
-            return self.send_json({"jobs": JOBS})
+            hidden = {"deliver_to"} if SHOWN_API["level"] < 40 else set()
+            return self.send_json(
+                {"jobs": [{k: v for k, v in j.items() if k not in hidden} for j in JOBS]}
+            )
         if len(rest) >= 2 and rest[0] == "jobs":
             job = next((j for j in JOBS if j["id"] == rest[1]), None)
             if job is None:
