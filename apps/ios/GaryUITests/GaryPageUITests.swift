@@ -14,7 +14,7 @@ final class GaryPageUITests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        fake(#"{"api": 40, "crew": "off"}"#)
+        fake(#"{"api": 41, "crew": "off"}"#)
         for id in ["s-files", "s-tools"] { _ = request("POST", "/v1/sessions/\(id)/seen", "{}") }
         for id in newChats() { _ = request("DELETE", "/v1/sessions/\(id)") }
     }

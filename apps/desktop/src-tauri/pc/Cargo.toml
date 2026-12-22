@@ -1,0 +1,22 @@
+[package]
+name = "gary-pc"
+version = "0.1.0"
+description = "Lets Gary run commands and reach files on this PC, by rules that live here"
+edition = "2021"
+rust-version = "1.77"
+
+[dependencies]
+getrandom = "0.3"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["net", "rt-multi-thread"] }

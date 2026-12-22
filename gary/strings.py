@@ -390,6 +390,29 @@ EN: dict[str, str] = {
     "orchestration.not_there": "This session was not made by an orchestrator.",
     "orchestration.hidden": "Orchestrators are off ([orchestrator] enabled = false).",
     "orchestration.no_one": "There is no orchestrator.",
+    # the owner's PCs (gary/nodes.py, gary/tools/pc.py)
+    "pc.asks": "asked by {name}: {why}",
+    "pc.none_online": "No PC is online. The Gary app has to run there, with PC control on.",
+    "pc.not_online": "No PC named {name} is online. Online: {names}.",
+    "pc.which": (
+        "More than one PC is online ({names}), and none is the default. Say which with machine; "
+        "ask the user when you do not know."
+    ),
+    "pc.offline": "{name} went offline before it took the call. Nothing ran.",
+    "pc.went_offline": (
+        "{name} went offline during the call. The app there stops what it was running, but part "
+        "of it may have been done. Check before you try again."
+    ),
+    "pc.no_answer": "{name} did not answer, it may be asleep. Nothing ran.",
+    "pc.lost": "{name} never said how the call ended. Part of it may have been done.",
+    "pc.too_much": "content may be at most {limit} characters.",
+    "pc.call_over": "nobody waits for that call any more",
+    "pc.unknown": "this Gary does not know that PC",
+    "pc.no_pairing": "No PC waits for a code. Start again on the PC.",
+    "pc.pairings_full": "Too many PCs wait for their code. Try again in ten minutes.",
+    "pc.nodes_full": "Too many PCs are paired. Remove one first.",
+    "pc.code_wrong": "That is not the code the PC shows.",
+    "pc.code_spent": "Wrong code too many times. Start again on the PC.",
     "orchestration.archived": "This orchestrator is archived. Bring it back to write here.",
     "orchestration.delete_there": (
         "This is an orchestrator: delete it from its own menu, which says how many sessions go "

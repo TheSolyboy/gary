@@ -19,6 +19,7 @@ from gary.agent.loop import Agent
 from gary.config import DEFAULT_AGENT, AgentConfig, Config
 from gary.learning.store import LIVE, LearningStore
 from gary.learning.tool import LEARN, LEARN_TOOL
+from gary.nodes import Nodes
 from gary.processes import ProcessRegistry
 from gary.providers.registry import ProviderRegistry
 from gary.skills import SkillSet
@@ -28,6 +29,7 @@ from gary.tools import builtin_registry
 from gary.tools.artifact import ARTIFACT
 from gary.tools.base import ToolRegistry
 from gary.tools.jobs import JOBS
+from gary.tools.pc import PC_TOOLS, pc_tools
 from gary.tools.sessions import SESSIONS
 from gary.tools.suggest import SUGGEST
 
@@ -103,6 +105,9 @@ class Runtime:
         self.store.hide_orchestrator = not config.orchestrator.enabled
         if config.orchestrator.enabled:
             self.tools.register(JOBS)
+        # The owner's PCs (gary/nodes.py): their tools come and go with them
+        self.nodes = Nodes(config.home)
+        self.nodes.on_change = self._pcs_changed
         # Background processes started from any of this Gary's sessions.
         self.processes = ProcessRegistry()
         self.can_ask = can_ask
@@ -224,6 +229,17 @@ class Runtime:
         self.unattended_agents = unattended
         self.orchestrator_agent = self._orchestrator_agent()
         self._wire()
+
+    def _pcs_changed(self) -> None:
+        """Another set of PCs is online: every agent gets the tools for those, from its next
+        turn on. A turn that runs keeps the list it began with."""
+        for name in PC_TOOLS:
+            self.tools.unregister(name)
+        for tool in pc_tools(self.nodes):
+            self.tools.register(tool)
+        self._build_agents()
+        if self.agent.prompt_sections:  # started
+            self._set_prompt_sections()
 
     def _orchestrator_agent(self) -> Agent:
         """Gary in the orchestrator: his model, memory and approvals, but only the tools that
@@ -458,6 +474,7 @@ class Runtime:
             agent.prompt_sections = [s for s in agent.prompt_sections if s not in drop]
 
     async def aclose(self) -> None:
+        self.nodes.close()
         await self.processes.aclose()
         if self.memory is not None:
             await self.memory.aclose()

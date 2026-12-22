@@ -120,6 +120,12 @@ through the trust check first.
   <img src="docs/readme/computer.webp" alt="Gary looks something up in its own browser, shown live beside the chat" width="100%">
 </p>
 
+### It can work on your PCs
+
+Pair a PC from the desktop app and Gary can run commands and read and write files there. The rules
+live on that PC: list the commands and folders he may use without asking, and everything else waits
+for your yes at the PC. [How it works](docs/design/pc.md).
+
 <img align="right" width="120" src="docs/readme/quiff/idle.gif" alt="Quiff">
 
 ### It keeps your keys without seeing them

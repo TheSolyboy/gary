@@ -42,7 +42,7 @@ SIZES = ("full", "compact")
 PALETTE_CHARS = ".OLKG"
 
 # Tools that run a shell, that read, and that use memory. Everything else is "working".
-COMMAND_TOOLS = frozenset({"terminal", "process"})
+COMMAND_TOOLS = frozenset({"terminal", "process", "pc_run"})
 READ_TOOLS = frozenset(
     {
         "read_file",

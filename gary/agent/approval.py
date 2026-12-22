@@ -19,6 +19,8 @@ DENY = "deny"
 ALLOW = "allow"
 
 ANY_TOOL = "*"
+TERMINAL = "terminal"
+PC_RUN = "pc_run"
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,8 @@ class Rule:
     tools: tuple[str, ...] = ("terminal",)
 
     def applies_to(self, tool: str) -> bool:
+        if tool == PC_RUN and TERMINAL in self.tools:
+            return True  # a command on the owner's PC is a command (gary/tools/pc.py)
         return ANY_TOOL in self.tools or tool in self.tools
 
 

@@ -1,0 +1,68 @@
+:root {
+  color-scheme: dark;
+  --bg: #0d0a08;
+  --panel: #1a130f;
+  --line: #3a2d24;
+  --text: #efe9e3;
+  --muted: #a89d94;
+  --accent: #f2902b;
+  --ok: #5bd68a;
+  --err: #ff7a66;
+  --mono: "Geist Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 "Plus Jakarta Sans", system-ui, sans-serif; }
+main { max-width: 720px; margin: 0 auto; padding: 20px; display: grid; gap: 14px; }
+h1 { font-size: 20px; line-height: 1.3; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 6px; }
+h3 { font-size: 13px; margin: 16px 0 2px; }
+p { margin: 0 0 10px; color: var(--muted); overflow-wrap: anywhere; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+header p { margin: 2px 0 0; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0; }
+.mono, pre { font-family: var(--mono); font-size: 13px; color: var(--text); }
+.mono { overflow-wrap: anywhere; }
+pre { margin: 0 0 10px; padding: 10px 12px; background: var(--bg); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; }
+.what { max-height: 220px; }
+.content { max-height: 160px; color: var(--muted); }
+.ask { border-color: var(--accent); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: var(--muted); }
+.dot.online { background: var(--ok); }
+.dot.connecting, .dot.pairing { background: var(--accent); }
+.dot.offline { background: var(--err); }
+.error { margin: 0; color: var(--err); }
+.code { font: 600 34px/1.2 var(--mono); letter-spacing: 0.06em; color: var(--text); margin: 0; }
+button { font: inherit; font-weight: 600; color: var(--text); background: #2a1f18; border: 1px solid var(--line); border-radius: 8px; padding: 7px 13px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.main { background: var(--accent); border-color: var(--accent); color: #1d1007; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input:not([type="checkbox"]) { font: inherit; width: 100%; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+input.mono { font-family: var(--mono); font-size: 13px; }
+input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
+form label { display: grid; gap: 4px; margin-bottom: 12px; }
+.check { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; overflow-wrap: anywhere; }
+.row { display: flex; align-items: center; gap: 10px; }
+.row p { flex: 1; margin: 0; }
+.buttons { display: flex; align-items: center; gap: 10px; }
+.buttons > span { color: var(--muted); font-size: 13px; }
+ul { list-style: none; margin: 0 0 10px; padding: 0; }
+li { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+li > .mono { flex: 1; }
+li .check { margin: 0; white-space: nowrap; }
+li button { padding: 3px 9px; font-weight: 400; }
+.log li { display: grid; grid-template-columns: auto 1fr; gap: 0 12px; align-items: baseline; }
+.log time { color: var(--muted); font-size: 12px; }
+.log .how { grid-column: 2; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.toggle { flex: none; width: 44px; height: 24px; padding: 0; border-radius: 12px; position: relative; }
+.toggle i { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform 0.15s; }
+.toggle[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.toggle[aria-checked="true"] i { background: #1d1007; transform: translateX(20px); }
+.hold { position: relative; overflow: hidden; min-width: 170px; border-color: var(--accent); touch-action: none; user-select: none; }
+.hold .segs { position: absolute; inset: 0; display: grid; gap: 1px; }
+.hold .segs i { background: var(--accent); opacity: 0; }
+.hold .segs i[data-l="1"] { opacity: 0.25; }
+.hold .segs i[data-l="2"] { opacity: 0.5; }
+.hold .segs i[data-l="3"], .hold .segs i[data-l="4"] { opacity: 0.8; }
+.hold-label { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+.hold svg { width: 14px; height: 14px; }
+@media (prefers-reduced-motion: reduce) { .toggle i { transition: none; } }

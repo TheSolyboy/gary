@@ -390,6 +390,14 @@ once; memory and MCP servers when `gary serve` restarts, which the page says. Pr
 (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`) go to `.env` (mode 600) with
 `PUT /v1/config/secrets/<NAME>`; the API only ever says whether one is set.
 
+## Your PCs
+
+Gary can run commands and reach files on your own PCs through the desktop app there. There is
+nothing to set in `config.toml`: open the app on the PC, then **Settings > PCs > Gary on this PC**,
+pair it with the code it shows, and set there what he may do without asking. The daemon keeps the
+paired PCs in `nodes.json` in Gary's home. See [the design note](design/pc.md) for what this does
+and does not protect against.
+
 ## Themes
 
 The apps (desktop, web UI and the phone) take their look from a theme. A theme is a small package:

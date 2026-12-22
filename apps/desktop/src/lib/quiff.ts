@@ -64,7 +64,7 @@ export const QUIFF_LABEL: Record<QuiffState, string> = {
   land: "jumping",
 };
 
-const COMMAND_TOOLS = new Set(["terminal", "process"]);
+const COMMAND_TOOLS = new Set(["terminal", "process", "pc_run"]);
 const READ_TOOLS = new Set([
   "read_file",
   "search_files",

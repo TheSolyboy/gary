@@ -1121,7 +1121,7 @@ function ToolLine({
       </span>
     );
   const time = active
-    ? row.status === "waiting"
+    ? row.status === "waiting" || row.asked
       ? "waiting"
       : duration(Math.max(0, (now - (row.startedAt ?? now)) / 1000))
     : row.status === "denied"
@@ -1151,6 +1151,11 @@ function ToolLine({
         )}
         <em className="mono">{time}</em>
       </div>
+      {row.asked && active && (
+        <p className="fine asked" data-testid="asked-at-pc">
+          Waiting for a yes on {row.asked.where}: {row.asked.why}.
+        </p>
+      )}
       {row.approval?.state === "pending" && !onAnswer && (
         <div className="approval" data-testid="approval">
           <div className="why">

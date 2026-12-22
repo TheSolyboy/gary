@@ -1,0 +1,16 @@
+\brm\s+(?:\S+\s+)*?(?:-[a-z]*[rf][a-z]*|--recursive|--force)(?:\s|$)
+\b(?:rmdir\s+/s|del\s+/[sqf]|Remove-Item\b.*-Recurse)
+\bfind\b.*\s-delete\b
+\bgit\s+push\b.*(?:--force(?:-with-lease)?\b|\s-[a-z]*f[a-z]*\b|\s\+[\w./-]+)
+\bgit\s+(?:reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D\b|checkout\s+--\s|restore\s)
+\b(?:drop\s+(?:table|database|schema|index|view)|truncate\s+(?:table\s+)?\w+|delete\s+from)\b
+\b(?:dropdb|redis-cli\b.*\bflush(?:all|db))\b
+\bsupabase\s+db\s+(?:reset|push)\b
+\bdocker\s+(?:compose\s+.*\bdown\b.*(?:\s-v\b|--volumes)|system\s+prune|volume\s+(?:rm|prune))
+\b(?:kubectl|helm)\s+(?:delete|uninstall)\b
+\bterraform\s+(?:destroy|apply)\b
+(?:\b(?:deploy|release|publish|promote)\b.*\bprod(?:uction)?\b|--prod(?:uction)?\b)
+\b(?:npm|pnpm|yarn)\s+publish\b|\bcargo\s+publish\b|\btwine\s+upload\b
+\b(?:mkfs(?:\.\w+)?|shutdown|reboot|poweroff|halt)\b|\bdd\s+.*\bof=/dev/|>\s*/dev/sd
+\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b
+api\.stripe\.com|\bstripe\s+\w+\s+(?:create|capture|confirm)\b|\b(?:vipps|paypal|klarna)\b.*\b(?:payment|capture|charge|refund)

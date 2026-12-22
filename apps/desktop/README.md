@@ -208,3 +208,11 @@ updates**.
 The fonts are bundled from Fontsource: Plus Jakarta Sans, Geist Mono and Doto (the dot-matrix
 numbers), all under the SIL Open Font License 1.1. The 3D memory view bundles three.js (MIT). The licence texts are in
 `licenses/`.
+
+## PC control
+
+The app can let Gary run commands and reach files on the machine it runs on
+([docs/design/pc.md](../../docs/design/pc.md)). It is off until the PC is paired. The part that
+decides is the Rust crate `src-tauri/pc`; `src-tauri/src/pc.rs` has its window and tray icon, and
+`src/pc` the page in that window. `.github/workflows/desktop-check.yml` compiles and tests it on
+Linux, Windows and macOS for every branch that changes `src-tauri`, without publishing anything.

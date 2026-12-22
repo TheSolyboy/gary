@@ -1149,6 +1149,9 @@ export function normalizeUrl(raw: string): string {
 export class GaryClient {
   readonly base: string;
   private readonly fetchImpl: Fetch;
+  /** The PC this app runs on, when it is paired (lib/pcs.ts): sent with each message, so that
+   * Gary's PC tools use the PC the owner writes from. */
+  writtenOn?: () => Promise<string | null>;
 
   constructor(
     readonly connection: Connection,
@@ -1584,8 +1587,10 @@ export class GaryClient {
     voice = false,
     language = "",
   ): AsyncGenerator<WireEvent> {
+    const node = await this.writtenOn?.();
     const body = {
       text,
+      ...(node ? { node } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(step ? { label: step.label, ...(step.action ? { action: step.action } : {}) } : {}),
       // spoken (API 25): the answer is read aloud, so the model answers in short sentences

@@ -69,6 +69,17 @@ class ApprovalNeeded:
         return await self._future
 
 
+@dataclass(frozen=True)
+class ToolWaiting:
+    """A tool call waits for a yes somewhere else than here: at the PC it would run on
+    (``where``, its name), which asks for the reason ``why``. An empty ``where``: that is over,
+    and the call runs."""
+
+    id: str
+    where: str
+    why: str = ""
+
+
 @dataclass
 class ClarifyNeeded:
     """The model asks the user a question (the ``clarify`` tool). Call ``resolve`` with the
@@ -401,6 +412,7 @@ Event = (
     | ToolWriting
     | ToolStarted
     | ApprovalNeeded
+    | ToolWaiting
     | ToolFinished
     | StepStarted
     | StepUsage
@@ -440,6 +452,7 @@ _WIRE_NAMES: dict[type, str] = {
     ToolWriting: "tool_writing",
     ToolStarted: "tool_started",
     ApprovalNeeded: "approval_needed",
+    ToolWaiting: "tool_waiting",
     ToolFinished: "tool_finished",
     StepStarted: "step_started",
     StepUsage: "step_usage",
@@ -529,6 +542,7 @@ def to_wire(event: Event) -> dict[str, object]:
 _PLAIN: dict[str, type] = {
     "step_started": StepStarted,
     "tool_writing": ToolWriting,
+    "tool_waiting": ToolWaiting,
     "subagent_started": SubagentStarted,
     "subagent_update": SubagentUpdate,
     "subagent_finished": SubagentFinished,

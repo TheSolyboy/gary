@@ -6290,6 +6290,37 @@ select.finput {
 .pairing input {
   width: min(100%, 420px);
 }
+/* Settings > PCs (components/PcSettings.tsx) */
+.pcs-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+}
+.pcs-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.pcs-list li > span {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.pcs-code {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.pcs-code input {
+  width: 110px;
+}
+/* a tool row whose PC asks the person at it (components/Transcript.tsx) */
+.asked {
+  margin: 2px 0 6px 26px;
+  color: var(--o2);
+}
 .pairing-qr {
   border-radius: calc(12px * var(--rk-card));
   margin: 6px 0;
