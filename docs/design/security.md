@@ -180,11 +180,23 @@ CREATE TABLE trust_log (...);                   -- §4.6
   that isn't read-only.
 - **Subagents** see their parent's owner words (the checker reads up the `parent_id` chain), never
   their own brief.
-- **The orchestrator's messages into a session** (docs/design/orchestrator.md) are the agent's words.
+- **An orchestrator's messages into a session** (docs/design/orchestrator.md) are the agent's words.
   `Crew._begin` starts that turn without a speaker, so the message is stored with `speaker` and `said`
   NULL and `Store.owner_words` cannot return it. `meta.from` is for the apps and gives no permission.
-  In a session the orchestrator made, the owner's words are those he typed there and those he typed in
-  the orchestrator, as for a subagent. In his other chats nothing changes.
+  In a session an orchestrator made, the owner's words are those he typed there and those he typed in
+  that orchestrator, as for a subagent; never those from another one. In his other chats nothing changes.
+- **An orchestrator's instructions give no permission.** They are the owner's text, but they stand in
+  the system prompt (`main_sections` and `made_sections` in `gary/orchestration.py`), not in a message
+  with a speaker, so `Store.owner_words` cannot return them. "Always deploy when the tests pass" in the
+  instructions still asks after outside content.
+- **An orchestrator that changes its own instructions** (the `instructions` action of `sessions`) reaches
+  every later session of the project. `sessions` is in `UNCHECKED_TOOLS`, but this action is taken out
+  of that (`_instructs` in `gary/agent/loop.py`): once outside content is in the chat, it goes to the
+  trust check, and an approval shows the new text. A spoken turn with "Voice may only read" cannot do it.
+  The routes that change an orchestrator refuse Gary's own tools (`X-Gary-Agent`), and
+  `gary sessions new-orchestrator` refuses a command he runs.
+- **One orchestrator cannot act in another's sessions.** `Crew._mine` checks who made the session before
+  each `send`, `stop` and `resolve`. It may read one, as it may read any session by id.
 - **Outside content through a session.** The orchestrator writes in plain words, not in a data block, so
   a message written after outside content carries `meta.outside`, set by `TurnHub.start`. So does a
   turn in the orchestrator that starts with outside content (a job's result, a session's answer). A

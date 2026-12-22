@@ -144,12 +144,13 @@ More in [docs/security.md](docs/security.md).
 continue, and the answer lands in your inbox or as a push on your phone. A job can run as another
 agent, with its own skills and model.
 
-**The orchestrator** is Gary's main thread: one standing chat, with a page of its own in the side bar,
-that Home writes into. Gary does no work there himself: he starts sessions with your agents, talks to
-them, and tells you what came of it. The page shows which of them wait on you, work or are done. In the
-list of chats they are a group of their own, and you can open one and talk to the agent directly. He writes first when a session, a job or a reminder gives him something worth telling you.
-Say which jobs report there ("put the backup check in the main thread"). It compacts itself while
-you are away, and [you can hide it](docs/config.md#the-orchestrator).
+**Orchestrators** are for work that goes on for weeks: one for each project, as many as you like. You
+talk to it about everything in that project. It does no work itself: it starts sessions with your agents,
+hands them the tasks, several at once, and tells you what came of it. Give it standing instructions, a
+folder and a model for its sessions, or let it pick the model for each task. You see which sessions wait
+on you, work or are done, and can open one and talk to the agent directly. It writes first when a session,
+a job or a reminder gives it something worth telling you, compacts itself while you are away, and
+[you can turn them off](docs/config.md#orchestrators).
 
 **You see what you missed.** A chat that finished while you were elsewhere has a green mark in the
 list, a red one when it failed, and an orange one when it waits for your answer. The green goes when you
@@ -282,7 +283,8 @@ gary -c                   # continue the latest session
 gary -r a1b2              # continue a session by id, or part of it
 gary -p "what's the time?"  # one turn, answer on stdout
 gary -m openai/gpt-5      # another provider/model for this session
-gary sessions             # list (the orchestrator first), `sessions search TEXT`, `sessions show ID`
+gary sessions             # list, `sessions search TEXT`, `sessions show ID`
+gary sessions new-orchestrator Lamp   # one for a project; `gary -r Lamp` opens it
 gary usage                # tokens this week and first-token latency
 gary jobs                 # scheduled prompts: add, run, runs, show
 gary memory               # long-term memory: status, install, recall, import

@@ -2196,7 +2196,10 @@ class App:
         blocks = []
         for block in content:
             if isinstance(block, dict) and block.get("type") == "tool_use":
-                tool = self.runtime.tools.get(str(block.get("name")))
+                name = str(block.get("name"))
+                tool = self.runtime.tools.get(name)
+                if tool is None:  # the sessions tool: only the orchestrators have it
+                    tool = self.runtime.orchestrator_agent.tools.get(name)
                 summary = ""
                 if tool is not None:
                     with contextlib.suppress(Exception):

@@ -966,7 +966,7 @@ def test_the_terminal_lists_opens_and_makes_them(home, provider, monkeypatch, ca
     store.close()
     assert gary(["sessions"]) == 0
     out = capsys.readouterr().out
-    assert "Orchestrators" in out and "Lamp app  (1 sessions)" in out and "zebra" not in out
+    assert "Orchestrators" in out and "Lamp app  (1 session)" in out and "zebra" not in out
     assert gary(["sessions", "orchestrators", "lamp app"]) == 0
     assert "Paint the zebra" in capsys.readouterr().out
     assert gary(["sessions", "search", "zebra"]) == 0
@@ -996,7 +996,7 @@ def test_the_terminal_through_a_daemon(api, home, provider):
         try:
             found = await remote.orchestrators()
             out = sessions_text(await remote.list_sessions(10), None, found)
-            assert "App  (1 sessions)" in out and "Site  (0 sessions)" in out
+            assert "App  (1 session)" in out and "Site  (0 sessions)" in out
             assert "Paint it" not in out
             assert (await remote.find_session("app")).id == app
             assert (await remote.find_session(session)).id == session
@@ -1072,4 +1072,44 @@ def test_each_is_compacted_while_it_is_idle_itself(start, home, provider):
     eventually(lambda: provider.turns == [])
     eventually(lambda: all(store.context_tokens(main) < 50_000 for main in ids[:2]))
     assert store.context_tokens(ids[2]) >= 60_000  # used a moment ago
+    store.close()
+
+
+def test_a_read_only_spoken_turn_cannot_write_its_instructions():
+    from gary.agent.voice import refusal
+    from gary.tools.sessions import SESSIONS
+
+    new = {"action": "instructions", "message": "Use tabs."}
+    assert "instructions" in (refusal(SESSIONS, new, main=True) or "")
+    assert refusal(SESSIONS, {"action": "start"}, main=True) is None  # the hand-over
+
+
+def test_its_calls_have_their_summary_in_the_history_too(api, provider):
+    app, _ = two(api, provider)
+    session = work(api, provider, "App", app, "Paint it", "Blue now.")
+    provider.routes[main_of("App")] += [
+        tool_turn(("r1", "sessions", {"action": "resolve", "session": session})),
+        text_turn("Done."),
+    ]
+    run_turn(api, app, "finished")
+    calls = [b for m in messages(api, app) for b in m["content"] if b.get("type") == "tool_use"]
+    assert calls[-1]["summary"] == f"resolve {session}"
+
+
+def test_a_job_from_the_terminal_names_one(home, provider, monkeypatch, capsys):
+    from gary.cli.main import main as gary
+    from gary.jobs.runner import JobStore
+
+    monkeypatch.setenv("GARY_HOME", str(home))
+    store = Store(home / "gary.db")
+    ids = [
+        store.create_orchestrator(name=n, model="fake/fake-1", profile="default").id
+        for n in ("App", "Site")
+    ]
+    add = ["jobs", "add", "--schedule", "@daily", "--prompt", "x"]
+    assert gary([*add, "One", "--to", "app"]) == 0
+    assert gary([*add, "Two", "--main"]) == 0
+    assert gary([*add, "Three", "--to", "nobody"]) == 2
+    assert "there is no orchestrator 'nobody'" in capsys.readouterr().err
+    assert {j.name: j.deliver_to for j in JobStore(store).every()} == {"One": ids[0], "Two": ids[1]}
     store.close()
