@@ -1,13 +1,14 @@
-"""The orchestrator: Gary's one standing chat (docs/design/orchestrator.md).
+"""The orchestrators (docs/design/orchestrator.md): one standing chat for each project.
 
-The owner talks to Gary there, Gary hands work to subagents from it and keeps the overview, and
-it is the one chat Gary writes in by himself: when a job that delivers there has run, a
-background process or delegated work ended, or a subagent waits for an approval. Each of those is
-a turn no human started, and Gary decides in it: an answer (with a push), or ``[SILENT]``, which
-leaves nothing to see. While nobody uses it, a large one is compacted.
+The owner talks to one there, it hands the work to sessions of its own (gary/orchestration.py) and
+keeps the overview. It is also a chat Gary writes in by himself: when a job that delivers there has
+run, or when its sessions have news. Each of those is a turn no human started, and Gary decides in
+it: an answer (with a push), or ``[SILENT]``, which leaves nothing to see. While nobody uses it, a
+large one is compacted.
 
-``Orchestrator`` is the daemon's side of it. What it is made of is ordinary: a session with a row
-in the ``orchestrator`` table, the turn hub, the job runner and the compressor.
+``Orchestrators`` is the daemon's side of them. What one is made of is ordinary: a session with a
+row in the ``orchestrators`` table, the turn hub, the job runner and the compressor. Nothing is
+shared between two of them.
 """
 
 from __future__ import annotations
@@ -16,13 +17,15 @@ import asyncio
 import contextlib
 import logging
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from gary.agent.events import JobsReported
+from gary.config import EFFORTS
 from gary.jobs.runner import ERROR, Job, JobRun, JobStore
 from gary.jobs.scripts import is_silent
 from gary.processes import NOTE_PREFIX
-from gary.store import Session
+from gary.store import OrchestratorRow
 from gary.strings import t
 from gary.trust import untrusted
 
@@ -34,6 +37,114 @@ log = logging.getLogger(__name__)
 JOB_SOURCE = "job"  # ActiveTurn.source of a turn that tells what jobs delivered
 CHECK_SECONDS = 30.0  # how often the daemon looks whether it is time to compact
 MAX_RESULT = 8000  # characters of one job's result in the note; the rest is on the Jobs page
+MAX_NAME = 80
+MAX_INSTRUCTIONS = 16_000
+# what `to` in the jobs tool means already
+TAKEN_NAMES = ("main", "inbox", "silent")
+
+
+class SettingsError(ValueError):
+    """A setting of an orchestrator that can't be: why, for the owner or the model.
+    ``status``: the HTTP status of the answer."""
+
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def check_settings(
+    store: Any, body: dict[str, Any], check_model: Any, *, row: OrchestratorRow | None = None
+) -> dict[str, Any]:
+    """The settings in ``body`` (POST and PATCH /v1/orchestrators, the terminal), checked. A
+    setting that is not there is not in the answer; a name is needed for a new one (no ``row``).
+    ``model`` and ``effort`` are the orchestrator's own, null for the default."""
+    known = {
+        "name",
+        "instructions",
+        "folder",
+        "session_model",
+        "session_effort",
+        "model",
+        "effort",
+        *(("archived",) if row is not None else ()),
+    }
+    if not isinstance(body, dict):
+        raise SettingsError("send the settings as a JSON object")
+    unknown = set(body) - known
+    if unknown:
+        raise SettingsError(f"unknown settings: {', '.join(sorted(unknown))}")
+    out: dict[str, Any] = {}
+    if row is None or "name" in body:
+        name = body.get("name")
+        name = " ".join(name.split()) if isinstance(name, str) else ""
+        if not name:
+            raise SettingsError("name must be a non-empty string")
+        if len(name) > MAX_NAME:
+            raise SettingsError(f"the name is longer than {MAX_NAME} characters")
+        if name.casefold() in TAKEN_NAMES:
+            raise SettingsError(f"'{name}' cannot be a name: jobs use that word")
+        other = store.orchestrator_named(name)
+        if other is not None and (row is None or other.id != row.id):
+            where = ", archived" if other.archived else ""
+            raise SettingsError(
+                f"there is already an orchestrator named '{other.name}'{where}", 409
+            )
+        out["name"] = name
+    if "instructions" in body:
+        text = body["instructions"]
+        text = "" if text is None else text
+        if not isinstance(text, str):
+            raise SettingsError("instructions must be text")
+        if len(text) > MAX_INSTRUCTIONS:
+            raise SettingsError(
+                f"the instructions are {len(text)} characters; the most is {MAX_INSTRUCTIONS}"
+            )
+        out["instructions"] = text.strip()
+    if "folder" in body:
+        folder = body["folder"]
+        if folder is not None and not isinstance(folder, str):
+            raise SettingsError("folder must be a path, or null")
+        out["folder"] = None
+        if folder and folder.strip():
+            path = Path(folder.strip()).expanduser()
+            if not path.is_absolute():
+                raise SettingsError("folder must be an absolute path")
+            if not path.is_dir():
+                raise SettingsError(f"{path} is not a folder on Gary's machine")
+            out["folder"] = str(path)
+    for key in ("session_model", "model"):
+        if key in body:
+            model = body[key] or None
+            if model is not None:
+                if not isinstance(model, str):
+                    raise SettingsError(f"{key} must be a model, or null")
+                check_model(model)
+            out[key] = model
+    for key in ("session_effort", "effort"):
+        if key in body:
+            effort = body[key] or None
+            if effort is not None and effort not in EFFORTS:
+                raise SettingsError(f"{key} must be one of {', '.join(EFFORTS)}, or null")
+            out[key] = effort
+    if "archived" in body:
+        if not isinstance(body["archived"], bool):
+            raise SettingsError("archived must be true or false")
+        out["archived"] = body["archived"]
+    return out
+
+
+def create(store: Any, config: Any, fields: dict[str, Any]) -> OrchestratorRow:
+    """A new orchestrator from checked settings. It is Gary's: his profile, model and memory."""
+    fields = dict(fields)
+    agent = config.agent(None)
+    model = fields.pop("model", None) or str(agent.model or config.model)
+    effort = fields.pop("effort", None)
+    if effort is None and agent.effort and agent.effort != config.effort:
+        effort = agent.effort
+    row = store.create_orchestrator(model=model, profile=config.profile, **fields)
+    if effort is not None:
+        store.set_effort(row.id, effort)
+    return row
 
 
 def job_line(job: Job, run: JobRun) -> str:
@@ -51,7 +162,7 @@ def job_note(job: Job, run: JobRun) -> str:
     return f"{NOTE_PREFIX}{job_line(job, run)}\n\n{untrusted.wrap(f'job {job.name}', text)}"
 
 
-class Orchestrator:
+class Orchestrators:
     def __init__(self, runtime: Any, hub: TurnHub, jobs: JobStore) -> None:
         self.runtime = runtime
         self.store = runtime.store
@@ -63,21 +174,19 @@ class Orchestrator:
         self._telling: dict[str, list[tuple[Job, JobRun]]] = {}
         from gary.orchestration import Crew
 
-        # the sessions it made and talks to (gary/orchestration.py)
+        self.store.adopt_orchestrator()  # what an older Gary did here after a rollback
+        # the sessions they made and talk to (gary/orchestration.py)
         self.crew = Crew(self)
-        self.fresh_prompt()
 
-    def fresh_prompt(self) -> None:
-        """A system prompt written before the orchestrator worked through sessions (or before
-        its part of the prompt or the agents last changed) is written again at its next turn: it
-        named tools it no longer has."""
-        session_id = self.store.orchestrator_id()
-        session = self.store.get_session(session_id) if session_id else None
+    def fresh_prompt(self, session_id: str) -> None:
+        """Before a turn: a system prompt written before the orchestrator's settings, the agents,
+        the models or its part of the prompt last changed is written again."""
+        session = self.store.get_session(session_id)
         if session is None or session.system_prompt is None:
             return
-        from gary.orchestration import agents_section
+        from gary.orchestration import main_sections
 
-        parts = (t("orchestrator.prompt"), agents_section(self.runtime.config))
+        parts = main_sections(self.store, self.runtime.config, session_id)
         if all(part in session.system_prompt for part in parts):
             return
         self.store.set_system_prompt(session.id, None)
@@ -87,58 +196,141 @@ class Orchestrator:
     def enabled(self) -> bool:
         return bool(self.runtime.config.orchestrator.enabled)
 
-    def session(self) -> Session:
-        """The chat itself, made when there is none."""
-        config = self.runtime.config
-        agent = config.agent(None)
-        made = self.store.orchestrator_id() is None
-        session = self.store.orchestrator(
-            model=str(agent.model or config.model),
-            profile=config.profile,
-            title=agent.name,  # the agent's own name: it is Gary's thread
-        )
-        if made and agent.effort and agent.effort != config.effort:
-            self.store.set_effort(session.id, agent.effort)
-        return session
+    def last_used(self) -> OrchestratorRow | None:
+        """The one an app from before there were several opens (POST /v1/orchestrator)."""
+        return next(iter(self.store.orchestrators()), None)
 
     def owns(self, session_id: str) -> bool:
-        return bool(session_id) and self.store.orchestrator_id() == session_id
+        return bool(session_id) and self.store.is_orchestrator(session_id)
+
+    def awake(self, session_id: str) -> bool:
+        """Whether something may start by itself in this orchestrator: shown, not archived."""
+        row = self.store.orchestrator(session_id)
+        return self.enabled and row is not None and not row.archived
+
+    def archived(self, session_id: str) -> bool:
+        """The chat is an archived orchestrator, or a session of one: nothing starts there."""
+        row = self.store.orchestrator(self.crew.main_of(session_id) or session_id)
+        return row is not None and row.archived
+
+    # the settings, and what the apps show ------------------------------------------------------
+
+    def describe(self, row: OrchestratorRow) -> dict[str, Any]:
+        session = self.store.get_session(row.id)
+        assert session is not None
+        states = self.crew.states(row.id)
+        unread = self.store.unread([row.id])
+        waiting_on, status = self.crew.doing(row.id)
+        members = self.store.members(row.id)
+        return {
+            "id": row.id,
+            "name": row.name,
+            "archived": row.archived,
+            "instructions": row.instructions,
+            "folder": row.folder,
+            "session_model": row.session_model,
+            "session_effort": row.session_effort,
+            "model": session.model,
+            "effort": session.effort,
+            "counts": {
+                name: sum(1 for state in states.values() if state == name)
+                for name in ("waiting", "working", "idle", "resolved")
+            },
+            "unread": row.id in unread,
+            "unread_error": unread.get(row.id, False),
+            "running": self.hub.running(row.id) is not None,
+            "waiting_on": waiting_on,
+            "last_activity": max([session.updated_at, *(m.updated_at for m in members)]),
+            "status": status,
+            "created_at": row.created_at,
+        }
+
+    def listed(self, *, archived: bool = False) -> list[dict[str, Any]]:
+        found = [self.describe(row) for row in self.store.orchestrators(archived=archived)]
+        return sorted(found, key=lambda one: -one["last_activity"])
+
+    def waiting(self) -> int:
+        """How many sessions of the orchestrators wait on the owner."""
+        if not self.enabled:
+            return 0
+        return sum(
+            sum(1 for state in self.crew.states(row.id).values() if state == "waiting")
+            for row in self.store.orchestrators()
+        )
+
+    async def change(self, row: OrchestratorRow, fields: dict[str, Any]) -> OrchestratorRow:
+        """Checked settings of one that exists. Its sessions keep what they started with."""
+        fields = dict(fields)
+        if "model" in fields:
+            config = self.runtime.config
+            default = str(config.agent(None).model or config.model)
+            self.store.set_model(row.id, fields.pop("model") or default)
+        if "effort" in fields:
+            self.store.set_effort(row.id, fields.pop("effort"))
+        archived = fields.pop("archived", row.archived)
+        self.store.change_orchestrator(row.id, **fields)
+        if archived and not row.archived:
+            await self.archive(row.id)
+        elif row.archived and not archived:
+            self.store.change_orchestrator(row.id, archived_at=None)
+            self.recover()
+            for session_id in (row.id, *self.crew.ids_of(row.id)):
+                self.hub._soon(self.hub.after_turn(session_id))
+        found = self.store.orchestrator(row.id)
+        assert found is not None
+        return found
+
+    async def archive(self, session_id: str) -> None:
+        """Hidden from the lists, and at rest: its turns and those of its sessions stop, what
+        waited to be sent there is dropped, and its jobs deliver to the Inbox."""
+        self.store.change_orchestrator(session_id, archived_at=time.time())
+        await self.crew.halt(session_id)
+        for member in self.crew.ids_of(session_id):
+            await self.crew.halt(member)
+        self._inbox(self._runs(session_id))
 
     # jobs that deliver here -------------------------------------------------------------------
 
     def take(self, job: Job, run: JobRun) -> bool:
-        """A run of a job that delivers here has ended. False when it is hidden: the run is
-        then for the Inbox. Kept in the database until its turn starts, so a restart before
-        that loses nothing."""
-        if not self.enabled:
+        """A run of a job that delivers to an orchestrator has ended. False when they are hidden,
+        or it is archived or gone: the run is then for the Inbox. Kept in the database until its
+        turn starts, so a restart before that loses nothing."""
+        if not job.deliver_to or not self.awake(job.deliver_to):
             return False
         self.store.queue_for_orchestrator(run.id)
-        self.hub._soon(self.hub.after_turn(self.session().id))
+        self.hub._soon(self.hub.after_turn(job.deliver_to))
         return True
 
-    def recover(self) -> None:
-        """At start, or when it was hidden or shown meanwhile: what still waits is told or put
-        in the Inbox."""
-        self.crew.resume()
-        if self.store.orchestrator_waits():
-            with contextlib.suppress(RuntimeError):  # no loop (a test): the next turn's end does
-                asyncio.get_running_loop()
-                self.hub._soon(self.hub.after_turn(self.session().id))
-
-    def start_jobs(self, session_id: str) -> bool:
-        """Start the turn that tells what jobs delivered, all that wait in one. False when none
-        waits, or when they went to the Inbox: hidden, or too many turns of its own this hour."""
-        if not self.owns(session_id) or not self.store.orchestrator_waits():
-            return False
+    def _runs(self, session_id: str | None) -> list[tuple[Job, JobRun]]:
+        """The runs that wait to be told there (None: that no orchestrator is told), taken."""
         runs = []
-        for run_id in self.store.take_for_orchestrator():
+        for run_id in self.store.take_for_orchestrator(session_id):
             run = self.jobs.get_run(run_id)
             job = self.jobs.get(run.job_id) if run else None
             if run is not None and job is not None:
                 runs.append((job, run))
+        return runs
+
+    def recover(self) -> None:
+        """At start, or when they were hidden or shown meanwhile: what still waits is told or put
+        in the Inbox."""
+        self._inbox(self._runs(None))
+        for row in self.store.orchestrators():
+            self.crew.resume(row.id)
+            if self.store.orchestrator_waits(row.id):
+                with contextlib.suppress(RuntimeError):  # no loop (a test): the next turn does
+                    asyncio.get_running_loop()
+                    self.hub._soon(self.hub.after_turn(row.id))
+
+    def start_jobs(self, session_id: str) -> bool:
+        """Start the turn that tells what jobs delivered, all that wait in one. False when none
+        waits, or when they went to the Inbox: hidden, or too many turns of its own this hour."""
+        if not self.owns(session_id) or not self.store.orchestrator_waits(session_id):
+            return False
+        runs = self._runs(session_id)
         if not runs:
             return False
-        if not self.enabled or not self.runtime.processes.may_notify(session_id):
+        if not self.awake(session_id) or not self.runtime.processes.may_notify(session_id):
             self._inbox(runs)
             return False
         self._telling[session_id] = runs
@@ -182,9 +374,9 @@ class Orchestrator:
         if not self.owns(turn.session_id):
             return None
         runs = self._telling.pop(turn.session_id, [])
-        self.crew.told()
+        self.crew.told(turn.session_id)
         if turn.source == "user":
-            self.store.orchestrator_used()
+            self.store.orchestrator_used(turn.session_id)
             return None
         failed = turn.failed
         answer = self.store.last_answer(turn.session_id, turn.after)
@@ -207,39 +399,35 @@ class Orchestrator:
 
     # compaction while idle --------------------------------------------------------------------
 
-    def due(self, now: float | None = None) -> str | None:
-        """The chat's id when it should be compacted now: over the threshold, nobody used it for
-        the idle time, nothing runs or waits in it, and something was said since the last time."""
+    def due(self, now: float | None = None) -> list[str]:
+        """Those that should be compacted now: over the threshold, nobody used it for the idle
+        time, nothing runs or waits in it, and something was said since the last time."""
         settings = self.runtime.config.orchestrator
-        session_id = self.store.orchestrator_id()
-        if session_id is None or not settings.enabled or not settings.compact_at:
-            return None
+        if not settings.enabled or not settings.compact_at:
+            return []
         if not self.runtime.config.compression.enabled:
-            return None
-        used, through = self.store.orchestrator_state()
-        if (now or time.time()) - used < settings.idle_minutes * 60:
-            return None
-        if self.store.last_message_id(session_id) <= through:
-            return None
-        if self.store.context_tokens(session_id) < settings.compact_at:
-            return None
-        if (
-            self.hub.running(session_id)
-            or session_id in self.runtime.processes.busy
-            or self.runtime.compactions.active(session_id)
-            or self.hub.results.get(session_id)
-            or self.store.orchestrator_waits()
-        ):
-            return None
-        return session_id
+            return []
+        latest = (now or time.time()) - settings.idle_minutes * 60
+        return [
+            row.id
+            for row in self.store.orchestrators()
+            if row.used_at <= latest
+            and self.store.last_message_id(row.id) > row.compacted_through
+            and self.store.context_tokens(row.id) >= settings.compact_at
+            and not (
+                self.hub.running(row.id)
+                or row.id in self.runtime.processes.busy
+                or self.runtime.compactions.active(row.id)
+                or self.hub.results.get(row.id)
+                or self.store.orchestrator_waits(row.id)
+            )
+        ]
 
-    async def compact_if_due(self, now: float | None = None) -> bool:
-        session_id = self.due(now)
-        if session_id is None:
-            return False
+    async def compact(self, session_id: str) -> None:
         through = self.store.last_message_id(session_id)
         try:
-            result = await self.runtime.agent_for(None).compact(session_id)
+            session = self.store.get_session(session_id)
+            result = await self.runtime.agent_of(session).compact(session_id)
         except asyncio.CancelledError:  # Gary stops: it is due again at the next start
             running = self.runtime.compactions.running.get(session_id)
             if running is not None:
@@ -247,22 +435,24 @@ class Orchestrator:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await running
             raise
+        except Exception:  # a failed compaction must not end the loop, nor stop the others
+            log.exception("compacting an orchestrator while idle failed")
+            self.store.orchestrator_compacted(session_id, through)
+            return
         # also when it could not make it smaller: the same messages give the same answer
-        self.store.orchestrator_compacted(through)
+        self.store.orchestrator_compacted(session_id, through)
         if result is not None and result.summarized and not self.hub.running(session_id):
             # the prompt cache is broken now anyway, and this chat never ends: its next turn
             # writes the system prompt again, with today's date, tools, skills and lessons
             self.store.set_system_prompt(session_id, None)
             self.store.strip_thinking(session_id)
-        return True
 
     async def run_forever(self) -> None:
         while True:
             try:
-                await self.compact_if_due()
-            except Exception:  # a failed compaction must not end the loop
-                log.exception("compacting the orchestrator while idle failed")
-                session_id = self.store.orchestrator_id()
-                if session_id is not None:
-                    self.store.orchestrator_compacted(self.store.last_message_id(session_id))
+                for session_id in self.due():
+                    if session_id in self.due():  # one before it took a while
+                        await self.compact(session_id)
+            except Exception:
+                log.exception("looking for orchestrators to compact failed")
             await asyncio.sleep(CHECK_SECONDS)

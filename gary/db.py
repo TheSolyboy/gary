@@ -481,6 +481,52 @@ MIGRATIONS: list[str] = [
         stopped_at  REAL NOT NULL DEFAULT 0
     );
     """,
+    # 26: many orchestrators (docs/design/orchestrator.md): each is a session with a row here (its
+    # name, settings and state), the sessions each one made with whether they are resolved, and
+    # which one a job delivers to. Tables of their own: `orchestrator`, `orchestrator_sessions` and
+    # `orchestrator_jobs` stay as an older Gary knows them, so after a rollback it finds its one
+    # orchestrator (the first), its sessions and its jobs. Sessions whose orchestrator the owner
+    # had deleted belong to nobody: ordinary chats.
+    """
+    CREATE TABLE orchestrators (
+        session_id         TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+        name               TEXT NOT NULL,
+        instructions       TEXT NOT NULL DEFAULT '',
+        folder             TEXT,
+        session_model      TEXT,
+        session_effort     TEXT,
+        created_at         REAL NOT NULL,
+        used_at            REAL NOT NULL,
+        compacted_through  INTEGER NOT NULL DEFAULT 0,
+        archived_at        REAL
+    );
+    CREATE TABLE orchestrator_members (
+        session_id       TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+        orchestrator_id  TEXT NOT NULL REFERENCES orchestrators (session_id) ON DELETE CASCADE,
+        resolved_at      REAL,
+        -- owner or orchestrator; one that is resolved by time alone has neither
+        resolved_by      TEXT,
+        -- when the owner opened a resolved one again: the 7 days count from there
+        reopened_at      REAL NOT NULL DEFAULT 0
+    );
+    CREATE INDEX orchestrator_members_of ON orchestrator_members (orchestrator_id);
+    CREATE TABLE orchestrator_targets (
+        job_id           TEXT PRIMARY KEY REFERENCES jobs (id) ON DELETE CASCADE,
+        orchestrator_id  TEXT NOT NULL REFERENCES orchestrators (session_id) ON DELETE CASCADE
+    );
+    INSERT INTO orchestrators (session_id, name, created_at, used_at, compacted_through)
+        SELECT o.session_id, COALESCE(NULLIF(TRIM(s.title), ''), 'Gary'), o.created_at, o.used_at,
+               o.compacted_through
+        FROM orchestrator o JOIN sessions s ON s.id = o.session_id;
+    INSERT INTO orchestrator_members (session_id, orchestrator_id)
+        SELECT m.session_id, o.session_id FROM orchestrator_sessions m, orchestrators o
+        WHERE m.session_id != o.session_id;
+    INSERT INTO orchestrator_targets (job_id, orchestrator_id)
+        SELECT j.job_id, o.session_id FROM orchestrator_jobs j, orchestrators o;
+    DELETE FROM orchestrator_sessions
+        WHERE session_id NOT IN (SELECT session_id FROM orchestrator_members);
+    DELETE FROM orchestrator_jobs WHERE job_id NOT IN (SELECT job_id FROM orchestrator_targets);
+    """,
 ]
 
 
