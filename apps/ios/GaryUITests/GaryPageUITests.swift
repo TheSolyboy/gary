@@ -67,7 +67,11 @@ final class GaryPageUITests: XCTestCase {
         keep(app, "gary-group")
         more.tap()
         XCTAssertTrue(waitUntil { more.label == "Fewer" })
-        XCTAssertEqual(row(app, "Fix the nightly backup").value as? String, finished)
+        // the scroll to "1 more" may have taken the group's first rows out of the list
+        let backup = row(app, "Fix the nightly backup")
+        for _ in 0..<3 where !backup.exists { app.swipeDown(velocity: .slow) }
+        XCTAssertTrue(backup.exists, "the group does not show the finished session")
+        XCTAssertEqual(backup.value as? String, finished)
         // from the list it is an ordinary chat: the side bar's button, not the way back. (The row
         // that "1 more" uncovered: the first ones may lie under the group's own heading now.)
         let notes = row(app, "Write the release notes")

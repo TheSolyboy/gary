@@ -34,8 +34,12 @@ struct SideBar: View {
         VStack(spacing: 0) {
             search
             List {
-                newChatRow
-                pages(bar)
+                // while a search is typed only what it finds is here: under the pages it would be
+                // behind the keyboard
+                if query.isEmpty {
+                    newChatRow
+                    pages(bar)
+                }
                 if let problem {
                     NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
                         .listRowBackground(Color.clear)
