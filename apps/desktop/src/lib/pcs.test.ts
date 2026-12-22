@@ -12,12 +12,12 @@ describe("a call on a PC", () => {
   it("says which PC asks, until it is answered", () => {
     let t = startTurn(emptyTranscript(), "go");
     t = applyEvent(t, { seq: 1, type: "tool_started", id: "c1", name: "pc_run", summary: "npm test" });
-    t = applyEvent(t, { seq: 1, type: "tool_waiting", id: "c1", where: "desk", why: "the command is not on the list" });
+    t = applyEvent(t, { seq: 2, type: "tool_waiting", id: "c1", where: "desk", why: "the command is not on the list" });
     expect(row(t)?.asked).toEqual({ where: "desk", why: "the command is not on the list" });
-    t = applyEvent(t, { seq: 1, type: "tool_waiting", id: "c1", where: "", why: "" });
+    t = applyEvent(t, { seq: 3, type: "tool_waiting", id: "c1", where: "", why: "" });
     expect(row(t)?.asked).toBeUndefined();
-    t = applyEvent(t, { seq: 1, type: "tool_waiting", id: "c1", where: "desk", why: "x" });
-    t = applyEvent(t, { seq: 1, type: "tool_finished", id: "c1", name: "pc_run", is_error: false, seconds: 1, preview: "ok" });
+    t = applyEvent(t, { seq: 4, type: "tool_waiting", id: "c1", where: "desk", why: "x" });
+    t = applyEvent(t, { seq: 5, type: "tool_finished", id: "c1", name: "pc_run", is_error: false, seconds: 1, preview: "ok" });
     expect(row(t)?.asked).toBeUndefined();
     expect(row(t)?.status).toBe("ok");
   });
