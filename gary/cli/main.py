@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from collections.abc import Container
 from datetime import datetime
 
 from gary import __version__
@@ -51,8 +52,11 @@ def print_week_usage(store: Store) -> None:
     print(t("usage.week", start=start.strftime("%d.%m"), line=usage_line(store.usage_this_week())))
 
 
-def sessions_text(sessions: list[Session]) -> str:
-    """The chats, then the Inbox: job chats a run delivered into, the unread ones marked."""
+def sessions_text(
+    sessions: list[Session], made: Container[str] = frozenset(), name: str = "Gary"
+) -> str:
+    """The chats, then the Inbox: job chats a run delivered into, the unread ones marked.
+    ``made``: those the orchestrator made, marked with the name it goes by."""
     lines = [
         t(
             "sessions.header",
@@ -65,7 +69,7 @@ def sessions_text(sessions: list[Session]) -> str:
     inbox = [s for s in sessions if s.kind == "job"]
     for session in chats:
         when = datetime.fromtimestamp(session.updated_at).strftime("%d.%m %H:%M")
-        title = session.title or t("sessions.untitled")
+        title = _title(session, made, name)
         lines.append(t("sessions.header", id=session.id, when=when, title=title))
     if inbox:
         unread = sum(1 for s in inbox if s.unread)
@@ -79,8 +83,13 @@ def sessions_text(sessions: list[Session]) -> str:
     return "\n".join(lines)
 
 
-def print_sessions(sessions: list[Session]) -> None:
-    print(sessions_text(sessions))
+def _title(session: Session, made: Container[str], name: str) -> str:
+    title = session.title or t("sessions.untitled")
+    return t("sessions.made", title=title, name=name) if session.id in made else title
+
+
+def print_sessions(sessions: list[Session], made: Container[str], name: str) -> None:
+    print(sessions_text(sessions, made, name))
 
 
 def sessions_command(argv: list[str]) -> int:
@@ -99,6 +108,7 @@ def sessions_command(argv: list[str]) -> int:
     config = load_config()
     store = Store(config.db_path)
     store.hide_orchestrator = not config.orchestrator.enabled
+    name = config.agent(None).name  # what the orchestrator goes by
     try:
         if args.action == "search":
             query = " ".join(args.query)
@@ -106,8 +116,9 @@ def sessions_command(argv: list[str]) -> int:
             if not hits:
                 print(t("sessions.no_hits", query=query))
                 return 0
+            made = store.made_by(h.session.id for h in hits)
             for hit in hits:
-                title = hit.session.title or t("sessions.untitled")
+                title = _title(hit.session, made, name)
                 print(f"{hit.session.id}  {title}\n    {hit.snippet}")
             return 0
         if args.action in ("show", "rm", "pin", "unpin"):
@@ -116,7 +127,7 @@ def sessions_command(argv: list[str]) -> int:
                 print(t("cli.session_not_found", ref=args.id), file=sys.stderr)
                 return 1
             if args.action == "show":
-                print_transcript(store, session)
+                print_transcript(store, session, name)
                 if session.kind == "job":
                     store.mark_seen(session.id)
             elif args.action == "rm":
@@ -129,7 +140,7 @@ def sessions_command(argv: list[str]) -> int:
         if not sessions:
             print(t("sessions.none"))
             return 0
-        print_sessions(sessions)
+        print_sessions(sessions, store.made_by(s.id for s in sessions), name)
         return 0
     finally:
         store.close()
@@ -166,10 +177,12 @@ def remove_session(store: Store, session: Session) -> int:
     return 0
 
 
-def print_transcript(store: Store, session: Session) -> None:
+def print_transcript(store: Store, session: Session, name: str = "Gary") -> None:
     print(f"{session.id}  {session.title or t('sessions.untitled')}  ({session.model})")
     for message in store.messages(session.id):
         role = t(f"sessions.role_{message['role']}")
+        if message.get("meta", {}).get("from") == "orchestrator":  # its words, not the owner's
+            role = t("sessions.role_orchestrator", name=name)
         label = message.get("meta", {}).get("label")
         if label:  # a next step the owner tapped: what they chose, not the prompt behind it
             print(f"\n{role}> {label}")

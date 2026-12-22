@@ -609,6 +609,89 @@ def test_what_waits_while_it_is_hidden_is_told_when_it_is_shown(api, routed):
     assert "Built it." in text(reported(api, main)[0])
 
 
+# the terminal ------------------------------------------------------------------------------------
+
+
+def draw(api, home, session: str, *, say: str = "") -> str:
+    """What ``gary chat`` prints of a turn in a session: its own (``say``) or the latest there."""
+    import asyncio
+    import io
+
+    from gary.cli.backend import RemoteBackend
+    from gary.cli.chat import Console, render_turn
+    from gary.config import load_config
+
+    async def go() -> str:
+        out = io.StringIO()
+        token = api.headers["authorization"].removeprefix("Bearer ")
+        backend = RemoteBackend(load_config(home), str(api.base_url).rstrip("/"), token)
+        try:
+            stream = None if say else backend.attach_turn(session)
+            console = Console(out, out, color=False)
+            await render_turn(backend, session, say, console, interactive=False, stream=stream)
+            return out.getvalue()
+        finally:
+            await backend.aclose()
+
+    return asyncio.run(go())
+
+
+def test_the_terminal_shows_the_calls_the_reports_and_who_wrote(
+    api, home, routed, provider, monkeypatch, capsys
+):
+    from gary.cli.main import main as gary
+
+    routed[MAIN] += [start_call(), text_turn("On it."), text_turn("It is built.")]
+    routed[MADE] += [text_turn("Built it.")]
+    main = main_id(api)
+    shown = draw(api, home, main, say="build it")
+    assert 'sessions  start "Build it": build the thing' in shown
+    session = one_made(api)["id"]
+    assert f'Started the session "Build it" ({session}) with Gary.' in shown
+    reported(api, main)
+    # the turn the orchestrator started there, and the one its answer started here
+    assert "Gary (main thread) > build the thing" in draw(api, home, session)
+    assert "Sessions reported: Build it (done)" in draw(api, home, main)
+    # a list and a transcript in the terminal tell them apart too
+    monkeypatch.setenv("GARY_HOME", str(home))
+    capsys.readouterr()
+    assert gary(["sessions"]) == 0
+    listed_text = capsys.readouterr().out
+    assert "Build it  [by Gary]" in listed_text and listed_text.count("[by Gary]") == 1
+    assert gary(["sessions", "show", session]) == 0
+    assert "Gary (main thread)> build the thing" in capsys.readouterr().out
+
+
+def test_the_terminal_says_what_came_back():
+    from gary.agent.events import FromOrchestrator, SessionsReported, from_wire, to_wire
+    from gary.cli.chat import from_orchestrator_text, sessions_reported_text
+
+    rows = [
+        {"title": "One", "kind": "ended", "state": "done", "by": "owner"},
+        {"title": "Two", "kind": "waits", "state": "waits", "by": ""},
+        {"title": "Three", "kind": "restarted", "state": "stopped", "by": "orchestrator"},
+        {"title": "", "kind": "ended", "state": "failed", "by": "orchestrator"},
+    ]
+    event = SessionsReported(rows)
+    assert from_wire(to_wire(event)) == event
+    assert sessions_reported_text(event) == (
+        "Sessions reported: One (done, your message), Two (waits for you), "
+        "Three (cut off by a restart), (untitled) (failed)"
+    )
+    wrote = FromOrchestrator("Gary", "x" * 3000)
+    assert from_wire(to_wire(wrote)) == wrote
+    assert from_orchestrator_text(wrote).startswith("Gary (main thread) > xxx")
+    assert len(from_orchestrator_text(wrote)) < 2100
+    # the styled chat draws both
+    from tests.test_rolig import Stage
+
+    styled = Stage()
+    styled.console.from_orchestrator(FromOrchestrator("Gary", "build the thing"))
+    styled.console.sessions_reported(SessionsReported(rows[:1]))
+    assert "Gary (main thread) > build the thing" in styled.screen.written
+    assert "One (done, your message)" in styled.screen.written
+
+
 # what the database keeps ------------------------------------------------------------------------
 
 

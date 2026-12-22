@@ -82,6 +82,10 @@ class LocalBackend:
     async def list_sessions(self, limit: int) -> list[Session]:
         return self.store.list_sessions(limit)
 
+    async def made_sessions(self) -> set[str]:
+        """The sessions the orchestrator made."""
+        return self.store.made_ids()
+
     async def message_count(self, session_id: str) -> int:
         return self.store.message_count(session_id)
 
@@ -441,6 +445,7 @@ class RemoteBackend:
         self.base_url = base_url
         self.memory_bank: str | None = None  # another agent's own bank, see LocalBackend
         self._httpx = httpx2
+        self._made: set[str] = set()
         self._client = httpx2.AsyncClient(
             base_url=base_url,
             headers={"Authorization": f"Bearer {token}"},
@@ -497,7 +502,13 @@ class RemoteBackend:
 
     async def list_sessions(self, limit: int) -> list[Session]:
         data = await self._json("GET", "/v1/sessions", params={"limit": limit})
+        # `made_by` is new in API 38: before it the orchestrator made none
+        self._made = {s["id"] for s in data["sessions"] if s.get("made_by") == "orchestrator"}
         return [self._session(item) for item in data["sessions"]]
+
+    async def made_sessions(self) -> set[str]:
+        """The sessions in the last list that the orchestrator made."""
+        return self._made
 
     async def message_count(self, session_id: str) -> int:
         return int((await self._json("GET", f"/v1/sessions/{session_id}"))["message_count"])

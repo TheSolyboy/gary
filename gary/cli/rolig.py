@@ -29,10 +29,12 @@ from gary.agent.events import (
     ApprovalNeeded,
     ClarifyNeeded,
     ContextCompacted,
+    FromOrchestrator,
     MemoryRecalled,
     ProcessNote,
     ReviewFinished,
     ReviewStarted,
+    SessionsReported,
     StepUsage,
     SubagentFinished,
     SubagentsReported,
@@ -1022,6 +1024,16 @@ class RoligConsole:
         from gary.cli.chat import subagents_reported_text
 
         self._note(subagents_reported_text(event), "o2", "•")
+
+    def sessions_reported(self, event: SessionsReported) -> None:
+        from gary.cli.chat import sessions_reported_text
+
+        self._note(sessions_reported_text(event), "o2", "•")
+
+    def from_orchestrator(self, event: FromOrchestrator) -> None:
+        from gary.cli.chat import from_orchestrator_text
+
+        self._note(from_orchestrator_text(event), "o2", "•")
 
     def review_started(self, event: ReviewStarted) -> None:
         from gary.cli.chat import review_started_text

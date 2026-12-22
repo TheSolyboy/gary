@@ -394,9 +394,14 @@ EN: dict[str, str] = {
     "orchestration.rename": (
         "The main thread carries the agent's own name; change the name in Settings."
     ),
-    "cli.from_orchestrator": "from {name}: {text}",
-    "cli.orchestrator_turn": "{name}'s main thread wrote in this session.",
+    "cli.from_orchestrator": "{name} (main thread) > {text}",
+    "cli.sessions_reported": "Sessions reported: {names}",
+    "cli.session_waits": "waits for you",
+    "cli.session_restarted": "cut off by a restart",
+    "cli.session_by_owner": "your message",
+    "cli.session_done": "done",
     "sessions.role_orchestrator": "{name} (main thread)",
+    "sessions.made": "{title}  [by {name}]",
     # review after build (gary/agent/review.py) and next steps as buttons
     "review.bad_model": "The review model {model} cannot be used: {error}",
     "review.timeout": "The review took longer than {seconds} s and was stopped.",

@@ -29,6 +29,7 @@ from gary.agent.events import (
     ClarifyNeeded,
     ContextCompacted,
     Event,
+    FromOrchestrator,
     MemoryRecalled,
     ModelFallback,
     ProcessNote,
@@ -37,6 +38,7 @@ from gary.agent.events import (
     ReviewFinished,
     ReviewStarted,
     SecretNeeded,
+    SessionsReported,
     SkillChanged,
     SkillLoaded,
     StepUsage,
@@ -63,6 +65,7 @@ from gary.skills import slash
 from gary.store import Session
 from gary.strings import t
 from gary.tools.clarify import CLARIFY_TOOL, choice_answer
+from gary.tools.sessions import SESSIONS_TOOL
 from gary.tools.todo import TODO_TOOL
 
 SILENT_TOOLS = (TODO_TOOL, CLARIFY_TOOL)  # drawn as themselves, not as tool rows
@@ -72,6 +75,9 @@ ACCENT = "\x1b[38;5;208m"
 RED = "\x1b[31m"
 RESET = "\x1b[0m"
 SUMMARY_CHARS = 160
+MAX_FROM_CHARS = 2000  # of what the orchestrator wrote, shown above the turn it started
+# sources of a turn that starts by itself the moment the chat's own turn ends (ActiveTurn.source)
+OWN_SOURCES = ("notify", "sessions", "orchestrator")
 RECENT_SESSIONS = 15
 SAVED_SECONDS = 6.0  # how long "saved to memory" stays in the status line
 FAILED_SECONDS = 12.0
@@ -146,6 +152,8 @@ class Console:
         else:
             checked = f"  {t('trust.checked')}" if event.trust else ""
             self.line(f"    {t('cli.tool_ok')}{which}  {event.seconds:.1f} s{checked}")
+            if event.name == SESSIONS_TOOL and event.preview:  # which session, and what it does
+                self.line(f"    {_short(event.preview)}")
             if event.artifact:
                 self.line(f"    {artifact_row(event.artifact)}")
 
@@ -216,6 +224,12 @@ class Console:
 
     def subagents_reported(self, event: SubagentsReported) -> None:
         self.line(subagents_reported_text(event), ACCENT)
+
+    def sessions_reported(self, event: SessionsReported) -> None:
+        self.line(sessions_reported_text(event), ACCENT)
+
+    def from_orchestrator(self, event: FromOrchestrator) -> None:
+        self.line(from_orchestrator_text(event), ACCENT)
 
     def review_started(self, event: ReviewStarted) -> None:
         self.line(f"  {review_started_text(event)}")
@@ -312,6 +326,33 @@ def subagents_reported_text(event: SubagentsReported) -> str:
     )
     key = "cli.subagents_interrupted" if event.interrupted else "cli.subagents_reported"
     return t(key, names=names)
+
+
+def sessions_reported_text(event: SessionsReported) -> str:
+    """First in a turn of the orchestrator: which of its sessions it heard from (API 38)."""
+    names = []
+    for session in event.sessions:
+        kind, state = session.get("kind"), str(session.get("state") or "")
+        if kind == "waits":
+            word = t("cli.session_waits")
+        elif kind == "restarted":
+            word = t("cli.session_restarted")
+        elif state in ("stopped", "failed"):
+            word = t(f"orchestration.ended_{state}")
+        else:
+            word = t("cli.session_done")
+        if session.get("by") == "owner":
+            word += ", " + t("cli.session_by_owner")
+        names.append(f"{session.get('title') or t('sessions.untitled')} ({word})")
+    return t("cli.sessions_reported", names=", ".join(names))
+
+
+def from_orchestrator_text(event: FromOrchestrator) -> str:
+    """What the orchestrator wrote in this session, under its name: not the owner's words."""
+    text = event.text.strip()
+    if len(text) > MAX_FROM_CHARS:
+        text = text[:MAX_FROM_CHARS].rstrip() + " ..."
+    return t("cli.from_orchestrator", name=event.name, text=text)
 
 
 def process_note_text(event: ProcessNote) -> str:
@@ -610,6 +651,10 @@ async def render_turn(
                 console.process_note(event)
             elif isinstance(event, SubagentsReported):
                 console.subagents_reported(event)
+            elif isinstance(event, SessionsReported):
+                console.sessions_reported(event)
+            elif isinstance(event, FromOrchestrator):
+                console.from_orchestrator(event)
             elif isinstance(event, ReviewStarted):
                 console.review_started(event)
             elif isinstance(event, ReviewFinished):
@@ -927,6 +972,11 @@ class Chat:
     def _access(self) -> str:
         return commands.access(self.config, self.session.model.partition("/")[0])
 
+    def _sessions_text(self) -> str:
+        sessions = self.runner.run(self.backend.list_sessions(10))
+        made = self.runner.run(self.backend.made_sessions())
+        return sessions_text(sessions, made, self.config.agent(None).name)
+
     def _sync_session(self) -> None:
         """A new session or another model: the context window and what the status line says."""
         from gary.cli import theme
@@ -1067,9 +1117,9 @@ class Chat:
                     )
                 started = kind == "note" or kind == "turn_started"
                 started = started or (kind == "hello" and bool(event.get("running")))
-                # A turn this chat did not start. While its own turn runs, only a notify turn
-                # can be that (it starts the moment the chat's turn ends).
-                if started and (not self._in_turn or event.get("source") == "notify"):
+                # A turn this chat did not start. While its own turn runs, only one that Gary
+                # starts the moment the chat's turn ends can be that.
+                if started and (not self._in_turn or event.get("source") in OWN_SOURCES):
                     self._waiting_turn = True
                     self._waiting_source = str(event.get("source") or "notify")
                     if not self._in_turn and self.prompt is not None:
@@ -1459,7 +1509,7 @@ class Chat:
             self._agent(rest.strip())
         elif name == "/resume":
             if not rest:
-                console.info(sessions_text(run(backend.list_sessions(10))))
+                console.info(self._sessions_text())
                 return
             found = run(backend.find_session(rest))
             if found is None:
@@ -1509,7 +1559,7 @@ class Chat:
                 lines.append(plan_text(plan))
             console.info("\n".join(lines))
         elif name == "/sessions":
-            console.info(sessions_text(run(backend.list_sessions(10))))
+            console.info(self._sessions_text())
         elif name == "/memory-view":
             self._memory_view()
         elif name == "/processes":
