@@ -44,7 +44,8 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 `POST /v1/_fake {"api": 23}` makes it an older Gary (health says 23; below 25 /v1/config has no
 `voice`, below 28 `voice` has no model, effort or read_only, below 29 no trace or fast, below 31
 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`,
-below 36 no background delegation, below 37 no orchestrator); `{"api": 37}` puts it back (36:
+below 36 no background delegation, below 37 no orchestrator, below 38 no `made_by` or panel of
+the orchestrator's sessions); `{"api": 38}` puts it back (36:
 delegation in the background, see `s-deleg`, whose two subagents of a delegate call work on after
 its turn). The screenshot script uses it for "needs a newer Gary".
 
@@ -77,7 +78,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 37
+API = 38
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -87,7 +88,10 @@ API = 37
 # makes a new chat with the messages up to that answer, and a fork's session says `forked_from`;
 # without a message it forks from the last answer, and not while a turn runs (409). API 35:
 # `answered` on each session (Gary has answered in it, so there is an answer to fork from).
-# API 37: the orchestrator (`orchestrator` on each session and in /v1/config).
+# API 37: the orchestrator (`orchestrator` on each session and in /v1/config). API 38: it works
+# through sessions: `made_by` on each session ("owner" for all of these; the fake's orchestrator
+# has made none), GET /v1/orchestrator/sessions (its sessions by state, empty here) and `sessions`
+# in the hello of its /watch.
 SHOWN_API = {"level": API}
 
 # A 1x1 orange PNG, for attachment thumbnails.
@@ -150,6 +154,7 @@ def session(sid, title, agent="gary", ago=60, running=False, model="claude/claud
         "job": None,
         "unread": False,
         "orchestrator": False,
+        "made_by": "owner",
     }
 
 
@@ -2003,7 +2008,15 @@ def listed_row(s):
         row["answered"] = has_answer(s["id"])
     if SHOWN_API["level"] < 37:
         row.pop("orchestrator", None)
+    if SHOWN_API["level"] < 38:
+        row.pop("made_by", None)
     return row
+
+
+def crew_panel():
+    """GET /v1/orchestrator/sessions (API 38): the sessions the orchestrator made, by state. The
+    fake's orchestrator has made none."""
+    return {"waiting": [], "working": [], "idle": []}
 
 
 def shows_main():
@@ -2105,6 +2118,8 @@ def detail(s):
         out["answered"] = has_answer(s["id"])
     if SHOWN_API["level"] < 37:
         out.pop("orchestrator", None)
+    if SHOWN_API["level"] < 38:
+        out.pop("made_by", None)
     out["children"] = CHILDREN.get(s["id"], []) if SHOWN_API["level"] >= 36 else []
     origin = out.pop("forked_from", None)
     if origin and SHOWN_API["level"] >= 34:
@@ -2262,6 +2277,9 @@ class Handler(BaseHTTPRequestHandler):
         hello = {"type": "hello", "running": False, "source": None, "processes": []}
         if SHOWN_API["level"] >= 32:
             hello["compacting"] = sid in COMPACTING
+        main = next((x for x in SESSIONS if x["orchestrator"]), None)
+        if SHOWN_API["level"] >= 38 and main is not None and main["id"] == sid:
+            hello["sessions"] = crew_panel()  # the right panel, at once
         was = hello.get("compacting", False)
         try:
             self.wfile.write(f"id: 1\nevent: hello\ndata: {json.dumps(hello)}\n\n".encode())
@@ -2753,6 +2771,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 {"sessions": [listed_row(s) for s in found[: int(query.get("limit", 30))]]}
             )
+        if rest == ["orchestrator", "sessions"] and method == "GET" and SHOWN_API["level"] >= 38:
+            return self.send_json(crew_panel())
         if rest == ["orchestrator"] and method == "POST" and SHOWN_API["level"] >= 37:
             if not shows_main():
                 return self.send_json(
