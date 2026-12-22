@@ -15,7 +15,7 @@ import type {
   WireEvent,
 } from "./api";
 import { JOB_PREFIX, NOTE_PREFIX, RECALL_PREFIX, SUMMARY_PREFIX } from "./strings";
-import type { ChildSession } from "./api";
+import type { ChildSession, SessionReport } from "./api";
 
 export type ToolStatus = "running" | "waiting" | "ok" | "error" | "denied" | "stopped";
 export type ApprovalState = "pending" | "sending" | "approved" | "denied";
@@ -67,7 +67,8 @@ export interface ChildRow {
 export type QuestionState = "pending" | "sending" | "answered" | "stopped";
 
 export type Item =
-  | { kind: "user"; key: string; text: string; attachments?: AttachmentRef[] }
+  /** `from`: who wrote it when it was not the owner ("orchestrator": Gary, in a session he made). */
+  | { kind: "user"; key: string; text: string; from?: string; attachments?: AttachmentRef[] }
   | { kind: "text"; key: string; text: string }
   | { kind: "tools"; key: string; tools: ToolRow[] }
   | { kind: "recall"; key: string; ms: number; results: number; outcome: string; score?: number | null }
@@ -131,7 +132,27 @@ export type Item =
   | { kind: "steps"; key: string; steps: NextStep[] }
   /** The artifact tool made or changed an artifact: a card that opens it (create and update;
    * list and read stay tool rows). `writing` while the model writes the content. */
-  | ArtifactItem;
+  | ArtifactItem
+  /** Gary's own chat and one of his sessions: a card that opens it. */
+  | MadeItem;
+
+/** Something Gary sent to one of his sessions (started, asked), or what came back from one: how it
+ * ended (done, failed, stopped, restarted), or that it waits on the owner. */
+export interface MadeItem {
+  kind: "made";
+  key: string;
+  act: "started" | "asked" | "done" | "failed" | "stopped" | "restarted" | "waits";
+  /** The session's id; empty until the call has answered. */
+  session: string;
+  title: string;
+  /** The agent, by id or name; empty for Gary's own or when it is not known. */
+  agent: string;
+  /** What he asked, or the answer, as one line. */
+  text: string;
+  /** The tool call that sent it, and whether it still runs. */
+  callId?: string;
+  status?: "running" | "ok";
+}
 
 export interface ArtifactItem {
   kind: "artifact";
@@ -247,6 +268,8 @@ function sentFiles(content: unknown): AttachmentRef[] {
 /** And clarify as its question. */
 export const CLARIFY_TOOL = "clarify";
 export const DELEGATE_TOOL = "delegate";
+/** Gary's own way to work: sessions with an agent (gary/tools/sessions.py). */
+export const SESSIONS_TOOL = "sessions";
 
 /** The model's words for an answer, as the clarify tool hands it back. */
 export function answerText(result: string): string {
@@ -446,6 +469,7 @@ function preview(text: string): string {
 export function fromMessages(messages: StoredMessage[], children: ChildSession[] = []): Transcript {
   const t = emptyTranscript();
   const rows = new Map<string, ToolRow>();
+  const sent = new Map<string, MadeItem>(); // the sessions tool's start and send
   const cards = new Map<string, ArtifactItem>();
   const questions = new Map<string, Extract<Item, { kind: "question" }>>();
   messages.forEach((message, index) => {
@@ -475,12 +499,17 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
       const files: AttachmentRef[] = [];
       const after: Item[] = []; // what send_file put in the chat, drawn after its tool row
       let recalled: number | null = null;
+      const reports = Array.isArray(message.meta?.sessions_reported) ? message.meta.sessions_reported : [];
+      for (const report of reports) pushReport(t, report);
       for (const part of parts) {
         if (part.type === "tool_result" && part.tool_use_id) {
           const row = rows.get(part.tool_use_id);
           const question = questions.get(part.tool_use_id);
           const card = cards.get(part.tool_use_id);
-          if (card) {
+          const call = sent.get(part.tool_use_id);
+          if (call) {
+            finishMade(t, call, resultText(part.content), Boolean(part.is_error));
+          } else if (card) {
             finishCard(card, resultText(part.content), Boolean(part.is_error));
           } else if (row) {
             const text = resultText(part.content);
@@ -497,6 +526,8 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
         } else if (part.type === "text" && part.text?.startsWith(RECALL_PREFIX)) {
           // what recall added to the message: a recall row, not words the user wrote
           recalled = part.text.split("\n").filter((line) => line.startsWith("- ")).length;
+        } else if (part.type === "text" && part.text?.startsWith(NOTE_PREFIX) && reports.length) {
+          // his sessions reported: a card for each, below, instead of the note's first line
         } else if (part.type === "text" && part.text?.startsWith(NOTE_PREFIX)) {
           for (const note of noteTexts(part.text)) t.items.push({ kind: "process", key: key(t), ...processNote(note) });
         } else if (part.type === "text" && part.text) {
@@ -512,7 +543,13 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
       } else if (text.startsWith(SUMMARY_PREFIX)) {
         t.items.push({ kind: "summary", key: key(t), text: text.slice(SUMMARY_PREFIX.length) });
       } else if (text || files.length) {
-        t.items.push({ kind: "user", key: key(t), text, ...(files.length ? { attachments: files } : {}) });
+        t.items.push({
+          kind: "user",
+          key: key(t),
+          text,
+          ...(message.meta?.from ? { from: message.meta.from } : {}),
+          ...(files.length ? { attachments: files } : {}),
+        });
       }
       // "/name" loaded a skill before this message: the same row the live turn showed
       for (const name of Array.isArray(message.meta?.skills) ? message.meta.skills : []) {
@@ -545,6 +582,10 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
         card.status = "ok";
         cards.set(part.id, card);
         t.items.push(card);
+      } else if (part.type === "tool_use" && part.name === SESSIONS_TOOL && part.id && sendsWork(part.input)) {
+        const call = madeFromInput(t, part.id, part.input as Record<string, unknown>);
+        sent.set(part.id, call);
+        t.items.push(call);
       } else if (part.type === "tool_use" && part.id) {
         const row: ToolRow = {
           id: part.id,
@@ -561,6 +602,72 @@ export function fromMessages(messages: StoredMessage[], children: ChildSession[]
       }
     }
   }
+}
+
+const oneLine = (raw: unknown) => String(raw ?? "").split(/\s+/).filter(Boolean).join(" ").slice(0, 200);
+
+/** A `sessions` call that sends work (start and send make a card; read, list and stop are rows). */
+function sendsWork(input: unknown): boolean {
+  const action = (input as Record<string, unknown> | undefined)?.action;
+  return action === "start" || action === "send";
+}
+
+function madeFromInput(t: Transcript, callId: string, input: Record<string, unknown>): MadeItem {
+  const starts = input.action === "start";
+  return {
+    kind: "made",
+    key: key(t),
+    act: starts ? "started" : "asked",
+    session: starts ? "" : String(input.session ?? ""),
+    title: starts ? oneLine(input.title) : "",
+    agent: starts ? String(input.agent || "gary") : "",
+    text: oneLine(input.message),
+    callId,
+    status: "ok",
+  };
+}
+
+/** The same card from the call's summary while it runs (gary/tools/sessions.py `_summary`):
+ * `start "Title" (agent): message`, `send <id>: message`. Null for the other actions. */
+function madeFromSummary(t: Transcript, callId: string, summary: string): MadeItem | null {
+  const start = /^start "(.*?)"(?: \(([^)]+)\))?: ([\s\S]*)$/.exec(summary);
+  const send = start ? null : /^send (\S+): ([\s\S]*)$/.exec(summary);
+  if (!start && !send) return null;
+  const input = start
+    ? { action: "start", title: start[1], agent: start[2], message: start[3] }
+    : { action: "send", session: send![1], message: send![2] };
+  return { ...madeFromInput(t, callId, input), status: "running" };
+}
+
+/** The tool answered (`Started the session "Title" (id) ...`): the card can open its session. A
+ * call that was refused is an ordinary tool row that says why. */
+function finishMade(t: Transcript, call: MadeItem, text: string, isError: boolean): void {
+  if (isError) {
+    const summary = call.act === "started" ? `start "${call.title}"` : `send ${call.session}`;
+    const row: ToolRow = { id: call.callId ?? "", name: SESSIONS_TOOL, summary, status: "error", preview: preview(text) };
+    t.items[t.items.indexOf(call)] = { kind: "tools", key: call.key, tools: [row] };
+    return;
+  }
+  call.status = "ok";
+  const made = /^(?:Started the session|Sent to|Queued for) "([\s\S]*)" \(([\w-]+)\)/.exec(text);
+  if (made) {
+    call.title = made[1];
+    call.session = made[2];
+  }
+}
+
+function pushReport(t: Transcript, report: SessionReport): void {
+  if (!report || typeof report !== "object" || !report.session) return;
+  const act = report.kind === "waits" ? "waits" : report.kind === "restarted" ? "restarted" : report.state;
+  t.items.push({
+    kind: "made",
+    key: key(t),
+    act: (["done", "failed", "stopped", "restarted", "waits"].includes(act) ? act : "done") as MadeItem["act"],
+    session: String(report.session),
+    title: String(report.title ?? ""),
+    agent: String(report.agent ?? ""),
+    text: oneLine(report.text),
+  });
 }
 
 /** An artifact call that makes a card: create and update (list and read are tool rows). */
@@ -782,6 +889,13 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
     }
     case "tool_started":
       if (event.name === TODO_TOOL || event.name === CLARIFY_TOOL) break; // drawn as themselves
+      if (event.name === SESSIONS_TOOL) {
+        const call = madeFromSummary(t, String(event.id), String(event.summary ?? ""));
+        if (call) {
+          t.items.push(call);
+          break;
+        }
+      }
       if (event.name === ARTIFACT_TOOL) {
         const summary = String(event.summary ?? "");
         const card = findCard(t, String(event.id));
@@ -953,6 +1067,25 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
       if (!drawn) t.items.push({ kind: "process", key: key(t), processId: "", text, exitCode: null });
       break;
     }
+    case "sessions_reported": {
+      // his sessions reported (API 38): what each came back with, drawn as the stored message
+      // draws it, once
+      const last = t.items.map((item) => item.kind).lastIndexOf("text");
+      const drawn = t.items.slice(last + 1).some((item) => item.kind === "made" && !item.callId);
+      const reports = Array.isArray(event.sessions) ? (event.sessions as SessionReport[]) : [];
+      if (!drawn) for (const report of reports) pushReport(t, report);
+      break;
+    }
+    case "from_orchestrator": {
+      // Gary's message in a session he made: this turn's message, like a stored one
+      const text = String(event.text ?? "");
+      const users = t.items.filter((item) => item.kind === "user");
+      const last = users[users.length - 1];
+      const after = last ? t.items.slice(t.items.indexOf(last) + 1).some((item) => item.kind === "text") : false;
+      const drawn = last?.kind === "user" && last.from && last.text === text && !after;
+      if (text && !drawn) t.items.push({ kind: "user", key: key(t), text, from: "orchestrator" });
+      break;
+    }
     case "jobs_reported": {
       // a job turn in the orchestrator (API 37): what each job delivered is this turn's message,
       // drawn as a note like a stored one, once
@@ -992,6 +1125,14 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
       break;
     }
     case "tool_finished": {
+      const call =
+        event.name === SESSIONS_TOOL
+          ? t.items.find((item): item is MadeItem => item.kind === "made" && item.callId === String(event.id))
+          : undefined;
+      if (call) {
+        finishMade(t, call, String(event.preview ?? ""), Boolean(event.is_error));
+        break;
+      }
       const card = event.name === ARTIFACT_TOOL ? findCard(t, String(event.id)) : undefined;
       if (card) {
         const made = event.artifact as Record<string, unknown> | undefined;

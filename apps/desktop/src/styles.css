@@ -643,7 +643,7 @@ kbd {
   background: var(--o);
   box-shadow: 0 0 8px var(--o);
 }
-.st.m {
+.st.job {
   background: var(--wait);
 }
 
@@ -7754,8 +7754,49 @@ a.rg-row:hover {
 
 /* move-to-gary phase A: the Inbox (job chats in the session lists) and job kinds ---------------- */
 
+/* one meaning for one colour, in every list: green is finished and not seen yet, red the same with
+   an error (a square, not a dot), and a badge waits on the owner (docs/design/orchestrator.md) */
 .st.new {
-  background: var(--o);
+  width: 8px;
+  height: 8px;
+  margin: 0 3.5px;
+  background: var(--ok);
+  box-shadow:
+    0 0 0 2.5px rgba(var(--ok-rgb), 0.2),
+    0 0 8px rgba(var(--ok-rgb), 0.5);
+}
+.st.error {
+  width: 8px;
+  height: 8px;
+  margin: 0 3.5px;
+  border-radius: 2px;
+  background: var(--err);
+  box-shadow: 0 0 0 2.5px rgba(var(--err-rgb), 0.2);
+}
+.st.waits {
+  position: relative;
+  width: 13px;
+  height: 13px;
+  margin: 0 1px;
+  background: linear-gradient(180deg, var(--o2), var(--o-end));
+  box-shadow: 0 0 8px rgba(var(--o-rgb), 0.45);
+}
+.st.waits::before,
+.st.waits::after {
+  content: "";
+  position: absolute;
+  left: 5.5px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--on-o);
+}
+.st.waits::before {
+  top: 3px;
+  height: 4.5px;
+}
+.st.waits::after {
+  bottom: 2.5px;
+  height: 2px;
 }
 .srow.unread {
   color: var(--hi);
@@ -7771,8 +7812,8 @@ a.rg-row:hover {
   border-radius: calc(6px * var(--rk));
   font-style: normal;
   letter-spacing: 0.04em;
-  color: var(--o2);
-  background: rgba(var(--o-rgb), 0.14);
+  color: var(--ok-text);
+  background: rgba(var(--ok-rgb), 0.14);
 }
 .sgroup h4::after {
   order: 3;
@@ -9336,6 +9377,600 @@ html[data-shape="square"] :is(.ab, .gen, .tb, .pill, .hold) {
 .gz-ink .why,
 .gz-ink .qt {
   overflow-wrap: anywhere;
+}
+
+/* Gary's own page (docs/design/orchestrator.md) ------------------------------------------------- */
+
+/* the mark on a session he made */
+.gmark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 15px;
+}
+/* two lines, so his mark and the agent's name do not eat the title */
+.srow-w[data-made] > .srow {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 3px 7px;
+}
+.srow-w[data-made] > .srow > .sagent {
+  grid-row: 2;
+  grid-column: 3;
+  justify-self: start;
+}
+
+/* the rail: how many of his sessions wait on you, or the mark of his own chat */
+.rail .rb .rc.waits {
+  display: block;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: calc(6px * var(--rk));
+  font-style: normal;
+  font-weight: 600;
+  text-align: center;
+  color: var(--on-o);
+  background: linear-gradient(180deg, var(--o2), var(--o-end));
+}
+.rail:not(.open) .rb .rc.waits {
+  position: absolute;
+  right: 0;
+  top: 0;
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 15px;
+}
+.rail:not(.open) .rb > .st {
+  position: absolute;
+  right: 2px;
+  top: 3px;
+  margin: 0;
+}
+.tabbar button {
+  position: relative;
+}
+.tabbar button > .st,
+.tabbar button > .tbn {
+  position: absolute;
+  top: 3px;
+  left: calc(50% + 9px);
+  margin: 0;
+}
+.tabbar button > .tbn {
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: calc(6px * var(--rk));
+  font-family: var(--mono);
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 14px;
+  color: var(--on-o);
+  background: linear-gradient(180deg, var(--o2), var(--o-end));
+}
+
+/* a chat finished and not seen, and one that waits, in Home's table */
+.tbl .tr.unread .nm b {
+  color: var(--hi);
+  font-weight: 700;
+}
+.chip.waits {
+  color: var(--on-o);
+  background: linear-gradient(180deg, var(--o2), var(--o-end));
+}
+
+.cgrid.gpage {
+  grid-template-columns: minmax(0, 1fr) 328px;
+  gap: 22px;
+}
+.crumb-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--mut);
+}
+.crumb-back:hover {
+  color: var(--txt);
+}
+.tb.gside {
+  display: none;
+  position: relative;
+}
+.tb.gside em {
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: calc(6px * var(--rk));
+  font-family: var(--mono);
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  color: var(--on-o);
+  background: linear-gradient(180deg, var(--o2), var(--o-end));
+}
+
+/* him, at the top of his own chat */
+.ghead {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex: none;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 4px 16px;
+  background: var(--dash) 0 100% / 100% 1px no-repeat;
+}
+.ghead .gface {
+  display: grid;
+  flex: none;
+}
+.ghead .gtitle {
+  min-width: 0;
+}
+.ghead h1 {
+  margin: 0;
+  font-size: 34px;
+  line-height: 1.05;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ghead p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+  min-height: 20px;
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: var(--mut);
+}
+.ghead p > b {
+  font-weight: 500;
+  color: var(--o2);
+}
+.ghead p > .cstat {
+  margin-left: 6px;
+}
+.ghead p > .cstat:first-child {
+  margin-left: 0;
+}
+.chat.gmain .feed {
+  align-items: center;
+  gap: 18px;
+  padding-right: 0;
+}
+.chat.gmain .feed > * {
+  width: 100%;
+  max-width: 760px;
+}
+.chat.gmain > .composer {
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+}
+/* the page says whose words these are: no portrait, name and model on every answer */
+.chat.gmain .m.gary .gav,
+.chat.gmain .m.gary .gw {
+  display: none;
+}
+.chat.gmain .m.gary {
+  padding: 0 4px;
+}
+
+/* what he sent to his sessions, and what came back: a panel each way */
+.gcalls {
+  overflow: hidden;
+  border-radius: calc(13px * var(--rk-card));
+}
+.gcall {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 14px;
+  align-items: start;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  background: none;
+  color: var(--txt);
+  font: inherit;
+  text-align: left;
+}
+.gcall + .gcall {
+  border-top: 1px solid var(--line);
+}
+.gcall:hover:not(:disabled) {
+  background: rgba(var(--tint-rgb), 0.04);
+}
+.gcall:disabled {
+  cursor: default;
+}
+.gcall:disabled .gcc {
+  visibility: hidden;
+}
+.gcall .gcc {
+  align-self: center;
+  color: var(--dim);
+}
+.gcall:hover .gcc {
+  color: var(--o2);
+}
+.gcall.started {
+  align-items: center;
+}
+.gct {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.gcl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+.gcl em {
+  flex: none;
+  font-style: normal;
+  color: var(--mut);
+}
+.gcl b {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gagent {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 110px;
+  overflow: hidden;
+  font-style: normal;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--mut);
+}
+.gagent .agent-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 5px 0 0;
+}
+.gcl .gagent {
+  margin-left: 6px;
+}
+.gcall.started .gagent {
+  margin-left: 0;
+  font-size: 13px;
+  color: var(--txt-soft);
+}
+.gcs {
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mut);
+}
+.gcall.done .gcs {
+  color: var(--txt-soft);
+}
+.gcall.failed .gcl em,
+.gcall.failed .gcs {
+  color: var(--err-text);
+}
+.gcall.waits {
+  background: linear-gradient(90deg, rgba(var(--o-rgb), 0.14), rgba(var(--o-rgb), 0) 70%);
+}
+.gcall.waits .gcl em,
+.gcall.waits .gcs {
+  color: var(--o2);
+}
+.tic.out {
+  color: var(--txt-soft);
+  background: rgba(var(--hi-rgb), 0.06);
+}
+.tic.wait {
+  color: var(--on-o);
+  background: linear-gradient(180deg, var(--o2), var(--o-end));
+}
+.tic.plain {
+  background: none;
+}
+
+/* the panel of his sessions, by state */
+.grcol {
+  padding-bottom: 18px;
+}
+.gpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.gpanel.full {
+  flex: 1;
+  min-height: 0;
+}
+.gtop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.gtabs {
+  flex: 1;
+}
+.gclose {
+  display: none;
+  flex: none;
+}
+.gtabs button {
+  flex: 1;
+}
+.gsess {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 10px 8px 8px;
+}
+.gsess .srch {
+  flex: none;
+  margin: 2px 4px;
+}
+.glist {
+  min-height: 0;
+  overflow-y: auto;
+}
+.glist .none {
+  padding: 8px 10px 10px;
+  font-size: 12.5px;
+  color: var(--mut);
+}
+.ggroup h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 6px 5px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mut);
+}
+.ggroup + .ggroup h4 {
+  margin-top: 12px;
+}
+.ggroup h4 i {
+  font-family: var(--dot);
+  font-size: 15px;
+  font-style: normal;
+  font-weight: 900;
+  letter-spacing: 0;
+  color: var(--txt);
+}
+.ggroup h4::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.ggroup.waiting h4,
+.ggroup.waiting h4 i {
+  color: var(--o2);
+}
+.gsrow {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 10px;
+  width: 100%;
+  padding: 8px 8px 9px;
+  border: 0;
+  border-radius: calc(10px * var(--rk));
+  background: transparent;
+  color: var(--txt);
+  font: inherit;
+  text-align: left;
+}
+.gsrow:hover {
+  background: rgba(var(--hi-rgb), 0.035);
+}
+.gsrow.sel {
+  background: linear-gradient(180deg, rgba(var(--o-rgb), 0.24), rgba(var(--o-rgb), 0.1));
+  box-shadow: inset 0 0 0 1px rgba(var(--o-rgb), 0.24);
+}
+.gst {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gsrow em {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-style: normal;
+  text-align: right;
+  color: var(--mut);
+}
+.gsl {
+  grid-column: 2;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mut);
+}
+.gsrow .gagent {
+  justify-self: end;
+}
+.gsrow.idle .gst {
+  font-weight: 400;
+  color: var(--txt-low);
+}
+.gsrow.unread .gst {
+  font-weight: 600;
+  color: var(--hi);
+}
+/* what he must decide on is worth two lines */
+.gsrow.waiting .gsl {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--o2);
+}
+.gsrow.waiting .gagent {
+  align-self: start;
+}
+.gsrow.sel em {
+  color: var(--o2);
+}
+.gsrow.sel .gsl,
+.gsrow.sel .gagent {
+  color: var(--txt-soft);
+}
+
+/* a session he made: whose it is, and who wrote each message */
+.gstrip {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  margin-top: 2px;
+  padding: 9px 12px;
+  border-radius: calc(10px * var(--rk));
+  font-size: 12.5px;
+  color: var(--mut);
+  background: rgba(var(--o-rgb), 0.07);
+  box-shadow: inset 0 0 0 1px rgba(var(--o-rgb), 0.18);
+}
+.gstrip > span {
+  min-width: 0;
+}
+.gstrip .kopen {
+  flex: none;
+  margin-left: auto;
+}
+.m.me .who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  font-size: 11.5px;
+  color: var(--mut);
+}
+.m.me.from-gary .who {
+  color: var(--o2);
+}
+.m.me.from-gary .bub {
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 0 0 1px rgba(var(--o-rgb), 0.42);
+}
+
+/* an artifact open on his page takes the panel's place */
+.cgrid.gpage.art-on {
+  grid-template-columns: minmax(0, var(--chat-fr, 0.55fr)) 10px minmax(0, var(--art-fr, 0.45fr));
+  gap: 8px 10px;
+}
+@media (max-width: 1180px) {
+  .cgrid.gpage {
+    grid-template-columns: minmax(0, 1fr) 292px;
+    gap: 18px;
+  }
+}
+/* narrower: his sessions slide in from the right, from the button in the top bar */
+@media (max-width: 1000px) {
+  .win .cgrid.gpage {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .win .cgrid.gpage.art-on {
+    grid-template-columns: minmax(0, var(--chat-fr, 0.55fr)) 10px minmax(0, var(--art-fr, 0.45fr));
+  }
+  .win .tb.gside,
+  .win .tb.gclose {
+    display: grid;
+  }
+  .win .cgrid.gpage > .cscrim {
+    display: block;
+    position: fixed;
+    z-index: 30;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: rgba(var(--deeper-rgb), 0.55);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.28s ease;
+  }
+  .win .cgrid.gpage.side-open > .cscrim {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .win .cgrid.gpage > .rcol {
+    display: flex;
+    position: fixed;
+    z-index: 31;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(88%, 340px);
+    padding: max(14px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom));
+    overflow-y: auto;
+    background: rgba(var(--pane-bg-rgb), 0.94);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(140%);
+    backdrop-filter: blur(var(--blur)) saturate(140%);
+    box-shadow:
+      -1px 0 0 var(--line),
+      -18px 0 50px rgba(var(--shade-rgb), 0.5);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition:
+      transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
+      visibility 0s linear 0.28s;
+  }
+  .win .cgrid.gpage.side-open > .rcol {
+    transform: none;
+    visibility: visible;
+    transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  :root[data-motion="reduced"] .win .cgrid.gpage > .rcol,
+  :root[data-motion="reduced"] .win .cgrid.gpage > .cscrim {
+    transition: none;
+  }
+}
+@media (max-width: 760px) {
+  .win .cgrid.gpage.art-on {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ghead {
+    gap: 12px;
+    padding-bottom: 12px;
+  }
+  .ghead h1 {
+    font-size: 26px;
+  }
 }
 }
 /* end of @layer app */

@@ -189,6 +189,7 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `server` | The server and whether it answers, in the top bar. |
 | `screen` | The screen shown (with one of the screen-* names below). |
 | `screen-home` | Home. |
+| `screen-gary` | Gary's own page (a chat too, with his sessions beside it). |
 | `screen-chat` | A chat. |
 | `screen-jobs` | Jobs. |
 | `screen-skills` | Skills. |
@@ -206,7 +207,8 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `home-memory` | Home's band about memory. |
 | `chat-columns` | A chat's columns, side by side: the list of chats, the chat, the side panel. |
 | `sessions` | The list of chats beside a chat. |
-| `session` | One chat in that list. |
+| `session` | One chat in that list, or one of Gary's sessions on his page. |
+| `session-mark` | The mark at the left of a chat's row: waiting, working, finished and not seen, an error. |
 | `new-chat` | The New chat button. |
 | `transcript` | A chat's messages, scrolling. |
 | `message` | One message, from either side. |
@@ -215,6 +217,9 @@ are not, and can change with any release. Inside a part, select by element (`p`,
 | `message-head` | The name and the model above an answer. |
 | `bubble` | The bubble your words are in. |
 | `avatar` | Gary's portrait beside an answer. |
+| `gary-head` | The top of Gary's own page: him, his name and what his sessions need. |
+| `gary-sessions` | Gary's sessions on the right of his page, by state. |
+| `session-cards` | What Gary sent to his sessions, or what came back from them, in his chat. |
 | `live` | Gary at work, under the newest answer: the mascot and what he is doing. |
 | `tool-group` | A run of tool calls, in one panel. |
 | `tool` | One tool call's row. |

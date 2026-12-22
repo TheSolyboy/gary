@@ -4,6 +4,7 @@ import { Shell } from "./components/Shell";
 import type { Connection, Health, Status } from "./lib/api";
 import { useRoute } from "./lib/context";
 import { Chat } from "./screens/Chat";
+import { GaryPage } from "./screens/Gary";
 import { Home } from "./screens/Home";
 import { Jobs } from "./screens/Jobs";
 import { Learning } from "./screens/Learning";
@@ -28,6 +29,7 @@ export function Screens({
   return (
     <Shell route={route} go={go}>
       {route.name === "home" && <Home go={go} />}
+      {route.name === "gary" && <GaryPage id={route.id ?? null} go={go} />}
       {route.name === "chat" && <Chat id={route.id} agent={route.agent} go={go} />}
       {route.name === "settings" && (
         <Settings onConnected={onConnected} expires={expires} section={route.section} />

@@ -22,6 +22,7 @@ import {
   visibleRows,
   type ChildRow,
   type Item,
+  type MadeItem,
   type ReviewItem,
   type ToolRow,
   type Transcript,
@@ -33,7 +34,9 @@ import { overTheMark, shareOf, type Compression } from "../lib/threshold";
 import { HoldButton } from "./HoldButton";
 import { GuardStub, askGary, useCardInk, type Ask } from "./Guard";
 import { useLook } from "../lib/look";
+import { GaryMark } from "./GaryMark";
 import { Icon, Spinner, toolIcon } from "./Icons";
+import { SessionCards, goesOut } from "./Made";
 import { Markdown } from "./Markdown";
 import { Quiff } from "./Quiff";
 import { endState, quiffBox, toolState, toolTally, turnState, type QuiffState } from "../lib/quiff";
@@ -43,6 +46,8 @@ import { part } from "../lib/parts";
 export interface Block {
   key: string;
   user?: string;
+  /** Who wrote that message, when it was not the owner. */
+  from?: string;
   /** Files the user sent with the message. */
   attachments?: AttachmentRef[];
   items: Item[];
@@ -52,7 +57,7 @@ export function groupBlocks(items: Item[]): Block[] {
   const out: Block[] = [];
   for (const item of items) {
     if (item.kind === "user") {
-      out.push({ key: item.key, user: item.text, attachments: item.attachments, items: [] });
+      out.push({ key: item.key, user: item.text, from: item.from, attachments: item.attachments, items: [] });
       continue;
     }
     const last = out[out.length - 1];
@@ -62,16 +67,37 @@ export function groupBlocks(items: Item[]): Block[] {
   return out;
 }
 
-/** What the user sent: the text, and the files with it. */
+/** What the user sent: the text, and the files with it. In a session Gary made, `gary` is his
+ * name and every message says who wrote it: a filled bubble is the owner's, an outlined one his. */
 export function UserBubble({
   block,
   sessionId,
+  gary,
 }: {
   block: Block;
   sessionId: string | null;
+  gary?: string;
 }) {
+  const his = block.from === "orchestrator";
   return (
-    <div className="m me" data-testid="user-message" {...part("message", "message-user")}>
+    <div
+      className={`m me${his ? " from-gary" : ""}`}
+      data-testid="user-message"
+      data-from={block.from}
+      {...part("message", "message-user")}
+    >
+      {(gary || his) && (
+        <span className="who" data-testid="message-from">
+          {his ? (
+            <>
+              <GaryMark label={gary || "Gary"} />
+              from {gary || "Gary"}
+            </>
+          ) : (
+            "You"
+          )}
+        </span>
+      )}
       {block.attachments?.length ? <Attachments files={block.attachments} sessionId={sessionId} /> : null}
       {block.user ? (
         <div className="bub glass" {...part("bubble")}>
@@ -174,9 +200,15 @@ export function GaryBlock({
             </span>
           )}
         </div>
-        {items.map((item) => (
-          <Fragment key={item.key}>{renderItem(item, actions)}</Fragment>
-        ))}
+        {items.map((item, at) => {
+          if (item.kind !== "made") return <Fragment key={item.key}>{renderItem(item, actions)}</Fragment>;
+          // a run of cards that go the same way is one panel
+          const joins = (other: Item | undefined) => other?.kind === "made" && goesOut(other) === goesOut(item);
+          if (joins(items[at - 1])) return null;
+          const run = [item];
+          for (let next = at + 1; joins(items[next]); next++) run.push(items[next] as MadeItem);
+          return <SessionCards key={item.key} rows={run} openSession={openSession} />;
+        })}
         {live}
       </div>
     </div>

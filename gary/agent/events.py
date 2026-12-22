@@ -195,9 +195,10 @@ class JobsReported:
 class SessionsReported:
     """Sessions the orchestrator made have news (gary/orchestration.py): a turn there ended, one
     waits on the owner, or a restart cut one off. Their answers start this turn in the
-    orchestrator. ``sessions``: ``{session, title, agent, kind, state, by}`` of each, where
-    ``kind`` is ended, waits or restarted and ``by`` who wrote the message the turn answered
-    (orchestrator, owner, gary)."""
+    orchestrator. ``sessions``: ``{session, title, agent, kind, state, by, text}`` of each,
+    where ``kind`` is ended, waits or restarted, ``by`` who wrote the message the turn answered
+    (orchestrator, owner, gary) and ``text`` the answer as one short line. Stored too, in
+    ``meta.sessions_reported`` of the turn's message."""
 
     sessions: list[dict[str, Any]]
 

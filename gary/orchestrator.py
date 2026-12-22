@@ -186,12 +186,13 @@ class Orchestrator:
         if turn.source == "user":
             self.store.orchestrator_used()
             return None
-        failed = any(event.get("type") == "turn_error" for event in turn.events)
+        failed = turn.failed
         answer = self.store.last_answer(turn.session_id, turn.after)
         if runs and (failed or (stopped and not answer)):
             self._inbox(runs)
         if failed and turn.source == REPORT_SOURCE:
-            self.store.mark_delivered(turn.session_id)  # a session has news, and he was not told
+            # a session has news, and he was not told
+            self.store.mark_delivered(turn.session_id, error=True)
         if stopped or failed:
             return None
         if is_silent(answer):

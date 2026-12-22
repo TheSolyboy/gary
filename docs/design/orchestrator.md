@@ -1,6 +1,6 @@
 # The orchestrator
 
-Gary's main thread: one standing chat, first in every list and on Home. The owner talks to Gary
+Gary's main thread: one standing chat with a page of its own, first on Home and in `gary sessions`. The owner talks to Gary
 there. Gary does no work in it: he starts ordinary sessions with an agent, talks to them as the
 owner talks to him, reads what they answer and reports. The owner can open any of those sessions
 and talk to the agent there directly. It is also the one chat Gary writes in by himself.
@@ -95,12 +95,28 @@ A turn that tells reports is not saved: the sessions saved those answers themsel
 `GET /v1/orchestrator/sessions` gives its sessions, the last active first (`limit`, 50), as
 `{waiting, working, idle}`: waiting on the owner, a turn or something queued runs, done. Each is
 
-`{id, title, agent, made_by, state, waiting_on, status, last_activity, queued}`
+`{id, title, agent, made_by, state, waiting_on, status, last_activity, queued, unread, unread_error}`
 
 `waiting_on` is `approval`, `question`, `secret` or null. `status` is one line: the approval or
 question, the tool that runs, or the first line of the last answer. The orchestrator's `/watch` has the
 same shape as `sessions` in `hello`, and sends `orchestrator_sessions` (whole, at most 5 times a second)
 when one changes. Streamed text sends nothing.
+
+## His page and the lists
+
+In the desktop app and the web UI (API 38; an older Gary has the chat first in the list instead):
+
+- **"Gary" in the side bar**, under Home, with the number of sessions that wait on the owner. With none,
+  the mark of his own chat (below). `#/gary`; an old link to the chat goes there.
+- **The page** is the chat without the list of chats: his name at the top with what his sessions need, and
+  the panel on the right, as Waiting on you, Working and Idle. "Context" is its second tab. Under 1000
+  pixels the panel is a drawer behind a button in the top bar.
+- **Cards** instead of tool rows for `start` and `send`, and for what comes back (`sessions_reported`).
+  Each opens its session. `read`, `list` and `stop` are tool rows, and so is a call that was refused.
+- **A session opened from the page** (`#/gary/<id>`) keeps the panel. Opened from the list of chats it is
+  an ordinary chat. Both have a line that says Gary made it, and each message says who wrote it.
+- **In the list of chats** his sessions are a group of their own, after Jobs: how many are new, the first
+  five, then "N more". A pinned one is in Pinned.
 
 ## Outside content and the trust check
 
@@ -193,7 +209,52 @@ After it, the next turn writes the system prompt again, with today's date, tools
 lessons. In other chats the prompt is frozen for the provider's cache; here the summary has broken
 the cache already, and the chat would otherwise keep its first day's prompt for good.
 
+## Finished, not seen yet
+
+Every chat in the lists says when something in it waits to be seen, the orchestrator and its
+sessions too:
+
+- **Unread:** a turn there ended, with an answer or an error, after the owner last had the chat on
+  screen, on any device. An app says so with `POST /v1/sessions/{id}/seen`, and only while the chat
+  is open in a window or app that is in front. Writing in the chat, and a turn followed to its end in
+  the terminal, count too.
+- **Not unread:** a turn someone stopped, `[SILENT]`, and the sessions of subagents and dreams.
+- **An error:** the unseen turn failed, a job's run failed, or a restart cut the turn off.
+- A message through Telegram or Discord leaves the chat unread: Gary cannot know who read it there.
+
+It is in `session_ends` (migration 25: `session_id`, `ended_at`, `error`, `stopped_at`), beside
+`sessions.seen_at`, which every Gary has. The table starts empty, so no chat from before an upgrade is
+unread. An older Gary leaves it alone.
+
+The mark at the left of a row shows the first of these that holds, each with a label for a screen
+reader: waits on the owner (accent), works (the running mark), finished with an error (red), finished
+(green, the title in a stronger weight). A job's chat has the same marks.
+
 ## For the apps
+
+API 39:
+
+- `unread`, `unread_error` (booleans) and `waiting_on` (`"approval"`, `"question"` or null) on every
+  session, in the list, a search and by itself. A value it needs is a `question` here
+- `unread` and `unread_error` in the panel's entries; it is sent again when one is seen. The panel's
+  own `waiting_on` keeps `secret`
+- `text` on each of `sessions_reported.sessions`: the answer as one line of plain text, at most 200
+  characters. For one that waits: what it waits for. For a failed turn without an answer: the error.
+  It can be empty
+- the stored user message of that turn has the same list in `meta`, so the cards are drawn again:
+
+```json
+{"role": "user",
+ "content": [{"type": "text", "text": "[Gary note] Your sessions reported: ..."}],
+ "meta": {"sessions_reported": [
+   {"session": "20261222-101500-a1b2c3", "title": "Fix the nightly backup", "agent": "Gary",
+    "kind": "ended", "state": "done", "by": "orchestrator",
+    "text": "Works again. The full run went through: 14 folders in 6 minutes."}]}}
+```
+
+  `meta` may also have `silent` and `outside`. `kind`: `ended`, `waits`, `restarted`. `state`: `done`,
+  `failed`, `stopped`, or `waits`. `agent` is the agent's name. Turns stored before API 39 have none
+- `inbox_unread` counts job chats only, as before. No new push
 
 API 38:
 
@@ -203,7 +264,7 @@ API 38:
 - a turn it starts in a session has source `orchestrator` and the first event `from_orchestrator`
   {`name`, `text`}
 - a turn its sessions start in it has source `sessions` and the first event `sessions_reported`
-  {`sessions`: [{`session`, `title`, `agent`, `kind`, `state`, `by`}]}; `kind` is `ended`, `waits` or
+  {`sessions`: [{`session`, `title`, `agent`, `kind`, `state`, `by`, `text`}]}; `kind` is `ended`, `waits` or
   `restarted`, `by` is `orchestrator`, `owner` or `gary`
 - `POST .../title` on it answers 409
 
@@ -225,6 +286,7 @@ To an older app it is an ordinary chat. A silent turn shows there as "[SILENT]".
 In the terminal, `gary chat` shows its calls with the session's id, which sessions reported, and "Gary
 (main thread) >" over what it wrote in a session. `gary sessions` marks its sessions "[by Gary]".
 
-Code: `gary/orchestrator.py`, `gary/orchestration.py`, `gary/tools/sessions.py`, `gary/tools/jobs.py`.
-Tests: `tests/test_orchestrator.py`, `tests/test_orchestration.py`,
-`apps/desktop/e2e/orchestrator.spec.ts`, `apps/ios/GaryTests/OrchestratorTests.swift`.
+Code: `gary/orchestrator.py`, `gary/orchestration.py`, `gary/tools/sessions.py`, `gary/tools/jobs.py`,
+and in `apps/desktop/src` `screens/Gary.tsx`, `components/Made.tsx`, `lib/made.ts` and `lib/marks.ts`.
+Tests: `tests/test_orchestrator.py`, `tests/test_orchestration.py`, `tests/test_unread.py`,
+`apps/desktop/e2e/orchestrator.spec.ts`, `apps/desktop/e2e/gary.spec.ts`, `apps/ios/GaryTests/OrchestratorTests.swift`.

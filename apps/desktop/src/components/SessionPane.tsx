@@ -1,6 +1,6 @@
 /**
- * The sessions beside a chat: search, New chat, and the sessions in groups (Pinned, then by
- * time: Today, Yesterday, ...), the open one marked. Each row has a menu (the ⋯ button, or a
+ * The sessions beside a chat: search, New chat, and the sessions in groups (Jobs, the ones Gary
+ * made, Pinned, then by time: Today, Yesterday, ...), the open one marked. Each row has a menu (the ⋯ button, or a
  * right-click) to rename, pin, fork or delete it; rename edits the title in the row itself, fork
  * opens the new chat, and delete asks there too. While a chat is open, the Claude plan's 5-hour and weekly use sit at its foot.
  * It belongs to Chat; the window itself has no session sidebar.
@@ -8,14 +8,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { RENAME_API, SESSIONS_API, type SessionSummary } from "../lib/api";
+import { GARY_PAGE_API, RENAME_API, SESSIONS_API, type SessionSummary } from "../lib/api";
 import { forgetChat, useGary, type Route } from "../lib/context";
 import { agentOf, useAgents } from "../lib/agents";
 import { useCached } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
-import { INBOX_SHOWN, ago, groupSessions, isJobSession, sessionTitle, splitInbox, splitMain } from "../lib/strings";
+import { useInFront } from "../lib/front";
+import { markOf, unseen } from "../lib/marks";
+import { INBOX_SHOWN, ago, groupSessions, sessionTitle, splitInbox, splitMade, splitMain } from "../lib/strings";
 import { FORK_RUNNING, forkOffer } from "../lib/fork";
+import { ChatMark } from "./ChatMark";
 import { askGary } from "./Guard";
+import { GaryMark } from "./GaryMark";
 import { Icon } from "./Icons";
 import { part } from "../lib/parts";
 
@@ -59,6 +63,10 @@ export function SessionPane({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [allJobs, setAllJobs] = useState(false);
+  const [allMade, setAllMade] = useState(false);
+  const front = useInFront();
+  /** Something works or waits: the list is asked more often, so its marks follow. */
+  const [busy, setBusy] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,11 +79,12 @@ export function SessionPane({
   const list = useCached(
     cacheKey(client, `sessions:40:${shown}`),
     () => client.sessions(40, shown || undefined),
-    [client, version, shown],
-    shown ? undefined : 15_000,
+    [client, version, shown, busy],
+    shown ? undefined : busy ? 4_000 : 8_000,
     { persist: !shown, group: shown ? "session-search" : undefined, max: 8 },
   );
   useEffect(() => {
+    setBusy((list.data?.sessions ?? []).some((s) => s.running || s.waiting_on));
     setPins({});
     setNames({});
   }, [list.data]);
@@ -108,11 +117,18 @@ export function SessionPane({
     .map((s) => (s.id in pins ? { ...s, pinned: pins[s.id] } : s))
     .map((s) => (s.id in names ? { ...s, title: names[s.id] } : s));
   // the Inbox: job chats a run delivered into, apart from the chats (Pinned ones stay pinned)
-  // the orchestrator stands over all of them (docs/design/orchestrator.md)
-  const { main, rest } = splitMain(sessions);
+  // the orchestrator has a page of its own; on an older Gary it stands over all of them
+  // (docs/design/orchestrator.md)
+  const { main: standing, rest } = splitMain(sessions);
+  const main = api >= GARY_PAGE_API ? null : standing;
   const { chats, inbox: delivered } = splitInbox(rest);
   const inbox = delivered.filter((session) => !session.pinned);
-  const unreadCount = inbox.filter((session) => session.unread).length;
+  // the sessions Gary made: a group of their own, like Jobs
+  const { own, made: garys } = splitMade(chats);
+  const made = garys.filter((session) => !session.pinned);
+  const pinnedHere = [...delivered, ...garys].filter((session) => session.pinned);
+  const mark = (session: SessionSummary) => markOf(session, front && session.id === current);
+  const newIn = (rows: SessionSummary[]) => rows.filter((session) => unseen(mark(session))).length;
   const open = (id: string | null) => {
     onOpen?.();
     go({ name: "chat", id });
@@ -284,7 +300,9 @@ export function SessionPane({
         </div>
       );
     }
-    const unread = Boolean((session.job || session.orchestrator) && session.unread);
+    const state = mark(session);
+    const unread = unseen(state);
+    const byGary = session.made_by === "orchestrator";
     return (
       <div
         key={session.id}
@@ -294,6 +312,7 @@ export function SessionPane({
         data-pinned={session.pinned ? "true" : undefined}
         data-orchestrator={session.orchestrator ? "true" : undefined}
         data-unread={unread ? "true" : undefined}
+        data-made={byGary ? "true" : undefined}
         onContextMenu={
           manage
             ? (event) => {
@@ -309,12 +328,10 @@ export function SessionPane({
           onClick={() => open(session.id)}
           title={session.snippet ? session.snippet.replace(/[[\]]/g, "") : session.title}
         >
-          <b
-            className={`st${session.running ? " run" : unread ? " new" : isJobSession(session.title, session.job) ? " m" : ""}`}
-            aria-label={unread ? "unread" : undefined}
-          />
+          <ChatMark mark={state} waitingOn={session.waiting_on} />
+          {byGary && <GaryMark />}
           <span>{title}</span>
-          {session.agent && session.agent !== "gary" && (
+          {session.agent && (byGary || session.agent !== "gary") && (
             <i
               className="sagent"
               style={
@@ -392,9 +409,9 @@ export function SessionPane({
             <h4>
               <Icon name="jobs" small />
               Jobs
-              {unreadCount > 0 && (
+              {newIn(inbox) > 0 && (
                 <i className="sgnew" data-testid="inbox-unread">
-                  {unreadCount} new
+                  {newIn(inbox)} new
                 </i>
               )}
             </h4>
@@ -406,9 +423,28 @@ export function SessionPane({
             )}
           </section>
         )}
+        {!shown && made.length > 0 && (
+          <section className="sgroup" data-testid="session-group" data-group="Gary">
+            <h4>
+              <Icon name="lead" small />
+              {agentOf(agents, "gary").name}
+              {newIn(made) > 0 && (
+                <i className="sgnew" data-testid="made-unread">
+                  {newIn(made)} new
+                </i>
+              )}
+            </h4>
+            {(allMade ? made : made.slice(0, INBOX_SHOWN)).map(row)}
+            {made.length > INBOX_SHOWN && (
+              <button className="smorejobs" onClick={() => setAllMade((all) => !all)} data-testid="made-more">
+                {allMade ? "Fewer" : `${made.length - INBOX_SHOWN} more`}
+              </button>
+            )}
+          </section>
+        )}
         {shown
           ? sessions.map(row)
-          : groupSessions([...chats, ...delivered.filter((session) => session.pinned)]).map(({ group, sessions: runOf }, index) => (
+          : groupSessions([...own, ...pinnedHere]).map(({ group, sessions: runOf }, index) => (
               <section
                 className="sgroup"
                 key={`${index}-${group}`}

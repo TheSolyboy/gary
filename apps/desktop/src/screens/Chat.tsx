@@ -35,6 +35,7 @@ import {
   ApiError,
   ATTACH_API,
   DELEGATE_BG_API,
+  GARY_PAGE_API,
   type AttachmentRef,
   type MemoryState,
   type NextStep,
@@ -51,7 +52,7 @@ import {
 import { agentOf, useAgents } from "../lib/agents";
 import { setMemoryBank } from "../lib/memoryBank";
 import { draftKey, loadDraft, saveDraft } from "../lib/drafts";
-import { handOff, openSettings, rememberChat, takeHandoff, useGary, type Handoff, type Route } from "../lib/context";
+import { handOff, openSettings, rememberChat, routeHash, takeHandoff, useGary, type Handoff, type Route } from "../lib/context";
 import { followTurn } from "../lib/follow";
 import { ArtifactViewer } from "../components/Artifact";
 import { ARTIFACTS_KEY, clampShare, shareAt } from "../lib/artifacts";
@@ -88,7 +89,14 @@ import {
   type Transcript,
 } from "../lib/transcript";
 import { part } from "../lib/parts";
+import { useInFront } from "../lib/front";
 import { COMPACT_API, compactingAfter } from "../lib/threshold";
+import { GaryMark } from "../components/GaryMark";
+import { GaryHead, MadePanel, MadeStrip } from "../components/Made";
+import { madeEvent, useMade } from "../lib/made";
+
+/** Gary's page has no list of chats to swipe in. */
+const noList = () => undefined;
 
 /** The chats this window asked the daemon to compact, whose answer has not come back. A set of
  * ids and not a flag of the screen: another chat is not being compacted because this one is. */
@@ -103,14 +111,21 @@ type Link = "ok" | "reconnecting" | "lost";
 export function Chat({
   id,
   agent: startAgent,
+  page,
   go,
 }: {
   id: string | null;
+  /** Gary's own page: `main` is his chat, `id` that or one of his sessions, and his sessions stand
+   * on the right instead of the list of chats on the left. */
+  page?: { main: string };
   /** For a new chat: the agent it starts with (from Home's tiles or a link). */
   agent?: string;
   go: (r: Route) => void;
 }) {
-  const { client, status, touch, online, health, refreshStatus } = useGary();
+  const { client, status, touch, online, health, refreshStatus, version } = useGary();
+  /** His own chat, on his page. */
+  const isMain = page !== undefined && id === page.main;
+  const made = useMade(client, health.api ?? 1, page && !isMain ? 5_000 : 0, version);
   // a theme's stylesheet is worn: what waits for an answer is drawn in the protected zone
   const { sheetOn } = useLook();
   const canAttach = (health.api ?? 1) >= ATTACH_API;
@@ -146,6 +161,16 @@ export function Chat({
   /** The chat on screen now, for what comes back after another one was opened. */
   const idNow = useRef(id);
   idNow.current = id;
+  /** Gary's page: which side of the panel shows, and in a narrow window whether it is open. */
+  const [tab, setTab] = useState<"sessions" | "context">("sessions");
+  const [sideOpen, setSideOpen] = useState(false);
+  useEffect(() => setSideOpen(false), [id]);
+  useEffect(() => {
+    if (!sideOpen) return;
+    const shut = (event: KeyboardEvent) => event.key === "Escape" && setSideOpen(false);
+    window.addEventListener("keydown", shut);
+    return () => window.removeEventListener("keydown", shut);
+  }, [sideOpen]);
   /** A phone: the context card has no column of its own there, it opens from the top bar. */
   const narrow = useMediaQuery("(max-width: 760px)");
   const [contextOpen, setContextOpen] = useState(false);
@@ -156,9 +181,8 @@ export function Chat({
   const config = useCached<ConfigState>(configKey, () => client.config(), [client], undefined, { persist: true });
   const compression = (health.api ?? 1) >= COMPACT_API ? (config.data?.compression ?? null) : null;
   const agentic = (health.api ?? 1) >= AGENTIC_API;
-  /** The chat on screen is the orchestrator. */
-  const mainOpen = useRef(false);
-  mainOpen.current = Boolean(session?.orchestrator);
+  /** The chat where a turn of the daemon's own started before this window was done with the last. */
+  const missed = useRef<string | null>(null);
   const runningNow = useRef(false);
   runningNow.current = t.running;
   const follow = useRef<AbortController | null>(null);
@@ -188,7 +212,7 @@ export function Chat({
   const [share, setShare] = useState(() => clampShare(savedShare));
   const grid = useRef<HTMLDivElement>(null);
   // a phone: swipe right on the chat to open the session list, left to shut it
-  useDrawerSwipe(grid, listOpen, setListOpen);
+  useDrawerSwipe(grid, page ? false : listOpen, page ? noList : setListOpen);
   /** The artifact tool made or changed one: show it at once, and let every list know. */
   const artifactMade = useCallback(
     (event: WireEvent) => {
@@ -259,6 +283,8 @@ export function Chat({
     [client],
   );
 
+  /** `followElsewhere` below, for the code above it. */
+  const followNow = useRef<() => Promise<void>>(async () => undefined);
   /** Read a turn's events until it ends, attaching again if the stream drops. */
   const run = useCallback(
     async (
@@ -303,6 +329,12 @@ export function Chat({
       setT((prev) => ({ ...prev, running: false }));
       touch();
       void refreshSession();
+      if (missed.current === sessionId) {
+        // the daemon went straight on with a turn of its own (what his sessions reported): that one
+        missed.current = null;
+        runningNow.current = false;
+        void followNow.current();
+      }
       watchMemory(sessionId);
     },
     [client, touch, refreshSession, watchMemory, artifactMade, titled],
@@ -474,13 +506,6 @@ export function Chat({
       setSession(detail);
       setProcesses(detail.processes ?? []);
       setCompactingRemote(detail.compacting === true);
-      if (detail.unread) {
-        // a job's delivery, opened: it is read now (the Inbox dot goes)
-        void client.seenSession(id).then(
-          () => invalidate(cacheKey(client, "sessions")),
-          () => undefined,
-        );
-      }
       const messages = detail.messages ?? [];
       const handed = again ? null : takeHandoff(id);
       if (detail.running) {
@@ -527,7 +552,6 @@ export function Chat({
     }
   }, [client, id, run]);
 
-  const followNow = useRef(followElsewhere);
   followNow.current = followElsewhere;
   // a turn of Gary's own in which he chose to say nothing: what is stored says so, draw that
   useEffect(() => {
@@ -568,17 +592,14 @@ export function Chat({
             if (controller.signal.aborted) break;
             setCompactingRemote((now) => compactingAfter(now, event));
             if (event.type === "compaction_ended") compactionEnded.current(id, event);
+            madeEvent(client, event); // on Gary's own chat: his sessions, by state
             if (event.type === "hello" || event.type === "processes") {
               const items = (event.type === "hello" ? event.processes : event.items) as ProcessInfo[] | undefined;
               if (items) setProcesses(items);
             }
-            // Gary wrote in the orchestrator while it is on the screen: it is read
-            if (event.type === "turn_ended" && mainOpen.current && document.visibilityState === "visible") {
-              void client.seenSession(id).then(
-                () => invalidate(cacheKey(client, "sessions")),
-                () => undefined,
-              );
-            }
+            // is it unread now? (the turn may have been too short for this window to follow)
+            if (event.type === "turn_ended" && !runningNow.current) void refreshSession();
+            if (event.type === "turn_started" && runningNow.current && event.source !== "user") missed.current = id;
             if (event.type === "turn_started" || (event.type === "hello" && event.running)) {
               void followElsewhere();
             }
@@ -597,12 +618,33 @@ export function Chat({
       }
     })();
     return () => controller.abort();
-  }, [client, id, agentic, followElsewhere, titled]);
+  }, [client, id, agentic, followElsewhere, titled, refreshSession]);
+
+  // Finished, not seen yet (docs/design/orchestrator.md): what ended here is seen while the chat
+  // is on screen in the window in front, and otherwise when that window comes back to the front.
+  const front = useInFront();
+  const unseenHere = session?.id === id && session?.unread === true;
+  useEffect(() => {
+    if (!id || !front || !unseenHere) return;
+    void client.seenSession(id).then(
+      () => {
+        setSession((s) => (s?.id === id ? { ...s, unread: false, unread_error: false } : s));
+        invalidate(cacheKey(client, "sessions"));
+      },
+      () => undefined, // the next time it is read again
+    );
+  }, [client, id, front, unseenHere]);
 
   useEffect(() => () => window.clearTimeout(memoryTimer.current), []);
+  const onPage = page !== undefined;
   useEffect(() => {
-    if (id) rememberChat(id);
-  }, [id]);
+    if (id && !onPage) rememberChat(id);
+  }, [id, onPage]);
+  // an old link to his chat (a push, a bookmark): it has a page of its own
+  const elsewhere = !onPage && session?.id === id && session?.orchestrator && (health.api ?? 1) >= GARY_PAGE_API;
+  useEffect(() => {
+    if (elsewhere) window.location.replace(routeHash({ name: "gary" }));
+  }, [elsewhere]);
 
   // Keep the newest text in view unless the user scrolled up to read.
   useLayoutEffect(() => {
@@ -639,7 +681,7 @@ export function Chat({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && t.running && !voice.on && !document.querySelector(".pop")) void interrupt();
+      if (event.key === "Escape" && t.running && !voice.on && !document.querySelector(".pop, .side-open")) void interrupt();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -682,7 +724,7 @@ export function Chat({
     }
   };
 
-  const openSession = (sessionId: string) => go({ name: "chat", id: sessionId });
+  const openSession = (sessionId: string) => go({ name: page ? "gary" : "chat", id: sessionId });
   // Stop on a subagent's card, and Stop all while no turn runs (API 36): the daemon stops the
   // subagent, or every one of this chat; their report turn says which were stopped
   const backgroundApi = (health.api ?? 1) >= DELEGATE_BG_API;
@@ -959,7 +1001,8 @@ export function Chat({
   // while it leaves the composer, its place in the picker stays (empty), so the pill does not
   // jump under the crouch; the agent's dot comes when it has landed
   const leaving = !inComposer && (flight ?? takeOff.current)?.fromSize === "compact";
-  const live = inComposer ? null : (
+  // on his own page he stands at the top, by his name: never two on one screen
+  const live = inComposer || isMain ? null : (
     <LiveQuiff
       q={quiff}
       colour={agent.colour}
@@ -981,6 +1024,8 @@ export function Chat({
       memoryTokens={memory?.enabled ? flow.tokens : null}
     />
   );
+  const garyName = made.main?.title || "Gary";
+  const byGary = session?.made_by === "orchestrator";
   const lastBlock = blocks[blocks.length - 1];
   const liveIn = live && lastBlock && lastBlock.user === undefined ? lastBlock.key : null;
 
@@ -989,21 +1034,44 @@ export function Chat({
       <TopBar
         crumbs={
           <>
-            <b className="crumb-root">Chat</b>
-            <span className="sl">/</span>
+            {isMain ? (
+              <b>{garyName}</b>
+            ) : page ? (
+              <button className="crumb-back" onClick={() => go({ name: "gary" })} data-testid="back-to-gary">
+                <GaryMark label={`Back to ${garyName}`} />
+                {garyName}
+              </button>
+            ) : (
+              <b className="crumb-root">Chat</b>
+            )}
+            {!isMain && <span className="sl">/</span>}
             {agent.id !== "gary" && (
               <i className="sagent" style={{ "--agent": agent.colour } as React.CSSProperties} data-testid="chat-agent">
                 {agent.name}
               </i>
             )}
-            <b data-testid="chat-title">{title}</b>
+            {!isMain && <b data-testid="chat-title">{title}</b>}
           </>
         }
       >
         {/* the Claude plan's 5h and week windows, while a chat is open */}
         <SessionPlan open={id !== null} />
+        {/* Gary's page in a narrow window: his sessions fold away behind this */}
+        {page && (
+          <button
+            {...part("button", "button-icon")} className="tb gside"
+            aria-label={made.waiting.length ? `${garyName}'s sessions, ${made.waiting.length} waiting on you` : `${garyName}'s sessions`}
+            aria-expanded={sideOpen}
+            title={`${garyName}'s sessions`}
+            onClick={() => setSideOpen((open) => !open)}
+            data-testid="made-toggle"
+          >
+            <Icon name={sideOpen ? "x" : "lead"} small />
+            {!sideOpen && made.waiting.length > 0 && <em aria-hidden="true">{made.waiting.length}</em>}
+          </button>
+        )}
         {/* only on a phone, where the session list is folded away */}
-        <button
+        {!page && <button
           {...part("button", "button-icon")} className="tb cnarrow"
           aria-label="Sessions"
           aria-expanded={listOpen}
@@ -1012,8 +1080,8 @@ export function Chat({
           data-testid="sessions-toggle"
         >
           <Icon name={listOpen ? "x" : "chat"} small />
-        </button>
-        <button
+        </button>}
+        {!page && <button
           {...part("button", "button-icon")} className="tb cnarrow"
           aria-label="New chat"
           title="New chat"
@@ -1021,8 +1089,8 @@ export function Chat({
           data-testid="new-chat-top"
         >
           <Icon name="plus" small />
-        </button>
-        {id && (
+        </button>}
+        {id && !page && (
           <button
             ref={contextButton}
             {...part("button", "button-icon")} className="tb cnarrow"
@@ -1038,22 +1106,25 @@ export function Chat({
       </TopBar>
       <div
         ref={grid}
-        className={`cgrid listed${listOpen ? " panes-open" : ""}${panel ? " art-on" : ""}`}
+        className={`cgrid ${page ? "gpage" : "listed"}${listOpen ? " panes-open" : ""}${sideOpen ? " side-open" : ""}${panel ? " art-on" : ""}`}
         {...part("chat-columns")}
         style={panel ? ({ "--chat-fr": `${(1 - share).toFixed(3)}fr`, "--art-fr": `${share.toFixed(3)}fr` } as React.CSSProperties) : undefined}
       >
-        <SessionPane current={id} go={go} onOpen={() => setListOpen(false)} />
+        {!page && <SessionPane current={id} go={go} onOpen={() => setListOpen(false)} />}
         {/* a phone: the dimmed chat behind the open list; a tap shuts it */}
         <button
           className="cscrim"
           aria-label="Close sessions"
           tabIndex={-1}
-          onClick={() => setListOpen(false)}
+          onClick={() => {
+            setListOpen(false);
+            setSideOpen(false);
+          }}
           data-testid="sessions-scrim"
         />
         <section
           ref={chatBox}
-          className={`chat${dragging ? " dragging" : ""}`}
+          className={`chat${dragging ? " dragging" : ""}${isMain ? " gmain" : ""}`}
           onDragEnter={(e) => {
             if (canAttach && e.dataTransfer.types.includes("Files")) setDragging(true);
           }}
@@ -1072,6 +1143,17 @@ export function Chat({
             addFiles([...e.dataTransfer.files]);
           }}
         >
+          {isMain && (
+            <GaryHead
+              made={made}
+              name={garyName}
+              turn={t.running ? quiff : null}
+              status={<LiveStatus quiff={quiff} memory={memory} />}
+            />
+          )}
+          {byGary && (
+            <MadeStrip name={garyName} agent={agent.name} onPage={page ? undefined : () => go({ name: "gary" })} />
+          )}
           {dragging && (
             <div className="dropzone" data-testid="dropzone">
               <Icon name="clip" />
@@ -1117,7 +1199,7 @@ export function Chat({
             )}
             {blocks.map((block) =>
               block.user !== undefined ? (
-                <UserBubble key={block.key} block={block} sessionId={id} />
+                <UserBubble key={block.key} block={block} sessionId={id} gary={byGary ? garyName : undefined} />
               ) : (
                 <GaryBlock
                   key={block.key}
@@ -1221,8 +1303,10 @@ export function Chat({
               placeholder={
                 t.running
                   ? `${agent.name} is working. Esc stops ${agent.id === "gary" ? "him" : "it"}.`
+                  : isMain
+                    ? `Tell ${garyName} what you want done …`
                   : id
-                    ? `Reply to ${agent.name} …`
+                    ? `${byGary ? "Write" : "Reply"} to ${agent.name} …`
                     : `Ask ${agent.name} …`
               }
               ariaLabel="Message"
@@ -1240,7 +1324,7 @@ export function Chat({
               <div className="ctools">
                 {/* a new chat: the live Quiff waits here, by the agent you pick; once the chat
                     has begun it lives in the transcript and the picker shows the agent's colour */}
-                <AgentPicker
+                {!isMain && <AgentPicker
                   agents={agents.length ? agents : [agent]}
                   agent={agent}
                   face={
@@ -1266,7 +1350,7 @@ export function Chat({
                     setDraftModel(null);
                     setDraftEffort(null);
                   }}
-                />
+                />}
                 {canAttach && <AttachButtons onFiles={addFiles} onPaste={() => void pending.paste()} />}
                 {model && <ModelPicker model={model} onPick={pickModel} className="pill sm" up />}
                 <EffortPicker
@@ -1369,7 +1453,23 @@ export function Chat({
             </section>
           </>
         ) : (
-        <section className="rcol" {...part("side-panel")}>
+        <section className={`rcol${page ? " grcol" : ""}`} {...part("side-panel")}>
+          {page && (
+            <MadePanel
+              made={made}
+              name={garyName}
+              current={isMain ? null : id}
+              front={front}
+              tab={tab}
+              setTab={setTab}
+              open={(sessionId) => {
+                setSideOpen(false);
+                go({ name: "gary", id: sessionId });
+              }}
+              onClose={() => setSideOpen(false)}
+            />
+          )}
+          {(!page || tab === "context") && <>
           {memory?.enabled && (
             <MemoryFlowCard
               flow={flow.card}
@@ -1384,7 +1484,7 @@ export function Chat({
               }
             />
           )}
-          {!narrow && contextCard}
+          {(!narrow || page) && contextCard}
           <SessionCard session={session} running={t.running} openSession={openSession} />
           {id && agentic && (
             <ProcessesCard
@@ -1397,6 +1497,7 @@ export function Chat({
             />
           )}
           <ToolsCard t={t} />
+          </>}
         </section>
         )}
         {contextOpen && narrow && (

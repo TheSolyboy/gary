@@ -54,6 +54,8 @@ export const DELEGATE_BG_API = 36;
 /** The orchestrator: Gary's one standing chat, first in the lists; Home writes into it, and a job
  * may deliver into it (docs/design/orchestrator.md). */
 export const ORCHESTRATOR_API = 37;
+/** The orchestrator works through sessions: `made_by`, its panel, Gary's own page. */
+export const GARY_PAGE_API = 38;
 
 /** GET /v1/voice and `voice` in /v1/config (API 25). */
 export interface VoiceSettings {
@@ -666,12 +668,19 @@ export interface SessionSummary {
   todos?: TodoItem[] | null;
   /** Project instruction files read into the session (API 7): where is system or message. */
   context_files?: { path: string; where: string }[] | null;
-  /** A job's chat in the Inbox (API 17): the job's id, and whether a delivery waits unread. */
+  /** A job's chat in the Inbox (API 17): the job's id. */
   job?: string | null;
+  /** Something in it has not been seen: a turn ended after the owner last had it open (API 39,
+   * every chat; before that a job's delivery and the orchestrator only), and whether that turn
+   * ended with an error. */
   unread?: boolean;
+  unread_error?: boolean;
+  /** API 39: "approval" or "question" while it waits for the owner. */
+  waiting_on?: string | null;
+  /** API 38: "orchestrator" for one Gary made, else "owner", "job" or "subagent". */
+  made_by?: string;
   delivered_at?: number | null;
-  /** API 37: Gary's one standing chat (docs/design/orchestrator.md). `unread` holds for it too:
-   * he wrote there without being asked. */
+  /** API 37: Gary's one standing chat (docs/design/orchestrator.md). */
   orchestrator?: boolean;
   /** API 35: Gary has answered in it, so there is an answer to fork from. */
   answered?: boolean;
@@ -725,10 +734,27 @@ export interface NextStep {
   action: string;
 }
 
+/** One session's news in Gary's own chat (docs/design/orchestrator.md): `kind` is ended, waits or
+ * restarted, `state` done, failed, stopped or waits, `agent` a name, `text` the answer as one line
+ * (API 39). */
+export interface SessionReport {
+  session: string;
+  title: string;
+  agent: string;
+  kind: string;
+  state: string;
+  by: string;
+  text?: string;
+}
+
 /** `label`: a next-step button the owner tapped (the content holds its prompt). `auto:
  * "review"`: a review's automatic fix message, Gary's words and not the owner's. `reviews` and
  * `suggestions`: drawn after the message. */
 export interface MessageMeta {
+  /** "orchestrator": Gary wrote it in a session he made, not the owner (API 38). */
+  from?: string;
+  /** What came back to Gary from his sessions, first in that turn (API 39): drawn as cards. */
+  sessions_reported?: SessionReport[];
   label?: string;
   /** The skills "/name" put before this message (the label is what was typed). */
   skills?: string[];
@@ -1240,6 +1266,10 @@ export class GaryClient {
   orchestrator() {
     return this.request<SessionDetail>("POST", "/v1/orchestrator");
   }
+  /** The sessions Gary made, by state (API 38): lib/made.ts. */
+  madeSessions() {
+    return this.get<unknown>("/v1/orchestrator/sessions");
+  }
   /** Delete a session for good (API 12); a running turn is refused with 409. */
   deleteSession(id: string) {
     return this.request<{ deleted: string[] }>("DELETE", `/v1/sessions/${enc(id)}`);
@@ -1269,7 +1299,7 @@ export class GaryClient {
     return `${this.base}${artifact.raw}${version ? `&version=${version}` : ""}${fit}`;
   }
 
-  /** The owner opened a job's chat: it is no longer unread (API 17). */
+  /** The chat is on screen in the window in front: it is no longer unread (API 17). */
   seenSession(id: string) {
     return this.request<{ unread: boolean }>("POST", `/v1/sessions/${enc(id)}/seen`);
   }

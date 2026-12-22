@@ -813,8 +813,8 @@ or tell Gary; see [the orchestrator](#the-orchestrator)), or stays on the job (`
 
 ## The orchestrator
 
-Gary's main thread is one standing chat, first in the list of chats, shown under his own name
-(`[agents.gary] name`). Home writes into it. Gary does no work there himself: he starts ordinary
+Gary's main thread is one standing chat, shown under his own name (`[agents.gary] name`). It has a page
+of its own in the side bar, with his sessions beside it. Home writes into it. Gary does no work there himself: he starts ordinary
 sessions with the agents in `[agents]`, follows them up and reports. You can open any of those
 sessions and talk to the agent there. `gary sessions` marks them "[by Gary]". Gary writes in the main
 thread by himself when a session answers, or a job that delivers there has run, and he judges it

@@ -3,6 +3,17 @@
 import type { ReactNode } from "react";
 
 const PATHS: Record<string, ReactNode> = {
+  // one that hands work to several: Gary's own page
+  lead: (
+    <>
+      <circle cx="6" cy="12" r="2.6" />
+      <circle cx="18.5" cy="5" r="2" />
+      <circle cx="18.5" cy="12" r="2" />
+      <circle cx="18.5" cy="19" r="2" />
+      <path d="M8.6 12h7.9M8.3 10.6c3.6-1 3.2-5.6 8.2-5.6M8.3 13.4c3.6 1 3.2 5.6 8.2 5.6" />
+    </>
+  ),
+  ask: <path d="M9 9a3 3 0 1 1 4.6 2.5c-1 .7-1.6 1.2-1.6 2.5M12 17.5h.01" />,
   home: (
     <>
       <path d="M4 11l8-7 8 7v9H4z" />

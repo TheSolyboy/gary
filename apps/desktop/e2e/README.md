@@ -57,6 +57,13 @@ range switch (one column per bucket, at most 30), the latest documents and where
 leads, the flat picture without WebGL, and one plain line when memory is off or down (the
 daemon's answers are changed in the page for those).
 
+## Gary's own page and the marks in the lists
+
+`gary.spec.ts` (`npm run e2e:gary`, its own config, a throwaway daemon and `tests/fake_compaction_model.py`,
+no real model): a chat that finishes while another is open is green until it is opened, one that failed
+is red, one in a window behind another waits for that window, and the page with its cards, its panel and
+a session opened beside it. What its daemon needs is at the top of the file.
+
 ## The web UI
 
 `web.spec.ts` drives the web UI as `gary serve` hands it out (no Vite server: build it with

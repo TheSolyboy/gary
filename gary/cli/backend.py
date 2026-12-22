@@ -680,6 +680,9 @@ class RemoteBackend:
                     data = json.loads(line[5:])
                     if data.get("type") in ("stream_end", "interrupted"):
                         finished = True
+                        # the terminal showed it to its end: no app marks it as unread
+                        with contextlib.suppress(Exception):
+                            await self._client.post(f"/v1/sessions/{session_id}/seen", timeout=5.0)
                         return
                     event = from_wire(data)
                     if event is not None:
