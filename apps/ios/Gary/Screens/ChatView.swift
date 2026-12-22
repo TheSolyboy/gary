@@ -1,14 +1,27 @@
 import GaryKit
 import SwiftUI
 
-private extension View {
+extension View {
     @ViewBuilder
-    func garyChatScrollEdge() -> some View {
+    fileprivate func garyChatScrollEdge() -> some View {
         if #available(iOS 26, *) {
             scrollEdgeEffectStyle(.hard, for: .top)
         } else {
             toolbarBackground(.regularMaterial, for: .navigationBar)
                 .toolbarBackground(.visible, for: .navigationBar)
+        }
+    }
+
+    /// A bar of the chat's own over the transcript, under the title bar. iOS 18 has no scroll
+    /// edge to join it to, so there it wears the title bar's material.
+    @ViewBuilder
+    func garyTopBar(@ViewBuilder _ bar: () -> some View) -> some View {
+        if #available(iOS 26, *) {
+            safeAreaBar(edge: .top, spacing: 0, content: bar)
+        } else {
+            safeAreaInset(edge: .top, spacing: 0) {
+                bar().background(.regularMaterial, ignoresSafeAreaEdges: [])
+            }
         }
     }
 }

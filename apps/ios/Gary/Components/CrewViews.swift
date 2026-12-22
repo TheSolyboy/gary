@@ -735,7 +735,7 @@ struct GaryPage: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .safeAreaBar(edge: .top, spacing: 0) {
+            .garyTopBar {
                 if chat.isMain { GaryHero(chat: chat, choose: choose) }
             }
             .onChange(of: app.chatOnScreen) { _, shows in

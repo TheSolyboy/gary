@@ -20,16 +20,23 @@ on:
   pull_request:
     paths: ["apps/ios/**", "assets/mascot/quiff-sprites.*", ".github/workflows/ios.yml"]
   workflow_dispatch:
+    inputs:
+      ios:
+        description: The iOS of the simulator (the app supports 18 and later)
+        type: choice
+        options: ["26", "18"]
+        default: "26"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ios-${{ inputs.ios || '26' }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   XCODEGEN_VERSION: "2.43.0"
+  IOS: ${{ inputs.ios || '26' }}
 
 jobs:
   tests:
@@ -82,11 +89,11 @@ jobs:
         run: |
           set -euo pipefail
           UDID=$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
+          import json, os, sys
           devices = json.load(sys.stdin)["devices"]
           found = []
           for runtime, items in devices.items():
-              if "iOS-26" not in runtime:
+              if "iOS-" + os.environ["IOS"] + "-" not in runtime:
                   continue
               for d in items:
                   if d.get("isAvailable") and d["name"].startswith("iPhone"):
@@ -94,7 +101,7 @@ jobs:
           found.sort(reverse=True)
           print(found[0][2] if found else "")
           ')
-          if [ -z "$UDID" ]; then xcrun simctl list devices available; echo "::error::no iOS 26 iPhone simulator"; exit 1; fi
+          if [ -z "$UDID" ]; then xcrun simctl list devices available; echo "::error::no iOS $IOS iPhone simulator"; exit 1; fi
           xcrun simctl list devices | grep "$UDID"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$UDID" || true
@@ -193,11 +200,11 @@ jobs:
         run: |
           set -euo pipefail
           UDID=$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
+          import json, os, sys
           devices = json.load(sys.stdin)["devices"]
           found = []
           for runtime, items in devices.items():
-              if "iOS-26" not in runtime:
+              if "iOS-" + os.environ["IOS"] + "-" not in runtime:
                   continue
               for d in items:
                   if d.get("isAvailable") and d["name"].startswith("iPhone"):
@@ -205,7 +212,7 @@ jobs:
           found.sort(reverse=True)
           print(found[0][2] if found else "")
           ')
-          if [ -z "$UDID" ]; then xcrun simctl list devices available; echo "::error::no iOS 26 iPhone simulator"; exit 1; fi
+          if [ -z "$UDID" ]; then xcrun simctl list devices available; echo "::error::no iOS $IOS iPhone simulator"; exit 1; fi
           xcrun simctl list devices | grep "$UDID"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$UDID" || true

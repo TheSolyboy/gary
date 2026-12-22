@@ -4,7 +4,10 @@ The SwiftUI app in `apps/ios` supports iOS 18 and later. It talks to `gary serve
 with the serve token, the same routes the desktop app uses.
 
 Build with Xcode 26. On iOS 18, tinted material replaces Liquid Glass, the chat uses a
-material navigation bar, and dictation uses the older Apple recogniser described below.
+material navigation bar, and dictation uses the older Apple recogniser described below, which
+sends what you say to Apple's servers. On iOS 26 nothing differs from an app built for iOS 26 only:
+every fallback is behind an availability check. CI runs on iOS 26; `gh workflow run ios.yml -f
+ios=18` runs the same tests and screenshots on iOS 18.
 
 | path | what |
 |---|---|
