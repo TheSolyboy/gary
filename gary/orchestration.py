@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import time
 from collections import deque
 from datetime import datetime
@@ -52,6 +53,7 @@ PANEL_WAIT = 0.2  # seconds to gather changes before the panel is sent again
 MAX_WORKING = 8  # its sessions working at once
 MAX_ANSWER = 6000  # characters of one answer in a report or a read
 STATUS_CHARS = 120
+REPORT_CHARS = 200  # a session's answer on its card in the apps
 WAITING, WORKING, IDLE = "waiting", "working", "idle"
 
 
@@ -69,6 +71,17 @@ def agents_section(config: Config) -> str:
 def _line(text: str, limit: int = STATUS_CHARS) -> str:
     first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
     return first if len(first) <= limit else first[: limit - 3] + "..."
+
+
+def plain_line(text: str, limit: int = REPORT_CHARS) -> str:
+    """An answer as one short line of plain text, for a card in the apps: no Markdown marks."""
+    text = re.sub(r"^\s*(```.*|[-*_]{3,}|\|?[\s:|-]+\|[\s:|-]*)$", " ", text[:4000], flags=re.M)
+    text = re.sub(r"^\s*(#{1,6}|>+|[-*+]|\d+\.)\s+", "", text, flags=re.M)
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\*\*|__|`", "", text)
+    text = re.sub(r"(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)", "", text)
+    line = " ".join(text.split())
+    return line if len(line) <= limit else line[: limit - 3].rstrip() + "..."
 
 
 def _cut(text: str) -> str:
@@ -287,8 +300,7 @@ class Crew:
                 session_id, "restarted", by=by, state="stopped", after=turn.after, until=until
             )
             return
-        failed = any(event.get("type") == "turn_error" for event in turn.events)
-        state = "stopped" if closing == "interrupted" else "failed" if failed else "done"
+        state = "stopped" if closing == "interrupted" else "failed" if turn.failed else "done"
         error = next(
             (str(e.get("message") or "") for e in turn.events if e.get("type") == "turn_error"),
             "",
@@ -366,6 +378,7 @@ class Crew:
             source=REPORT_SOURCE,
             first=[SessionsReported(told)],
             tainted=tainted,
+            meta={"sessions_reported": told},  # the same cards after a reload
         )
         return True
 
@@ -419,6 +432,7 @@ class Crew:
                     + t("orchestration.waits_note")
                 )
                 state = "waits"
+                short = row["detail"]
             else:
                 head = (
                     t("orchestration.report_restarted", **names)
@@ -443,6 +457,7 @@ class Crew:
                 # of that turn only: another may have run there since
                 answer = self.store.answers(session.id, int(row["after"]), 1, int(row["until"]))
                 text = _cut(answer[0]) if answer else t("orchestration.no_answer")
+                short = answer[0] if answer else row["detail"]
                 if self._tainted(session.id):
                     tainted = True
                     text = untrusted.wrap(f"session {session.id}", text)
@@ -457,6 +472,7 @@ class Crew:
                     "kind": row["kind"],
                     "state": state,
                     "by": row["by"],
+                    "text": plain_line(short),
                 }
             )
         if not told:
@@ -492,6 +508,7 @@ class Crew:
 
     def entry(self, session: Session) -> dict[str, Any]:
         state, waiting_on, status = self._state(session)
+        unread = self.store.unread([session.id])
         return {
             "id": session.id,
             "title": session.title,
@@ -502,7 +519,17 @@ class Crew:
             "status": status,
             "last_activity": session.updated_at,
             "queued": self.store.queued_sends(session.id).get(session.id, 0),
+            "unread": session.id in unread,
+            "unread_error": unread.get(session.id, False),
         }
+
+    def waiting_on(self, session_id: str) -> str | None:
+        """What any chat waits for from the owner, for the lists: approval or question (a value it
+        needs is a question too), else None."""
+        waits = self._waits(session_id)
+        if not waits:
+            return None
+        return "approval" if waits[0][0] == "approval" else "question"
 
     def _waits(self, session_id: str) -> list[tuple[str, str]]:
         """What the session waits for from the owner: (approval, question or secret, what)."""

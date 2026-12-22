@@ -120,7 +120,7 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     GET  /v1/jobs/{id}/runs                       newest first: status, output, error,
                                                   delivered, note (why nothing was delivered)
     POST /v1/jobs/{id}/run                        run it now (409 while it runs)
-    POST /v1/sessions/{id}/seen                   the owner opened a job's chat: not unread
+    POST /v1/sessions/{id}/seen                   the owner has the chat on screen: not unread
     GET  /v1/config                               the settings the apps edit, which secrets are
                                                   set (never their values), what waits for a
                                                   restart
@@ -284,6 +284,7 @@ from gary.artifacts import ArtifactStore
 from gary.artifacts import excerpt as artifact_excerpt
 from gary.config import DEFAULT_AGENT, EFFORTS, THRESHOLD_MAX, THRESHOLD_MIN, ConfigError
 from gary.configedit import ChangeError, ConfigEditor
+from gary.jobs.runner import ERROR as JOB_FAILED
 from gary.jobs.runner import MAIN, Job, JobContext, JobError, JobRun, JobStore, Scheduler
 from gary.learning.dream import DreamScheduler, agent_ids
 from gary.learning.store import YOU, LearningError, LearningStore
@@ -525,7 +526,14 @@ USAGE_DAYS_MAX = 366
 #     agent, made_by, state, waiting_on, status, last_activity, queued}; the orchestrator's
 #     /watch says `sessions` in hello and sends `orchestrator_sessions` (the same shape) when one
 #     changes. An older app sees ordinary chats, its messages as the user's, and no panel.
-API_LEVEL = 38
+# 39: finished, not seen yet, in every chat: `unread` on every session (a turn there ended after
+#     the owner last had it open; not one he stopped, never a subagent's) until POST
+#     /v1/sessions/{id}/seen, and `unread_error` when that turn ended with an error. `waiting_on`
+#     ("approval", "question" or null) on every session. Both `unread` fields are in the
+#     orchestrator's panel too. Each of `sessions_reported.sessions` has `text`, the answer as one
+#     line of plain text (at most 200 characters), and the stored message of that turn keeps the
+#     same list in `meta.sessions_reported`. `inbox_unread` still counts job chats only.
+API_LEVEL = 39
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -570,9 +578,8 @@ def session_json(session: Session, **extra: Any) -> dict[str, Any]:
     data = asdict(session)
     data.pop("system_prompt", None)
     data["pinned"] = session.pinned_at is not None
-    # a job's chat: the job's id (its name is the title) and whether a delivery waits unread
+    # a job's chat: the job's id (its name is the title)
     data["job"] = session.job_id if session.kind == "job" else None
-    data["unread"] = session.unread
     # the agent the session belongs to: its profile, where "default" (from before agents) is Gary
     data["agent"] = DEFAULT_AGENT if session.profile in ("", "default") else session.profile
     return {**data, **extra}
@@ -604,6 +611,10 @@ class ActiveTurn:
         self.after = 0
         self.silent = False
         self.push = False
+
+    @property
+    def failed(self) -> bool:
+        return any(event.get("type") == "turn_error" for event in self.events)
 
     def keep(self, event: Event) -> None:
         """Remember what someone can answer."""
@@ -855,6 +866,9 @@ class TurnHub:
                     note = self.main.ended(turn, stopped=closing["type"] == "interrupted")
                     if note is not None:
                         turn.put(note)
+            # before the clients hear that it ended, so one that shows it can say it was seen
+            with contextlib.suppress(Exception):
+                self._unread(turn, stopped=closing["type"] == "interrupted")
             await asyncio.shield(turn.publish(closing, last=True))
             self._emit(turn, closing)
             self.tell(turn.session_id, {"type": "turn_ended", "source": turn.source})
@@ -864,6 +878,20 @@ class TurnHub:
             # What waited for the turn to end: subagents' reports, a subagent's approval, a
             # background process that ended during the turn and was not told about yet.
             self._soon(self.after_turn(turn.session_id))
+
+    def _unread(self, turn: ActiveTurn, *, stopped: bool) -> None:
+        """A turn is over: the chat is unread until the owner has it on screen, unless he
+        stopped it, or Gary chose to say nothing in it. One that Gary's own stop cut off did not
+        finish: that is an error to see (in the orchestrator, only of a message of his)."""
+        store = self.runtime.store
+        if turn.silent:
+            return
+        if not stopped:
+            store.mark_ended(turn.session_id, error=turn.failed)
+        elif not self.closing:
+            store.mark_stopped(turn.session_id)
+        elif turn.source == "user" or self.main is None or not self.main.owns(turn.session_id):
+            store.mark_ended(turn.session_id, error=True)
 
     def _seen(self, turn: ActiveTurn, wire: dict[str, Any]) -> None:
         """An event of a turn: the orchestrator follows those of the sessions it made."""
@@ -1081,6 +1109,7 @@ class App:
         # delegate calls whose subagents that stop cut off: their chats are told
         self.hub.recover()
         # chats whose turn a restart cut off say so, instead of just ending
+        starting = time.time()
         cut_off = runtime.store.close_interrupted_turns(
             t("error.restarted"), INTERRUPTED, since=time.time() - 2 * 86400
         )
@@ -1094,6 +1123,11 @@ class App:
         self.main.recover()
         # the orchestrator's sessions that the restart cut off are told there
         self.main.crew.recover(cut_off)
+        for session_id in cut_off:  # a crash had no time to mark them
+            request = runtime.store.last_request(session_id)
+            own = self.main.owns(session_id) and not (request and request["speaker"])
+            if not own and not runtime.store.was_stopped(session_id, starting):
+                runtime.store.mark_ended(session_id, error=True)
         self.learning = LearningStore(runtime.store.conn)
         self.dreams = DreamScheduler(runtime, busy=lambda sid: self.hub.running(sid) is not None)
         self.scheduler = Scheduler(
@@ -1959,6 +1993,7 @@ class App:
         window = context_window(session.model, compression)
         data = session_json(
             session,
+            **self._marks(session, self.store.unread([session.id])),
             made_by=self._made_by(session, self.store.made_by([session.id])),
             message_count=self.store.message_count(session.id),
             answered=bool(self.store.answered([session.id])),
@@ -2001,6 +2036,14 @@ class App:
         if messages:
             data["messages"] = [self._with_summaries(m) for m in self.store.messages(session.id)]
         return data
+
+    def _marks(self, session: Session, unread: dict[str, bool]) -> dict[str, Any]:
+        """What the mark at the left of a chat's row shows, besides ``running``."""
+        return {
+            "unread": session.id in unread,
+            "unread_error": unread.get(session.id, False),
+            "waiting_on": self.main.crew.waiting_on(session.id),
+        }
 
     @staticmethod
     def _made_by(session: Session, made: dict[str, str]) -> str:
@@ -2050,12 +2093,15 @@ class App:
                     hits = store.search(request.query["q"], limit)
                     answered = store.answered(h.session.id for h in hits)
                     made = store.made_by(h.session.id for h in hits)
+                    unread = store.unread(h.session.id for h in hits)
                     return Response(
                         200,
                         {
                             "sessions": [
                                 session_json(
                                     h.session,
+                                    **self._marks(h.session, unread),
+                                    running=self.hub.running(h.session.id) is not None,
                                     made_by=self._made_by(h.session, made),
                                     snippet=h.snippet,
                                     answered=h.session.id in answered,
@@ -2070,12 +2116,14 @@ class App:
                 listed = store.list_sessions(limit)
                 answered = store.answered(s.id for s in listed)
                 made = store.made_by(s.id for s in listed)
+                unread = store.unread(s.id for s in listed)
                 return Response(
                     200,
                     {
                         "sessions": [
                             session_json(
                                 s,
+                                **self._marks(s, unread),
                                 made_by=self._made_by(s, made),
                                 running=self.hub.running(s.id) is not None,
                                 answered=s.id in answered,
@@ -2118,6 +2166,7 @@ class App:
             store.mark_seen(session.id)
             if self.main.owns(session.id):
                 store.orchestrator_used()
+            self.hub.panel_changed(session.id)
             return Response(200, {"unread": False})
         if method == "POST" and action == ["pin"]:
             pinned = request.json().get("pinned")
@@ -2194,8 +2243,7 @@ class App:
                 raise HttpError(409, "a turn is already running in this session")
             blocks = self._attach(session, ids)
             cwd = Path(body["cwd"]) if body.get("cwd") else None
-            if session.kind == "job" or self.main.owns(session.id):
-                store.mark_seen(session.id)  # he answers it: he has read it
+            store.mark_seen(session.id)  # he writes in it: he has read it
             return EventStream(
                 self.hub.start(
                     session.id,
@@ -3176,7 +3224,7 @@ class App:
     def _to_inbox(self, job: Job, run: JobRun) -> None:
         """A run the orchestrator could not take after all: into the job's chat in the Inbox."""
         assert run.session_id is not None
-        self.store.mark_delivered(run.session_id)
+        self.store.mark_delivered(run.session_id, error=run.status == JOB_FAILED)
         self._job_delivered(job, run, run.session_id)
 
     # skills ----------------------------------------------------------------------------------

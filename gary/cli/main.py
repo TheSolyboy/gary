@@ -128,8 +128,7 @@ def sessions_command(argv: list[str]) -> int:
                 return 1
             if args.action == "show":
                 print_transcript(store, session, name)
-                if session.kind == "job":
-                    store.mark_seen(session.id)
+                store.mark_seen(session.id)
             elif args.action == "rm":
                 return remove_session(store, session)
             else:
