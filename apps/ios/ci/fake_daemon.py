@@ -45,9 +45,9 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 `voice`, below 28 `voice` has no model, effort or read_only, below 29 no trace or fast, below 31
 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`,
 below 36 no background delegation, below 37 no orchestrator, below 38 no `made_by` or panel of
-the orchestrator's sessions, below 39 no `unread` on ordinary chats); `{"api": 39}` puts it back (36:
-delegation in the background, see `s-deleg`, whose two subagents of a delegate call work on after
-its turn). The screenshot script uses it for "needs a newer Gary".
+the orchestrator's sessions, below 39 no `unread` on ordinary chats); `{"api": 39}` puts it
+back (36: delegation in the background, see `s-deleg`, whose two subagents of a delegate call
+work on after its turn). The screenshot script uses it for "needs a newer Gary".
 
 The orchestrator (API 37): `s-main`, first in the list, with a job's delivery and Gary's own
 message in it; `POST /v1/orchestrator` answers it, or 409 when PATCH /v1/config has hidden it
