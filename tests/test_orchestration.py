@@ -586,12 +586,12 @@ def test_the_panel_shows_plain_text_and_says_when_a_session_failed(api, routed):
     session = one_made(api)["id"]
     routed[MAIN] += [text_turn("Seen."), text_turn("Seen.")]
     run_turn(api, session, "and now?")
-    eventually(lambda: status() == "Stopped with an error")
+    eventually(lambda: status() == "Failed: no credit left")
     failed = api.get("/v1/orchestrator/sessions").json()["waiting"][0]  # until he has seen it
     assert failed["waiting_on"] is None and failed["unread_error"] is True
     api.post(f"/v1/sessions/{session}/seen")
     assert api.get("/v1/orchestrator/sessions").json()["waiting"] == []
-    assert status() == "Stopped with an error"  # seen, and still what happened
+    assert status() == "Failed: no credit left"  # seen, and still what happened
     run_turn(api, session, "again")
     eventually(lambda: status() == "Fine now.")
 

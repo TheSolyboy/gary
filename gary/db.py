@@ -488,6 +488,8 @@ MIGRATIONS: list[str] = [
     # orchestrator (the first), its sessions and its jobs. Sessions whose orchestrator the owner
     # had deleted belong to nobody: ordinary chats.
     """
+    -- why a turn failed, for the line on a failed session (no SELECT * reads session_ends)
+    ALTER TABLE session_ends ADD COLUMN why TEXT NOT NULL DEFAULT '';
     CREATE TABLE orchestrators (
         session_id         TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
         name               TEXT NOT NULL,

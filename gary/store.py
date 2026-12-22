@@ -386,15 +386,17 @@ class Store:
             "UPDATE sessions SET seen_at = ? WHERE id = ?", (at or time.time(), session_id)
         )
 
-    def mark_ended(self, session_id: str, *, error: bool = False, at: float | None = None) -> None:
-        """A turn in this chat ended by itself, with an answer or an error: unread until the
-        owner sees it. Only chats that lists show, so never a subagent's or a dream's."""
+    def mark_ended(
+        self, session_id: str, *, error: bool = False, why: str = "", at: float | None = None
+    ) -> None:
+        """A turn in this chat ended by itself, with an answer or an error (``why``): unread
+        until the owner sees it. Only chats that lists show, so never a subagent's or a dream's."""
         self.conn.execute(
-            "INSERT INTO session_ends (session_id, ended_at, error)"
-            f" SELECT id, ?, ? FROM sessions WHERE id = ? AND {LISTED}"
+            "INSERT INTO session_ends (session_id, ended_at, error, why)"
+            f" SELECT id, ?, ?, ? FROM sessions WHERE id = ? AND {LISTED}"
             " ON CONFLICT (session_id) DO UPDATE SET ended_at = excluded.ended_at,"
-            " error = excluded.error",
-            (at or time.time(), int(error), session_id),
+            " error = excluded.error, why = excluded.why",
+            (at or time.time(), int(error), why[:500] if error else "", session_id),
         )
 
     def mark_stopped(self, session_id: str) -> None:
@@ -406,14 +408,15 @@ class Store:
             (time.time(), session_id),
         )
 
-    def ended_in_error(self, session_id: str) -> bool:
-        """Whether the last turn there ended with an error, seen or not."""
+    def ended_in_error(self, session_id: str) -> str | None:
+        """Why the last turn there failed, seen or not ("" when that is not known); None when it
+        did not fail."""
         row = self.conn.execute(
-            "SELECT error AND COALESCE(ended_at, 0) >= COALESCE(stopped_at, 0)"
-            " FROM session_ends WHERE session_id = ?",
+            "SELECT why FROM session_ends WHERE session_id = ? AND error"
+            " AND ended_at >= stopped_at",
             (session_id,),
         ).fetchone()
-        return bool(row and row[0])
+        return str(row[0]) if row else None
 
     def was_stopped(self, session_id: str, before: float) -> bool:
         """Whether the last turn there ``before`` that time was stopped: no message came later."""

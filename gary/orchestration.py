@@ -511,12 +511,8 @@ class Crew:
             )
             return
         state = "stopped" if closing == "interrupted" else "failed" if turn.failed else "done"
-        error = next(
-            (str(e.get("message") or "") for e in turn.events if e.get("type") == "turn_error"),
-            "",
-        )
         self.store.add_report(
-            session_id, "ended", by=by, state=state, after=turn.after, until=until, detail=error
+            session_id, "ended", by=by, state=state, after=turn.after, until=until, detail=turn.why
         )
         self._soon(self.mains[session_id])
 
@@ -822,8 +818,9 @@ class Crew:
             return state, None, _line(_doing(turn))
         if self.store.last_notice(session_id) == "restarted":
             return state, None, t("orchestration.status_restarted")
-        if self.store.ended_in_error(session_id):
-            return state, None, t("orchestration.status_failed")
+        why = self.store.ended_in_error(session_id)
+        if why is not None:
+            return state, None, _failed(why)
         return state, None, self._said(session_id) or t("orchestration.status_empty")
 
     def _said(self, session_id: str) -> str:
@@ -843,8 +840,9 @@ class Crew:
         turn = self.hub.running(main)
         if turn is not None or self._busy(main):
             return None, _line(_doing(turn))
-        if self.store.ended_in_error(main):
-            return None, t("orchestration.status_failed")
+        why = self.store.ended_in_error(main)
+        if why is not None:
+            return None, _failed(why)
         return None, self._said(main)
 
     def panel(self, main: str, limit: int = 50) -> dict[str, list[dict[str, Any]]]:
@@ -902,6 +900,15 @@ def _waiting(event: dict[str, Any]) -> tuple[str, str]:
 
 def _what(approval: Any) -> str:
     return " ".join(f"{approval.name} {approval.summary}".split())
+
+
+def _failed(why: str) -> str:
+    line = plain_line(why, STATUS_CHARS)
+    return (
+        _line(t("orchestration.status_failed_why", why=line))
+        if line
+        else t("orchestration.status_failed")
+    )
 
 
 def _doing(turn: ActiveTurn | None) -> str:

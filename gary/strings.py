@@ -466,6 +466,7 @@ EN: dict[str, str] = {
     "orchestration.status_restarted": "Cut off by a restart",
     "orchestration.status_queued": "{count} message(s) queued",
     "orchestration.status_failed": "Stopped with an error",
+    "orchestration.status_failed_why": "Failed: {why}",
     "orchestration.status_empty": "No answer yet",
     "cli.from_orchestrator": "{name} (orchestrator) > {text}",
     "cli.sessions_reported": "Sessions reported: {names}",

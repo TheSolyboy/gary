@@ -640,6 +640,12 @@ class ActiveTurn:
     def failed(self) -> bool:
         return any(event.get("type") == "turn_error" for event in self.events)
 
+    @property
+    def why(self) -> str:
+        """The first error of a turn that failed."""
+        errors = (e for e in self.events if e.get("type") == "turn_error")
+        return next((str(e.get("message") or "") for e in errors), "")
+
     def keep(self, event: Event) -> None:
         """Remember what someone can answer."""
         if isinstance(event, ApprovalNeeded):
@@ -919,7 +925,7 @@ class TurnHub:
         if turn.silent:
             return
         if not stopped:
-            store.mark_ended(turn.session_id, error=turn.failed)
+            store.mark_ended(turn.session_id, error=turn.failed, why=turn.why)
         elif not self.closing:
             store.mark_stopped(turn.session_id)
         elif turn.source == "user" or self.main is None or not self.main.owns(turn.session_id):
