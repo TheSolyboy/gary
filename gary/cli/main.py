@@ -5,6 +5,8 @@
 ``gary -p "..."``              one turn, answer on stdout, then exit (also reads piped stdin)
 ``gary -p "..." --format stream-json``   the same turn as JSON events, one per line (programs)
 ``gary sessions [search Q | show ID | rm ID | pin ID | unpin ID]``
+``gary sessions orchestrators [NAME]``   the orchestrators, or the sessions of one
+``gary sessions new-orchestrator NAME``  make one; ``gary -r NAME`` opens it
 ``gary usage``
 
 Only the chat path loads the agent, tools and providers; the other commands touch SQLite alone
@@ -15,9 +17,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
-from collections.abc import Container
+from collections.abc import Mapping, Sequence
 from datetime import datetime
+from typing import Any
 
 from gary import __version__
 from gary.config import EFFORTS, ConfigError, gary_home, load_config
@@ -53,10 +57,13 @@ def print_week_usage(store: Store) -> None:
 
 
 def sessions_text(
-    sessions: list[Session], made: Container[str] = frozenset(), name: str = "Gary"
+    sessions: list[Session],
+    made: Mapping[str, str] | None = None,
+    orchestrators: Sequence[dict[str, Any]] = (),
 ) -> str:
-    """The chats, then the Inbox: job chats a run delivered into, the unread ones marked.
-    ``made``: those the orchestrator made, marked with the name it goes by."""
+    """The chats, then the orchestrators by name, then the Inbox: job chats a run delivered into,
+    the unread ones marked. ``made``: those an orchestrator made, with its name (an older daemon
+    has them among the chats)."""
     lines = [
         t(
             "sessions.header",
@@ -69,8 +76,10 @@ def sessions_text(
     inbox = [s for s in sessions if s.kind == "job"]
     for session in chats:
         when = datetime.fromtimestamp(session.updated_at).strftime("%d.%m %H:%M")
-        title = _title(session, made, name)
+        title = _title(session, made or {})
         lines.append(t("sessions.header", id=session.id, when=when, title=title))
+    if orchestrators:
+        lines += ["", t("sessions.orchestrators"), *orchestrator_lines(orchestrators)]
     if inbox:
         unread = sum(1 for s in inbox if s.unread)
         lines += ["", t("sessions.jobs_group", unread=unread) if unread else t("sessions.jobs")]
@@ -83,13 +92,67 @@ def sessions_text(
     return "\n".join(lines)
 
 
-def _title(session: Session, made: Container[str], name: str) -> str:
+def _title(session: Session, made: Mapping[str, str]) -> str:
     title = session.title or t("sessions.untitled")
-    return t("sessions.made", title=title, name=name) if session.id in made else title
+    name = made.get(session.id)
+    return t("sessions.made", title=title, name=name) if name else title
 
 
-def print_sessions(sessions: list[Session], made: Container[str], name: str) -> None:
-    print(sessions_text(sessions, made, name))
+def orchestrator_lines(orchestrators: Sequence[dict[str, Any]]) -> list[str]:
+    """One line each: id, last active, name and how many sessions (and wait on the owner)."""
+    lines = []
+    for one in orchestrators:
+        when = datetime.fromtimestamp(one["last_activity"]).strftime("%d.%m %H:%M")
+        counts = one["counts"]
+        total = sum(counts.values())
+        key = "sessions.orchestrator_one" if total == 1 else "sessions.orchestrator_count"
+        about = t(key, count=total)
+        if counts.get("waiting"):
+            about += t("sessions.orchestrator_waiting", count=counts["waiting"])
+        if one.get("archived"):
+            about += t("sessions.orchestrator_archived")
+        lines.append(
+            t("sessions.header", id=one["id"], when=when, title=f"{one['name']}  ({about})")
+        )
+    return lines
+
+
+def stored_orchestrators(store: Store, *, archived: bool = False) -> list[dict[str, Any]]:
+    """``orchestrator_lines`` from the database alone: what waits or works only a daemon knows."""
+    found = []
+    for row in store.orchestrators(archived=archived):
+        members = store.members(row.id)
+        session = store.get_session(row.id)
+        times = [row.created_at, *(m.updated_at for m in members)]
+        found.append(
+            {
+                "id": row.id,
+                "name": row.name,
+                "archived": row.archived,
+                "counts": {"all": len(members)},
+                "last_activity": max([*times, session.updated_at] if session else times),
+            }
+        )
+    return sorted(found, key=lambda one: -one["last_activity"])
+
+
+def new_orchestrator(config: Any, store: Store, settings: dict[str, Any]) -> Any:
+    """Make one from the terminal, with the same checks as the apps. Raises ConfigError."""
+    from gary.orchestrator import SettingsError, check_settings, create
+    from gary.providers.registry import ProviderRegistry, parse_model
+
+    def check_model(model: str) -> None:
+        parse_model(model)
+        ProviderRegistry(config).resolve(model)
+
+    if not config.orchestrator.enabled:
+        raise ConfigError(t("orchestration.hidden"))
+    if os.environ.get("GARY_AGENT_CALL"):  # its instructions would reach every later session
+        raise ConfigError(t("sessions.orchestrator_owner_only"))
+    try:
+        return create(store, config, check_settings(store, settings, check_model))
+    except SettingsError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def sessions_command(argv: list[str]) -> int:
@@ -103,12 +166,22 @@ def sessions_command(argv: list[str]) -> int:
     show.add_argument("id")
     for name in ("rm", "pin", "unpin"):
         sub.add_parser(name).add_argument("id")
+    several = sub.add_parser("orchestrators", help=t("args.orchestrators"))
+    several.add_argument("name", nargs="?")
+    several.add_argument("--archived", action="store_true", help=t("args.archived"))
+    new = sub.add_parser("new-orchestrator", help=t("args.new_orchestrator"))
+    new.add_argument("name")
+    new.add_argument("--instructions", metavar="TEXT", help=t("args.instructions"))
+    new.add_argument("--folder", metavar="DIR", help=t("args.folder"))
+    new.add_argument("--session-model", metavar="MODEL", help=t("args.session_model"))
+    new.add_argument("--session-effort", choices=EFFORTS, help=t("args.session_effort"))
+    new.add_argument("-m", "--model", help=t("args.own_model"))
+    new.add_argument("--effort", choices=EFFORTS, help=t("args.own_effort"))
     args = parser.parse_args(argv)
 
     config = load_config()
     store = Store(config.db_path)
     store.hide_orchestrator = not config.orchestrator.enabled
-    name = config.agent(None).name  # what the orchestrator goes by
     try:
         if args.action == "search":
             query = " ".join(args.query)
@@ -116,33 +189,66 @@ def sessions_command(argv: list[str]) -> int:
             if not hits:
                 print(t("sessions.no_hits", query=query))
                 return 0
-            made = store.made_by(h.session.id for h in hits)
+            made = {k: v[1] for k, v in store.made_by(h.session.id for h in hits).items()}
             for hit in hits:
-                title = _title(hit.session, made, name)
+                title = _title(hit.session, made)
                 print(f"{hit.session.id}  {title}\n    {hit.snippet}")
             return 0
         if args.action in ("show", "rm", "pin", "unpin"):
-            session = store.resolve_session(args.id)
+            session = store.find_session(args.id)
             if session is None:
                 print(t("cli.session_not_found", ref=args.id), file=sys.stderr)
                 return 1
             if args.action == "show":
-                print_transcript(store, session, name)
+                made_by = store.made_by([session.id]).get(session.id, ("", "Gary"))
+                print_transcript(store, session, made_by[1])
                 store.mark_seen(session.id)
+            elif args.action == "rm" and store.is_orchestrator(session.id):
+                print(t("orchestration.delete_there"), file=sys.stderr)
+                return 1
             elif args.action == "rm":
                 return remove_session(store, session)
             else:
                 store.set_pinned(session.id, args.action == "pin")
                 print(t(f"sessions.{args.action}ned", id=session.id))
             return 0
+        if args.action == "new-orchestrator":
+            keys = ("name", "instructions", "session_model", "session_effort", "model", "effort")
+            given = {k: getattr(args, k) for k in keys if getattr(args, k) is not None}
+            if args.folder is not None:
+                given["folder"] = os.path.abspath(os.path.expanduser(args.folder))
+            row = new_orchestrator(config, store, given)
+            print(t("sessions.orchestrator_made", name=row.name, id=row.id))
+            return 0
+        if args.action == "orchestrators":
+            return orchestrators_command(store, args.name, args.archived)
         sessions = store.list_sessions(getattr(args, "limit", 20))
-        if not sessions:
+        found = stored_orchestrators(store) if config.orchestrator.enabled else []
+        if not sessions and not found:
             print(t("sessions.none"))
             return 0
-        print_sessions(sessions, store.made_by(s.id for s in sessions), name)
+        print(sessions_text(sessions, None, found))
         return 0
     finally:
         store.close()
+
+
+def orchestrators_command(store: Store, name: str | None, archived: bool) -> int:
+    if store.hide_orchestrator:
+        print(t("orchestration.hidden"), file=sys.stderr)
+        return 1
+    if name is None:
+        found = stored_orchestrators(store, archived=archived)
+        print("\n".join(orchestrator_lines(found)) or t("sessions.no_orchestrators"))
+        return 0
+    row = store.orchestrator_named(name) or store.orchestrator(name)
+    if row is None:
+        print(t("sessions.no_orchestrator", name=name), file=sys.stderr)
+        return 1
+    sessions = [store.get_session(m.id) for m in store.members(row.id)]
+    print(f"{row.id}  {row.name}")
+    print(sessions_text([s for s in sessions if s is not None]))
+    return 0
 
 
 def remove_session(store: Store, session: Session) -> int:

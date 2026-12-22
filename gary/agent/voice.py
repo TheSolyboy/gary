@@ -38,6 +38,7 @@ COMPUTER_LOOKS = ("screenshot", "page", "wait")
 # Tools known to change something (the rest that are not known to read are "cannot tell").
 CHANGERS = frozenset(
     {
+        "sessions",  # its instructions; everything else it does is the hand-over
         "write_file",
         "patch_file",
         "memory_retain",

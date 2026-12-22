@@ -508,7 +508,7 @@ told so up front. A call runs only when Gary knows it only reads:
 - the computer's `screenshot`, `page` and `wait` (opening a page runs its scripts with Gary's
   logins, so it is refused);
 - the turn's own tools: the task list, a question to you, next-step buttons, `send_file` and
-  `delegate` (in the main thread `sessions`);
+  `delegate` (in an orchestrator `sessions`);
 - the terminal, held to reading by the system (below).
 
 Everything else is refused, including `write_file`, `patch_file`, `memory_retain`,
@@ -808,33 +808,51 @@ Jobs fire on schedule only while `gary serve` runs; runs that were missed while 
 skipped, not caught up. Nobody is there to approve anything during a job, so actions that need
 approval are refused.
 
-A job's answer goes to its own chat in the Inbox, to Gary's main thread (`gary jobs add --main`,
-or tell Gary; see [the orchestrator](#the-orchestrator)), or stays on the job (`--silent`).
+A job's answer goes to its own chat in the Inbox, to an [orchestrator](#orchestrators) (`gary jobs add
+--to NAME`, or `--main` for the one used last; or tell Gary), or stays on the job (`--silent`).
 
-## The orchestrator
+## Orchestrators
 
-Gary's main thread is one standing chat, shown under his own name (`[agents.gary] name`). It has a page
-of its own in the side bar, with his sessions beside it. Home writes into it. Gary does no work there himself: he starts ordinary
-sessions with the agents in `[agents]`, follows them up and reports. You can open any of those
-sessions and talk to the agent there. `gary sessions` marks them "[by Gary]". Gary writes in the main
-thread by himself when a session answers, or a job that delivers there has run, and he judges it
-worth telling. Approvals stay in the session that asks. Say in words which jobs report there ("put the backup check in the main
-thread"), or ask for a reminder; Gary sets it up with his `jobs` tool. How it works is in
+An orchestrator is one standing chat for one project. Make as many as you like. It does no work itself:
+it starts sessions with the agents in `[agents]`, follows them up and reports. You can open any of those
+sessions and talk to the agent there. They are listed beside the orchestrator that made them, not among
+your chats; a search finds them. It writes by itself when a session answers or a job that delivers there
+has run, and it judges it worth telling. Approvals stay in the session that asks. Say in words which jobs
+report there ("put the backup check here"), or ask for a reminder. How it works is in
 [docs/design/orchestrator.md](design/orchestrator.md).
+
+Each has its own settings, in the apps (not in this file):
+
+- **Name**, unique.
+- **Instructions**, up to 16,000 characters: for it and for every new session it starts. Ask it to
+  remember something for the project and it writes it there. They never count as your permission.
+- **Folder**, where its sessions start.
+- **Model and effort for its sessions.** Auto lets it pick for each piece of work.
+- **Model and effort** for the orchestrator itself.
+
+A change reaches new sessions, not those that exist. In the terminal:
+
+```bash
+gary sessions new-orchestrator "Lamp app" --folder ~/code/lamp --instructions "Use tabs."
+gary -r "Lamp app"                       # talk to it (in a chat: /orchestrator lamp app)
+gary sessions orchestrators              # all of them; with a name, its sessions
+```
+
+What is common to all of them is in the config:
 
 ```toml
 [orchestrator]
-enabled = true             # false hides it: not in the lists, Home starts new chats, no pushes from
-                           # it, and its jobs deliver to the Inbox. Nothing is deleted.
-compact_at = 200000        # tokens in use at which it is compacted while idle; 0 is never, else at
+enabled = true             # false hides them and their sessions: in no list or search, no pushes
+                           # from them, and their jobs deliver to the Inbox. Nothing is deleted.
+compact_at = 200000        # tokens in use at which one is compacted while idle; 0 is never, else at
                            # least 20000
-idle_minutes = 10          # how long nobody has used it before that (1 to 1440)
+idle_minutes = 10          # how long nobody has used that one before that (1 to 1440)
 ```
 
 All three are in Settings > General too and apply at once. Compaction inside a turn, at
 `[compression] threshold`, comes on top.
 
-What it may use is fixed: its sessions, jobs, the task list, memory recall, questions to you, and
+What one may use is fixed: its sessions, jobs, the task list, memory recall, questions to you, and
 reading and sending files. `[agents.gary] tools` can only make that shorter.
 
 ## Memory

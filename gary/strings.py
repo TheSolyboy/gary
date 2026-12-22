@@ -490,12 +490,22 @@ EN: dict[str, str] = {
     # cli: arguments
     "args.description": "Gary: a personal AI agent. Without arguments it starts a chat.",
     "args.epilog": (
-        "Other commands: gary sessions [list | search TEXT | show ID], gary usage, "
+        "Other commands: gary sessions [list | search TEXT | show ID | "
+        "orchestrators | new-orchestrator NAME], gary usage, "
         "gary serve, gary jobs, gary memory, gary lessons, gary dream, gary setup, gary update. "
         "Run gary COMMAND -h for more."
     ),
     "args.model": "provider/model for this session",
-    "args.resume": "resume a session (id or part of one)",
+    "args.resume": "resume a session (id or part of one), or open an orchestrator by its name",
+    "args.orchestrators": "the orchestrators, or the sessions of the one named",
+    "args.archived": "the archived ones too",
+    "args.new_orchestrator": "make an orchestrator, one for each project",
+    "args.instructions": "standing instructions for it and its sessions",
+    "args.folder": "where its sessions start",
+    "args.session_model": "the model its sessions run on (default: it picks one for each task)",
+    "args.session_effort": "the reasoning effort of its sessions",
+    "args.own_model": "the model the orchestrator itself runs on",
+    "args.own_effort": "the orchestrator's own reasoning effort",
     "args.continue": "resume the most recent session",
     "args.print": "run one turn, print the answer and exit",
     "args.agent": "start the new session with this agent from [agents] in the config",
@@ -613,6 +623,8 @@ EN: dict[str, str] = {
     "cmd.effort": "Set reasoning effort",
     "cmd.agent": "Talk to another agent (starts a new session)",
     "cmd.arg_agent": "[name]",
+    "cmd.orchestrator": "List the orchestrators, open one by name, or make one (new NAME)",
+    "cmd.arg_orchestrator": "[name | new NAME]",
     "cmd.resume": "Resume an earlier session",
     "cmd.compress": "Compact the session now",
     "cmd.fork": "Fork this chat into a new one, from the last answer or one further back",
@@ -686,6 +698,19 @@ EN: dict[str, str] = {
     "sessions.col_id": "session",
     "sessions.col_when": "last used",
     "sessions.col_title": "title",
+    "sessions.orchestrators": "Orchestrators (gary -r NAME opens one)",
+    "sessions.orchestrator_count": "{count} sessions",
+    "sessions.orchestrator_one": "1 session",
+    "sessions.orchestrator_waiting": ", {count} waiting on you",
+    "sessions.orchestrator_archived": ", archived",
+    "sessions.orchestrator_made": 'Made the orchestrator "{name}" ({id}).',
+    "sessions.orchestrator_owner_only": (
+        "Only the owner makes an orchestrator; this command was run by Gary."
+    ),
+    "sessions.no_orchestrators": (
+        "There are no orchestrators. Make one: gary sessions new-orchestrator NAME"
+    ),
+    "sessions.no_orchestrator": "There is no orchestrator named '{name}'.",
     "sessions.jobs": "Jobs (the Inbox)",
     "sessions.jobs_group": "Jobs (the Inbox): {unread} unread",
     "sessions.role_user": "you",
