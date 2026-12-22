@@ -171,6 +171,9 @@ public struct OrchestratorDraft: Sendable, Equatable {
     public var model: String?
     public var effort: String?
 
+    /// How long the instructions are as Gary counts them (code points, so a flag is two).
+    public var length: Int { instructions.unicodeScalars.count }
+
     public init() {}
 
     public init(_ made: Orchestrator) {
@@ -192,8 +195,8 @@ public struct OrchestratorDraft: Sendable, Equatable {
         if !mine.isEmpty, others.contains(where: { $0.id != id && $0.name.lowercased() == mine }) {
             return "There is already an orchestrator with that name."
         }
-        if instructions.count > instructionsLimit {
-            return "The instructions are \(instructions.count - instructionsLimit) characters too long."
+        if length > instructionsLimit {
+            return "The instructions are \(length - instructionsLimit) characters too long."
         }
         return nil
     }

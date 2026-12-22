@@ -348,7 +348,7 @@ struct OrchestratorForm: View {
         } header: {
             Text("Instructions")
         } footer: {
-            Text("What it and every session it starts must know about the project. \(draft.instructions.count) of \(instructionsLimit) characters.")
+            Text("What it and every session it starts must know about the project. \(draft.length) of \(instructionsLimit) characters.")
         }
         .listRowBackground(ground)
     }
