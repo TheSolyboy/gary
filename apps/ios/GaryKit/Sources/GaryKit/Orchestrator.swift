@@ -1,6 +1,7 @@
 import Foundation
 
-// The orchestrator (docs/design/orchestrator.md, API 37): one standing chat per Gary, his main
+// The one orchestrator of a Gary below API 40 (many: Orchestrators.swift), and what is common to
+// both. The orchestrator (docs/design/orchestrator.md, API 37): one standing chat per Gary, his main
 // thread. It stands first in the side bar, Home's composer writes in it, chosen jobs deliver
 // their results there, and Gary may say something in it by himself. It can be hidden in Settings.
 
@@ -18,10 +19,10 @@ public func splitMain(_ sessions: [SessionSummary]) -> (main: SessionSummary?, r
     return (main, rest)
 }
 
-/// Where a job's results go, said on its page.
-public func deliveryText(_ deliver: String?) -> String {
+/// Where a job's results go, said on its page. `to`: which orchestrator (API 40).
+public func deliveryText(_ deliver: String?, to: OrchestratorRef? = nil) -> String {
     switch deliver {
-    case "main": "the orchestrator"
+    case "main": to.map { $0.name.isEmpty ? "an orchestrator" : $0.name } ?? "the orchestrator"
     case "silent": "kept on the job (failures to the Inbox)"
     default: "the Inbox"
     }

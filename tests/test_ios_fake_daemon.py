@@ -146,8 +146,7 @@ def test_an_existing_chat_changes_model_and_effort(fake):
 
 def test_pins_and_deletes_like_the_daemon(fake):
     _, listed = call(fake, "GET", "/v1/sessions?limit=60")
-    # the orchestrator is first (API 37), then the pinned ones
-    assert [s["pinned"] for s in listed["sessions"][:2]] == [False, True]
+    assert [s["pinned"] for s in listed["sessions"][:2]] == [True, False]
     status, _ = call(fake, "DELETE", "/v1/sessions/s-live")
     assert status == 409
     status, answer = call(fake, "POST", "/v1/sessions/s-note/pin", {"pinned": True})
@@ -1007,7 +1006,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
 def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
-    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 39
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 40
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (
@@ -1148,7 +1147,7 @@ def test_the_fake_can_say_a_chat_is_compacting_for_a_screenshot(fake):
     call(fake, "POST", "/v1/_fake", {"api": 31})
     assert "compression" not in call(fake, "GET", "/v1/config")[1]
     assert "compacting" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 39})
+    call(fake, "POST", "/v1/_fake", {"api": 40})
 
 
 def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
@@ -1178,7 +1177,7 @@ def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
     call(fake, "POST", "/v1/_fake", {"api": 33})
     assert call(fake, "POST", "/v1/sessions/s-tools/fork", {"message": 3})[0] != 201
     assert "forked_from" not in call(fake, "GET", f"/v1/sessions/{fake_fork['id']}")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 39})
+    call(fake, "POST", "/v1/_fake", {"api": 40})
     call(fake, "DELETE", f"/v1/sessions/{fake_fork['id']}")
 
 
@@ -1223,7 +1222,7 @@ def test_the_fake_says_answered_and_refuses_a_fork_while_a_turn_runs_like_the_da
     call(fake, "POST", "/v1/_fake", {"api": 34})
     assert all("answered" not in s for s in call(fake, "GET", "/v1/sessions")[1]["sessions"])
     assert "answered" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 39})
+    call(fake, "POST", "/v1/_fake", {"api": 40})
 
 
 def test_the_live_turn_streams_and_waits_for_its_approval(fake):
@@ -1261,47 +1260,132 @@ def test_the_fake_has_a_chat_whose_subagents_work_in_the_background(fake, api, p
     assert calls[0]["name"] == "delegate" and calls[0]["id"] == found["children"][0]["parent_call"]
 
 
-def test_the_fake_has_an_orchestrator_like_the_daemon(fake, api):
-    """API 37: one session is the orchestrator, first in the list; POST /v1/orchestrator answers
-    it, and hidden in the settings it is in no list and the route says 409."""
-    for ask in (
-        lambda method, path, body=None: (
-            (answer := api.request(method, path, json=body)).status_code,
-            answer.json(),
-        ),
-        lambda method, path, body=None: call(fake, method, path, body),
-    ):
-        status, _ = ask("PATCH", "/v1/config", {"orchestrator": {"enabled": True}})
-        assert status == 200
+def test_below_api_40_the_fake_has_the_one_orchestrator_it_had(fake):
+    """API 37 to 39: one session is the orchestrator, first in the list; POST /v1/orchestrator
+    answers it, and hidden in the settings it is in no list and the route says 409."""
+
+    def ask(method, path, body=None):
+        return call(fake, method, path, body)
+
+    call(fake, "POST", "/v1/_fake", {"api": 39})
+    try:
         status, main = ask("POST", "/v1/orchestrator", {})
         assert status == 200 and main["orchestrator"] is True and main["made_by"] == "owner"
-        assert main["title"] == "Gary"  # the daemon names it after Gary (API 38)
+        assert main["id"] == "s-main" and "orchestrator_ref" not in main
         status, panel = ask("GET", "/v1/orchestrator/sessions")
         assert status == 200 and set(panel) == {"waiting", "working", "idle"}
         rows = ask("GET", "/v1/sessions")[1]["sessions"]
         assert rows[0]["id"] == main["id"]
         assert [row["orchestrator"] for row in rows] == [True] + [False] * (len(rows) - 1)
         assert all(row["made_by"] == "owner" for row in rows)
-        assert ask("POST", f"/v1/sessions/{main['id']}/seen", {})[0] == 200
-        config = ask("GET", "/v1/config")[1]["orchestrator"]
-        assert config == {"enabled": True, "compact_at": 200_000, "idle_minutes": 10}
-        assert ask("PATCH", "/v1/config", {"orchestrator": {"compact_at": "x"}})[0] == 400
+        assert ask("GET", "/v1/orchestrators")[0] == 404
+        assert "orchestrators_waiting" not in ask("GET", "/v1/status")[1]
         assert ask("PATCH", "/v1/config", {"orchestrator": {"enabled": False}})[0] == 200
         status, answer = ask("POST", "/v1/orchestrator", {})
         assert status == 409 and "hidden" in answer["error"]
         rows = ask("GET", "/v1/sessions")[1]["sessions"]
         assert all(row["id"] != main["id"] for row in rows)
         assert ask("PATCH", "/v1/config", {"orchestrator": {"enabled": True}})[0] == 200
-    # an older Gary has none
-    call(fake, "POST", "/v1/_fake", {"api": 37})
-    assert call(fake, "GET", "/v1/orchestrator/sessions")[0] == 404
-    assert all("made_by" not in row for row in call(fake, "GET", "/v1/sessions")[1]["sessions"])
-    call(fake, "POST", "/v1/_fake", {"api": 36})
-    assert call(fake, "POST", "/v1/orchestrator", {})[0] == 404
-    rows = call(fake, "GET", "/v1/sessions")[1]["sessions"]
-    assert all("orchestrator" not in row for row in rows)
-    assert "orchestrator" not in call(fake, "GET", "/v1/config")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 39})
+        # and an older one yet has none
+        call(fake, "POST", "/v1/_fake", {"api": 37})
+        assert ask("GET", "/v1/orchestrator/sessions")[0] == 404
+        assert all("made_by" not in row for row in ask("GET", "/v1/sessions")[1]["sessions"])
+        call(fake, "POST", "/v1/_fake", {"api": 36})
+        assert ask("POST", "/v1/orchestrator", {})[0] == 404
+        rows = ask("GET", "/v1/sessions")[1]["sessions"]
+        assert all("orchestrator" not in row for row in rows)
+        assert "orchestrator" not in ask("GET", "/v1/config")[1]
+    finally:
+        ask("PATCH", "/v1/config", {"orchestrator": {"enabled": True}})
+        call(fake, "POST", "/v1/_fake", {"api": 40})
+
+
+# --- orchestrators, as many as the owner wants (API 40) -------------------------------------------
+
+
+def test_orchestrators_are_made_changed_archived_and_deleted_like_the_daemon(fake, api, tmp_path):
+    """The same asks to the real gary serve and to the fake: the same shapes and refusals."""
+
+    def real(method, path, body=None):
+        answer = api.request(method, path, json=body)
+        return answer.status_code, answer.json()
+
+    def false(method, path, body=None):
+        return call(fake, method, path, body)
+
+    call(fake, "POST", "/v1/_fake", {"orchestrators": "none"})
+    try:
+        seen = []
+        for ask, model in ((real, "fake/fake-1"), (false, "claude/claude-haiku-5-5")):
+            log = []
+            assert ask("PATCH", "/v1/config", {"orchestrator": {"enabled": True}})[0] == 200
+            assert ask("GET", "/v1/orchestrators") == (200, {"orchestrators": []})
+            assert ask("GET", "/v1/status")[1]["orchestrators_waiting"] == 0
+            assert ask("POST", "/v1/orchestrator", {})[0] == 409  # an older app starts a new chat
+            assert ask("GET", "/v1/orchestrator/sessions")[0] == 409
+
+            ask_new = {"name": "Website", "folder": str(tmp_path)}
+            status, made = ask("POST", "/v1/orchestrators", ask_new)
+            assert status == 201 and made["name"] == "Website" and made["folder"] == str(tmp_path)
+            assert made["session_model"] is None and made["archived"] is False
+            assert made["counts"] == {"waiting": 0, "working": 0, "idle": 0, "resolved": 0}
+            log.append(sorted(made))
+            path = f"/v1/orchestrators/{made['id']}"
+            for method, where, body in (
+                ("POST", "/v1/orchestrators", {"name": "website"}),
+                ("POST", "/v1/orchestrators", {"name": " "}),
+                ("POST", "/v1/orchestrators", {"name": "Inbox"}),
+                ("POST", "/v1/orchestrators", {"name": "n" * 81}),
+                ("POST", "/v1/orchestrators", {"name": "a", "folder": "/missing/x"}),
+                ("POST", "/v1/orchestrators", {"name": "a", "archived": True}),
+                ("PATCH", path, {"session_model": "bare"}),
+                ("PATCH", path, {"session_effort": "turbo"}),
+                ("PATCH", path, {"instructions": "x" * 16_001}),
+                ("PATCH", path, {"colour": "red"}),
+                ("DELETE", f"/v1/sessions/{made['id']}", None),
+                ("POST", f"/v1/sessions/{made['id']}/resolve", {"resolved": True}),
+                ("GET", "/v1/orchestrators/nobody", None),
+            ):
+                status, answer = ask(method, where, body)
+                assert status >= 400 and answer["error"]
+                log.append((method, sorted(body or {}), status))
+
+            change = {"name": "Shop", "session_model": model, "folder": None, "instructions": "Go."}
+            status, changed = ask("PATCH", path, change)
+            assert status == 200 and {key: changed[key] for key in change} == change
+            session = ask("GET", f"/v1/sessions/{made['id']}")[1]
+            assert session["orchestrator"] is True and session["title"] == "Shop"
+            assert session["orchestrator_ref"] is None
+            assert ask("PATCH", path, {"session_model": None})[1]["session_model"] is None
+            assert ask("GET", path + "/sessions")[1] == {
+                "waiting": [],
+                "working": [],
+                "idle": [],
+                "resolved": [],
+                "artifacts": [],
+            }
+
+            assert ask("PATCH", path, {"archived": True})[1]["archived"] is True
+            assert ask("GET", "/v1/orchestrators")[1] == {"orchestrators": []}
+            assert len(ask("GET", "/v1/orchestrators?archived=1")[1]["orchestrators"]) == 1
+            turn = ask("POST", f"/v1/sessions/{made['id']}/turns", {"text": "hi"})
+            assert turn[0] == 409 and "archived" in turn[1]["error"]
+            assert ask("DELETE", path) == (200, {"deleted": True, "sessions": 0})
+            assert ask("GET", path)[0] == 404
+
+            ask("PATCH", "/v1/config", {"orchestrator": {"enabled": False}})
+            assert ask("GET", "/v1/orchestrators") == (200, {"orchestrators": []})
+            assert ask("POST", "/v1/orchestrators", {"name": "x"})[0] == 409
+            ask("PATCH", "/v1/config", {"orchestrator": {"enabled": True}})
+            config = ask("GET", "/v1/config")[1]["orchestrator"]
+            assert config == {"enabled": True, "compact_at": 200_000, "idle_minutes": 10}
+            assert ask("PATCH", "/v1/config", {"orchestrator": {"compact_at": "x"}})[0] == 400
+            seen.append(log)
+        assert seen[0] == seen[1]
+    finally:
+        call(fake, "PATCH", "/v1/config", {"orchestrator": {"enabled": True}})
+        call(fake, "POST", "/v1/_fake", {"orchestrators": "reset"})
+    assert len(call(fake, "GET", "/v1/orchestrators")[1]["orchestrators"]) == 2
 
 
 # --- finished, not seen yet, and Gary's own page (API 38, 39) ------------------------------------
@@ -1341,36 +1425,77 @@ def test_a_turn_leaves_the_chat_unread_until_it_is_seen_like_the_daemon(fake, ap
         assert ask("DELETE", path)[0] == 200
 
 
-def test_the_sessions_gary_made_are_in_the_daemons_shape(fake, api, home):
-    """What the page, its sheet and the side bar's group read, once the fake's crew is on."""
+def test_each_orchestrator_has_its_own_sessions_and_they_are_in_no_list(fake, api, home):
+    """What an orchestrator's page and its sheet read, once the fake's crew is on."""
     call(fake, "POST", "/v1/_fake", {"crew": "on"})
     try:
-        _, panel = call(fake, "GET", "/v1/orchestrator/sessions")
+        _, panel = call(fake, "GET", "/v1/orchestrators/s-main/sessions")
+        assert {state: len(rows) for state, rows in panel.items()} == {
+            "waiting": 3,  # one failed and he has not seen it
+            "working": 1,
+            "idle": 2,
+            "resolved": 2,
+            "artifacts": 2,
+        }
+        assert {row["resolved_by"] for row in panel["resolved"]} == {"owner", "time"}
+        assert all(
+            set(a) == {"id", "title", "kind", "session", "updated_at"} for a in panel["artifacts"]
+        )
+        # as the real panel has them
+        api.patch("/v1/config", json={"orchestrator": {"enabled": True}})
+        main = api.post("/v1/orchestrators", json={"name": "Website"}).json()["id"]
+        store = Store(home / "gary.db")
+        made = new_session(api)
+        store.mark_made(made, main)
+        store.close()
+        real = api.get(f"/v1/orchestrators/{main}/sessions").json()
+        assert set(real) == set(panel)
+        entry = set(real["idle"][0])
+        for state in ("waiting", "working", "idle", "resolved"):
+            assert all(set(row) == entry for row in panel[state])
+        _, other = call(fake, "GET", "/v1/orchestrators/s-web/sessions")
+        assert [row["id"] for row in other["working"]] == ["s-web-form"]
+        assert not (other["waiting"] or other["idle"] or other["resolved"] or other["artifacts"])
+        assert call(fake, "GET", "/v1/status")[1]["orchestrators_waiting"] == 3
+
+        rows = call(fake, "GET", "/v1/sessions?limit=60")[1]["sessions"]
+        assert not any(row["orchestrator"] or row["orchestrator_ref"] for row in rows)
+        assert not any(key.startswith("_") for row in rows for key in row)
+        found = call(fake, "GET", "/v1/sessions?q=backup")[1]["sessions"]
+        assert {"id": "s-main", "name": "Gary"} in [row["orchestrator_ref"] for row in found]
+        assert call(fake, "GET", "/v1/sessions?q=website")[1]["sessions"][0]["orchestrator"] is True
+
+        path = "/v1/sessions/s-made-notes/resolve"
+        status, answer = call(fake, "POST", path, {"resolved": True})
+        assert status == 200 and set(answer) == entry and answer["resolved_by"] == "owner"
+        panel = call(fake, "GET", "/v1/orchestrators/s-main/sessions")[1]
+        assert len(panel["resolved"]) == 3 and len(panel["idle"]) == 1
+        assert call(fake, "POST", path, {"resolved": False})[0] == 200
+        # not while it works or waits, nor a chat no orchestrator made
+        for other_id in ("s-made-pumps", "s-made-db", "s-old"):
+            where = f"/v1/sessions/{other_id}/resolve"
+            assert call(fake, "POST", where, {"resolved": True})[0] == 409
+
+        # an older Gary has one, whose sessions are in the list, and says nothing of the rest
+        call(fake, "POST", "/v1/_fake", {"api": 39})
+        panel = call(fake, "GET", "/v1/orchestrator/sessions")[1]
         assert {state: len(rows) for state, rows in panel.items()} == {
             "waiting": 2,
             "working": 1,
             "idle": 3,
         }
-        store = Store(home / "gary.db")
-        store.mark_made(new_session(api))
-        store.close()
-        real = api.get("/v1/orchestrator/sessions").json()
-        keys = set(real["idle"][0])
-        assert all(set(row) == keys for rows in panel.values() for row in rows)
+        assert not any(
+            "model" in row or "resolved_by" in row for part in panel.values() for row in part
+        )
         rows = call(fake, "GET", "/v1/sessions?limit=60")[1]["sessions"]
         assert sum(row["made_by"] == "orchestrator" for row in rows) == 6
-        assert not any("_status" in row for row in rows)
-        # an older Gary says nothing of what is not seen
+        # and one step older nothing of what is not seen
         call(fake, "POST", "/v1/_fake", {"api": 38})
         rows = call(fake, "GET", "/v1/sessions?limit=60")[1]["sessions"]
         assert not any(row["unread"] or "waiting_on" in row for row in rows if row["made_by"])
         panel = call(fake, "GET", "/v1/orchestrator/sessions")[1]
         assert all("unread" not in row for part in panel.values() for row in part)
     finally:
-        call(fake, "POST", "/v1/_fake", {"api": 39})
+        call(fake, "POST", "/v1/_fake", {"api": 40})
         call(fake, "POST", "/v1/_fake", {"crew": "off"})
-    assert call(fake, "GET", "/v1/orchestrator/sessions")[1] == {
-        "waiting": [],
-        "working": [],
-        "idle": [],
-    }
+    assert not any(call(fake, "GET", "/v1/orchestrators/s-main/sessions")[1].values())

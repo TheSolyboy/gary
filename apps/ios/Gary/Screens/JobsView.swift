@@ -248,7 +248,7 @@ struct JobDetail: View {
                         if let model = job.model { Text(modelLabel(model)).font(Typeface.chip).foregroundStyle(Palette.dim) }
                         if !job.cwd.isEmpty { Text(job.cwd).font(Typeface.chip).foregroundStyle(Palette.dim) }
                         if let deliver = job.deliver {
-                            Text("Results go to \(deliveryText(deliver))").font(Typeface.chip).foregroundStyle(Palette.dim)
+                            Text("Results go to \(deliveryText(deliver, to: job.deliverTo))").font(Typeface.chip).foregroundStyle(Palette.dim)
                                 .accessibilityIdentifier("job-delivery")
                         }
                         Text(job.prompt).font(Typeface.callout).textSelection(.enabled)

@@ -2,10 +2,11 @@ import GaryKit
 import SwiftUI
 import UIKit
 
-/// The side bar: search and New chat, the desktop rail's pages (Home, Gary's own page, Jobs,
-/// Skills, Learning, Memory, Artifacts), the sessions Gary made in a group of their own, every
-/// other chat (Pinned, Today, Yesterday, Earlier; swipe to pin, fork or delete, or a long press for
-/// its menu), and at the bottom Settings, the connection and the Claude plan.
+/// The side bar: search and New chat, the desktop rail's pages (Home, Orchestrators, Jobs, Skills,
+/// Learning, Memory, Artifacts), the owner's chats (Pinned, Today, Yesterday, Earlier; swipe to pin,
+/// fork or delete, or a long press for its menu), and at the bottom Settings, the connection and the
+/// Claude plan. The orchestrators and their sessions are not among the chats; a search finds them.
+/// A Gary below API 40 has one: its own row under Home, and its sessions as a group.
 struct SideBar: View {
     /// How much of the pixel-wave edge shows: 1 while the bar is out, 0 once it is closed, so
     /// the edge leaves with the bar instead of staying over the chat.
@@ -29,7 +30,7 @@ struct SideBar: View {
 
     var body: some View {
         // job chats live on the Jobs page; a search still finds them
-        let bar = sideBarChats(sessions, searching: !query.isEmpty)
+        let bar = sideBarChats(sessions, searching: !query.isEmpty, api: app.health?.api)
         VStack(spacing: 0) {
             search
             List {
@@ -94,6 +95,7 @@ struct SideBar: View {
                 return
             }
             await load()
+            await app.loadConfig()  // whether the orchestrators are on
             await loadJobs()
             await app.refreshPlan()
             await app.refreshStatus()
@@ -183,7 +185,14 @@ struct SideBar: View {
     @ViewBuilder
     private func pages(_ bar: SideBarChats) -> some View {
         pageRow(.home, "Home", icon: "house", id: "sidebar-home")
-        if let main { mainRow(main) }
+        if hasOrchestrators(app.health?.api) {
+            if app.canOrchestrate {
+                pageRow(.orchestrators, "Orchestrators", icon: "square.stack.3d.up", id: "sidebar-orchestrators",
+                        fresh: app.openOrchestrators.filter(\.mark.unseen).count, waiting: app.orchestratorsWaiting)
+            }
+        } else if let main {
+            mainRow(main)
+        }
         pageRow(.jobs, "Jobs", icon: "clock.arrow.circlepath", id: "sidebar-jobs", count: jobs?.count,
                 alert: jobs?.contains(where: { $0.lastRun?.status == "error" }) == true, fresh: bar.jobsNew)
         pageRow(.skills, "Skills", icon: "book.closed", id: "sidebar-skills", count: app.status?.skills)
@@ -205,7 +214,7 @@ struct SideBar: View {
     private func mainRow(_ session: SessionSummary) -> some View {
         let name = app.mainAgent.name
         let mark = chatMark(session)
-        let waiting = app.crew?.waiting.count ?? sessions.filter { $0.isMade && chatMark($0) == .waiting }.count
+        let waiting = app.crews[session.id]?.waiting.count ?? sessions.filter { $0.isMade && chatMark($0) == .waiting }.count
         return Button {
             app.open(session: session.id)
         } label: {
@@ -213,14 +222,7 @@ struct SideBar: View {
                 StateMark(mark: mark, made: true).frame(width: 22)
                 Text(name).font(Typeface.sans(15, mark.unseen ? .semibold : .medium, relativeTo: .body))
                 Spacer()
-                if waiting > 0 {
-                    Text("\(waiting)")
-                        .font(Typeface.mono(12, .semibold, relativeTo: .caption))
-                        .foregroundStyle(ButtonPart.main.foreground)
-                        .padding(.horizontal, 6)
-                        .frame(minWidth: 20, minHeight: 20)
-                        .background { ButtonGround(part: .main, corner: 6) }
-                }
+                if waiting > 0 { WaitingBadge(count: waiting) }
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.dim)
             }
             .padding(.vertical, 9)
@@ -273,10 +275,11 @@ struct SideBar: View {
         }
     }
 
-    /// One of the desktop rail's pages, pushed over the chat. `fresh`: results there not seen yet.
+    /// One of the desktop rail's pages, pushed over the chat. `fresh`: results there not seen yet;
+    /// `waiting`: how many there wait on the owner.
     private func pageRow(
         _ page: AppPage, _ title: String, icon: String, id: String, count: Int? = nil, alert: Bool = false,
-        note: String? = nil, fresh: Int = 0
+        note: String? = nil, fresh: Int = 0, waiting: Int = 0
     ) -> some View {
         let current = app.path.count == 1 && openPage == page
         return Button {
@@ -291,6 +294,7 @@ struct SideBar: View {
                 Spacer()
                 if let note { Chip(text: note) }
                 if fresh > 0 { Chip(text: "\(fresh) new", tone: .ok) }
+                if waiting > 0 { WaitingBadge(count: waiting) }
                 if let count {
                     Text("\(count)")
                         .font(Typeface.dot(14, relativeTo: .caption))
@@ -310,8 +314,16 @@ struct SideBar: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 14))
-        .accessibilityLabel((count.map { "\(title), \($0)" } ?? title) + (fresh > 0 ? ", \(fresh) new" : ""))
+        .accessibilityLabel(pageLabel(title, count: count, waiting: waiting, fresh: fresh))
         .accessibilityIdentifier(id)
+    }
+
+    private func pageLabel(_ title: String, count: Int?, waiting: Int, fresh: Int) -> String {
+        var parts = [title]
+        if let count { parts.append("\(count)") }
+        if waiting > 0 { parts.append("\(waiting) waiting on you") }
+        if fresh > 0 { parts.append("\(fresh) new") }
+        return parts.joined(separator: ", ")
     }
 
     /// The page on screen, kept by show() for the side bar's highlight.
@@ -336,8 +348,14 @@ struct SideBar: View {
                 }
                 Spacer(minLength: 4)
                 // whose it is: always on Gary's, and on a chat with another agent
-                let named = session.isMade || agent.id != app.mainAgent.id
-                if named { AgentTag(agent: agent) }
+                let named = session.isMade || session.orchestrator == true || agent.id != app.mainAgent.id
+                if let maker = session.orchestratorRef {
+                    OrchestratorTag(name: maker.name)
+                } else if session.orchestrator == true {
+                    Chip(text: "orchestrator", tone: .planned)
+                } else if named {
+                    AgentTag(agent: agent)
+                }
                 RowEnd(session: session, tight: named)
             }
             .padding(.vertical, CGFloat(spaced(8, .listRow, Look.shared.paint.theme)))
@@ -355,11 +373,7 @@ struct SideBar: View {
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
-                deleting = session
-            } label: {
-                Label("Delete", systemImage: "trash")
-            }
+            deleteItem(session)
         }
         .swipeActions(edge: .leading) {
             pinItem(session).tint(Palette.orange)
@@ -374,7 +388,7 @@ struct SideBar: View {
             }
         }
         .contextMenu {
-            if (app.health?.api ?? 1) >= 21 {
+            if (app.health?.api ?? 1) >= 21, session.orchestrator != true {
                 Button {
                     newTitle = session.title
                     renaming = session
@@ -384,21 +398,31 @@ struct SideBar: View {
             }
             pinItem(session)
             forkItem(session)
-            Button(role: .destructive) {
-                deleting = session
-            } label: {
-                Label("Delete", systemImage: "trash")
-            }
+            deleteItem(session)
         }
         .accessibilityAddTraits(current ? .isSelected : [])
         .accessibilityValue(mark.label ?? "")
         .accessibilityIdentifier("session-row")
     }
 
-    /// Pin or Unpin; not there for the orchestrator, which stands first anyway.
+    /// Delete; not for an orchestrator a search found: that is asked on its own page, since its
+    /// sessions go with it.
+    @ViewBuilder
+    private func deleteItem(_ session: SessionSummary) -> some View {
+        if session.orchestrator != true {
+            Button(role: .destructive) {
+                deleting = session
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+    }
+
+    /// Pin or Unpin; not there for an orchestrator or one of its sessions, which are in no list
+    /// (before API 40 its sessions were).
     @ViewBuilder
     private func pinItem(_ session: SessionSummary) -> some View {
-        if session.orchestrator != true {
+        if session.orchestrator != true, session.orchestratorRef == nil {
             Button {
                 Task { await pin(session, !(session.pinned ?? false)) }
             } label: {
@@ -494,7 +518,11 @@ struct SideBar: View {
             take(found)
             problem = nil
             app.online = true
-            await app.refreshCrew()
+            if hasOrchestrators(app.health?.api) {
+                await app.refreshOrchestrators()
+            } else {
+                await app.refreshCrew()
+            }
         } catch {
             // kept chats stay on screen without an error; with nothing to show, say why
             if sessions.isEmpty { problem = (error as? ApiError)?.message ?? error.localizedDescription }
@@ -506,7 +534,7 @@ struct SideBar: View {
     private func take(_ found: [SessionSummary]) {
         if found != sessions { sessions = found }
         guard query.isEmpty else { return }
-        main = splitMain(found).main
+        main = hasOrchestrators(app.health?.api) ? nil : splitMain(found).main
         app.mainID = main?.id
     }
 

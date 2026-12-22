@@ -298,13 +298,20 @@ final class ChatModel: FileTray {
     /// What ended here and was not on screen yet (API 39).
     @ObservationIgnored private var unseen = Unseen()
 
-    /// Gary's own page: the orchestrator's chat.
+    /// An orchestrator's page (before API 40 Gary's own).
     var isMain: Bool {
         guard let id else { return false }
-        return session?.summary.orchestrator ?? (id == app?.mainID)
+        return session?.summary.orchestrator ?? (id == app?.mainID || app?.orchestrator(id) != nil)
     }
 
-    /// Gary made this session from his page.
+    /// The name at the top of an orchestrator's page: its own, or Gary's before API 40.
+    var mainName: String {
+        guard hasOrchestrators(app?.health?.api) else { return agent.name }
+        let title = session?.summary.title ?? ""
+        return app?.orchestrator(id)?.name ?? (title.isEmpty ? agent.name : title)
+    }
+
+    /// An orchestrator made this session.
     var isMade: Bool { session?.summary.isMade == true }
 
     /// Tell Gary that what ended here was seen, on every device: when the chat shows, with the
@@ -335,7 +342,7 @@ final class ChatModel: FileTray {
             session = detail
             problem = nil
             app?.compactions.seed(id, compacting: detail.compacting)
-            if isMain { app?.mainID = id }
+            if isMain, !hasOrchestrators(app?.health?.api) { app?.mainID = id }
             unseen.read(detail.summary.unread)
             seeIfShown()
             watchProcesses()
@@ -672,7 +679,7 @@ final class ChatModel: FileTray {
         guard watched == id else { return }  // not this chat's: never touches it
         // his page: the sessions he made, whole, at once and each time one changes (API 38)
         if let panel = CrewPanel(event: event) {
-            if app?.crew != panel { app?.crew = panel }
+            if app?.crews[watched] != panel { app?.crews[watched] = panel }
             if event.type == "orchestrator_sessions" { return }
         }
         // subagents working in the background while no turn runs here (API 36): their rows

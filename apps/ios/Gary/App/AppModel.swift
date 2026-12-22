@@ -10,10 +10,10 @@ enum ChatRoute: Hashable {
 }
 
 /// What is pushed over the chat: Memory (the top-right button), and the side bar's pages (the
-/// same set as the desktop's icon rail: Home, Jobs, Skills, Learning, Memory, Artifacts, Themes,
-/// Settings).
+/// same set as the desktop's icon rail: Home, Orchestrators, Jobs, Skills, Learning, Memory,
+/// Artifacts, Themes, Settings).
 enum AppPage: Hashable {
-    case home, jobs, skills, learning, memory, artifacts, themes, settings
+    case home, orchestrators, jobs, skills, learning, memory, artifacts, themes, settings
     /// One Settings page (Settings > Features links straight to Memory, Learning, Channels).
     case setting(SettingsPage)
 }
@@ -137,7 +137,8 @@ final class AppModel {
             case "jobs"?: show(.jobs)
             case "settings"?: show(.settings)
             case "home"?: show(.home)
-            case "gary"?: try? await openMain()
+            case "gary"?: await openGary()
+            case "orchestrators"?: show(.orchestrators)
             case "skills"?: show(.skills)
             case "learning"?: show(.learning)
             case "artifacts"?: show(.artifacts)
@@ -182,8 +183,7 @@ final class AppModel {
             models = nil
             config = nil
             compactions = CompactionBoard()
-            crew = nil
-            mainID = nil
+            forgetOrchestrators()
             plan = []
             previewSha = nil
             previewTried = nil
@@ -257,8 +257,7 @@ final class AppModel {
         models = nil
         config = nil
         compactions = CompactionBoard()
-        crew = nil
-        mainID = nil
+        forgetOrchestrators()
         plan = []
         // signed out: back to Gary's own look, and nothing of this Gary's theme is kept
         themeList = nil
@@ -464,11 +463,26 @@ final class AppModel {
         return draft
     }
 
-    /// The orchestrator's session for Home to write in (docs/design/orchestrator.md), or nil when
-    /// it is hidden or this Gary has none: Home then starts a new chat, as it used to. Throws
-    /// when Gary does not answer.
+    /// The session Home writes in (docs/design/orchestrator.md): from API 40 the orchestrator
+    /// chosen there, before that the only one. Nil is a new chat: that is what was chosen, or
+    /// they are hidden, or this Gary has none. Throws when Gary does not answer, or when the
+    /// chosen one is gone, so the message stays where it was written.
     private func mainThread() async throws -> String? {
         guard let client, hasOrchestrator(health?.api) else { return nil }
+        if hasOrchestrators(health?.api) {
+            // a message sent before the list was read: ask first, so it goes where it was chosen to
+            if homeID != nil, orchestrators == nil, let why = await refreshOrchestrators() { throw ApiError(.down, why) }
+            guard let chosen = homeChoice else { return nil }
+            do {
+                let found = try await client.orchestrator(chosen.id)
+                if !found.archived { return found.id }
+            } catch let error as ApiError where error.status == 409 || error.status == 404 {
+                // said below
+            }
+            await refreshOrchestrators()
+            chooseHome(nil)
+            throw ApiError(.http, "\(chosen.name) is not there any more. Send again for a new chat, or choose another.")
+        }
         do {
             let id = try await client.orchestrator().id
             mainID = id
@@ -483,6 +497,18 @@ final class AppModel {
             open(session: main)
         } else {
             newChat()
+        }
+    }
+
+    /// `-garyPage gary`: the page of the first orchestrator.
+    private func openGary() async {
+        guard canOrchestrate else {
+            try? await openMain()
+            return
+        }
+        await refreshOrchestrators()
+        if let first = openOrchestrators.first(where: { $0.name == "Gary" }) ?? openOrchestrators.first {
+            open(session: first.id)
         }
     }
 
@@ -598,12 +624,133 @@ final class AppModel {
 
     // --- Gary's own page (docs/design/orchestrator.md) ---------------------------------------------
 
-    /// The sessions he made, by state: his page's stream keeps it fresh, the side bar reads it.
-    var crew: CrewPanel? = nil
-    /// The orchestrator's session, once a list or his page named it.
+    /// Each orchestrator's sessions, by state, under its id: its page's stream keeps them fresh.
+    var crews: [String: CrewPanel] = [:]
+    /// The one orchestrator of a Gary below API 40, once a list or its page named it.
     var mainID: String? = nil
-    /// Gary's page, when the open session was opened from it: the way back.
+    /// The orchestrator's page, when the open session was opened from it: the way back.
     private(set) var cameFrom: String? = nil
+    /// The orchestrator's page was opened from the list of them: the way back is the list.
+    private(set) var fromList = false
+
+    /// The orchestrators as Gary last sent them, the archived too; nil until the first answer.
+    private(set) var orchestrators: [Orchestrator]? = nil
+    /// Home's choice of where a message goes, kept on this phone (nil is a new chat).
+    private(set) var homeID: String? = HomeTarget().id
+
+    /// This Gary has them (API 40) and they are not switched off in Settings.
+    var canOrchestrate: Bool {
+        hasOrchestrators(health?.api) && config?.orchestrator?.enabled != false
+    }
+
+    var openOrchestrators: [Orchestrator] { canOrchestrate ? splitArchived(orchestrators ?? []).open : [] }
+
+    /// How many of their sessions wait on the owner, for the side bar.
+    var orchestratorsWaiting: Int {
+        guard canOrchestrate else { return 0 }
+        guard orchestrators != nil else { return status?.orchestratorsWaiting ?? 0 }
+        return openOrchestrators.reduce(0) { $0 + $1.counts.waiting }
+    }
+
+    /// Where Home's message goes: an orchestrator, or nil for a new chat.
+    var homeChoice: Orchestrator? { homeTarget(homeID, among: openOrchestrators) }
+
+    func chooseHome(_ id: String?) {
+        homeID = id
+        HomeTarget().save(id)
+    }
+
+    func orchestrator(_ id: String?) -> Orchestrator? {
+        orchestrators?.first { $0.id == id }
+    }
+
+    /// Read them again: what this phone kept first, so the list and Home's choice are there at
+    /// once. Says what went wrong, or nil.
+    @discardableResult
+    func refreshOrchestrators() async -> String? {
+        guard hasOrchestrators(health?.api) else { return nil }
+        if orchestrators == nil, let old = try? await kept?.orchestrators(archived: true) { orchestrators = old }
+        guard let client else { return nil }
+        do {
+            let list = try await client.orchestrators(archived: true)
+            if list != orchestrators { orchestrators = list }
+            online = true
+            return nil
+        } catch {
+            noteFailure(error)
+            return (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+
+    /// One Gary answered with (made or changed here): it takes its place in the list.
+    func tookOrchestrator(_ made: Orchestrator) {
+        var list = orchestrators ?? []
+        if let at = list.firstIndex(where: { $0.id == made.id }) {
+            list[at] = made
+        } else {
+            list.insert(made, at: 0)
+        }
+        orchestrators = list
+        forget("/v1/orchestrators")
+        forget("/v1/sessions/\(made.id)")
+        sessionRenames += 1  // its open page reads the name and the model again
+    }
+
+    /// Archive or bring back. Says what went wrong, or nil.
+    func archive(_ one: Orchestrator, _ archived: Bool) async -> String? {
+        guard let client else { return nil }
+        do {
+            tookOrchestrator(try await client.changeOrchestrator(one.id, ["archived": .bool(archived)]))
+            if archived { leaveOrchestrator(one.id) }
+            await refreshStatus()
+            return nil
+        } catch {
+            return (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+
+    /// Delete it and its sessions. Says what went wrong, or nil.
+    func delete(_ one: Orchestrator) async -> String? {
+        guard let client else { return nil }
+        do {
+            try await client.deleteOrchestrator(one.id)
+            orchestrators?.removeAll { $0.id == one.id }
+            crews[one.id] = nil
+            forget("/v1/orchestrators")
+            forget("/v1/sessions")
+            leaveOrchestrator(one.id)
+            await refreshStatus()
+            return nil
+        } catch {
+            return (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+
+    /// Its page, or a session opened from it, is not left on screen when it is put away.
+    private func leaveOrchestrator(_ id: String) {
+        if homeID == id { chooseHome(nil) }
+        guard route == .session(id) || cameFrom == id else { return }
+        let onPage = path.isEmpty
+        route = .new(agent: nil)
+        chatKey = UUID()
+        cameFrom = nil
+        fromList = false
+        if onPage { show(.orchestrators) }
+    }
+
+    private func forgetOrchestrators() {
+        crews = [:]
+        mainID = nil
+        orchestrators = nil
+        cameFrom = nil
+        fromList = false
+    }
+
+    /// Whose session it is, by name: the orchestrator that made it, before API 40 Gary himself.
+    func makerName(_ session: SessionSummary?) -> String {
+        guard let ref = session?.orchestratorRef else { return mainAgent.name }
+        return orchestrator(ref.id)?.name ?? ref.name
+    }
 
     /// The agent whose page it is.
     var mainAgent: Agent { agent("gary") }
@@ -612,17 +759,45 @@ final class AppModel {
     /// front as well, what ends there is seen.
     var chatOnScreen: Bool { path.isEmpty && !sidebarOpen }
 
-    func refreshCrew() async {
-        guard let client, hasCrew(health?.api) else { return }
-        if let panel = try? await client.madeSessions() { crew = panel }
+    /// Read an orchestrator's sessions again (`nil`: the only one of a Gary below API 40).
+    func refreshCrew(_ id: String? = nil) async {
+        guard let client, hasCrew(health?.api), let id = id ?? mainID else { return }
+        let panel: CrewPanel
+        do {
+            if hasOrchestrators(health?.api) {
+                panel = try await client.orchestratorSessions(id)
+            } else {
+                panel = try await client.madeSessions()
+            }
+        } catch {
+            return  // what is on screen stays
+        }
+        if crews[id] != panel { crews[id] = panel }
+    }
+
+    /// Resolve or reopen a session in an orchestrator's sheet. Says what went wrong, or nil.
+    func resolve(_ session: String, _ resolved: Bool, of id: String) async -> String? {
+        guard let client else { return nil }
+        do {
+            try await client.resolve(session, resolved)
+            await refreshCrew(id)
+            await refreshStatus()
+            return nil
+        } catch {
+            return (error as? ApiError)?.message ?? error.localizedDescription
+        }
     }
 
     // --- navigation ----------------------------------------------------------------------------
 
     /// Open a session (from the side bar, a notification, a job run or a deep link; `from`: from
-    /// Gary's page, which it then leads back to).
-    func open(session: String, from page: String? = nil) {
+    /// an orchestrator's page, which it then leads back to; `list`: an orchestrator from the list
+    /// of them).
+    func open(session: String, from page: String? = nil, list: Bool = false) {
         dismissKeyboard()
+        // a session opened from a page that came from the list, and the way back to that page
+        let within = page != nil || (cameFrom != nil && cameFrom == session)
+        fromList = list || (within && fromList)
         cameFrom = page
         route = .session(session)
         chatKey = UUID()
@@ -649,6 +824,7 @@ final class AppModel {
     func newChat(agent: String? = nil) {
         dismissKeyboard()
         cameFrom = nil
+        fromList = false
         route = .new(agent: agent)
         chatKey = UUID()
         path = NavigationPath()
@@ -800,7 +976,7 @@ final class KeyboardProbe {
 /// (`-garyURL http://127.0.0.1:7517 -garyToken t -garyPage memory -garySession s1 -garyDemo x`).
 struct LaunchOptions {
     let connection: Connection?
-    /// sidebar, gary (his own page), home, jobs, skills, learning, memory, memory-list, artifacts, artifact-<id>,
+    /// sidebar, gary (the first orchestrator's page), orchestrators, home, jobs, skills, learning, memory, memory-list, artifacts, artifact-<id>,
     /// settings or settings-<page>.
     let page: String?
     let session: String?

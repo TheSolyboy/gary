@@ -37,9 +37,12 @@ public struct Status: Decodable, Sendable, Equatable {
     public var jobs: Int?
     /// How many artifacts there are (API 15; nil before).
     public var artifacts: Int?
+    /// How many of the orchestrators' sessions wait on the owner (API 40; nil before).
+    public var orchestratorsWaiting: Int?
 
     enum CodingKeys: String, CodingKey {
         case version, model, skills, memory, jobs, artifacts
+        case orchestratorsWaiting = "orchestrators_waiting"
         case uptimeSeconds = "uptime_seconds"
         case rssBytes = "rss_bytes"
         case runningTurns = "running_turns"
@@ -56,6 +59,7 @@ public struct Status: Decodable, Sendable, Equatable {
         memory = try c.decodeIfPresent(Bool.self, forKey: .memory)
         jobs = try c.decodeIfPresent(Int.self, forKey: .jobs)
         artifacts = try c.decodeIfPresent(Int.self, forKey: .artifacts)
+        orchestratorsWaiting = try? c.decodeIfPresent(Int.self, forKey: .orchestratorsWaiting)
     }
 }
 
@@ -177,6 +181,8 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
     public var waitingOn: String?
     /// Who made it (API 38): orchestrator, owner, job or subagent.
     public var madeBy: String?
+    /// Which orchestrator made it (API 40); nil for every other chat and from an older daemon.
+    public var orchestratorRef: OrchestratorRef?
     /// A subagent's session names its parent; a dream's or a job's has a kind.
     public var parentID: String?
     public var kind: String?
@@ -184,7 +190,7 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
     /// A job's chat: it belongs on the Jobs page, not in the chat list.
     public var isJob: Bool { (job ?? "").isEmpty == false || isJobSession(title) }
 
-    /// Gary made it from his main thread: it stands in his own group.
+    /// An orchestrator made it: from API 40 it is only in that one's panel, before in a group of its own.
     public var isMade: Bool { madeBy == "orchestrator" }
 
     public init(
@@ -211,6 +217,7 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
         case unreadError = "unread_error"
         case waitingOn = "waiting_on"
         case madeBy = "made_by"
+        case orchestratorRef = "orchestrator_ref"
         case parentID = "parent_id"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -237,6 +244,7 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
         unreadError = try? c.decodeIfPresent(Bool.self, forKey: .unreadError)
         waitingOn = try? c.decodeIfPresent(String.self, forKey: .waitingOn)
         madeBy = try? c.decodeIfPresent(String.self, forKey: .madeBy)
+        orchestratorRef = try? c.decodeIfPresent(OrchestratorRef.self, forKey: .orchestratorRef)
         parentID = try? c.decodeIfPresent(String.self, forKey: .parentID)
         kind = try? c.decodeIfPresent(String.self, forKey: .kind)
     }
@@ -635,9 +643,12 @@ public struct Job: Decodable, Sendable, Equatable, Identifiable {
     public var trusted: Bool
     /// Where its results go: inbox, silent or main (the orchestrator, API 37).
     public var deliver: String?
+    /// Which orchestrator `main` is (API 40).
+    public var deliverTo: OrchestratorRef?
 
     enum CodingKeys: String, CodingKey {
         case id, name, schedule, prompt, model, enabled, cwd, kind, trusted, deliver
+        case deliverTo = "deliver_to"
         case nextRunAt = "next_run_at"
         case lastRunAt = "last_run_at"
         case lastRun = "last_run"
@@ -658,6 +669,7 @@ public struct Job: Decodable, Sendable, Equatable, Identifiable {
         kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "agent"
         trusted = (try? c.decodeIfPresent(Bool.self, forKey: .trusted)) ?? false
         deliver = try? c.decodeIfPresent(String.self, forKey: .deliver)
+        deliverTo = try? c.decodeIfPresent(OrchestratorRef.self, forKey: .deliverTo)
     }
 
     /// It runs a script outside the sandbox when it runs.
