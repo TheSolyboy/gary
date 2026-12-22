@@ -141,7 +141,7 @@ def refusal(tool: Tool, args: dict[str, Any], *, main: bool = False) -> str | No
         if not sandbox.can_read_only():
             return t("voice.refused_terminal_machine")
         return None
-    if name in TURN_TOOLS:
+    if name in TURN_TOOLS and not (name == "sessions" and args.get("action") == "instructions"):
         return None
     if name == "computer":
         action = str(args.get("action") or "")

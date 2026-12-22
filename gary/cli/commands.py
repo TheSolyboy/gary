@@ -46,6 +46,7 @@ COMMANDS = (
     Command("/model", (), "cmd.model", "cmd.arg_model", MODEL),
     Command("/effort", ("/reasoning",), "cmd.effort", "cmd.arg_effort", EFFORT),
     Command("/agent", ("/agents",), "cmd.agent", "cmd.arg_agent", AGENT),
+    Command("/orchestrator", ("/orchestrators",), "cmd.orchestrator", "cmd.arg_orchestrator"),
     Command("/resume", (), "cmd.resume", "cmd.arg_session", SESSION),
     Command("/compress", (), "cmd.compress"),
     # Claude Code's /branch (it was /fork there before): the same here

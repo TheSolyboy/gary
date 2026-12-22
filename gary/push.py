@@ -221,9 +221,9 @@ def turn_message(
     return payload("turn", head, body, session=session)
 
 
-def orchestrator_message(agent: str, session: str, answer: str) -> dict[str, Any]:
-    """Gary wrote in the orchestrator by himself: his name and the first line. A tap opens it."""
-    return payload("turn", agent, first_line(answer, 200), session=session)
+def orchestrator_message(name: str, session: str, answer: str) -> dict[str, Any]:
+    """An orchestrator wrote by itself: its name and the first line. A tap opens it."""
+    return payload("turn", name, first_line(answer, 200), session=session)
 
 
 def job_message(

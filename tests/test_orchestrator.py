@@ -1,10 +1,10 @@
 """The orchestrator (docs/design/orchestrator.md, gary/orchestrator.py), over the daemon's API with
-the fake provider: one standing chat per Gary, first in the lists; jobs that deliver into it and
-Gary's choice to say nothing; the jobs tool; hidden; compacted while nobody uses it."""
+the fake provider: an orchestrator is a standing chat that is in no list of chats; jobs that
+deliver into one and Gary's choice to say nothing; the jobs tool; hidden; compacted while nobody
+uses it. Several of them, their settings and their sessions: tests/test_orchestrators.py."""
 
 from __future__ import annotations
 
-import sqlite3
 import threading
 import time
 from typing import Any
@@ -82,12 +82,22 @@ def api(start):
     return start()
 
 
-def main_id(api: httpx2.Client) -> str:
-    return api.post("/v1/orchestrator").json()["id"]
+def main_id(api: httpx2.Client, name: str = "Gary") -> str:
+    """The orchestrator with this name, made when there is none."""
+    for one in api.get("/v1/orchestrators?archived=1").json()["orchestrators"]:
+        if one["name"] == name:
+            return one["id"]
+    made = api.post("/v1/orchestrators", json={"name": name})
+    assert made.status_code == 201, made.text
+    return made.json()["id"]
 
 
 def listed(api: httpx2.Client) -> list[dict[str, Any]]:
     return api.get("/v1/sessions").json()["sessions"]
+
+
+def unread(api: httpx2.Client, main: str) -> bool:
+    return api.get(f"/v1/orchestrators/{main}").json()["unread"]
 
 
 def messages(api: httpx2.Client, session: str) -> list[dict[str, Any]]:
@@ -132,22 +142,25 @@ def idle(api: httpx2.Client, session: str) -> bool:
 # one standing chat ------------------------------------------------------------------------------
 
 
-def test_there_is_one_and_it_is_first_in_every_list(api, provider):
-    assert api.get("/v1/health").json()["api"] >= 37
-    first = listed(api)
-    assert [s["orchestrator"] for s in first] == [True]  # it stands before its first word
-    main = first[0]["id"]
-    assert first[0]["title"] == "Gary" and first[0]["agent"] == "gary"
-    assert main_id(api) == main and main_id(api) == main  # never a second one
+def test_none_is_made_by_itself_and_one_is_in_no_list_of_chats(api, provider):
+    assert api.get("/v1/health").json()["api"] >= 40
+    assert listed(api) == [] and api.post("/v1/orchestrator").status_code == 409
+    assert api.get("/v1/orchestrators").json() == {"orchestrators": []}
+    main = main_id(api)
+    assert api.get(f"/v1/sessions/{main}").json()["title"] == "Gary"
     assert api.post(f"/v1/sessions/{main}/discard").json() == {"discarded": False}
 
-    provider.turns = [text_turn("one"), text_turn("two")]
+    provider.turns = [text_turn("one"), text_turn("two"), text_turn("three")]
     chat, pinned = new_session(api), new_session(api)
     run_turn(api, chat, "hello")
     run_turn(api, pinned, "hello")
+    run_turn(api, main, "hello")
     api.post(f"/v1/sessions/{pinned}/pin", json={"pinned": True})
-    assert [s["id"] for s in listed(api)] == [main, pinned, chat]
-    assert [s["orchestrator"] for s in listed(api)] == [True, False, False]
+    assert [s["id"] for s in listed(api)] == [pinned, chat]
+    assert [s["orchestrator"] for s in listed(api)] == [False, False]
+    assert api.get("/v1/sessions/latest").json()["id"] == pinned  # not the orchestrator
+    found = api.get("/v1/sessions?q=hello").json()["sessions"]
+    assert {s["id"]: s["orchestrator"] for s in found} == {main: True, pinned: False, chat: False}
 
 
 def test_what_the_owner_writes_there_is_a_turn_with_its_own_prompt(api, provider, home):
@@ -157,23 +170,17 @@ def test_what_the_owner_writes_there_is_a_turn_with_its_own_prompt(api, provider
     detail = api.get(f"/v1/sessions/{main}").json()
     assert detail["orchestrator"] is True and detail["message_count"] == 2
     assert detail["title"] == "Gary"  # the first message does not name it
-    assert "## This is the main thread" in provider.requests[0]["system"]
+    assert "## You are an orchestrator" in provider.requests[0]["system"]
     run_turn(api, new_session(api), "hello")
-    assert "## This is the main thread" not in provider.requests[1]["system"]
+    assert "## You are an orchestrator" not in provider.requests[1]["system"]
 
 
-def test_an_empty_one_is_never_pruned_and_a_deleted_one_is_made_anew(api, home, provider):
+def test_an_empty_one_is_never_pruned(api, home, provider):
     main = main_id(api)
     store = Store(home / "gary.db")
     store.conn.execute("UPDATE sessions SET updated_at = 1 WHERE id = ?", (main,))
     assert store.prune_empty_sessions() == 0
     store.close()
-    provider.turns = [text_turn("yes")]
-    run_turn(api, main, "are you there?")
-    assert api.delete(f"/v1/sessions/{main}").json()["deleted"] == [main]
-    fresh = main_id(api)
-    assert fresh != main and [s["id"] for s in listed(api)] == [fresh]
-    assert api.get(f"/v1/sessions/{fresh}").json()["message_count"] == 0
 
 
 def test_a_fork_of_it_is_an_ordinary_chat(api, provider):
@@ -183,7 +190,7 @@ def test_a_fork_of_it_is_an_ordinary_chat(api, provider):
     fork = api.post(f"/v1/sessions/{main}/fork").json()
     assert fork["orchestrator"] is False
     run_turn(api, fork["id"], "go on")
-    assert "## This is the main thread" not in provider.requests[-1]["system"]
+    assert "## You are an orchestrator" not in provider.requests[-1]["system"]
 
 
 # jobs that deliver there --------------------------------------------------------------------------
@@ -217,15 +224,15 @@ def test_a_job_that_delivers_there_gives_a_turn_and_a_push(api, provider, pushes
     stop.set()
     # told once: in the main thread, not in the Inbox as well
     assert api.get("/v1/status").json()["inbox_unread"] == 0
-    assert [s["id"] for s in listed(api)] == [main]
+    assert listed(api) == []
     assert [(p["kind"], p["session"]) for p in pushes] == [("turn", main)]
     assert pushes[0]["aps"]["alert"] == {
         "title": "Gary",
         "body": "The backup of disk 2 failed tonight.",
     }
-    assert listed(api)[0]["unread"] is True
+    assert unread(api, main) is True
     api.post(f"/v1/sessions/{main}/seen")
-    assert listed(api)[0]["unread"] is False
+    assert unread(api, main) is False
 
 
 def test_a_jobs_own_silence_gives_no_turn(api, provider, pushes):
@@ -243,7 +250,7 @@ def test_gary_may_say_nothing_about_a_delivery(api, provider, pushes):
     run_job(api, add_job(api))
     _wait_for(lambda: len(messages(api, main)) == 2 and idle(api, main))
     assert shown(api, main) == []  # nothing to see, and nothing on a phone
-    assert pushes == [] and listed(api)[0]["unread"] is False
+    assert pushes == [] and unread(api, main) is False
     with api.stream("GET", f"/v1/sessions/{main}/events") as r:
         kinds = [e["type"] for e in base.events(r)]
     assert kinds[-2:] == ["turn_silent", "stream_end"]
@@ -279,7 +286,7 @@ def test_push_off_on_the_job_is_no_push_there_either(api, provider, pushes):
     provider.turns = [text_turn("Done."), text_turn("The job is done.")]
     run_job(api, add_job(api, push=False))
     _wait_for(lambda: _last_answer(api, main) == "The job is done." and idle(api, main))
-    assert pushes == [] and listed(api)[0]["unread"] is True
+    assert pushes == [] and unread(api, main) is True
 
 
 def test_past_the_rate_limit_a_delivery_goes_to_the_inbox(api, provider, pushes, monkeypatch):
@@ -365,6 +372,9 @@ def test_a_delivery_that_waited_when_gary_stopped_is_told_at_the_next_start(star
 def test_the_delivery_is_kept_so_that_an_older_gary_reads_the_inbox(home, provider):
     store = Store(home / "gary.db")
     jobs = JobStore(store)
+    with pytest.raises(JobError, match="no orchestrator"):
+        jobs.add(name="Check", schedule="0 7 * * *", prompt="x", deliver="main")
+    row = store.create_orchestrator(name="App", model="fake/fake-1", profile="default")
     job = jobs.add(name="Check", schedule="0 7 * * *", prompt="x", deliver="main")
     assert job.deliver == "main" and jobs.every()[0].deliver == "main"
 
@@ -381,19 +391,9 @@ def test_the_delivery_is_kept_so_that_an_older_gary_reads_the_inbox(home, provid
         jobs.update(job.id, deliver="elsewhere")
     jobs.update(job.id, deliver="main")
     assert jobs.remove(job.id)
-    assert store.conn.execute("SELECT COUNT(*) FROM orchestrator_jobs").fetchone()[0] == 0
-    store.close()
-
-
-def test_the_database_has_room_for_one(home, provider):
-    store = Store(home / "gary.db")
-    other = store.create_session(model="fake/fake-1")
-    store.orchestrator(model="fake/fake-1", profile="default", title="Orchestrator")
-    with pytest.raises(sqlite3.IntegrityError):
-        store.conn.execute(
-            "INSERT INTO orchestrator (session_id, created_at, used_at) VALUES (?, 0, 0)",
-            (other.id,),
-        )
+    assert (job.deliver_to, job.deliver_name) == (row.id, "App")
+    for table in ("orchestrator_jobs", "orchestrator_targets"):
+        assert store.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
     store.close()
 
 
@@ -412,7 +412,7 @@ def test_gary_moves_a_jobs_delivery_with_the_tool(api, provider):
     run_turn(api, main, "Put the backup check results in the main thread")
     results = [str(r["messages"][-1]) for r in provider.requests]
     assert "backup-check: Backup check" in results[1] and "delivers to inbox" in results[1]
-    assert "now delivers to the main thread" in results[2]
+    assert "now delivers to this orchestrator (Gary)" in results[2]
     assert api.get(f"/v1/jobs/{job}").json()["deliver"] == "main"
     run_turn(api, main, "and the other one")
     assert "There is no job with that id" in str(provider.requests[-1]["messages"][-1])
@@ -433,7 +433,7 @@ def test_gary_makes_a_reminder_and_a_job_with_the_tool(api, provider, home):
     ]
     run_turn(api, main, "Remind me to call the bank in two hours, and brief me at seven")
     said = [str(r["messages"][-1]) for r in provider.requests[1:]]
-    assert f"once, next {soon}" in said[0] and "the main thread" in said[0]
+    assert f"once, next {soon}" in said[0] and "this orchestrator (Gary)" in said[0]
     assert "its chat in the Inbox" in said[1]
     assert "has passed" in said[2] and "not both" in said[3] and "schedule:" in said[4]
     jobs = {job["name"]: job for job in api.get("/v1/jobs").json()["jobs"]}
@@ -450,6 +450,7 @@ def test_gary_makes_a_reminder_and_a_job_with_the_tool(api, provider, home):
 
 
 def test_a_jobs_run_and_a_subagent_cannot_use_the_tool(api, provider):
+    main_id(api)
     job = add_job(api, deliver="silent")
     provider.turns = [
         tool_turn(("j1", "jobs", {"action": "deliver", "job": job, "to": "main"})),
@@ -484,6 +485,8 @@ def test_hidden_it_is_nowhere_and_pushes_nothing(api, provider, pushes):
     assert [s["id"] for s in listed(api)] == [chat]
     assert api.get("/v1/sessions?q=zebra").json()["sessions"] == []
     assert api.get("/v1/sessions/latest").json()["id"] == chat
+    assert api.get("/v1/orchestrators").json() == {"orchestrators": []}
+    assert api.get(f"/v1/orchestrators/{main}").status_code == 409
     assert api.post("/v1/orchestrator").status_code == 409  # Home starts a new chat as before
 
     # a job that delivers there is in the Inbox instead, without a push
@@ -504,7 +507,7 @@ def test_hidden_it_is_nowhere_and_pushes_nothing(api, provider, pushes):
 
     # back on, it is as it was
     api.patch("/v1/config", json={"orchestrator": {"enabled": True}})
-    assert main_id(api) == main and listed(api)[0]["id"] == main
+    assert main_id(api) == main and api.post("/v1/orchestrator").json()["id"] == main
     found = api.get("/v1/sessions?q=zebra").json()["sessions"]
     assert [s["id"] for s in found] == [main] and found[0]["orchestrator"] is True
 
@@ -520,7 +523,7 @@ def prepare(api: httpx2.Client, home, tokens: int = 60_000, idle_for: float = 66
     main = main_id(api)
     store = Store(home / "gary.db")
     fill(store, main, tokens=tokens)
-    store.orchestrator_used(time.time() - idle_for)
+    store.orchestrator_used(main, time.time() - idle_for)
     store.close()
     return main
 
@@ -563,9 +566,9 @@ def test_otherwise_it_is_left_alone(start, provider, home, extra, tokens, idle_f
     provider.turns = [summary_turn()]
     if "false" in extra:
         store = Store(home / "gary.db")
-        main = store.orchestrator(model="fake/fake-1", profile="default", title="O").id
+        main = store.create_orchestrator(name="O", model="fake/fake-1", profile="default").id
         fill(store, main, tokens=tokens)
-        store.orchestrator_used(time.time() - idle_for)
+        store.orchestrator_used(main, time.time() - idle_for)
         store.close()
     else:
         prepare(api, home, tokens, idle_for)
@@ -623,7 +626,7 @@ def test_a_restart_while_it_was_due_compacts_it_after_the_start(start, provider,
     assert summaries(provider) == 1
     # the next turn writes the system prompt again: this chat never ends
     run_turn(api, main, "hello again")
-    assert "## This is the main thread" in provider.requests[-1]["system"]
+    assert "## You are an orchestrator" in provider.requests[-1]["system"]
 
 
 def test_stopped_in_the_middle_of_it_it_is_due_again(start, provider, home):

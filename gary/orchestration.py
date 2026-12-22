@@ -1,10 +1,10 @@
-"""The orchestrator's sessions (docs/design/orchestrator.md): how it works without doing work.
+"""The orchestrators' sessions (docs/design/orchestrator.md): how one works without doing work.
 
-The orchestrator (gary/orchestrator.py) has no terminal, files or web. When there is work it
+An orchestrator (gary/orchestrator.py) has no terminal, files or web. When there is work it
 starts an ordinary session with an agent and writes to it as the owner writes to Gary (the
 ``sessions`` tool, gary/tools/sessions.py). ``Crew`` is the daemon's side of that:
 
-- it makes the session, marks it as the orchestrator's (``orchestrator_sessions``) and starts its
+- it makes the session, marks it as that orchestrator's (``orchestrator_members``) and starts its
   turn at once; a message sent while a turn runs there waits in ``orchestrator_outbox`` and goes
   when that turn ends, as the owner's would;
 - its messages are stored as user messages with ``meta.from = "orchestrator"`` and no speaker: to
@@ -20,6 +20,9 @@ starts an ordinary session with an agent and writes to it as the owner writes to
   ``/watch`` as ``orchestrator_sessions`` whenever one changes.
 
 Approvals and questions stay in their sessions: the owner answers them there, on screen.
+
+There is one ``Crew`` for all of them, and everything in it is kept by orchestrator (``main``, the
+id of its session): one never writes in, stops, resolves or hears of a session another one made.
 """
 
 from __future__ import annotations
@@ -34,15 +37,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from gary.agent.events import FromOrchestrator, SessionsReported
-from gary.config import DEFAULT_AGENT, Config
+from gary.config import DEFAULT_AGENT, EFFORTS, Config, ConfigError
 from gary.processes import NOTE_PREFIX
-from gary.store import Session
+from gary.providers.catalog import Catalog, ModelGroup, model_groups
+from gary.store import Member, Session
 from gary.strings import t
 from gary.tools.base import ToolResult
 from gary.trust import untrusted
 
 if TYPE_CHECKING:
-    from gary.orchestrator import Orchestrator
+    from gary.orchestrator import Orchestrators
     from gary.server.app import ActiveTurn
 
 SOURCE = "orchestrator"  # ActiveTurn.source of a turn the orchestrator started in a session
@@ -51,10 +55,15 @@ MADE_BY = "orchestrator"
 REPORT_WAIT = 2.0  # seconds to gather the reports of turns that end close together
 PANEL_WAIT = 0.2  # seconds to gather changes before the panel is sent again
 MAX_WORKING = 8  # its sessions working at once
+LISTED = 30  # sessions in the tool's list
 MAX_ANSWER = 6000  # characters of one answer in a report or a read
 STATUS_CHARS = 120
 REPORT_CHARS = 200  # a session's answer on its card in the apps
-WAITING, WORKING, IDLE = "waiting", "working", "idle"
+WAITING, WORKING, IDLE, RESOLVED = "waiting", "working", "idle", "resolved"
+OWNER, BY_TIME = "owner", "time"  # with MADE_BY: who resolved a session
+RESOLVE_AFTER = 7 * 86400  # seconds without activity until a session is resolved by itself
+MAX_OPEN = 200  # sessions that are not resolved in a panel, the last active first
+MODELS_EACH, MODELS_ALL = 12, 40  # models named in its prompt: of one provider, and in all
 
 
 def agents_section(config: Config) -> str:
@@ -66,6 +75,79 @@ def agents_section(config: Config) -> str:
         for agent_id, agent in known.items()
     ]
     return t("orchestration.agents", agents="\n".join(lines))
+
+
+def model_choices(config: Config) -> list[ModelGroup]:
+    """The models the owner's pickers offer, from what the providers last answered (never asked
+    here), with those his settings name."""
+    named = [config.model, *(str(a.model) for a in config.agents.values() if a.model)]
+    return model_groups(config, named, Catalog(config).known())
+
+
+def models_text(config: Config) -> str:
+    """Those models as lines, cut so that a provider with hundreds does not fill the prompt."""
+    lines, left = [], MODELS_ALL
+    for group in model_choices(config):
+        shown = group.models[: min(MODELS_EACH, max(left, 1))]
+        left -= len(shown)
+        more = len(group.models) - len(shown)
+        lines.append(
+            "- "
+            + ", ".join(f"{group.provider}/{model}" for model in shown)
+            + (f", and {more} more of {group.provider}" if more else "")
+        )
+    return "\n".join(lines)
+
+
+def find_model(config: Config, wanted: str) -> str | None:
+    """The model the orchestrator means: ``provider/model``, or the model's name alone."""
+    found = [f"{g.provider}/{m}" for g in model_choices(config) for m in g.models]
+    exact = next((spec for spec in found if spec.lower() == wanted.lower()), None)
+    return exact or next(
+        (spec for spec in found if spec.partition("/")[2].lower() == wanted.lower()), None
+    )
+
+
+def main_sections(store: Any, config: Config, session_id: str) -> list[str]:
+    """An orchestrator's own part of its system prompt: what it is, its settings with the owner's
+    instructions, and the agents and models it can start sessions with. Nothing for any other
+    chat."""
+    row = store.orchestrator(session_id)
+    if row is None:
+        return []
+    effort = f", effort {row.session_effort}" if row.session_effort else ""
+    if row.session_model:
+        model = t("orchestrator.model_fixed", model=row.session_model + effort)
+    else:
+        model = t("orchestrator.model_auto") + (
+            " " + t("orchestrator.effort_fixed", effort=row.session_effort) if effort else ""
+        )
+    return [
+        t("orchestrator.prompt", name=row.name),
+        t(
+            "orchestrator.settings",
+            name=row.name,
+            folder=row.folder or t("orchestrator.no_folder"),
+            model=model,
+        ),
+        t("orchestrator.instructions", text=row.instructions)
+        if row.instructions
+        else t("orchestrator.no_instructions"),
+        agents_section(config),
+        t("orchestration.models", models=models_text(config)),
+    ]
+
+
+def made_sections(store: Any, session_id: str) -> list[str]:
+    """In a session an orchestrator made: who writes there, and its instructions."""
+    member = store.member(session_id)
+    row = store.orchestrator(member.main) if member is not None else None
+    if row is None:
+        return []
+    parts = [t("orchestration.session_prompt", name=row.name)]
+    if row.instructions:
+        parts.append(t("orchestration.session_instructions", name=row.name, text=row.instructions))
+    return parts
 
 
 def _line(text: str, limit: int = STATUS_CHARS) -> str:
@@ -89,33 +171,84 @@ def _cut(text: str) -> str:
 
 
 class Crew:
-    def __init__(self, main: Orchestrator) -> None:
+    def __init__(self, main: Orchestrators) -> None:
         self.main = main
         self.runtime = main.runtime
         self.store = main.store
         self.hub = main.hub
-        self.ids = self.store.made_ids()  # the sessions it made (a delete leaves a stale id)
-        self._timer: asyncio.Task[None] | None = None
+        # the sessions they made, each with its orchestrator (a delete leaves a stale id)
+        self.mains = {m.id: m.main for m in self.store.members()}
+        self._timers: dict[str, asyncio.Task[None]] = {}  # by orchestrator, as all below
+        self._panel_due: set[str] = set()
+        self._telling: dict[str, list[int]] = {}  # the reports a turn that runs now tells
         self._stopping: set[str] = set()  # sessions whose turn it stops itself: no report
-        self._panel_due = False
-        self._telling: list[int] = []  # the reports a turn that runs now tells
         # approvals and questions reported already: one that still waits when a turn ends is
         # shown again in a turn of its own (TurnHub.hold)
         self._asked: deque[tuple[str, str]] = deque(maxlen=200)
 
     def made(self, session_id: str) -> bool:
-        return session_id in self.ids
+        return session_id in self.mains
 
-    @property
-    def name(self) -> str:
-        return self.runtime.config.agent(None).name
+    def main_of(self, session_id: str) -> str | None:
+        """The orchestrator that made this session."""
+        return self.mains.get(session_id)
+
+    def ids_of(self, main: str) -> list[str]:
+        return [sid for sid, owner in self.mains.items() if owner == main]
+
+    def name(self, main: str) -> str:
+        row = self.store.orchestrator(main)
+        return row.name if row is not None else self.runtime.config.agent(None).name
+
+    def forget(self, session_id: str) -> None:
+        """A session was deleted: one of theirs, or an orchestrator."""
+        self.mains.pop(session_id, None)
+        self._telling.pop(session_id, None)
+        timer = self._timers.pop(session_id, None)
+        if timer is not None:
+            timer.cancel()
 
     # the tool's actions -----------------------------------------------------------------------
 
+    def _mine(self, main: str, ref: str) -> Session | ToolResult:
+        """The session ``ref`` names when this orchestrator made it, else why not."""
+        session = self.store.resolve_session(ref)
+        if session is None:
+            return self._unknown(main, ref)
+        if self.main_of(session.id) != main:
+            return ToolResult(t("orchestration.not_yours"), is_error=True)
+        return session
+
+    def _model(self, wanted: str) -> str | ToolResult:
+        """The model a session starts with when one is named: one of those the owner's pickers
+        offer, that a provider here can run."""
+        config = self.runtime.config
+        found = find_model(config, wanted)
+        if found is not None:
+            with contextlib.suppress(ConfigError):
+                self.runtime.providers.resolve(found)
+                return found
+        return ToolResult(
+            t("orchestration.no_model", model=wanted, models=models_text(config)), is_error=True
+        )
+
     def start(
-        self, *, agent: str, title: str, cwd: str, message: str, tainted: bool, here: Path
+        self,
+        main: str,
+        *,
+        agent: str,
+        title: str,
+        cwd: str,
+        message: str,
+        tainted: bool,
+        here: Path,
+        model: str = "",
+        effort: str = "",
     ) -> ToolResult:
         config = self.runtime.config
+        row = self.store.orchestrator(main)
+        if row is None or row.archived:
+            return ToolResult(t("orchestration.no_daemon"), is_error=True)
         agent_id = agent or DEFAULT_AGENT
         if agent_id not in config.agents:  # its name does as well as its id
             named = [k for k, a in config.agents.items() if a.name.lower() == agent_id.lower()]
@@ -125,33 +258,94 @@ class Crew:
         if agent_id not in config.agents and agent_id != DEFAULT_AGENT:
             known = ", ".join(dict.fromkeys([DEFAULT_AGENT, *config.agents]))
             return ToolResult(f"There is no agent '{agent_id}'. Agents: {known}", is_error=True)
-        working = [s for s in self.ids if self._busy(s)]
+        if effort and effort not in EFFORTS:
+            return ToolResult(f"effort must be one of {', '.join(EFFORTS)}", is_error=True)
+        settings = config.agent(agent_id)
+        chosen = row.session_model or str(settings.model or config.model)
+        if model:
+            picked = self._model(model)
+            if isinstance(picked, ToolResult):
+                return picked
+            chosen = picked
+        working = [s for s in self.ids_of(main) if self._busy(s)]
         if len(working) >= MAX_WORKING:
             return ToolResult(t("orchestration.too_many", count=len(working)), is_error=True)
-        folder = Path(cwd).expanduser() if cwd else here
+        base = Path(row.folder) if row.folder else here
+        folder = Path(cwd).expanduser() if cwd else base
         if not folder.is_absolute():
-            folder = here / folder
+            folder = base / folder
         if not folder.is_dir():
             return ToolResult(f"cwd: {folder} is not a folder.", is_error=True)
-        settings = config.agent(agent_id)
         profile = config.profile if agent_id == DEFAULT_AGENT else agent_id
-        session = self.store.create_session(
-            model=str(settings.model or config.model), cwd=str(folder), profile=profile
-        )
+        session = self.store.create_session(model=chosen, cwd=str(folder), profile=profile)
         self.store.set_title(session.id, title[:200])
-        self.store.mark_made(session.id, MADE_BY)
-        self.ids.add(session.id)
+        if effort or row.session_effort:
+            self.store.set_effort(session.id, effort or row.session_effort)
+        self.store.mark_made(session.id, main)
+        self.mains[session.id] = main
         self._begin(session.id, message, folder, tainted)
         return ToolResult(
-            t("orchestration.started", title=title[:200], id=session.id, agent=settings.name)
+            t(
+                "orchestration.started",
+                title=title[:200],
+                id=session.id,
+                agent=settings.name,
+                model=chosen,
+            )
         )
 
-    def send(self, ref: str, message: str, *, tainted: bool) -> ToolResult:
-        session = self.store.resolve_session(ref)
-        if session is None:
-            return self._unknown(ref)
-        if not self.made(session.id):
-            return ToolResult(t("orchestration.not_yours"), is_error=True)
+    def instruct(self, main: str, text: str) -> ToolResult:
+        """New instructions for this orchestrator, when the owner asks it to remember something
+        for the project. After outside content the call went through the trust check first."""
+        from gary.orchestrator import MAX_INSTRUCTIONS
+
+        if len(text) > MAX_INSTRUCTIONS:
+            return ToolResult(
+                f"The instructions are {len(text)} characters; the most is {MAX_INSTRUCTIONS}.",
+                is_error=True,
+            )
+        self.store.change_orchestrator(main, instructions=text)
+        return ToolResult(t("orchestration.instructed"))
+
+    def resolve(self, main: str, ref: str) -> ToolResult:
+        session = self._mine(main, ref)
+        if isinstance(session, ToolResult):
+            return session
+        problem = self.set_resolved(session.id, MADE_BY)
+        if problem:
+            return ToolResult(problem, is_error=True)
+        return ToolResult(t("orchestration.resolved", title=session.title, id=session.id))
+
+    def set_resolved(self, session_id: str, by: str | None) -> str:
+        """Resolve a session (``by``: owner or orchestrator), or open it again (None). Returns
+        why it can't be, or an empty text."""
+        member = self.store.member(session_id)
+        assert member is not None
+        if by is not None:
+            state = self.states(member.main).get(session_id)
+            if state == WORKING or (state == WAITING and self._waits(session_id)):
+                return t("orchestration.resolve_busy")
+            if state == WAITING:  # its last turn failed, and the owner has not seen it
+                if by != OWNER:
+                    return t("orchestration.resolve_failed")
+                self.store.mark_seen(session_id)
+            if state == RESOLVED and member.resolved_by:
+                return ""
+        self.store.set_resolved(session_id, by)
+        self.changed(session_id)
+        return ""
+
+    def reopened(self, session_id: str) -> None:
+        """Something new in a session: resolved no more."""
+        member = self.store.member(session_id) if self.made(session_id) else None
+        if member is not None and member.resolved_at is not None:
+            self.store.set_resolved(session_id, None)
+
+    def send(self, main: str, ref: str, message: str, *, tainted: bool) -> ToolResult:
+        session = self._mine(main, ref)
+        if isinstance(session, ToolResult):
+            return session
+        self.reopened(session.id)
         if self._busy(session.id) or self.store.queued_sends(session.id):
             self.store.queue_send(session.id, message, tainted=tainted)
             count = self.store.queued_sends(session.id).get(session.id, 0)
@@ -162,12 +356,13 @@ class Crew:
         self._begin(session.id, message, None, tainted)
         return ToolResult(t("orchestration.sent", title=session.title, id=session.id))
 
-    def read(self, ref: str, last: int = 1) -> ToolResult:
+    def read(self, main: str, ref: str, last: int = 1) -> ToolResult:
         session = self.store.resolve_session(ref)
         if session is None:
-            return self._unknown(ref)
+            return self._unknown(main, ref)
         entry = self.entry(session)
-        made = "you" if self.made(session.id) else "the user"
+        by = self.main_of(session.id)
+        made = "you" if by == main else f"the orchestrator {self.name(by)}" if by else "the user"
         lines = [
             f'"{session.title or "untitled"}" ({session.id}), agent {entry["agent"]}, made by '
             f"{made}. It {self._state_word(entry['state'])}: {entry['status']}. Last active "
@@ -176,7 +371,8 @@ class Crew:
         request = self.store.last_request(session.id)
         if request is not None:
             if request["from"] == MADE_BY:
-                lines.append("The last message to it was yours.")
+                who = "yours" if by == main else "that orchestrator's"
+                lines.append(f"The last message to it was {who}.")
             elif request["speaker"]:
                 lines.append(f"The last message to it was the user's: {request['said']}")
         answers = self.store.answers(session.id, 0, last)
@@ -191,43 +387,57 @@ class Crew:
             return ToolResult(text, source=f"session {session.id}")
         return ToolResult(text)
 
-    def list_text(self) -> str:
-        sessions = self.store.made_sessions(30)
-        if not sessions:
+    def list_text(self, main: str) -> str:
+        members = self.store.members(main)
+        if not members:
             return t("orchestration.none")
+        states = self.states(main)
+        # those that are not resolved first: they are what is going on
+        members.sort(key=lambda m: states[m.id] == RESOLVED)
         lines = []
-        for session in sessions:
+        for member in members[:LISTED]:
+            session = self.store.get_session(member.id)
+            if session is None:
+                continue
             entry = self.entry(session)
             lines.append(
-                f'- {session.id}: "{session.title}" · {entry["agent"]} · '
+                f'- {session.id}: "{session.title}" · {entry["agent"]} · {session.model} · '
                 f"{self._state_word(entry['state'])} · {entry['status']} · last active "
                 f"{_when(session.updated_at)}"
             )
+        if len(members) > LISTED:
+            lines.append(f"... and {len(members) - LISTED} more, older")
         return "\n".join(lines)
 
-    async def stop(self, ref: str) -> ToolResult:
-        session = self.store.resolve_session(ref)
-        if session is None:
-            return self._unknown(ref)
-        if not self.made(session.id):
-            return ToolResult(t("orchestration.not_yours"), is_error=True)
-        dropped = self.store.drop_sends(session.id)
-        self._stopping.add(session.id)
-        try:
-            answer = await self.hub.stop(session.id)
-        finally:
-            if not self.hub.running(session.id):
-                self._stopping.discard(session.id)
-        self.changed(session.id)
-        extra = t("orchestration.stopped_dropped", count=dropped) if dropped else ""
-        if not answer.get("interrupted"):
-            return ToolResult(
-                t("orchestration.not_running", title=session.title, id=session.id) + extra
-            )
-        return ToolResult(t("orchestration.stopped", title=session.title, id=session.id) + extra)
+    async def halt(self, session_id: str) -> tuple[bool, int]:
+        """Stop what runs in a session (its turn, then its background subagents), and drop what
+        waited to be sent there: (something ran, how many dropped). None of it is reported."""
+        dropped = self.store.drop_sends(session_id)
+        ran = False
+        for _ in range(3):
+            self._stopping.add(session_id)
+            try:
+                answer = await self.hub.stop(session_id)
+            finally:
+                if not self.hub.running(session_id):
+                    self._stopping.discard(session_id)
+            if not answer.get("interrupted"):
+                break
+            ran = True
+        self.changed(session_id)
+        return ran, dropped
 
-    def _unknown(self, ref: str) -> ToolResult:
-        known = ", ".join(s.id for s in self.store.made_sessions(10)) or "none"
+    async def stop(self, main: str, ref: str) -> ToolResult:
+        session = self._mine(main, ref)
+        if isinstance(session, ToolResult):
+            return session
+        ran, dropped = await self.halt(session.id)
+        extra = t("orchestration.stopped_dropped", count=dropped) if dropped else ""
+        key = "orchestration.stopped" if ran else "orchestration.not_running"
+        return ToolResult(t(key, title=session.title, id=session.id) + extra)
+
+    def _unknown(self, main: str, ref: str) -> ToolResult:
+        known = ", ".join(m.id for m in self.store.members(main)[:10]) or "none"
         return ToolResult(t("orchestration.no_session", ref=ref, known=known), is_error=True)
 
     # turns in its sessions --------------------------------------------------------------------
@@ -248,7 +458,7 @@ class Crew:
             text,
             cwd,
             source=SOURCE,
-            first=[FromOrchestrator(self.name, text)],
+            first=[FromOrchestrator(self.name(self.mains[session_id]), text)],
             tainted=tainted,
             meta={"from": MADE_BY},
         )
@@ -280,7 +490,7 @@ class Crew:
                 self._asked.append(asked)
                 state, what = _waiting(event)
                 self.store.add_report(turn.session_id, "waits", state=state, detail=what)
-                self._soon()
+                self._soon(self.mains[turn.session_id])
         self.changed(turn.session_id)
 
     def ended(self, turn: ActiveTurn, closing: str) -> None:
@@ -308,12 +518,17 @@ class Crew:
         self.store.add_report(
             session_id, "ended", by=by, state=state, after=turn.after, until=until, detail=error
         )
-        self._soon()
+        self._soon(self.mains[session_id])
 
     def recover(self, cut_off: list[str]) -> None:
         """At start: the turns of its sessions that a restart cut off are reported, and what
         waited (reports, queued messages) goes on."""
-        noted = {r["session_id"] for r in self.store.reports() if r["kind"] == "restarted"}
+        noted = {
+            r["session_id"]
+            for main in set(self.mains.values())
+            for r in self.store.reports(main)
+            if r["kind"] == "restarted"
+        }
         for session_id in cut_off:
             if self.made(session_id) and session_id not in noted:  # a crash: nobody noted it
                 request = self.store.last_request(session_id)
@@ -325,52 +540,56 @@ class Crew:
                     after=request["id"] if request else 0,
                     until=self.store.last_message_id(session_id),
                 )
-        self.resume()
+        for row in self.store.orchestrators():
+            self.resume(row.id)
         with contextlib.suppress(RuntimeError):  # no loop (a test): the next turn's end does it
             asyncio.get_running_loop()
             for session_id in self.store.queued_sends():
                 self.hub._soon(self.hub.after_turn(session_id))
 
-    def resume(self) -> None:
-        """What waits to be told goes on: at start, and when the orchestrator is shown again."""
-        if self.main.enabled and self.store.reports_wait():
-            self._soon()
+    def resume(self, main: str) -> None:
+        """What waits to be told goes on: at start, and when it is shown again."""
+        if self.main.awake(main) and self.store.reports_wait(main):
+            self._soon(main)
 
     # what came back ---------------------------------------------------------------------------
 
-    def _soon(self) -> None:
-        """The reports go to the orchestrator a moment from now, together with those that come
+    def _soon(self, main: str) -> None:
+        """The reports go to their orchestrator a moment from now, together with those that come
         meanwhile."""
-        if self._timer is not None and not self._timer.done():
+        if self._gathering(main):
             return
         with contextlib.suppress(RuntimeError):
-            self._timer = asyncio.get_running_loop().create_task(self._after_wait())
+            loop = asyncio.get_running_loop()
+            self._timers[main] = loop.create_task(self._after_wait(main))
 
-    async def _after_wait(self) -> None:
+    def _gathering(self, main: str) -> bool:
+        timer = self._timers.get(main)
+        return timer is not None and not timer.done()
+
+    async def _after_wait(self, main: str) -> None:
         await asyncio.sleep(REPORT_WAIT)
-        self._timer = None
-        if not self.main.enabled or not self.store.reports_wait():
-            return  # hidden: they wait until it is shown again
-        await self.hub.after_turn(self.main.session().id)
+        self._timers.pop(main, None)
+        if not self.main.awake(main) or not self.store.reports_wait(main):
+            return  # hidden or archived: they wait until it is shown again
+        await self.hub.after_turn(main)
 
     def start_reports(self, session_id: str) -> bool:
         """In the idle orchestrator: one turn that tells everything that came back. False when
         nothing waits, when it is hidden, or when it had its 10 turns this hour (then it goes
         with the owner's next message there)."""
-        if not self.main.owns(session_id) or not self.main.enabled:
+        if not self.main.awake(session_id):
             return False
-        if not self.store.reports_wait():
-            return False
-        if self._timer is not None and not self._timer.done():
-            return False  # more may come in a moment: the timer starts it
-        rows = self.store.reports()
+        rows = self.store.reports(session_id)
+        if not rows or self._gathering(session_id):
+            return False  # nothing, or more may come in a moment: the timer starts it
         text, told, tainted = self._report(rows)
         if not told:  # answered or deleted meanwhile: nothing is news any more
             self.store.drop_reports(r["id"] for r in rows)
             return False
         if not self.runtime.processes.may_notify(session_id):
             return False
-        self._telling = [r["id"] for r in rows]
+        self._telling[session_id] = [r["id"] for r in rows]
         self.hub.start(
             session_id,
             f"{text}\n\n{t('orchestration.report_ask')}",
@@ -382,20 +601,20 @@ class Crew:
         )
         return True
 
-    def for_owner(self) -> tuple[str, bool] | None:
+    def for_owner(self, main: str) -> tuple[str, bool] | None:
         """What came back and was not told yet, for the owner's own next message in the
         orchestrator (a note before it): (the note, whether it carries outside content)."""
-        rows = self.store.reports()
+        rows = self.store.reports(main)
         if not rows:
             return None
-        self._telling = [r["id"] for r in rows]
+        self._telling[main] = [r["id"] for r in rows]
         text, told, tainted = self._report(rows)
         return (text, tainted) if told else None
 
-    def told(self) -> None:
+    def told(self, main: str) -> None:
         """The turn in the orchestrator that told the waiting reports is over. One that Gary's
         stop cut off tells them again after the start."""
-        ids, self._telling = self._telling, []
+        ids = self._telling.pop(main, [])
         if not self.hub.closing:
             self.store.drop_reports(ids)
 
@@ -507,13 +726,19 @@ class Crew:
     # the right panel ----------------------------------------------------------------------------
 
     def entry(self, session: Session) -> dict[str, Any]:
-        state, waiting_on, status = self._state(session)
+        """A session as the panel shows it, or any chat (``read``)."""
+        member = self.store.member(session.id)
         unread = self.store.unread([session.id])
+        state, waiting_on, status = self._state(session, member, unread)
+        resolved_by = None
+        if state == RESOLVED and member is not None:
+            resolved_by = member.resolved_by or BY_TIME
         return {
             "id": session.id,
             "title": session.title,
             "agent": self.runtime.config.agent(session.profile).id,
-            "made_by": MADE_BY if self.made(session.id) else "owner",
+            "model": session.model,
+            "made_by": MADE_BY if member is not None else "owner",
             "state": state,
             "waiting_on": waiting_on,
             "status": status,
@@ -521,7 +746,40 @@ class Crew:
             "queued": self.store.queued_sends(session.id).get(session.id, 0),
             "unread": session.id in unread,
             "unread_error": unread.get(session.id, False),
+            "resolved_by": resolved_by,
         }
+
+    def states(self, main: str) -> dict[str, str]:
+        """The state of every session of an orchestrator, without looking into each: waiting (on
+        the owner; one that failed waits until he has seen it), working, resolved or idle."""
+        members = self.store.members(main)
+        unread = self.store.unread(m.id for m in members)
+        queued = self.store.queued_sends() if members else {}
+        return {m.id: self._group(m.id, m, unread, queued) for m in members}
+
+    def _group(
+        self,
+        session_id: str,
+        member: Member | None,
+        unread: dict[str, bool],
+        queued: dict[str, int],
+    ) -> str:
+        if self._waits(session_id):
+            return WAITING
+        if (
+            self._busy(session_id)
+            or self.hub.delegations.of_session(session_id)
+            or queued.get(session_id)
+        ):
+            return WORKING
+        if member is None:
+            return IDLE
+        if unread.get(session_id):
+            return WAITING
+        active = max(member.updated_at, member.reopened_at)
+        if member.resolved_at is not None or active < time.time() - RESOLVE_AFTER:
+            return RESOLVED
+        return IDLE
 
     def waiting_on(self, session_id: str) -> str | None:
         """What any chat waits for from the owner, for the lists: approval or question (a value it
@@ -544,55 +802,89 @@ class Crew:
         ]
         return waits
 
-    def _state(self, session: Session) -> tuple[str, str | None, str]:
+    def _state(
+        self, session: Session, member: Member | None, unread: dict[str, bool]
+    ) -> tuple[str, str | None, str]:
+        """(the group, what it waits for from the owner, one line on it)."""
         session_id = session.id
-        turn = self.hub.running(session_id)
+        queued = self.store.queued_sends(session_id)
+        state = self._group(session_id, member, unread, queued)
         waits = self._waits(session_id)
         if waits:
             kind, what = waits[0]
-            return WAITING, kind, _line(t(f"orchestration.status_{kind}", what=what))
-        children = self.hub.delegations.of_session(session_id)
-        if turn is not None or self._busy(session_id) or children:
-            return WORKING, None, _line(_doing(turn))
-        queued = self.store.queued_sends(session_id).get(session_id, 0)
-        if queued:
-            return WORKING, None, t("orchestration.status_queued", count=queued)
+            return state, kind, _line(t(f"orchestration.status_{kind}", what=what))
+        if state == WORKING:
+            turn = self.hub.running(session_id)
+            waiting = queued.get(session_id, 0)
+            busy = turn or self._busy(session_id) or self.hub.delegations.of_session(session_id)
+            if waiting and not busy:
+                return state, None, t("orchestration.status_queued", count=waiting)
+            return state, None, _line(_doing(turn))
         if self.store.last_notice(session_id) == "restarted":
-            return IDLE, None, t("orchestration.status_restarted")
-        answers = self.store.answers(session_id, 0, 1)
+            return state, None, t("orchestration.status_restarted")
         if self.store.ended_in_error(session_id):
-            return IDLE, None, t("orchestration.status_failed")
-        answer = answers[0] if answers else ""
-        # its first line, or more of it when that is only a mark (a fence, a rule)
-        line = plain_line(_line(answer, 4000), STATUS_CHARS) or plain_line(answer, STATUS_CHARS)
-        return IDLE, None, line or t("orchestration.status_empty")
+            return state, None, t("orchestration.status_failed")
+        return state, None, self._said(session_id) or t("orchestration.status_empty")
 
-    def panel(self, limit: int = 50) -> dict[str, list[dict[str, Any]]]:
-        groups: dict[str, list[dict[str, Any]]] = {WAITING: [], WORKING: [], IDLE: []}
-        for session in self.store.made_sessions(limit):
-            entry = self.entry(session)
-            groups[entry["state"]].append(entry)
-        return groups
+    def _said(self, session_id: str) -> str:
+        """The first line of the last answer, or more of it when that is only a mark (a fence, a
+        rule), as plain text."""
+        answers = self.store.answers(session_id, 0, 1)
+        answer = answers[0] if answers else ""
+        return plain_line(_line(answer, 4000), STATUS_CHARS) or plain_line(answer, STATUS_CHARS)
+
+    def doing(self, main: str) -> tuple[str | None, str]:
+        """An orchestrator itself, for the list of them: what it waits for from the owner, and
+        what it does now or the first line of its last answer."""
+        waits = self._waits(main)
+        if waits:
+            kind, what = waits[0]
+            return kind, _line(t(f"orchestration.status_{kind}", what=what))
+        turn = self.hub.running(main)
+        if turn is not None or self._busy(main):
+            return None, _line(_doing(turn))
+        if self.store.ended_in_error(main):
+            return None, t("orchestration.status_failed")
+        return None, self._said(main)
+
+    def panel(self, main: str, limit: int = 50) -> dict[str, list[dict[str, Any]]]:
+        """The sessions of an orchestrator by state, the last active first, and the artifacts
+        they made. ``limit``: of the resolved ones; the others are all there."""
+        groups: dict[str, list[dict[str, Any]]] = {
+            WAITING: [],
+            WORKING: [],
+            IDLE: [],
+            RESOLVED: [],
+        }
+        states = self.states(main)
+        ids = [sid for sid, state in states.items() if state != RESOLVED][:MAX_OPEN]
+        ids += [sid for sid, state in states.items() if state == RESOLVED][:limit]
+        for session_id in ids:
+            session = self.store.get_session(session_id)
+            if session is not None:
+                entry = self.entry(session)
+                groups[entry["state"]].append(entry)
+        return {**groups, "artifacts": self.store.made_artifacts(main)}
 
     def changed(self, session_id: str) -> None:
-        """One of its sessions changed: the clients that watch the orchestrator get the panel
+        """A session changed: the clients that watch the orchestrator that made it get its panel
         again (changes close together are sent once)."""
-        if not self.made(session_id) or self._panel_due:
+        main = self.main_of(session_id)
+        if main is None or main in self._panel_due:
             return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        self._panel_due = True
-        loop.call_later(PANEL_WAIT, self._send_panel)
+        self._panel_due.add(main)
+        loop.call_later(PANEL_WAIT, self._send_panel, main)
 
-    def _send_panel(self) -> None:
-        self._panel_due = False
-        main = self.store.orchestrator_id()
-        if main is None or not self.hub.watchers.get(main):
+    def _send_panel(self, main: str) -> None:
+        self._panel_due.discard(main)
+        if not self.hub.watchers.get(main):
             return
         with contextlib.suppress(Exception):  # a broken panel must never break a turn
-            self.hub.tell(main, {"type": "orchestrator_sessions", **self.panel()})
+            self.hub.tell(main, {"type": "orchestrator_sessions", **self.panel(main)})
 
     @staticmethod
     def _state_word(state: str) -> str:

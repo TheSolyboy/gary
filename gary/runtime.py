@@ -101,7 +101,6 @@ class Runtime:
             self.tools.register(SUGGEST)
         # [orchestrator] enabled: shown everywhere, and the jobs tool (which jobs report to it)
         self.store.hide_orchestrator = not config.orchestrator.enabled
-        self.store.name_orchestrator(config.agent(DEFAULT_AGENT).name)
         if config.orchestrator.enabled:
             self.tools.register(JOBS)
         # Background processes started from any of this Gary's sessions.
@@ -245,9 +244,9 @@ class Runtime:
         return built
 
     def agent_of(self, session: Any) -> Agent:
-        """The agent that runs a session's turns: the orchestrator's own for the orchestrator,
+        """The agent that runs a session's turns: the orchestrators' own for an orchestrator,
         else the one its profile names."""
-        if session is not None and session.id == self.store.orchestrator_id():
+        if session is not None and self.store.is_orchestrator(session.id):
             return self.orchestrator_agent
         return self.agent_for(session.profile if session is not None else None)
 
@@ -393,7 +392,6 @@ class Runtime:
             self.tools.unregister(SUGGEST.name)
         # [orchestrator] enabled likewise for the jobs tool, and for whether it is in the lists
         self.store.hide_orchestrator = not config.orchestrator.enabled
-        self.store.name_orchestrator(config.agent(DEFAULT_AGENT).name)  # Gary renamed
         if config.orchestrator.enabled and self.tools.get(JOBS.name) is None:
             self.tools.register(JOBS)
         elif not config.orchestrator.enabled and self.tools.get(JOBS.name) is not None:

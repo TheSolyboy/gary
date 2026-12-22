@@ -1,12 +1,12 @@
 """The ``jobs`` tool: Gary looks at his scheduled jobs, says where one delivers, and makes one.
 
-A job delivers to the main thread (the orchestrator, docs/design/orchestrator.md), to its own
-chat in the Inbox, or nowhere (kept on the job). A job made here is a prompt, on a schedule or
-once (a reminder), and it is the agent's: its prompt never counts as the owner's words
-(docs/design/security.md). ``gary jobs add`` can't do it for Gary, since a command he runs can't
-open the database. Changing and deleting jobs stays in the apps and ``gary jobs``. The tool is
-there while the orchestrator is on, for Gary himself in a chat: a job's run and other agents
-can't use it.
+A job delivers to an orchestrator (docs/design/orchestrator.md), to its own chat in the Inbox, or
+nowhere (kept on the job). In an orchestrator ``main`` is that one, and the default; in any chat
+one is named by its name. A job made here is a prompt, on a schedule or once (a reminder), and it
+is the agent's: its prompt never counts as the owner's words (docs/design/security.md). ``gary jobs
+add`` can't do it for Gary, since a command he runs can't open the database. Changing and deleting
+jobs stays in the apps and ``gary jobs``. The tool is there while the orchestrators are on, for Gary
+himself in a chat: a job's run and other agents can't use it.
 """
 
 from __future__ import annotations
@@ -21,10 +21,37 @@ from gary.tools.base import Tool, ToolContext, ToolResult
 JOBS_TOOL = "jobs"
 ACTIONS = ("list", "deliver", "add")
 PLACES = {
-    "main": "the main thread",
     "inbox": "its chat in the Inbox",
     "silent": "nowhere (kept on the job; a failure goes to the Inbox)",
 }
+
+
+MAIN = "main"
+
+
+def _place(to: Any, ctx: ToolContext) -> tuple[str, str | None] | ToolResult:
+    """(deliver, the orchestrator's id) of ``to``: main, inbox, silent or an orchestrator's
+    name; not given, this orchestrator, or the Inbox in any other chat."""
+    here = ctx.store.is_orchestrator(ctx.session_id)
+    to = " ".join(str(to or (MAIN if here else "inbox")).split())
+    if to in PLACES:
+        return to, None
+    if to == MAIN and here:
+        return MAIN, ctx.session_id
+    found = ctx.store.orchestrator_named(to)
+    if found is not None and not found.archived:
+        return MAIN, found.id
+    names = [row.name for row in ctx.store.orchestrators()]
+    known = ", ".join([*([MAIN] if here else []), *PLACES, *names])
+    return ToolResult(f"to must be one of {known}", is_error=True)
+
+
+def _told(job: Any, ctx: ToolContext) -> str:
+    """Where a job delivers, in words."""
+    if job.deliver != MAIN:
+        return PLACES[job.deliver]
+    here = "this orchestrator" if job.deliver_to == ctx.session_id else "the orchestrator"
+    return f"{here} ({job.deliver_name})"
 
 
 def _when(timestamp: float | None, zone: str = "") -> str:
@@ -47,13 +74,13 @@ def _add(args: dict[str, Any], ctx: ToolContext, jobs: Any) -> ToolResult:
 
     name, prompt = str(args.get("name") or "").strip(), str(args.get("prompt") or "").strip()
     schedule, at = str(args.get("schedule") or "").strip(), str(args.get("at") or "").strip()
-    place = args.get("to") or "main"
     if not name or not prompt or bool(schedule) == bool(at):
         return ToolResult(
             "add needs a name, a prompt, and either a schedule or at, not both.", is_error=True
         )
-    if place not in PLACES:
-        return ToolResult(f"to must be one of {', '.join(PLACES)}", is_error=True)
+    place = _place(args.get("to"), ctx)
+    if isinstance(place, ToolResult):
+        return place
     once_at = None
     if at:
         try:
@@ -73,7 +100,8 @@ def _add(args: dict[str, Any], ctx: ToolContext, jobs: Any) -> ToolResult:
             prompt=prompt,
             schedule=schedule,
             once_at=once_at,
-            deliver=place,
+            deliver=place[0],
+            deliver_to=place[1],
             cwd=str(ctx.cwd),
             created_by="agent",
         )
@@ -82,7 +110,7 @@ def _add(args: dict[str, Any], ctx: ToolContext, jobs: Any) -> ToolResult:
     return ToolResult(
         f'Made the job "{job.name}" ({job.id}). It runs '
         f"{'once, ' if job.once else ''}next {_when(job.next_run_at, jobs.default_zone)}, and "
-        f"delivers to {PLACES[str(place)]}. Tell the user."
+        f"delivers to {_told(job, ctx)}. Tell the user."
     )
 
 
@@ -100,10 +128,11 @@ async def _run(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         lines = []
         for job in jobs.every():
             run = last.get(job.id)
+            where = _told(job, ctx) if job.deliver == MAIN else job.deliver
             lines.append(
                 f"- {job.id}: {job.name} · {job.kind} · "
                 f"{'once' if job.once else job.schedule} · {'on' if job.enabled else 'off'} · "
-                f"next {_when(job.next_run_at, zone)} · delivers to {job.deliver} · last run "
+                f"next {_when(job.next_run_at, zone)} · delivers to {where} · last run "
                 f"{_when(job.last_run_at, zone)}"
                 + (f" ({run.status}{', ' + run.note if run.note else ''})" if run else "")
             )
@@ -112,16 +141,18 @@ async def _run(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         return _add(args, ctx, jobs)
     if action != "deliver":
         return ToolResult(f"action must be one of {', '.join(ACTIONS)}", is_error=True)
-    place = args.get("to")
-    if place not in PLACES:
-        return ToolResult(f"to must be one of {', '.join(PLACES)}", is_error=True)
+    if not args.get("to"):
+        return ToolResult("deliver needs to: where the job's results go.", is_error=True)
+    place = _place(args.get("to"), ctx)
+    if isinstance(place, ToolResult):
+        return place
     job = jobs.get(str(args.get("job") or ""))
     if job is None:
         known = ", ".join(j.id for j in jobs.every()) or "none"
         return ToolResult(f"There is no job with that id. Jobs: {known}", is_error=True)
-    jobs.update(job.id, deliver=place)
+    changed = jobs.update(job.id, deliver=place[0], deliver_to=place[1])
     return ToolResult(
-        f'"{job.name}" now delivers to {PLACES[str(place)]} (before: {PLACES[job.deliver]}). '
+        f'"{job.name}" now delivers to {_told(changed, ctx)} (before: {_told(job, ctx)}). '
         "Tell the user."
     )
 
@@ -138,7 +169,7 @@ JOBS = Tool(
     name=JOBS_TOOL,
     description=(
         "Your scheduled jobs. list: all, with schedule, delivery and last run. deliver: where one "
-        "job's results go: main (this Gary's main thread), inbox or silent (kept on the job), when "
+        "job's results go: main (this orchestrator), an orchestrator's name, inbox or silent, when "
         "the user says or implies it. add: a new job (a prompt run in a chat of its own, nobody "
         "there), on a schedule or once with at, which is how to remind the user; only when asked. "
         "Tell the user what you changed."
@@ -150,8 +181,8 @@ JOBS = Tool(
             "job": {"type": "string", "description": "deliver: the job's id, from list."},
             "to": {
                 "type": "string",
-                "enum": list(PLACES),
-                "description": "deliver, add: where. add: main unless said.",
+                "description": "deliver, add: main, inbox, silent or an orchestrator's name. "
+                "add: main in an orchestrator, else inbox.",
             },
             "name": {"type": "string", "description": "add: a short name."},
             "prompt": {

@@ -41,9 +41,9 @@ CONTEXT = MenuContext(
 def test_a_slash_alone_lists_every_command_in_order():
     rows = commands.menu("/", CONTEXT)
     assert names(rows) == [
-        "/help", "/new", "/model", "/effort", "/agent", "/resume", "/compress", "/fork", "/usage",
-        "/sessions", "/memory-view", "/processes", "/trust", "/vault", "/computer", "/artifacts",
-        "/exit",
+        "/help", "/new", "/model", "/effort", "/agent", "/orchestrator", "/resume", "/compress",
+        "/fork", "/usage", "/sessions", "/memory-view", "/processes", "/trust", "/vault",
+        "/computer", "/artifacts", "/exit",
     ]  # fmt: skip
     assert all(row.kind == COMMAND and row.about for row in rows)
     assert commands.menu_kind("/") == COMMAND

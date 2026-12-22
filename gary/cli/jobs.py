@@ -81,8 +81,9 @@ def _parser() -> argparse.ArgumentParser:
     where = add.add_mutually_exclusive_group()
     where.add_argument("--silent", action="store_true", help="keep answers on the job only")
     where.add_argument(
-        "--main", action="store_true", help="give answers to Gary's main thread, the orchestrator"
+        "--main", action="store_true", help="give answers to the orchestrator used last"
     )
+    where.add_argument("--to", metavar="NAME", help="give answers to the orchestrator NAME")
     add.add_argument("--push", action=argparse.BooleanOptionalAction, default=True)
     add.add_argument("--continue", action="store_true", dest="continue_session")
     add.add_argument("--paused", action="store_true")
@@ -128,7 +129,12 @@ def jobs_command(argv: list[str]) -> int:
                     timezone=args.timezone,
                     skills=args.skills,
                     effort=args.effort,
-                    deliver="silent" if args.silent else "main" if args.main else "inbox",
+                    deliver="silent"
+                    if args.silent
+                    else "main"
+                    if args.main or args.to
+                    else "inbox",
+                    deliver_to=args.to,
                     push=args.push,
                     continue_session=args.continue_session,
                     enabled=not args.paused,

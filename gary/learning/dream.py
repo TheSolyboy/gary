@@ -190,8 +190,8 @@ def session_lines(store: Store, session: Session, since: float, until: float) ->
                 if message["role"] == "user":
                     if text.startswith(("[Memories from", "[Context compaction]")):
                         continue
-                    # the orchestrator's words in a session it made teach nothing about the user
-                    who = "main thread, not the user" if message["ours"] else "user"
+                    # an orchestrator's words in a session it made teach nothing about the user
+                    who = "orchestrator, not the user" if message["ours"] else "user"
                     lines.append(f"[{who} msg {message['id']}] {_clip(text, USER_CHARS)}")
                 else:
                     lines.append(f"[agent] {_clip(text, ANSWER_CHARS)}")

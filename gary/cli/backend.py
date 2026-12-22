@@ -77,14 +77,27 @@ class LocalBackend:
         return session
 
     async def find_session(self, ref: str | None) -> Session | None:
-        return self.store.latest_session() if ref is None else self.store.resolve_session(ref)
+        return self.store.latest_session() if ref is None else self.store.find_session(ref)
 
     async def list_sessions(self, limit: int) -> list[Session]:
         return self.store.list_sessions(limit)
 
-    async def made_sessions(self) -> set[str]:
-        """The sessions the orchestrator made."""
-        return self.store.made_ids()
+    async def made_sessions(self) -> dict[str, str]:
+        """Those in the last list that an orchestrator made, with its name: none are in it."""
+        return {}
+
+    async def orchestrators(self) -> list[dict[str, Any]]:
+        from gary.cli.main import stored_orchestrators
+
+        return stored_orchestrators(self.store) if self.config.orchestrator.enabled else []
+
+    async def create_orchestrator(self, name: str) -> Session:
+        from gary.cli.main import new_orchestrator
+
+        row = new_orchestrator(self.config, self.store, {"name": name})
+        session = self.store.get_session(row.id)
+        assert session is not None
+        return session
 
     async def message_count(self, session_id: str) -> int:
         return self.store.message_count(session_id)
@@ -445,7 +458,7 @@ class RemoteBackend:
         self.base_url = base_url
         self.memory_bank: str | None = None  # another agent's own bank, see LocalBackend
         self._httpx = httpx2
-        self._made: set[str] = set()
+        self._made: dict[str, str] = {}
         self._client = httpx2.AsyncClient(
             base_url=base_url,
             headers={"Authorization": f"Bearer {token}"},
@@ -495,20 +508,42 @@ class RemoteBackend:
         return self._session(await self._json("POST", "/v1/sessions", json=body))
 
     async def find_session(self, ref: str | None) -> Session | None:
+        from urllib.parse import quote
+
         try:
-            return self._session(await self._json("GET", f"/v1/sessions/{ref or 'latest'}"))
+            path = quote(ref, safe="") if ref else "latest"
+            return self._session(await self._json("GET", f"/v1/sessions/{path}"))
         except ConfigError:
-            return None
+            pass
+        wanted = " ".join((ref or "").split()).casefold()
+        for one in await self.orchestrators() if wanted else []:  # one goes by its name too
+            if one["name"].casefold() == wanted:
+                return self._session(await self._json("GET", f"/v1/sessions/{one['id']}"))
+        return None
 
     async def list_sessions(self, limit: int) -> list[Session]:
         data = await self._json("GET", "/v1/sessions", params={"limit": limit})
-        # `made_by` is new in API 38: before it the orchestrator made none
-        self._made = {s["id"] for s in data["sessions"] if s.get("made_by") == "orchestrator"}
+        # a daemon below API 40 has the orchestrator's sessions among the chats
+        self._made = {
+            s["id"]: (s.get("orchestrator_ref") or {}).get("name") or "Gary"
+            for s in data["sessions"]
+            if s.get("made_by") == "orchestrator"
+        }
         return [self._session(item) for item in data["sessions"]]
 
-    async def made_sessions(self) -> set[str]:
-        """The sessions in the last list that the orchestrator made."""
+    async def made_sessions(self) -> dict[str, str]:
+        """The sessions in the last list that an orchestrator made, with its name."""
         return self._made
+
+    async def orchestrators(self) -> list[dict[str, Any]]:
+        try:
+            return list((await self._json("GET", "/v1/orchestrators"))["orchestrators"])
+        except ConfigError:
+            return []  # a daemon below API 40
+
+    async def create_orchestrator(self, name: str) -> Session:
+        made = await self._json("POST", "/v1/orchestrators", json={"name": name})
+        return self._session(await self._json("GET", f"/v1/sessions/{made['id']}"))
 
     async def message_count(self, session_id: str) -> int:
         return int((await self._json("GET", f"/v1/sessions/{session_id}"))["message_count"])

@@ -222,14 +222,54 @@ UNSEEN_ERROR = (
     "COALESCE(e.error AND e.ended_at > COALESCE(sessions.seen_at, 0)"
     " AND e.ended_at >= COALESCE(sessions.delivered_at, 0), 0)"
 )
-# The orchestrator (docs/design/orchestrator.md): Gary's one standing chat.
-IS_MAIN = "sessions.id IN (SELECT session_id FROM orchestrator)"
+# The orchestrators (docs/design/orchestrator.md), and the sessions they made: neither is among
+# the chats.
+IS_MAIN = "sessions.id IN (SELECT session_id FROM orchestrators)"
+IS_MADE = "sessions.id IN (SELECT session_id FROM orchestrator_members)"
+AMONG_CHATS = f"NOT ({IS_MAIN}) AND NOT ({IS_MADE})"
+
+
+@dataclass(frozen=True)
+class OrchestratorRow:
+    """What makes a session an orchestrator: its settings, and its state."""
+
+    id: str
+    name: str
+    instructions: str
+    folder: str | None
+    session_model: str | None  # None: Auto, the orchestrator picks for each piece of work
+    session_effort: str | None
+    created_at: float
+    used_at: float  # when a person last used it
+    compacted_through: int  # the newest message when it was last compacted while idle
+    archived_at: float | None
+
+    @property
+    def archived(self) -> bool:
+        return self.archived_at is not None
+
+
+@dataclass(frozen=True)
+class Member:
+    """A session an orchestrator made."""
+
+    id: str
+    main: str  # the orchestrator's id
+    updated_at: float
+    resolved_at: float | None
+    resolved_by: str | None
+    reopened_at: float
+
+
+def _orchestrator_row(row: sqlite3.Row) -> OrchestratorRow:
+    data = dict(row)
+    return OrchestratorRow(id=data.pop("session_id"), **data)
 
 
 class Store:
     def __init__(self, path: Path | str) -> None:
         self.conn: sqlite3.Connection = connect(path)
-        # [orchestrator] enabled = false: it is in no list, search or "latest" (Runtime sets it)
+        # [orchestrator] enabled = false: they are in no search either (Runtime sets it)
         self.hide_orchestrator = False
 
     def close(self) -> None:
@@ -272,29 +312,37 @@ class Store:
         ).fetchall()
         return _session(rows[0]) if len(rows) == 1 else None
 
+    def find_session(self, ref: str) -> Session | None:
+        """``resolve_session``, or the orchestrator with that name (the terminal)."""
+        found = self.resolve_session(ref)
+        if found is None and not self.hide_orchestrator:
+            row = self.orchestrator_named(ref)
+            found = self.get_session(row.id) if row is not None else None
+        return found
+
     def latest_session(self, profile: str | None = None) -> Session | None:
         if profile is None:
             row = self.conn.execute(
-                f"SELECT * FROM sessions WHERE {HAS_MESSAGES} AND {TOP_LEVEL} AND {self._shown()}"
+                f"SELECT * FROM sessions WHERE {HAS_MESSAGES} AND {TOP_LEVEL} AND {AMONG_CHATS}"
                 " ORDER BY updated_at DESC, rowid DESC LIMIT 1"
             ).fetchone()
         else:
             row = self.conn.execute(
                 f"SELECT * FROM sessions WHERE profile = ? AND {HAS_MESSAGES} AND {TOP_LEVEL}"
-                f" AND {self._shown()}"
+                f" AND {AMONG_CHATS}"
                 " ORDER BY updated_at DESC, rowid DESC LIMIT 1",
                 (profile,),
             ).fetchone()
         return _session(row) if row else None
 
     def list_sessions(self, limit: int = 20) -> list[Session]:
-        """The orchestrator first, then the sessions that have something in them: the pinned
-        ones (last pinned first), then the newest. A session is made when a chat opens, so one
-        nobody wrote in stays out of every list until its first message (the orchestrator, which
-        stands, is there from the start)."""
+        """The chats that have something in them: the pinned ones (last pinned first), then the
+        newest. A session is made when a chat opens, so one nobody wrote in stays out of every
+        list until its first message. The orchestrators and the sessions they made are not among
+        the chats (``orchestrators``, ``members``)."""
         rows = self.conn.execute(
-            f"SELECT * FROM sessions WHERE ({HAS_MESSAGES} OR {IS_MAIN}) AND {LISTED}"
-            f" AND {self._shown()} ORDER BY {IS_MAIN} DESC,"
+            f"SELECT * FROM sessions WHERE {HAS_MESSAGES} AND {LISTED}"
+            f" AND {AMONG_CHATS} ORDER BY"
             " pinned_at IS NULL, pinned_at DESC, updated_at DESC, rowid DESC LIMIT ?",
             (limit,),
         ).fetchall()
@@ -474,42 +522,173 @@ class Store:
                 self.conn.execute("DELETE FROM sessions WHERE id = ?", (sid,))
         return ids
 
-    # the orchestrator (docs/design/orchestrator.md) --------------------------------------------
+    # the orchestrators (docs/design/orchestrator.md) -------------------------------------------
 
     def _shown(self) -> str:
-        return f"NOT ({IS_MAIN})" if self.hide_orchestrator else "1"
+        """For a search, which finds the orchestrators and their sessions too."""
+        return AMONG_CHATS if self.hide_orchestrator else "1"
 
-    def orchestrator_id(self) -> str | None:
-        row = self.conn.execute("SELECT session_id FROM orchestrator").fetchone()
-        return str(row[0]) if row else None
-
-    def orchestrator(self, *, model: str, profile: str, title: str) -> Session:
-        """The orchestrator's chat; made when there is none (the first time, or after the owner
-        deleted it). Never more than one: the table has room for one row."""
-        found = self.orchestrator_id()
-        session = self.get_session(found) if found else None
-        if session is not None:
-            return session
-        made = self.create_session(model=model, profile=profile)
-        self.set_title(made.id, title)
-        self.conn.execute(
-            "INSERT INTO orchestrator (one, session_id, created_at, used_at) VALUES (1, ?, ?, ?)",
-            (made.id, made.created_at, made.created_at),
+    def orchestrators(self, *, archived: bool = False) -> list[OrchestratorRow]:
+        """The one used last first; with ``archived``, those too."""
+        where = "" if archived else "WHERE archived_at IS NULL"
+        rows = self.conn.execute(
+            f"SELECT * FROM orchestrators {where} ORDER BY used_at DESC, rowid DESC"
         )
-        return self.get_session(made.id) or made
+        return [_orchestrator_row(r) for r in rows]
 
-    def orchestrator_used(self, at: float | None = None) -> None:
+    def orchestrator(self, session_id: str) -> OrchestratorRow | None:
+        row = self.conn.execute(
+            "SELECT * FROM orchestrators WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        return _orchestrator_row(row) if row else None
+
+    def is_orchestrator(self, session_id: str) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM orchestrators WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        return row is not None
+
+    def orchestrator_named(self, name: str) -> OrchestratorRow | None:
+        """By its name, whatever the case; an archived one too, since names are unique."""
+        wanted = " ".join(name.split()).casefold()
+        return next(
+            (o for o in self.orchestrators(archived=True) if o.name.casefold() == wanted), None
+        )
+
+    def create_orchestrator(
+        self,
+        *,
+        name: str,
+        model: str,
+        profile: str,
+        instructions: str = "",
+        folder: str | None = None,
+        session_model: str | None = None,
+        session_effort: str | None = None,
+    ) -> OrchestratorRow:
+        """A new orchestrator: its chat and its row. The caller checks the fields."""
+        made = self.create_session(model=model, profile=profile, cwd=folder or "")
+        self.set_title(made.id, name)
+        self.conn.execute(
+            "INSERT INTO orchestrators (session_id, name, instructions, folder, session_model,"
+            " session_effort, created_at, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                made.id,
+                name,
+                instructions,
+                folder,
+                session_model,
+                session_effort,
+                made.created_at,
+                made.created_at,
+            ),
+        )
+        self._first_orchestrator()
+        found = self.orchestrator(made.id)
+        assert found is not None
+        return found
+
+    def change_orchestrator(self, session_id: str, **changes: Any) -> None:
+        """Set any of name, instructions, folder, session_model, session_effort, archived_at."""
+        allowed = {
+            "name",
+            "instructions",
+            "folder",
+            "session_model",
+            "session_effort",
+            "archived_at",
+        }
+        assert set(changes) <= allowed
+        if not changes:
+            return
+        self.conn.execute(
+            f"UPDATE orchestrators SET {', '.join(f'{k} = ?' for k in changes)}"
+            " WHERE session_id = ?",
+            (*changes.values(), session_id),
+        )
+        if "name" in changes:
+            self.set_title(session_id, str(changes["name"]))
+        if changes.get("folder"):
+            self.set_cwd(session_id, str(changes["folder"]))
+
+    def _first_orchestrator(self) -> None:
+        """The one an older Gary would find (table ``orchestrator``, room for one row): the
+        first; when it is deleted, the one used last of those that are left."""
+        self.conn.execute(
+            "INSERT OR IGNORE INTO orchestrator"
+            " (one, session_id, created_at, used_at, compacted_through)"
+            " SELECT 1, session_id, created_at, used_at, compacted_through FROM orchestrators"
+            " ORDER BY archived_at IS NOT NULL, used_at DESC LIMIT 1"
+        )
+
+    def adopt_orchestrator(self) -> None:
+        """At start: what an older Gary changed while it ran on this database (a rollback). It
+        knows one orchestrator, may have made it anew, renamed it to the agent's name, started
+        sessions with it and had jobs deliver there."""
+        row = self.conn.execute(
+            "SELECT o.*, s.title FROM orchestrator o JOIN sessions s ON s.id = o.session_id"
+        ).fetchone()
+        if row is not None and not self.is_orchestrator(row["session_id"]):
+            base = name = str(row["title"]).strip() or "Gary"
+            number = 1
+            while self.orchestrator_named(name) is not None:
+                number += 1
+                name = f"{base} {number}"
+            self.conn.execute(
+                "INSERT INTO orchestrators (session_id, name, created_at, used_at,"
+                " compacted_through) VALUES (?, ?, ?, ?, ?)",
+                (
+                    row["session_id"],
+                    name,
+                    row["created_at"],
+                    row["used_at"],
+                    row["compacted_through"],
+                ),
+            )
+        self.conn.execute(  # a job it moved away from its orchestrator
+            "DELETE FROM orchestrator_targets"
+            " WHERE job_id NOT IN (SELECT job_id FROM orchestrator_jobs)"
+        )
+        if row is not None:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO orchestrator_members (session_id, orchestrator_id)"
+                " SELECT session_id, ? FROM orchestrator_sessions WHERE session_id != ?",
+                (row["session_id"], row["session_id"]),
+            )
+            self.conn.execute(
+                "INSERT OR IGNORE INTO orchestrator_targets (job_id, orchestrator_id)"
+                " SELECT job_id, ? FROM orchestrator_jobs",
+                (row["session_id"],),
+            )
+        self._first_orchestrator()
+        self.conn.execute(
+            "UPDATE sessions SET title = (SELECT name FROM orchestrators o"
+            f" WHERE o.session_id = sessions.id) WHERE {IS_MAIN}"
+        )
+
+    def orchestrator_used(self, session_id: str, at: float | None = None) -> None:
         """A person wrote in it, got an answer there or opened it."""
-        self.conn.execute("UPDATE orchestrator SET used_at = ?", (at or time.time(),))
+        for table in ("orchestrators", "orchestrator"):
+            self.conn.execute(
+                f"UPDATE {table} SET used_at = ? WHERE session_id = ?",
+                (at or time.time(), session_id),
+            )
 
-    def orchestrator_state(self) -> tuple[float, int]:
-        """When a person last used it, and the newest message when it was last compacted while
-        idle (0: never)."""
-        row = self.conn.execute("SELECT used_at, compacted_through FROM orchestrator").fetchone()
-        return (float(row[0]), int(row[1])) if row else (0.0, 0)
+    def orchestrator_compacted(self, session_id: str, through: int) -> None:
+        for table in ("orchestrators", "orchestrator"):
+            self.conn.execute(
+                f"UPDATE {table} SET compacted_through = ? WHERE session_id = ?",
+                (through, session_id),
+            )
 
-    def orchestrator_compacted(self, through: int) -> None:
-        self.conn.execute("UPDATE orchestrator SET compacted_through = ?", (through,))
+    def forget_orchestrator(self) -> None:
+        """After its session is deleted: jobs that delivered there deliver to the Inbox, also for
+        an older Gary, which gets another of the orchestrators as its one."""
+        self.conn.execute(
+            "DELETE FROM orchestrator_jobs"
+            " WHERE job_id NOT IN (SELECT job_id FROM orchestrator_targets)"
+        )
+        self._first_orchestrator()
 
     def last_message_id(self, session_id: str) -> int:
         row = self.conn.execute(
@@ -549,60 +728,106 @@ class Store:
     def queue_for_orchestrator(self, run_id: int) -> None:
         self.conn.execute("INSERT OR IGNORE INTO orchestrator_queue VALUES (?)", (run_id,))
 
-    def take_for_orchestrator(self) -> list[int]:
-        """The job runs that wait to be told there, oldest first; taken, so each is told once."""
-        rows = self.conn.execute("SELECT run_id FROM orchestrator_queue ORDER BY run_id")
-        ids = [int(row[0]) for row in rows.fetchall()]
+    def _queued_runs(self, session_id: str | None) -> list[int]:
+        """The job runs that wait to be told in this orchestrator, oldest first; None: those
+        whose job delivers to none of them any more."""
+        rows = self.conn.execute(
+            "SELECT q.run_id FROM orchestrator_queue q LEFT JOIN job_runs r ON r.id = q.run_id"
+            " LEFT JOIN orchestrator_targets t ON t.job_id = r.job_id"
+            " WHERE t.orchestrator_id IS ? ORDER BY q.run_id",
+            (session_id,),
+        )
+        return [int(row[0]) for row in rows.fetchall()]
+
+    def take_for_orchestrator(self, session_id: str | None) -> list[int]:
+        """``_queued_runs``, taken, so each is told once."""
+        ids = self._queued_runs(session_id)
         self.conn.executemany(
             "DELETE FROM orchestrator_queue WHERE run_id = ?", [(i,) for i in ids]
         )
         return ids
 
-    def orchestrator_waits(self) -> bool:
-        return self.conn.execute("SELECT 1 FROM orchestrator_queue LIMIT 1").fetchone() is not None
+    def orchestrator_waits(self, session_id: str | None) -> bool:
+        return bool(self._queued_runs(session_id))
 
-    def name_orchestrator(self, name: str) -> None:
-        """The orchestrator carries the agent's own name (Gary's, from the config)."""
+    # the sessions the orchestrators made (gary/orchestration.py) -------------------------------
+
+    def mark_made(self, session_id: str, main: str) -> None:
+        """The orchestrator ``main`` made this session."""
         self.conn.execute(
-            f"UPDATE sessions SET title = ? WHERE {IS_MAIN} AND title != ?", (name, name)
+            "INSERT OR IGNORE INTO orchestrator_sessions (session_id, created_at) VALUES (?, ?)",
+            (session_id, time.time()),
+        )
+        self.conn.execute(
+            "INSERT OR IGNORE INTO orchestrator_members (session_id, orchestrator_id)"
+            " VALUES (?, ?)",
+            (session_id, main),
         )
 
-    # the sessions the orchestrator made (gary/orchestration.py) --------------------------------
-
-    def mark_made(self, session_id: str, by: str = "orchestrator") -> None:
-        self.conn.execute(
-            "INSERT OR IGNORE INTO orchestrator_sessions (session_id, made_by, created_at)"
-            " VALUES (?, ?, ?)",
-            (session_id, by, time.time()),
-        )
-
-    def made_by(self, session_ids: Iterable[str]) -> dict[str, str]:
-        """Who made each of these sessions, for those the owner did not."""
+    def made_by(self, session_ids: Iterable[str]) -> dict[str, tuple[str, str]]:
+        """Which orchestrator made each of these sessions, for those one did: (id, name)."""
         ids = list(dict.fromkeys(session_ids))
-        out: dict[str, str] = {}
+        out: dict[str, tuple[str, str]] = {}
         for start in range(0, len(ids), 500):
             chunk = ids[start : start + 500]
             marks = ",".join("?" * len(chunk))
             rows = self.conn.execute(
-                "SELECT session_id, made_by FROM orchestrator_sessions"
-                f" WHERE session_id IN ({marks})",
+                "SELECT m.session_id, o.session_id, o.name FROM orchestrator_members m"
+                " JOIN orchestrators o ON o.session_id = m.orchestrator_id"
+                f" WHERE m.session_id IN ({marks})",
                 chunk,
             )
-            out.update({str(r[0]): str(r[1]) for r in rows})
+            out.update({str(r[0]): (str(r[1]), str(r[2])) for r in rows})
         return out
 
-    def made_sessions(self, limit: int = 50) -> list[Session]:
-        """The sessions the orchestrator made, the last active first."""
+    def members(self, main: str | None = None) -> list[Member]:
+        """The sessions the orchestrator ``main`` (None: any) made, the last active first."""
+        where, params = ("WHERE m.orchestrator_id = ?", (main,)) if main else ("", ())
         rows = self.conn.execute(
-            "SELECT s.* FROM sessions s JOIN orchestrator_sessions o ON o.session_id = s.id"
-            " ORDER BY s.updated_at DESC, s.rowid DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
-        return [_session(r) for r in rows]
+            "SELECT s.id, m.orchestrator_id, s.updated_at, m.resolved_at, m.resolved_by,"
+            " m.reopened_at FROM orchestrator_members m JOIN sessions s ON s.id = m.session_id"
+            f" {where} ORDER BY s.updated_at DESC, s.rowid DESC",
+            params,
+        )
+        return [Member(*tuple(r)) for r in rows]
 
-    def made_ids(self) -> set[str]:
-        rows = self.conn.execute("SELECT session_id FROM orchestrator_sessions")
-        return {str(r[0]) for r in rows}
+    def member(self, session_id: str) -> Member | None:
+        row = self.conn.execute(
+            "SELECT s.id, m.orchestrator_id, s.updated_at, m.resolved_at, m.resolved_by,"
+            " m.reopened_at FROM orchestrator_members m JOIN sessions s ON s.id = m.session_id"
+            " WHERE m.session_id = ?",
+            (session_id,),
+        ).fetchone()
+        return Member(*tuple(row)) if row else None
+
+    def set_resolved(self, session_id: str, by: str | None) -> None:
+        """``by``: owner or orchestrator; None: it is open again, and the days without activity
+        count from now."""
+        now = time.time()
+        if by is None:
+            self.conn.execute(
+                "UPDATE orchestrator_members SET resolved_at = NULL, resolved_by = NULL,"
+                " reopened_at = ? WHERE session_id = ?",
+                (now, session_id),
+            )
+        else:
+            self.conn.execute(
+                "UPDATE orchestrator_members SET resolved_at = ?, resolved_by = ?"
+                " WHERE session_id = ?",
+                (now, by, session_id),
+            )
+
+    def made_artifacts(self, main: str, limit: int = 12) -> list[dict[str, Any]]:
+        """The artifacts the sessions of an orchestrator made (their subagents' too, under the
+        session), the last changed first."""
+        rows = self.conn.execute(
+            "SELECT a.id, a.title, a.kind, m.session_id AS session, a.updated_at"
+            " FROM artifacts a JOIN sessions s ON s.id = a.session_id"
+            " JOIN orchestrator_members m ON m.session_id = COALESCE(s.parent_id, s.id)"
+            " WHERE m.orchestrator_id = ? ORDER BY a.updated_at DESC, a.rowid DESC LIMIT ?",
+            (main, limit),
+        )
+        return [dict(r) for r in rows]
 
     def queue_send(self, session_id: str, text: str, *, tainted: bool) -> None:
         self.conn.execute(
@@ -656,14 +881,18 @@ class Store:
             (session_id, kind, by, state, after, until, detail, time.time()),
         )
 
-    def reports_wait(self) -> bool:
-        row = self.conn.execute("SELECT 1 FROM orchestrator_reports LIMIT 1").fetchone()
-        return row is not None
+    def reports_wait(self, main: str) -> bool:
+        return bool(self.reports(main))
 
-    def reports(self) -> list[dict[str, Any]]:
-        """What came back from the orchestrator's sessions and was not told yet, oldest first.
+    def reports(self, main: str) -> list[dict[str, Any]]:
+        """What came back from this orchestrator's sessions and was not told yet, oldest first.
         They stay until ``drop_reports``, so a restart in the turn that tells them loses none."""
-        rows = self.conn.execute("SELECT * FROM orchestrator_reports ORDER BY id").fetchall()
+        rows = self.conn.execute(
+            "SELECT r.* FROM orchestrator_reports r"
+            " JOIN orchestrator_members m ON m.session_id = r.session_id"
+            " WHERE m.orchestrator_id = ? ORDER BY r.id",
+            (main,),
+        ).fetchall()
         return [dict(r) for r in rows]
 
     def drop_reports(self, ids: Iterable[int]) -> None:
@@ -684,7 +913,7 @@ class Store:
     def answers(self, session_id: str, after: int = 0, limit: int = 1, until: int = 0) -> list[str]:
         """The texts of the newest ``limit`` messages Gary wrote after message ``after`` and up
         to ``until`` (0: the last), those with text, oldest first. A note a client draws (a
-        restart's) is not an answer."""
+        restart's) is not an answer, nor is a turn he said nothing in."""
         rows = self.conn.execute(
             "SELECT content, meta FROM messages WHERE session_id = ? AND id > ?"
             " AND (? = 0 OR id <= ?) AND role = 'assistant' ORDER BY id DESC",
@@ -694,7 +923,7 @@ class Store:
         for row in rows:
             if len(out) >= limit:
                 break
-            if row["meta"] and '"notice"' in row["meta"]:
+            if row["meta"] and ('"notice"' in row["meta"] or '"silent"' in row["meta"]):
                 continue
             blocks = json.loads(row["content"])
             text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
@@ -1469,9 +1698,9 @@ class Store:
 
     def owner_words(self, session_id: str, limit: int = 20) -> list[dict[str, Any]]:
         """The messages a human typed in this session and its parents (a subagent works for
-        its parent's owner, and a session the orchestrator made for the orchestrator's), newest
+        its parent's owner, and a session an orchestrator made for the owner of that one), newest
         ``limit``, oldest first. What the orchestrator itself wrote there has no speaker and is
-        never here. Each is ``{id, at, speaker, text,
+        never here, nor are its instructions. Each is ``{id, at, speaker, text,
         answered}``; ``answered`` is Gary's text right before it in the same session (what the
         human was replying to), or None. A job's prompt counts only when a human created the
         job. Tool results, text Gary added and turns no human started are never here."""
@@ -1483,8 +1712,8 @@ class Store:
                 "SELECT parent_id FROM sessions WHERE id = ?", (current,)
             ).fetchone()
             above = row["parent_id"] if row else None
-            if above is None and current in self.made_by([current]):
-                above = self.orchestrator_id()
+            if above is None:
+                above = self.made_by([current]).get(current, (None, ""))[0]
             current = above
         marks = ",".join("?" for _ in chain)
         rows = self.conn.execute(

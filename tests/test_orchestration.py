@@ -24,7 +24,7 @@ from tests.test_serve_agentic import _slow, _watch
 
 __all__ = ["provider", "pushes", "start"]  # fixtures
 
-MAIN = "## This is the main thread"  # in the orchestrator's system prompt
+MAIN = "## You are an orchestrator"  # in the orchestrator's system prompt
 MADE = "## Who writes here"  # in the system prompt of a session it made
 WORK_TOOLS = {
     "terminal",
@@ -78,7 +78,13 @@ def started_id(request: dict[str, Any]) -> str:
 
 
 def made(api) -> list[dict[str, Any]]:
-    return [s for s in listed(api) if s.get("made_by") == "orchestrator"]
+    """The sessions the orchestrators made, as each says of itself: they are in no list."""
+    found = []
+    for one in api.get("/v1/orchestrators").json()["orchestrators"]:
+        panel = api.get(f"/v1/orchestrators/{one['id']}/sessions").json()
+        for state in ("waiting", "working", "idle", "resolved"):
+            found += [api.get(f"/v1/sessions/{e['id']}").json() for e in panel[state]]
+    return found
 
 
 def one_made(api) -> dict[str, Any]:
@@ -123,16 +129,17 @@ def reported(api, main: str, count: int = 1) -> list[dict[str, Any]]:
 # its name and its tools -------------------------------------------------------------------------
 
 
-def test_it_is_shown_under_the_agents_own_name(start, provider):
+def test_it_keeps_the_name_the_owner_gave_it(start, provider):
     api = start()
-    main = main_id(api)
-    assert listed(api)[0]["title"] == "Gary"
-    assert api.post(f"/v1/sessions/{main}/title", json={"title": "Boss"}).status_code == 409
+    main = main_id(api, "Lighthouse")
     provider.turns = [text_turn("Hi.")]
     run_turn(api, main, "write me a poem about the sea and the old lighthouse keeper")
-    assert api.get(f"/v1/sessions/{main}").json()["title"] == "Gary"  # never renamed
+    assert api.get(f"/v1/sessions/{main}").json()["title"] == "Lighthouse"  # the model never
+    renamed = api.post(f"/v1/sessions/{main}/title", json={"title": " The  tower "})
+    assert renamed.status_code == 200 and renamed.json()["title"] == "The tower"
+    assert api.get(f"/v1/orchestrators/{main}").json()["name"] == "The tower"
     api = start('\n[agents.gary]\nname = "Alfred"\n')
-    assert api.get(f"/v1/sessions/{main}").json()["title"] == "Alfred"
+    assert api.get(f"/v1/sessions/{main}").json()["title"] == "The tower"
 
 
 def test_the_orchestrator_has_no_working_tools(api, provider):
@@ -169,9 +176,10 @@ def test_a_session_starts_at_once_and_its_answer_comes_back(api, routed, provide
     session = one_made(api)
     assert session["made_by"] == "orchestrator" and session["agent"] == "gary"
     assert session["title"] == "Build it" and session["cwd"] == str(tmp_path)
-    assert api.get(f"/v1/sessions/{session['id']}").json()["running"]
-    # the owner's own chats say so too
-    assert {s["made_by"] for s in listed(api) if s["id"] != session["id"]} == {"owner"}
+    assert session["running"] and session["orchestrator_ref"] == {"id": main, "name": "Gary"}
+    assert listed(api) == []  # it lives only with its orchestrator
+    chat = api.get(f"/v1/sessions/{new_session(api)}").json()  # the owner's own say so too
+    assert chat["made_by"] == "owner" and chat["orchestrator_ref"] is None
     first = users(api, session["id"])[0]
     assert text(first) == "build the thing"
     assert first["meta"]["from"] == "orchestrator" and first.get("speaker") is None
@@ -520,7 +528,7 @@ def test_the_panel_groups_its_sessions_and_watch_sends_changes(api, routed):
     eventually(lambda: any("sessions" in e for e in seen))  # hello came, with the panel
     run_turn(api, main, "build")
     working = api.get("/v1/orchestrator/sessions").json()
-    assert set(working) == {"waiting", "working", "idle"}
+    assert set(working) == {"waiting", "working", "idle", "resolved", "artifacts"}
     entry = working["working"][0]
     assert entry["title"] == "Build it" and entry["agent"] == "gary"
     assert entry["made_by"] == "orchestrator" and entry["last_activity"] > 0
@@ -546,7 +554,13 @@ def test_the_panel_groups_its_sessions_and_watch_sends_changes(api, routed):
     assert live[-1]["working"] == []
     assert any(e.get("type") == "orchestrator_sessions" and e["working"] for e in seen)
     hello = [e for e in seen if "sessions" in e and "processes" in e]
-    assert hello and set(hello[0]["sessions"]) == {"waiting", "working", "idle"}
+    assert hello and set(hello[0]["sessions"]) == {
+        "waiting",
+        "working",
+        "idle",
+        "resolved",
+        "artifacts",
+    }
     stop.set()
     watcher_api.close()
 
@@ -564,15 +578,19 @@ def test_the_panel_shows_plain_text_and_says_when_a_session_failed(api, routed):
     run_turn(api, main, "build")
 
     def status() -> str:
-        idle = api.get("/v1/orchestrator/sessions").json()["idle"]
-        return idle[0]["status"] if idle else ""
+        panel = api.get("/v1/orchestrator/sessions").json()
+        found = panel["waiting"] or panel["idle"]
+        return found[0]["status"] if found else ""
 
     eventually(lambda: status() == "Works again. The disk was renamed.")
     session = one_made(api)["id"]
     routed[MAIN] += [text_turn("Seen."), text_turn("Seen.")]
     run_turn(api, session, "and now?")
     eventually(lambda: status() == "Stopped with an error")
+    failed = api.get("/v1/orchestrator/sessions").json()["waiting"][0]  # until he has seen it
+    assert failed["waiting_on"] is None and failed["unread_error"] is True
     api.post(f"/v1/sessions/{session}/seen")
+    assert api.get("/v1/orchestrator/sessions").json()["waiting"] == []
     assert status() == "Stopped with an error"  # seen, and still what happened
     run_turn(api, session, "again")
     eventually(lambda: status() == "Fine now.")
@@ -604,7 +622,7 @@ def test_a_restart_while_its_session_runs_is_told_there(start, home, provider, r
     detail = api.get(f"/v1/sessions/{session}").json()
     assert detail["made_by"] == "orchestrator" and not detail["running"]
     panel = api.get("/v1/orchestrator/sessions").json()
-    assert panel["idle"][0]["status"] == "Cut off by a restart"
+    assert panel["waiting"][0]["status"] == "Cut off by a restart"
 
 
 def test_a_restart_in_the_turn_that_tells_loses_no_report(start, home, provider, routed):
@@ -627,8 +645,9 @@ def test_what_waits_while_it_is_hidden_is_told_when_it_is_shown(api, routed):
     routed[MADE] += [[_slow(1.0), *text_turn("Built it.")]]
     main = main_id(api)
     run_turn(api, main, "build")
+    session = made(api)[0]["id"]
     api.patch("/v1/config", json={"orchestrator": {"enabled": False}})
-    session = made(api)[0]["id"]  # its sessions are ordinary chats: still listed
+    assert listed(api) == []
     eventually(lambda: idle(api, session))
     time.sleep(1)
     assert len(users(api, main)) == 1
@@ -685,14 +704,14 @@ def test_its_words_are_not_the_users_in_memory_or_in_dreams(start, home, routed,
     session = one_made(api)["id"]
     run_turn(api, session, "make it blue")
     assert "User: build it" in said and "User: make it blue" in said
-    assert "The user's agent, from its main thread (not the user): build the thing" in said
+    assert "The user's agent, an orchestrator of theirs (not the user): build the thing" in said
     assert not any("Your sessions reported" in s for s in said)
     store = Store(home / "gary.db")
     try:
         lines = session_lines(store, store.get_session(session), 0, time.time() + 1)
     finally:
         store.close()
-    assert lines[0].startswith("[main thread, not the user msg ") and "build the thing" in lines[0]
+    assert lines[0].startswith("[orchestrator, not the user msg ") and "build the thing" in lines[0]
     assert any(ln.startswith("[user msg ") and "make it blue" in ln for ln in lines)
 
 
@@ -734,19 +753,18 @@ def test_the_terminal_shows_the_calls_the_reports_and_who_wrote(
     shown = draw(api, home, main, say="build it")
     assert 'sessions  start "Build it": build the thing' in shown
     session = one_made(api)["id"]
-    assert f'Started the session "Build it" ({session}) with Gary.' in shown
+    assert f'Started the session "Build it" ({session}) with' in shown
     reported(api, main)
     # the turn the orchestrator started there, and the one its answer started here
-    assert "Gary (main thread) > build the thing" in draw(api, home, session)
+    assert "Gary (orchestrator) > build the thing" in draw(api, home, session)
     assert "Sessions reported: Build it (done)" in draw(api, home, main)
     # a list and a transcript in the terminal tell them apart too
     monkeypatch.setenv("GARY_HOME", str(home))
     capsys.readouterr()
     assert gary(["sessions"]) == 0
-    listed_text = capsys.readouterr().out
-    assert "Build it  [by Gary]" in listed_text and listed_text.count("[by Gary]") == 1
+    assert "Build it" not in capsys.readouterr().out
     assert gary(["sessions", "show", session]) == 0
-    assert "Gary (main thread)> build the thing" in capsys.readouterr().out
+    assert "Gary (orchestrator)> build the thing" in capsys.readouterr().out
 
 
 def test_the_terminal_says_what_came_back():
@@ -767,7 +785,7 @@ def test_the_terminal_says_what_came_back():
     )
     wrote = FromOrchestrator("Gary", "x" * 3000)
     assert from_wire(to_wire(wrote)) == wrote
-    assert from_orchestrator_text(wrote).startswith("Gary (main thread) > xxx")
+    assert from_orchestrator_text(wrote).startswith("Gary (orchestrator) > xxx")
     assert len(from_orchestrator_text(wrote)) < 2100
     # the styled chat draws both
     from tests.test_rolig import Stage
@@ -775,7 +793,7 @@ def test_the_terminal_says_what_came_back():
     styled = Stage()
     styled.console.from_orchestrator(FromOrchestrator("Gary", "build the thing"))
     styled.console.sessions_reported(SessionsReported(rows[:1]))
-    assert "Gary (main thread) > build the thing" in styled.screen.written
+    assert "Gary (orchestrator) > build the thing" in styled.screen.written
     assert "One (done, your message)" in styled.screen.written
 
 
@@ -786,9 +804,10 @@ def test_the_marks_live_in_tables_of_their_own(home, provider):
     store = Store(home / "gary.db")
     columns = {r[1] for r in store.conn.execute("PRAGMA table_info(sessions)")}
     assert "made_by" not in columns
+    row = store.create_orchestrator(name="App", model="fake/fake-1", profile="default")
     session = store.create_session(model="fake/fake-1")
-    store.mark_made(session.id)
-    assert store.made_by([session.id, "nope"]) == {session.id: "orchestrator"}
+    store.mark_made(session.id, row.id)
+    assert store.made_by([session.id, "nope"]) == {session.id: (row.id, "App")}
     store.queue_send(session.id, "hello", tainted=True)
     assert store.queued_sends() == {session.id: 1}
     assert store.take_send(session.id) == ("hello", True) and store.take_send(session.id) is None
