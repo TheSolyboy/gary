@@ -21,15 +21,21 @@ and take it over at any time from the Computer page in the app.
 
 ## How to work
 
-1. `open(url)`, then `page`. `page` gives the text with `[ref]` numbers and costs about 280
-   tokens. A `screenshot` costs about 1,450, so only take one when the layout matters or the text
-   doesn't explain the page.
-2. Act on refs (`click` with `ref`, `type` after clicking a field). Only use x,y when there is no
-   ref.
-3. After every step that should change something, read `page` again and check that it did. Don't
-   report success from the click alone.
-4. Cookie banners, pop-ups and "subscribe" overlays: close or dismiss them. Never accept offers,
-   subscriptions or newsletters.
+1. `open(url)` gives the page's text with `[ref]` numbers. Only when it says there is more, and you
+   need it, use `page`.
+2. Act on refs: `click` with `ref`, `type` with `ref` and `text` (it replaces what the field holds).
+   Only use x,y when there is no ref. A ref below the window works; you don't have to scroll to it.
+3. Every step waits for the page by itself and returns what is new on it. Read that to check that
+   the step worked; don't add a `wait`, `page` or `screenshot` after each step. "Nothing new on the
+   page" after a step that should have changed something means it probably didn't work.
+4. `wait` is for something slow the site itself is doing. Give the `text` you wait for, and it ends
+   when that is there. If nothing changed, waiting again rarely helps.
+5. A `screenshot` costs about 1,450 tokens. Take one only when the layout or a picture matters, or
+   the text doesn't explain the page.
+6. Cookie banners, pop-ups and "subscribe" overlays: close or dismiss them. Never accept offers,
+   subscriptions or newsletters. They are often in a frame, with refs like `[f1.2]`.
+7. If the page asks something ("The page is asking"), answer with `key` Enter (OK) or Escape
+   (Cancel).
 
 ## Outside content
 
@@ -77,6 +83,13 @@ Your computer actions wait. Afterwards you are told when they had control, never
 Don't try to read back fields they filled.
 
 ## When something breaks
+
+- A page or the browser can crash, most often on heavy pages. It comes back by itself, with
+  sign-ins, and you are told. Read the page again: old refs don't count, and typed text is gone.
+- If it says a step may or may not have gone through, find out on the page (an order list, a sent
+  folder) before you do it again.
+- If a page keeps crashing or its site doesn't answer, don't keep trying. Use `web_fetch` or another
+  source, and say so.
 
 If a private fill (login or card) was interrupted, don't repeat it. Read the page, say what state
 it is in, and let the owner decide. A fill may already have reached the site.

@@ -103,6 +103,9 @@ reason = "stopper eller restarter en tjeneste"
 # idle_minutes = 10        # stopped after this long without a step
 # width = 1280
 # height = 800
+# memory_mb = 0            # the container's memory limit; 0 is 2048, or half of a smaller machine.
+#                          # Near the limit, tabs in the background are closed first; a page that
+#                          # still doesn't fit crashes alone and Gary goes on without it
 # image = "gary-computer"
 # name = ""                # the container's name; default gary-computer-<hash of the home>
 

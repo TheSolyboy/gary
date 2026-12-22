@@ -797,7 +797,7 @@ class Browser:
                 if now - ready_since > 3:
                     break
             # one that takes this long is a stream or waits for something to happen
-            waiting = [t for t in self.requests.values() if now - t < 2.5]
+            waiting = [t for t in self.requests.values() if now - t < 1.5]
             if self.loading or waiting:
                 rest_since = now
             elif now - rest_since >= calm:

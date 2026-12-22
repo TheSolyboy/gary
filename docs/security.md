@@ -26,7 +26,9 @@ What Gary protects, and what it doesn't. The design is in
   everywhere.
 - **Gary's computer.** Its browser runs in a container that can reach the internet but not
   this machine, your network or NetBird. You can watch it live and take it over at any time;
-  Gary doesn't see what you type while you have control.
+  Gary doesn't see what you type while you have control. Sign-ins survive a crash of its
+  browser: they are in the container's profile volume, and the ones that last only as long as the
+  browser are kept in the memory of the process that drives it, never on disk or in a chat.
 
 ## What is not protected
 

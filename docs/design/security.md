@@ -429,8 +429,8 @@ app driving the owner's own machine) can implement the same interface later.
 - `docker run`: `--read-only` with tmpfs for `/tmp`, `/run` and the user's cache/config dirs,
   `--init`, `--cap-drop ALL` then `--cap-add NET_ADMIN,NET_RAW,SETUID,SETGID` only for the root
   entrypoint (it drops every set with `setpriv --bounding-set=-all --no-new-privs`), `--security-opt
-  no-new-privileges`, default seccomp, `--pids-limit 1024 --memory 1g --cpus 1.5` (Chromium's
-  threads count as pids: 256 was too few), named volumes `<name>-profile` and `<name>-downloads`,
+  no-new-privileges`, default seccomp, `--pids-limit 1024 --memory 2048m --cpus 1.5`
+  (Chromium's threads count as pids: 256 was too few; the memory is `[computer] memory_mb`), named volumes `<name>-profile` and `<name>-downloads`,
   nothing else mounted. The rpc process runs as uid 1000 too, so it has no capability left.
 - **Network:** the entrypoint (root) writes nftables/iptables rules in the container's own netns
   rejecting RFC 1918, 100.64/10, 169.254/16, 127/8 except lo, the host's addresses, ::1 beyond lo,
@@ -442,8 +442,21 @@ app driving the owner's own machine) can implement the same interface later.
 
 ### 6.3 The tool
 
-One tool `computer`, `action` in an enum: `open, page, screenshot, click, double_click, type, key,
-scroll, move, drag, wait, fill_login, fill_card` (`vault_list` is its own read-only tool).
+One tool `computer`, `action` in an enum: `open, page, screenshot, click, double_click,
+triple_click, type, key, scroll, move, drag, wait, fill_login, fill_card` (`vault_list` is its own
+read-only tool).
+
+- **Every step says what came of it.** `open`, `click`, `type`, `key`, `scroll` and `wait` wait
+  until the page has come to rest (its document is there, what the step fetched has come, its text
+  has stopped changing) and return the new page's text (4,000 characters), or only the lines that
+  are new (2,000). `page` gives the whole text (20,000). `wait` ends early when something new is
+  there, or when its `text` is.
+- **Frames.** The text holds the embedded frames one can see (in the window, nothing on top),
+  above the page's own text, with refs like `[f1.2]`: cookie boxes are often in one. What a field
+  in a frame holds is never shown, the Vault never fills one, and one the owner typed into stays
+  out.
+- **A ref is looked up again right before the click** and scrolled into the window. One that is gone
+  or lies under something else isn't clicked; the model hears what is on top.
 Results are data blocks; screenshots are saved as uploads of the session and only the newest
 three go to the model as images (older ones become "[an earlier screenshot]").
 **Not measured:** Anthropic's native computer-use tool type. The plain tool with the text snapshot
@@ -458,6 +471,12 @@ name, role, the form's action and method), anything whose target can't be resolv
 Enter in a field. Payment-looking targets (checkout, pay, buy, place order, card fields on the page)
 are marked payment and always ask.
 
+The page's own questions (`confirm`, `prompt`) wait for `key Enter` (OK) or `key Escape` (Cancel). OK
+is checked like a submit, with the question as its name, and is a payment on a page with card
+fields; Cancel is free. A control inside a frame that is neither a link nor a field is always
+checked. A checked step carries what was checked, and isn't done when something else is there by
+then.
+
 ### 6.5 Private fills, masking, stop, take-over
 
 - `fill_login(item, fields)`: trust check, then the item, then the page's **exact origin** equals
@@ -465,7 +484,8 @@ are marked payment and always ask.
   claim per fill (`vault_use` row with state `claimed` -> `done` | `interrupted`); a claimed row is
   never re-run.
 - During a fill the agent gets nothing; after it, every screenshot masks the filled boxes (their
-  rectangles from CDP) until the URL changes, and the text snapshot shows `[filled from Vault]`.
+  rectangles from CDP) until the URL changes, and also where those fields are at that moment, for a
+  page that scrolled; the text snapshot shows `[filled from Vault]`.
 - Stop cancels the turn, the action and the fill; an interrupted fill is reported, never retried.
 - Take-over: the agent's next computer action waits; the owner's input goes to the container; the
   model is told only "The owner had control from t1 to t2." On return: "Save login to Vault" for
@@ -522,7 +542,14 @@ GET    /v1/computer/log?session=         {steps: [...]}
 | Checker times out / errors / bad JSON | `ask` (interactive) or `BLOCKED` (nobody there); logged with the error kind, never the model's text |
 | Vault locked when a fill or secret is needed | interactive: secret card for the passphrase, then go on; job: "The Vault is locked." result |
 | Daemon restarts mid-fill | the `vault_use` row stays `claimed`; on start it is marked `interrupted`; the next turn's tool result says so and the owner checks the page |
-| Computer container died | the tool says "Gary's computer stopped." and restarts it on the next call; the profile volume keeps sign-ins |
+| Computer container died, or had stopped when idle | the same call starts it again and opens the session's last page; a look is done again, a step that acts is not: the model hears that it may or may not have gone through. The profile volume keeps sign-ins |
+| A page crashes (memory) | the event that says so ends the step at once; the page is opened again in a new tab with a plain GET, so nothing that was sent is sent again, and the model is told. After a third crash in three minutes it is left closed |
+| The browser crashes or freezes | started again within a few seconds (a frozen one is killed first), cookies that lived only in its memory are put back, the last page is opened, and the model is told |
+| Memory is nearly full (80 %) | tabs in the background are closed, the longest unseen first, and named to the model. The tab that opened the shown one stays |
+| A script keeps the page busy | after 5 s it is stopped, like the browser's own "Page unresponsive", and the page is read as it is |
+| A server doesn't answer | loading stops after 12 s and the model is told; a page whose pictures or ads never finish is given as it is after 3 s |
+| `alert` | closed, and its words go to the model |
+| `computerd.py` itself hangs | the daemon gives up after 30 s (`open` 40 s) and starts a new one on the next call |
 | Owner closed the app during a secret prompt | the request times out after 5 minutes; the step gets "No answer; nothing was entered." |
 | A scheduled job needs a login | auto-unlock: it fills (trust check against the job's owner prompt); passphrase mode and locked: the step fails with "The Vault is locked." and the run's output says so |
 | A job created by the agent | its prompt is not owner words: every checked action is `BLOCKED` |
@@ -532,6 +559,13 @@ GET    /v1/computer/log?session=         {steps: [...]}
 ## 9. Measurements
 
 Filled in as they are made.
+
+**Phase D, December (crashes and hangs).** Before, on the same server: a page killed by the memory
+limit made every later call, `open` too, end in a 30 to 45 s timeout until the box was stopped; so
+did an `alert`, a `confirm`, a `beforeunload` and a server that never answers. Now each ends in
+0.3 to 12 s and the next call works (`tests/test_computerd.py`, and `tests/test_computer.py`
+against a real Chromium). One news site or shop alone takes 550 to 680 MB of the box, so the limit
+went from 1 to 2 GB. More processor time (3 instead of 1.5) changed nothing.
 
 **Phase D.** Container: starts in 0.3 s when the image is there; 212 MB idle, 255 MB while the live
 view renders (1 GB limit). Screenshot at 1280x800 JPEG: ~1,450 input tokens per screenshot step
