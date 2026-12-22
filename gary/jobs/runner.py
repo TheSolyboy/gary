@@ -722,7 +722,7 @@ class _Run:
             return False
         if self.job.deliver == MAIN and not failed:
             return True  # ``run_job`` hands it to the orchestrator, or else to the Inbox
-        store.mark_delivered(session_id)
+        store.mark_delivered(session_id, error=failed)
         return True
 
     async def script_job(self) -> _Outcome:
@@ -859,7 +859,7 @@ def _deliver_failure(
     store.add_message(
         session_id, "assistant", [{"type": "text", "text": f"⚠ The job failed: {error}"}]
     )
-    store.mark_delivered(session_id)
+    store.mark_delivered(session_id, error=True)
     return session_id
 
 
@@ -916,7 +916,7 @@ async def run_job(
                 taken = ctx.to_main(job, run)
         if not taken:
             if job.deliver == MAIN:
-                first.store.mark_delivered(run.session_id)
+                first.store.mark_delivered(run.session_id, error=run.status == ERROR)
             if ctx.on_delivered is not None:
                 with contextlib.suppress(Exception):  # a listener must never fail a run
                     ctx.on_delivered(job, run, run.session_id)

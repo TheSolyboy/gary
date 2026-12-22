@@ -469,6 +469,18 @@ MIGRATIONS: list[str] = [
         created_at  REAL NOT NULL
     );
     """,
+    # 25: finished, not seen yet, in every chat: when the last turn there ended that the owner did
+    # not stop (error: with an error), and when he last stopped one. Unread is ended_at after
+    # sessions.seen_at. A table of its own (no new column on a table an older Gary reads with
+    # SELECT *), empty at first, so no chat from before is unread.
+    """
+    CREATE TABLE session_ends (
+        session_id  TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+        ended_at    REAL NOT NULL DEFAULT 0,
+        error       INTEGER NOT NULL DEFAULT 0,
+        stopped_at  REAL NOT NULL DEFAULT 0
+    );
+    """,
 ]
 
 

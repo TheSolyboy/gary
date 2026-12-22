@@ -69,6 +69,8 @@ class Session:
 
     @property
     def unread(self) -> bool:
+        """A delivery (a job's, or Gary's own turn in the orchestrator) he has not opened. Whether
+        any chat has something unseen, a finished turn too: ``Store.unread``."""
         return self.delivered_at is not None and self.delivered_at > (self.seen_at or 0)
 
 
@@ -210,6 +212,16 @@ TOP_LEVEL = "sessions.parent_id IS NULL AND sessions.kind IS NULL"
 JOB_KIND = "job"
 IN_INBOX = "(sessions.kind = 'job' AND sessions.delivered_at IS NOT NULL)"
 LISTED = f"(({TOP_LEVEL}) OR {IN_INBOX})"
+# Finished, not seen yet: a turn that ended (``session_ends`` e, migration 25), or a delivery,
+# after the owner last saw the chat; and whether what he did not see last is an error.
+UNSEEN = (
+    "MAX(COALESCE(e.ended_at, 0), COALESCE(sessions.delivered_at, 0))"
+    " > COALESCE(sessions.seen_at, 0)"
+)
+UNSEEN_ERROR = (
+    "COALESCE(e.error AND e.ended_at > COALESCE(sessions.seen_at, 0)"
+    " AND e.ended_at >= COALESCE(sessions.delivered_at, 0), 0)"
+)
 # The orchestrator (docs/design/orchestrator.md): Gary's one standing chat.
 IS_MAIN = "sessions.id IN (SELECT session_id FROM orchestrator)"
 
@@ -309,23 +321,74 @@ class Store:
         assert found is not None
         return found
 
-    def mark_delivered(self, session_id: str, at: float | None = None) -> None:
-        """A job run delivered into this chat: it is in the Inbox and unread."""
+    def mark_delivered(
+        self, session_id: str, at: float | None = None, *, error: bool = False
+    ) -> None:
+        """A job run delivered into this chat: it is in the Inbox and unread. ``error``: the run
+        failed."""
         now = at or time.time()
         self.conn.execute(
             "UPDATE sessions SET delivered_at = ?, updated_at = MAX(updated_at, ?) WHERE id = ?",
             (now, now, session_id),
         )
+        self.mark_ended(session_id, error=error, at=now)
 
     def mark_seen(self, session_id: str, at: float | None = None) -> None:
         self.conn.execute(
             "UPDATE sessions SET seen_at = ? WHERE id = ?", (at or time.time(), session_id)
         )
 
-    def unread_count(self) -> int:
+    def mark_ended(self, session_id: str, *, error: bool = False, at: float | None = None) -> None:
+        """A turn in this chat ended by itself, with an answer or an error: unread until the
+        owner sees it. Only chats that lists show, so never a subagent's or a dream's."""
+        self.conn.execute(
+            "INSERT INTO session_ends (session_id, ended_at, error)"
+            f" SELECT id, ?, ? FROM sessions WHERE id = ? AND {LISTED}"
+            " ON CONFLICT (session_id) DO UPDATE SET ended_at = excluded.ended_at,"
+            " error = excluded.error",
+            (at or time.time(), int(error), session_id),
+        )
+
+    def mark_stopped(self, session_id: str) -> None:
+        """Someone stopped the turn there: nothing to see, and what was unseen before stays so."""
+        self.conn.execute(
+            "INSERT INTO session_ends (session_id, stopped_at)"
+            f" SELECT id, ? FROM sessions WHERE id = ? AND {LISTED}"
+            " ON CONFLICT (session_id) DO UPDATE SET stopped_at = excluded.stopped_at",
+            (time.time(), session_id),
+        )
+
+    def was_stopped(self, session_id: str, before: float) -> bool:
+        """Whether the last turn there ``before`` that time was stopped: no message came later."""
         row = self.conn.execute(
-            f"SELECT COUNT(*) FROM sessions WHERE {IN_INBOX}"
-            " AND delivered_at > COALESCE(seen_at, 0)"
+            "SELECT e.stopped_at >= COALESCE((SELECT MAX(created_at) FROM messages"
+            " WHERE session_id = e.session_id AND created_at < ?), 0) AND e.stopped_at > 0"
+            " FROM session_ends e WHERE e.session_id = ?",
+            (before, session_id),
+        ).fetchone()
+        return bool(row and row[0])
+
+    def unread(self, session_ids: Iterable[str]) -> dict[str, bool]:
+        """Those of these chats with something the owner has not seen, and whether the turn he
+        did not see ended with an error."""
+        ids = list(dict.fromkeys(session_ids))
+        out: dict[str, bool] = {}
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            marks = ",".join("?" * len(chunk))
+            rows = self.conn.execute(
+                f"SELECT id, {UNSEEN_ERROR} FROM sessions LEFT JOIN session_ends e"
+                f" ON e.session_id = id WHERE id IN ({marks}) AND {UNSEEN} AND {LISTED}",
+                chunk,
+            )
+            out.update({str(r[0]): bool(r[1]) for r in rows})
+        return out
+
+    def unread_count(self) -> int:
+        """Unread job chats (the Inbox)."""
+        row = self.conn.execute(
+            "SELECT COUNT(*) FROM sessions LEFT JOIN session_ends e ON e.session_id = id"
+            f" WHERE {IN_INBOX} AND {UNSEEN}"
         ).fetchone()
         return int(row[0])
 
