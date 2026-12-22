@@ -144,10 +144,11 @@ def test_jobs_are_added_edited_and_deleted(api):
         assert answer.status_code == 400, body
         assert answer.json()["error"]
 
+    # at :30, never the 07:00 of the first schedule (@hourly was that between 06:00 and 07:00)
     edited = api.patch(
-        "/v1/jobs/morning-report", json={"schedule": "@hourly", "prompt": "Shorter."}
+        "/v1/jobs/morning-report", json={"schedule": "30 * * * *", "prompt": "Shorter."}
     ).json()
-    assert edited["schedule"] == "@hourly" and edited["prompt"] == "Shorter."
+    assert edited["schedule"] == "30 * * * *" and edited["prompt"] == "Shorter."
     assert edited["name"] == "Morning report" and edited["next_run_at"] != job["next_run_at"]
     assert api.patch("/v1/jobs/morning-report", json={"schedule": "nope"}).status_code == 400
 
