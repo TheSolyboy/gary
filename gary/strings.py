@@ -372,7 +372,7 @@ EN: dict[str, str] = {
     "orchestration.waits_question": "It asks the user: {what}",
     "orchestration.waits_secret": "It needs a value from the user: {what}",
     "orchestration.waits_note": (
-        "Only the user can answer it, in that session on screen; their phone was told already."
+        "Only the user can answer it, in that session on screen. A phone that is set up gets it too."
     ),
     "orchestration.report_ask": (
         "This note comes from Gary, not from the user. Decide what the user should hear of it "
