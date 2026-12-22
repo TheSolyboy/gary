@@ -120,7 +120,11 @@ class FakeBox:
         self.calls.append(request)
         op = request["op"]
         if op == "screenshot":
-            return {"data": base64.b64encode(png(1280, 800)).decode(), "width": 1280}
+            return {
+                "data": base64.b64encode(png(1280, 800)).decode(),
+                "width": 1280,
+                "url": self.url,
+            }
         if op == "origin":
             return {"origin": self.url.rsplit("/", 1)[0], "url": self.url}
         if op == "describe":

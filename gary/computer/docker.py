@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -30,7 +31,15 @@ BLOCKED_RANGES = (
 
 
 class ComputerError(Exception):
-    pass
+    """What went wrong, in words for the model. ``notes`` is what else happened on the way."""
+
+    def __init__(self, message: str, notes: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.notes = notes or []
+
+
+class ComputerStopped(ComputerError):
+    """The box itself is gone (killed, removed); the next start makes a new one."""
 
 
 def docker_available() -> bool:
@@ -98,15 +107,19 @@ class DockerComputer:
         width: int = 1280,
         height: int = 800,
         testsite: bool = False,
+        memory_mb: int = 0,
     ) -> None:
         tag = hashlib.sha1(str(Path(home).resolve()).encode()).hexdigest()[:8]
         self.name = name or f"gary-computer-{tag}"
         self.image = image
         self.width, self.height = width, height
         self.testsite = testsite
+        self.memory_mb = memory_mb  # 0: see memory()
         self.volumes = (f"{self.name}-profile", f"{self.name}-downloads")
         self._proc: asyncio.subprocess.Process | None = None
         self._lock = asyncio.Lock()
+        self._starting = asyncio.Lock()
+        self._current = False  # the box behind _proc was started or checked by start()
         self._seq = 0
 
     # lifecycle ------------------------------------------------------------------------------
@@ -125,7 +138,23 @@ class DockerComputer:
             raise ComputerError(f"docker {args[0]} took too long") from None
         return proc.returncode or 0, out.decode(errors="replace")
 
+    def memory(self) -> int:
+        """The box's memory limit in MB: the setting, or 2 GB, or half of a smaller machine."""
+        if self.memory_mb:
+            return self.memory_mb
+        try:
+            total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 1048576
+        except (OSError, ValueError):
+            return 2048
+        return max(1024, min(2048, total // 2))
+
+    def _connected(self) -> bool:
+        """The rpc process ends with the box, so while it lives there is nothing to ask Docker."""
+        return self._proc is not None and self._proc.returncode is None
+
     async def running(self) -> bool:
+        if self._connected():
+            return True
         code, out = await self._docker(
             "inspect", "--format", "{{.State.Running}}", self.name, timeout=15
         )
@@ -139,12 +168,21 @@ class DockerComputer:
         )  # fmt: skip
         return out.strip().replace("<no value>", "") if code == 0 else None
 
-    async def start(self) -> None:
+    async def start(self) -> bool:
+        """Have the box running. True when it wasn't: it shows an empty page then."""
+        if self._current and self._connected():
+            return False
+        async with self._starting:
+            return await self._start()
+
+    async def _start(self) -> bool:
         rev = image_revision()
         if await self.running():
             # one made from an older image is replaced (the profile volume keeps sign-ins)
             if not rev or await self._label("container", self.name) == rev:
-                return
+                await self.call({"op": "ping"}, timeout=10)
+                self._current = True
+                return False
             await self.stop()
         await self._docker("rm", "-f", self.name, timeout=30)  # a stopped or outdated one
         have = await self._label("image", self.image)
@@ -164,7 +202,8 @@ class DockerComputer:
             "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW",
             "--cap-add", "SETUID", "--cap-add", "SETGID",
             "--security-opt", "no-new-privileges",
-            "--init", "--pids-limit", "1024", "--memory", "1g", "--cpus", "1.5",
+            "--init", "--pids-limit", "1024", "--memory", f"{self.memory()}m",
+            "--cpus", "1.5",
             "--shm-size", "256m",
             "--dns", "1.1.1.1", "--dns", "9.9.9.9",
             "-v", f"{self.volumes[0]}:/home/gary/profile",
@@ -183,7 +222,8 @@ class DockerComputer:
         for _ in range(60):
             try:
                 await self.call({"op": "ping"}, timeout=10)
-                return
+                self._current = True
+                return True
             except ComputerError:
                 await asyncio.sleep(0.5)
         raise ComputerError("Gary's computer started but doesn't answer.")
@@ -234,6 +274,7 @@ class DockerComputer:
 
     async def _close_rpc(self) -> None:
         proc, self._proc = self._proc, None
+        self._current = False
         if proc is not None and proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
@@ -251,25 +292,37 @@ class DockerComputer:
             )  # fmt: skip
         return self._proc
 
-    async def call(self, request: dict[str, Any], timeout: float = 45) -> dict[str, Any]:  # noqa: ASYNC109
+    async def call(self, request: dict[str, Any], timeout: float = 30) -> dict[str, Any]:  # noqa: ASYNC109
+        """One request to computerd.py, which ends each in its own time (28 s at most, plus the
+        seconds a wait asks for); ``timeout`` is for a computerd.py that is stuck itself."""
         async with self._lock:
             proc = await self._rpc()
             self._seq += 1
             line = json.dumps({**request, "id": self._seq}) + "\n"
             assert proc.stdin is not None and proc.stdout is not None
             try:
-                proc.stdin.write(line.encode())
-                await proc.stdin.drain()
-                raw = await asyncio.wait_for(proc.stdout.readline(), timeout)
-            except (TimeoutError, ConnectionError, BrokenPipeError) as exc:
+                async with asyncio.timeout(timeout):
+                    proc.stdin.write(line.encode())
+                    await proc.stdin.drain()
+                    while raw := await proc.stdout.readline():
+                        answer = json.loads(raw)
+                        # an answer to a step the owner stopped is still in the pipe: not this one's
+                        if answer.get("id") in (self._seq, None):
+                            break
+            except TimeoutError as exc:
                 await self._close_rpc()
                 raise ComputerError(
-                    f"Gary's computer didn't answer ({type(exc).__name__})."
+                    f"Gary's computer didn't answer within {timeout:.0f} seconds. The connection "
+                    "to it starts afresh with the next step. Open the page again."
                 ) from exc
+            except (ConnectionError, BrokenPipeError):
+                raw = b""
             if not raw:
                 await self._close_rpc()
-                raise ComputerError("Gary's computer stopped.")
-            answer = json.loads(raw)
+                raise ComputerStopped("Gary's computer stopped.")
+            notes = [str(n) for n in answer.pop("notes", None) or []]
             if not answer.get("ok"):
-                raise ComputerError(str(answer.get("error") or "the computer failed"))
+                raise ComputerError(str(answer.get("error") or "the computer failed"), notes)
+            if notes:
+                answer["notes"] = notes
             return answer

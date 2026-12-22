@@ -9,14 +9,23 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import re
 from typing import Any
 
 from gary.agent.events import ComputerState
-from gary.computer import ACTIONS, ComputerError, classify, to_jpeg
+from gary.computer import ACTIONS, ComputerError, ComputerStopped, classify, to_jpeg
 from gary.tools.base import Tool, ToolContext, ToolResult
 
 SCREENSHOT_SIZE = (1280, 800)
 MAX_WAIT = 10.0
+MAX_WAIT_FOR_TEXT = 20.0
+# how much of the page a step gives by itself; `page` gives all of it
+NEW_PAGE_CHARS = 4000
+CHANGE_CHARS = 2000
+BARE_HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+([:/?#].*)?$", re.IGNORECASE)
+CLICKS = {"click": 1, "double_click": 2, "triple_click": 3}
+# steps that only look or load a page: done again by themselves after the box came back
+AGAIN = ("screenshot", "page", "open", "wait")
 
 
 def _computer(ctx: ToolContext) -> Any:
@@ -55,14 +64,45 @@ async def run_computer(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     if action not in ACTIONS:
         return ToolResult(f"Unknown action {action}. Use one of: {', '.join(ACTIONS)}.", True)
     try:
-        await comp.ensure()
-        note = await comp.wait_for_owner()
-        ctx.send(ComputerState("running", comp.owner_control, comp.url))
-        result = await _act(action, args, ctx, comp, note)
-        # what the owner typed while in control never comes back through a result
-        return dataclasses.replace(result, output=comp.scrub(result.output))
+        for turn in range(2):
+            try:
+                await comp.ensure(ctx.session_id, reopen=action != "open")
+                note = await comp.wait_for_owner()
+                ctx.send(ComputerState("running", comp.owner_control, comp.url))
+                result = await _act(action, args, ctx, comp, note)
+                break
+            except ComputerStopped:
+                if turn:
+                    raise
+                if action not in AGAIN:
+                    await comp.ensure(ctx.session_id, reopen=True)
+                    raise ComputerError(
+                        "This step was not finished, and may or may not have gone through. Read "
+                        "the page and find out before you try it again."
+                    ) from None
     except ComputerError as exc:
-        return ToolResult(str(exc), is_error=True)
+        result = _result(str(exc), url=comp.url, error=True)
+    # what the owner typed while in control never comes back through a result
+    return dataclasses.replace(result, output=comp.scrub(comp.take_notes() + result.output))
+
+
+def _came_of(done: dict[str, Any]) -> str:
+    """What the page shows after a step, so the model needn't look again to find out."""
+    if done.get("asking") or "text" not in done:
+        return ""
+    text = str(done["text"])
+    if done.get("new_page"):
+        head, most = f"Page: {done.get('title') or 'no title'}\n", NEW_PAGE_CHARS
+        rest = "[{n} more characters: page gives the whole text]"
+    elif text:
+        head, most, rest = "New on the page:\n", CHANGE_CHARS, "[and {n} more characters]"
+    else:
+        return "\nNothing new on the page."
+    if len(text) > most:
+        cut = text.rfind("\n", 0, most)
+        cut = cut if cut > most // 2 else most
+        text = text[:cut] + "\n" + rest.format(n=len(text) - cut)
+    return f"\n{head}{text}"
 
 
 async def _act(
@@ -80,34 +120,45 @@ async def _act(
         )
         return _result(text, url=str(page.get("url") or ""))
     if action == "open":
-        url = str(args.get("url") or "")
+        url = str(args.get("url") or "").strip()
+        if BARE_HOST.match(url):
+            url = f"https://{url}"
         if not url.startswith(("http://", "https://")):
-            return ToolResult("open needs an http(s) URL.", is_error=True)
-        done = await comp.call({"op": "open", "url": url}, timeout=60)
+            return ToolResult(
+                "open needs a web address in url, like https://example.com/page. Files and "
+                "browser pages (file:, about:, chrome:) can't be opened.",
+                is_error=True,
+            )
+        done = await comp.call({"op": "open", "url": url, "report": True}, timeout=40)
         comp.log(session, {"action": "open", "url": url}, "free", None, None)
-        return _result(
-            f"{note}Opened {done.get('url')}: {done.get('title')}", url=done.get("url", "")
-        )
+        if done.get("failed"):
+            return _result(f"{note}The page didn't open.", url=comp.url, error=True)
+        return _result(f"{note}Opened {done.get('url')}.{_came_of(done)}", url=done.get("url", ""))
     if action == "scroll":
-        await comp.call({"op": "scroll", "dy": float(args.get("dy", 500))})
-        return _result(f"{note}Scrolled.", url=comp.url)
+        done = await comp.call({"op": "scroll", "dy": float(args.get("dy") or 500), "report": True})
+        top, height, whole = (int(v or 0) for v in done.get("at") or (0, 0, 0))
+        where = f" The window shows {top} to {top + height} of {whole} pixels." if whole else ""
+        return _result(f"{note}Scrolled.{where}{_came_of(done)}", url=comp.url)
     if action == "move":
         await comp.call({"op": "move", "x": float(args.get("x", 0)), "y": float(args.get("y", 0))})
         return _result(f"{note}Moved.", url=comp.url)
     if action == "wait":
-        await asyncio.sleep(min(max(float(args.get("seconds", 1)), 0), MAX_WAIT))
-        return _result(f"{note}Waited.", url=comp.url)
-    if action == "type":
-        await comp.call({"op": "type", "text": str(args.get("text") or "")})
-        comp.log(
-            session,
-            {"action": "type", "chars": len(str(args.get("text") or ""))},
-            "free",
-            None,
-            None,
+        text = str(args.get("text") or "")
+        most = MAX_WAIT_FOR_TEXT if text else MAX_WAIT
+        seconds = min(max(float(args.get("seconds") or (most if text else 1)), 0), most)
+        done = await comp.call(
+            {"op": "wait", "seconds": seconds, "text": text}, timeout=seconds + 30
         )
-        return _result(f"{note}Typed.", url=comp.url)
-    if action in ("click", "double_click", "key", "drag"):
+        found = f" '{text}' is {'' if done['found'] else 'not '}there." if "found" in done else ""
+        return _result(f"{note}Waited {done.get('waited')} s.{found}{_came_of(done)}", url=comp.url)
+    if action == "type":
+        text = str(args.get("text") or "")
+        done = await comp.call(
+            {"op": "type", "text": text, "ref": str(args.get("ref") or ""), "report": True}
+        )
+        comp.log(session, {"action": "type", "chars": len(text)}, "free", None, None)
+        return _result(f"{note}Typed.{_came_of(done)}", url=comp.url)
+    if action in (*CLICKS, "key", "drag"):
         return await _step(action, args, ctx, comp, note)
     if action == "fill_login":
         return await _fill_login(args, ctx, comp, note)
@@ -128,6 +179,13 @@ async def _step(
     if action == "key" and not args.get("ref") and "x" not in args:
         # a key goes to the element that has the focus
         target = (await comp.call({"op": "describe", "ref": "__focus__"})).get("target")
+    if target and target.get("missing"):
+        return _result(
+            f"{note}[{args.get('ref')}] isn't on the page now. Nothing was done. Read the page "
+            "again for its [ref] numbers.",
+            url=comp.url,
+            error=True,
+        )
     kind, why = classify(target, action, combo)
     shown = (
         {
@@ -138,7 +196,7 @@ async def _step(
         else {}
     )
     summary = f"{action} {shown.get('name') or shown.get('tag') or ''} on {comp.url}".strip()
-    before, _ = await comp.screenshot(ctx.session_id)
+    before = await comp.picture(ctx.session_id)
     decision = "free"
     trusted = None
     if kind != "free":
@@ -157,26 +215,22 @@ async def _step(
             return _result(f"{note}{why_not}", url=comp.url, error=True)
     point = target or {}
     x, y = point.get("cx", args.get("x", 0)), point.get("cy", args.get("y", 0))
-    if action == "click":
-        await comp.call({"op": "click", "x": x, "y": y, "button": args.get("button", "left")})
-    elif action == "double_click":
-        await comp.call({"op": "click", "x": x, "y": y, "count": 2})
+    step: dict[str, Any] = {"x": x, "y": y, "report": True}
+    if kind != "free":
+        step["expect"] = target or {}  # only what was checked is acted on
+    if action in CLICKS:
+        step |= {"op": "click", "count": CLICKS[action], "ref": str(args.get("ref") or "")}
+        step["button"] = args.get("button", "left")
     elif action == "key":
-        await comp.call({"op": "key", "combo": combo})
+        step |= {"op": "key", "combo": combo}
     else:
-        await comp.call(
-            {
-                "op": "drag",
-                "x": x,
-                "y": y,
-                "x2": float(args.get("x2", 0)),
-                "y2": float(args.get("y2", 0)),
-            }
-        )
-    after, url = await comp.screenshot(ctx.session_id)
+        step |= {"op": "drag", "x2": float(args.get("x2", 0)), "y2": float(args.get("y2", 0))}
+    done = await comp.call(step)
+    after = await comp.picture(ctx.session_id)
     comp.log(ctx.session_id, {"action": action, "target": shown}, decision, before, after)
-    text = f"{note}Done: {summary}. Now at {url}."
-    return dataclasses.replace(_result(text, url=url), trust=trusted)
+    covers = f" It is on top of '{point['covers']}'." if point.get("covers") else ""
+    text = f"{note}Done: {summary}.{covers} Now at {comp.url}.{_came_of(done)}"
+    return dataclasses.replace(_result(text, url=comp.url), trust=trusted)
 
 
 async def _vault_item(ctx: ToolContext, name: str, kind: str) -> Any:
@@ -359,9 +413,12 @@ async def _fill_card(args: dict[str, Any], ctx: ToolContext, comp: Any, note: st
 COMPUTER = Tool(
     name="computer",
     description=(
-        "Gary's own browser in a sandbox (not the owner's PC). Actions: open(url), page (text "
-        "with [ref] numbers), screenshot, click/double_click (ref or x,y), type(text), "
-        "key(key: Enter, Tab, ctrl+a...), scroll(dy), move, drag(x,y,x2,y2), wait(seconds), "
+        "Gary's own browser in a sandbox (not the owner's PC). Actions: open(url), page (the whole "
+        "text with [ref] numbers), screenshot (only when the looks matter), click/double_click/"
+        "triple_click (ref or x,y), type(text; with ref it replaces that field's text), "
+        "key(key: Enter, Tab, ctrl+a...), scroll(dy), move, drag(x,y,x2,y2), wait(seconds, or "
+        "text to wait for). Every step waits for the page and returns what is new on it, so don't "
+        "add a wait, page or screenshot after it to check. "
         "fill_login(item), fill_card(item): the server types Vault values into the page's own "
         "fields (fields: optional {username|password|totp|number|expiry|name|cvc: ref}), only on "
         "the exact site the item is saved for; nobody can override that, so never offer to. "

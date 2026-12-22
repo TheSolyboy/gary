@@ -277,6 +277,7 @@ class ComputerConfig:
     idle_minutes: int = 10
     width: int = 1280
     height: int = 800
+    memory_mb: int = 0  # the container's memory limit; 0: 2048, or half of a smaller machine
     image: str = "gary-computer"
     name: str = ""  # the container's name; empty: gary-computer-<hash of the home>
     testsite: bool = False  # serve the fake test site inside the box (tests only)
@@ -721,6 +722,12 @@ def _computer(raw: Any) -> ComputerConfig:
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
                 raise ConfigError(f"[computer] {key} must be a whole number from {low} to {high}")
             values[key] = value
+    if "memory_mb" in raw:
+        value = raw["memory_mb"]
+        whole = isinstance(value, int) and not isinstance(value, bool)
+        if not whole or (value != 0 and not 512 <= value <= 65536):
+            raise ConfigError("[computer] memory_mb must be 0 (automatic) or from 512 to 65536")
+        values["memory_mb"] = value
     for key in ("image", "name"):
         if key in raw:
             if not isinstance(raw[key], str):

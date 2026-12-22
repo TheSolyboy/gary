@@ -25,10 +25,16 @@ import time
 from pathlib import Path
 from typing import Any
 
-from gary.computer.docker import BLOCKED_RANGES, ComputerError, DockerComputer, docker_available
+from gary.computer.docker import (
+    BLOCKED_RANGES,
+    ComputerError,
+    ComputerStopped,
+    DockerComputer,
+    docker_available,
+)
 
 READS = ("screenshot", "page", "open", "scroll", "move", "wait")
-ACTING = ("click", "double_click", "key", "drag")
+ACTING = ("click", "double_click", "triple_click", "key", "drag")
 ACTIONS = (*READS, "type", *ACTING, "fill_login", "fill_card")
 
 # words on a control that commit to something
@@ -118,6 +124,7 @@ class Computer:
             width=settings.width,
             height=settings.height,
             testsite=settings.testsite,
+            memory_mb=settings.memory_mb,
         )
         self.log_dir = Path(config.home) / "computer" / "log"
         self._returned = asyncio.Event()
@@ -135,6 +142,9 @@ class Computer:
         self.owner_texts: set[str] = set()
         self._run = ""  # what the owner has typed into the focused box so far, as one text
         self.tabs: list[dict[str, Any]] = []
+        # what happened in the box (a crash, a message box) that the model hasn't been told yet
+        self.notes: list[str] = []
+        self._session = ""  # the session whose steps led to the page shown
 
     def reconfigure(self, config: Any) -> None:
         """Take changed [computer] settings into use without a restart. Turning it off stops a
@@ -145,6 +155,7 @@ class Computer:
         backend = self.backend
         backend.image = settings.image
         backend.width, backend.height = settings.width, settings.height
+        backend.memory_mb = settings.memory_mb
         if was_on and not settings.enabled:
             with contextlib.suppress(RuntimeError):  # no loop running: nothing is running
                 asyncio.get_running_loop().create_task(self._stop_quietly())
@@ -180,9 +191,22 @@ class Computer:
             "image": self.backend.image,
         }
 
-    async def ensure(self) -> None:
+    async def ensure(self, session_id: str = "", reopen: bool = False) -> None:
+        """Have the box running. With ``reopen``, one that had stopped (idle, or killed) shows
+        this session's last page again, so the step that comes next has something to work on."""
         self._last_used = time.time()
-        await self.backend.start()
+        fresh = await self.backend.start()
+        if fresh:
+            url, same = self.url, session_id == self._session
+            self.url = ""
+            if reopen and same and url.startswith(("http://", "https://")):
+                await self.call({"op": "open", "url": url})
+                self.notes.append(
+                    f"Gary's computer had stopped and was started again; {url} was opened again. "
+                    "Saved sign-ins are kept, anything typed into the page is gone, and old [ref] "
+                    "numbers don't count any more."
+                )
+        self._session = session_id or self._session
         if self._idle_task is None or self._idle_task.done():
             self._idle_task = asyncio.get_running_loop().create_task(self._idle())
 
@@ -195,12 +219,26 @@ class Computer:
                     await self.backend.stop()
                 return
 
-    async def call(self, request: dict[str, Any], timeout: float = 45) -> dict[str, Any]:  # noqa: ASYNC109
+    async def call(self, request: dict[str, Any], timeout: float = 30) -> dict[str, Any]:  # noqa: ASYNC109
         self._last_used = time.time()
-        answer = await self.backend.call(request, timeout)
+        try:
+            answer = await self.backend.call(request, timeout)
+        except ComputerError as exc:
+            self._keep_notes(exc.notes)
+            raise
+        self._keep_notes(answer.pop("notes", None) or [])
         if answer.get("url"):
             self.url = str(answer["url"])
         return answer
+
+    def _keep_notes(self, notes: list[str]) -> None:
+        # the live view's requests bring some too: they wait here for the model's next step
+        self.notes += [n for n in notes if n not in self.notes]
+        del self.notes[:-6]
+
+    def take_notes(self) -> str:
+        notes, self.notes = self.notes, []
+        return "".join(f"{n}\n" for n in notes)
 
     # the owner's control --------------------------------------------------------------------
 
@@ -330,13 +368,20 @@ class Computer:
                 text = text.replace(typed, "[typed by the owner]")
         return text
 
-    async def screenshot(self, session_id: str = "") -> tuple[bytes, str]:
-        shot = await self.call({"op": "screenshot", "format": "png"})
-        where = await self.call({"op": "origin"})
-        png = base64.b64decode(shot["data"])
-        return mask(png, self.masks_for(session_id, str(where.get("url") or ""))), str(
-            where.get("url") or ""
-        )
+    async def screenshot(self, session_id: str = "", fmt: str = "png") -> tuple[bytes, str]:
+        shot = await self.call({"op": "screenshot", "format": fmt, "quality": 70})
+        url = str(shot.get("url") or "")
+        boxes = self.masks_for(session_id, url) + list(shot.get("private") or [])
+        return mask(base64.b64decode(shot["data"]), boxes), url
+
+    async def picture(self, session_id: str = "") -> bytes | None:
+        """A masked picture for the action log; a page too busy for one doesn't stop the step."""
+        try:
+            return (await self.screenshot(session_id, "jpeg"))[0]
+        except ComputerStopped:
+            raise
+        except ComputerError:
+            return None
 
     # the action log --------------------------------------------------------------------------
 
@@ -384,4 +429,12 @@ class Computer:
         return out
 
 
-__all__ = ["ACTIONS", "Computer", "ComputerError", "classify", "docker_available", "mask"]
+__all__ = [
+    "ACTIONS",
+    "Computer",
+    "ComputerError",
+    "ComputerStopped",
+    "classify",
+    "docker_available",
+    "mask",
+]
