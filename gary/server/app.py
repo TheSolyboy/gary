@@ -516,7 +516,8 @@ USAGE_DAYS_MAX = 366
 # 38: the orchestrator works through sessions (docs/design/orchestrator.md): it is shown under
 #     the agent's own name (Gary's), and its title cannot be changed (409). `made_by` on every
 #     session ("orchestrator" for one it made, else "owner", "job" or "subagent"); its messages
-#     in such a session are user messages with `meta.from: "orchestrator"`, and a turn it starts
+#     in such a session are user messages with `meta.from: "orchestrator"` (`meta.outside` when
+#     written after outside content: for the trust check, not for the apps), and a turn it starts
 #     there has source "orchestrator" and the first event `from_orchestrator` {name, text}. What
 #     comes back from its sessions starts a turn in it with source "sessions" and the first event
 #     `sessions_reported` {sessions: [{session, title, agent, kind, state, by}]}. GET

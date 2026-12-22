@@ -505,7 +505,7 @@ told so up front. A call runs only when Gary knows it only reads:
 - the computer's `screenshot`, `page` and `wait` (opening a page runs its scripts with Gary's
   logins, so it is refused);
 - the turn's own tools: the task list, a question to you, next-step buttons, `send_file` and
-  `delegate`;
+  `delegate` (in the main thread `sessions`);
 - the terminal, held to reading by the system (below).
 
 Everything else is refused, including `write_file`, `patch_file`, `memory_retain`,
@@ -810,9 +810,12 @@ or tell Gary; see [the orchestrator](#the-orchestrator)), or stays on the job (`
 
 ## The orchestrator
 
-Gary's main thread is one standing chat, first in the list of chats. Home writes into it, and Gary
-writes there by himself when a job that delivers there has run, or background work ended, and he
-judges it worth telling. Say in words which jobs report there ("put the backup check in the main
+Gary's main thread is one standing chat, first in the list of chats, shown under his own name
+(`[agents.gary] name`). Home writes into it. Gary does no work there himself: he starts ordinary
+sessions with the agents in `[agents]`, follows them up and reports. You can open any of those
+sessions and talk to the agent there. `gary sessions` marks them "[by Gary]". Gary writes in the main
+thread by himself when a session answers, or a job that delivers there has run, and he judges it
+worth telling. Approvals stay in the session that asks. Say in words which jobs report there ("put the backup check in the main
 thread"), or ask for a reminder; Gary sets it up with his `jobs` tool. How it works is in
 [docs/design/orchestrator.md](design/orchestrator.md).
 
@@ -827,6 +830,9 @@ idle_minutes = 10          # how long nobody has used it before that (1 to 1440)
 
 All three are in Settings > General too and apply at once. Compaction inside a turn, at
 `[compression] threshold`, comes on top.
+
+What it may use is fixed: its sessions, jobs, the task list, memory recall, questions to you, and
+reading and sending files. `[agents.gary] tools` can only make that shorter.
 
 ## Memory
 

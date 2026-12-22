@@ -1,26 +1,32 @@
 # The orchestrator
 
 Gary's main thread: one standing chat, first in every list and on Home. The owner talks to Gary
-there, Gary hands work to subagents from it (docs/design/agentic.md) and keeps the overview of
-what runs and what came back. It is also the one chat Gary writes in by himself.
+there. Gary does no work in it: he starts ordinary sessions with an agent, talks to them as the
+owner talks to him, reads what they answer and reports. The owner can open any of those sessions
+and talk to the agent there directly. It is also the one chat Gary writes in by himself.
+
+It is shown under the agent's own name ("Gary", or `[agents.gary] name`), never renamed by the
+titles model, and its title cannot be changed by hand. "Orchestrator" is the word in code and docs.
 
 There is one for each Gary. The other agents in `[agents]` have none.
 
 ## What it is made of
 
-An ordinary session (`kind` NULL, Gary's own profile, titled "Orchestrator"), so everything a chat
-can do works in it: attachments, approvals, voice mode, compaction, search, the terminal. Which
+An ordinary session (`kind` NULL, Gary's own profile), so everything a chat can do works in it: attachments, approvals, voice mode, compaction, search, the terminal. Which
 session it is stands in a table of its own, with when a person last used it and how far it was
-compacted while idle. Migration 23 adds three tables and no column:
+compacted while idle. Migrations 23 and 24 add tables and no column:
 
 | Table | Holds |
 |---|---|
 | `orchestrator` | the one row: `session_id`, `used_at`, `compacted_through` |
 | `orchestrator_jobs` | the jobs that deliver into it |
 | `orchestrator_queue` | job runs that ended and are not told there yet |
+| `orchestrator_sessions` | the sessions it made (24) |
+| `orchestrator_outbox` | its messages that wait behind a running turn (24) |
+| `orchestrator_reports` | what came back from its sessions and is not told there yet (24) |
 
 No new column on `sessions` or `jobs`, because an older Gary reads those with `SELECT *`. Rolled
-back, the chat is an ordinary one. A job that delivers there is stored with `deliver = 'inbox'`
+back, the chat and the sessions it made are ordinary ones. A job that delivers there is stored with `deliver = 'inbox'`
 beside its row in `orchestrator_jobs`, so an older Gary puts its results in the Inbox.
 
 It is made the first time it is needed: when the sessions are listed, when Home writes, or when a
@@ -28,8 +34,81 @@ job delivers. Deleting it by hand asks, as for any chat, and a new, empty one ta
 pruning of empty chats leaves it alone.
 
 Its system prompt is the usual one with a part on top of the rest (`orchestrator.prompt` in
-`gary/strings.py`): hand off what takes more than a few steps, keep track, decide what is worth
-the owner's attention, and make up no routines. A fork of it is an ordinary chat without that part.
+`gary/strings.py`): plan, hand each piece to a session, keep the overview, report short, and make up
+no routines. The agents it can start follow. A prompt from before that part or the agents changed is
+written again at the next start. A fork of it is an ordinary chat without that part.
+
+## Its tools
+
+`sessions`, `jobs`, `todo`, `memory_recall`, `clarify`, `suggest`, `send_file` and `read_file` (what a
+session made). No terminal, file writing, browser, computer, web, MCP or `delegate`: those are for the
+agents in the sessions. `delegate` stays as it is in every other chat. The list is `ORCHESTRATOR_TOOLS`
+in `gary/runtime.py`, cut by `[agents.gary] tools` when that is set.
+
+## Its sessions
+
+One tool with actions, like `jobs`: one schema in each request instead of five, and one place that
+checks whose session it is.
+
+| Action | Does |
+|---|---|
+| `start` | a new session: `agent` (Gary unless said), `title`, `cwd`, first `message` |
+| `send` | a further message to one of its own; behind a running turn or a compaction it waits |
+| `read` | the state and the latest answers (`last`, 1 to 5, 6000 characters each) of any session |
+| `list` | its sessions with their state |
+| `stop` | the running turn of one of its own, and what waited to be sent there |
+
+`start` and `send` return at once, as background delegation does. At most 8 of its sessions work at
+the same time. It writes in and stops only sessions it made. It may read any the owner points it to.
+
+A session it made is listed as usual, with `made_by: "orchestrator"`. What it writes there is a user
+message with `meta.from: "orchestrator"` and no speaker. The agent there is told who writes, and to end
+each turn with a short report. A spoken turn may use the tool too: with "Voice may only read" it is
+the hand-over, as `delegate` is in other chats.
+
+## Answers come back
+
+When a turn in one of its sessions ends, a report goes in `orchestrator_reports`: which messages the
+turn was, how it ended, and who wrote the message it answered. Two seconds later all that wait there
+become one turn in the orchestrator (source `sessions`), a `[Gary note]` with each answer. There Gary
+follows up, tells the owner, or answers `[SILENT]`.
+
+- **The owner wrote there himself:** the note says so and quotes his words, so the orchestrator does
+  not take them for its agent's. A turn the session started itself (a process, its subagents) says
+  that too.
+- **An approval, a question or a value it needs** stays in the session, on screen and pushed from
+  there. The orchestrator is told that the session waits, and cannot answer. One that is answered
+  before it is told is no news.
+- **A turn the orchestrator stopped** is not reported back to it.
+- **The cap** is the one for turns no person started: 10 an hour. Over it, reports wait and go with
+  the owner's next message there. They also wait while it is hidden.
+- **A restart** loses none. A report leaves the table when the turn that tells it has ended. A turn
+  in a session that Gary's stop cut off is reported as cut off, and queued messages are sent. Nothing
+  is started again by itself: the orchestrator decides.
+
+## The right panel
+
+`GET /v1/orchestrator/sessions` gives its sessions, the last active first (`limit`, 50), as
+`{waiting, working, idle}`: waiting on the owner, a turn or something queued runs, done. Each is
+
+`{id, title, agent, made_by, state, waiting_on, status, last_activity, queued}`
+
+`waiting_on` is `approval`, `question`, `secret` or null. `status` is one line: the approval or
+question, the tool that runs, or the first line of the last answer. The orchestrator's `/watch` has the
+same shape as `sessions` in `hello`, and sends `orchestrator_sessions` (whole, at most 5 times a second)
+when one changes. Streamed text sends nothing.
+
+## Outside content and the trust check
+
+- The orchestrator's messages in a session are the agent's words. They have no speaker, so the
+  trust check never counts them as permission.
+- The owner's words for a session it made are what he typed there and in the orchestrator, as a
+  subagent sees its parent's.
+- A message the orchestrator writes after outside content is marked `meta.outside`, and the session
+  is checked from there on. Its answers then come back as data blocks, and the orchestrator's turn is
+  marked the same way. So content cannot lose its mark by passing through a session.
+- `sessions` itself is not checked, as `delegate` is not: what matters is what the session does, and
+  that is checked there.
 
 ## Home
 
@@ -43,15 +122,9 @@ Home's composer sends into it. New chats are started with "New chat" and from th
 
 ## When Gary writes first
 
-Four things start a turn there that no person started:
-
-1. **A job that delivers there has run.** A reminder is a one-time job.
-2. **A background process ended.**
-3. **Delegated work ended.**
-4. **A subagent waits for an approval.**
-
-2 to 4 are the turns every chat has (`notify` and `delegate`). 1 is new: a turn with source `job`,
-whose message is a `[Gary note]` with each result. All runs that wait are told in one turn. The
+Two things start a turn there that no person started: news from its sessions (above), and a job that
+delivers there has run. A reminder is a one-time job. The second is a turn with source `job`, whose
+message is a `[Gary note]` with each result. All runs that wait are told in one turn. The
 result is wrapped as untrusted data and the turn is tainted from its start, so nothing a job
 printed can act without the trust check (docs/design/security.md). One result is cut at 8000
 characters; the whole is on the Jobs page.
@@ -116,7 +189,24 @@ After it, the next turn writes the system prompt again, with today's date, tools
 lessons. In other chats the prompt is frozen for the provider's cache; here the summary has broken
 the cache already, and the chat would otherwise keep its first day's prompt for good.
 
-## For the apps (API 37)
+## For the apps
+
+API 38:
+
+- `made_by` on every session: `orchestrator`, `owner`, `job` or `subagent`
+- `meta.from: "orchestrator"` on its messages in a session
+- the panel and its live events, above
+- a turn it starts in a session has source `orchestrator` and the first event `from_orchestrator`
+  {`name`, `text`}
+- a turn its sessions start in it has source `sessions` and the first event `sessions_reported`
+  {`sessions`: [{`session`, `title`, `agent`, `kind`, `state`, `by`}]}; `kind` is `ended`, `waits` or
+  `restarted`, `by` is `orchestrator`, `owner` or `gary`
+- `POST .../title` on it answers 409
+
+An older app shows its messages as the owner's and its sessions as ordinary chats.
+
+API 37:
+
 
 - `orchestrator: true` on that session, first in `GET /v1/sessions`
 - `POST /v1/orchestrator`: the session, made when needed; 409 while hidden
@@ -128,5 +218,9 @@ the cache already, and the chat would otherwise keep its first day's prompt for 
 
 To an older app it is an ordinary chat. A silent turn shows there as "[SILENT]".
 
-Code: `gary/orchestrator.py`, `gary/tools/jobs.py`. Tests: `tests/test_orchestrator.py`,
+In the terminal, `gary chat` shows its calls with the session's id, which sessions reported, and "Gary
+(main thread) >" over what it wrote in a session. `gary sessions` marks its sessions "[by Gary]".
+
+Code: `gary/orchestrator.py`, `gary/orchestration.py`, `gary/tools/sessions.py`, `gary/tools/jobs.py`.
+Tests: `tests/test_orchestrator.py`, `tests/test_orchestration.py`,
 `apps/desktop/e2e/orchestrator.spec.ts`, `apps/ios/GaryTests/OrchestratorTests.swift`.

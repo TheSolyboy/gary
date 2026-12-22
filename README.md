@@ -145,10 +145,11 @@ continue, and the answer lands in your inbox or as a push on your phone. A job c
 agent, with its own skills and model.
 
 **The orchestrator** is Gary's main thread: one standing chat, first in the list, that Home writes
-into. Gary hands work to subagents from it and keeps the overview, and he writes there first when a
-job, a reminder or background work gives him something worth telling you. Say which jobs report
-there ("put the backup check in the main thread"). It compacts itself while you are away, and
-[you can hide it](docs/config.md#the-orchestrator).
+into. Gary does no work there himself: he starts sessions with your agents, talks to them, and tells
+you what came of it. Those sessions are marked in the list, and you can open one and talk to the agent
+directly. He writes first when a session, a job or a reminder gives him something worth telling you.
+Say which jobs report there ("put the backup check in the main thread"). It compacts itself while
+you are away, and [you can hide it](docs/config.md#the-orchestrator).
 
 <p align="center">
   <img src="docs/readme/jobs.webp" alt="Jobs: a morning briefing, a backup check and a weekly review" width="100%">

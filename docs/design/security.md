@@ -180,6 +180,18 @@ CREATE TABLE trust_log (...);                   -- §4.6
   that isn't read-only.
 - **Subagents** see their parent's owner words (the checker reads up the `parent_id` chain), never
   their own brief.
+- **The orchestrator's messages into a session** (docs/design/orchestrator.md) are the agent's words.
+  `Crew._begin` starts that turn without a speaker, so the message is stored with `speaker` and `said`
+  NULL and `Store.owner_words` cannot return it. `meta.from` is for the apps and gives no permission.
+  In a session the orchestrator made, the owner's words are those he typed there and those he typed in
+  the orchestrator, as for a subagent. In his other chats nothing changes.
+- **Outside content through a session.** The orchestrator writes in plain words, not in a data block, so
+  a message written after outside content carries `meta.outside`, set by `TurnHub.start`. So does a
+  turn in the orchestrator that starts with outside content (a job's result, a session's answer). A
+  chat with such a message is treated as holding outside content in every later turn, after a
+  compaction too, and its answers come back to the orchestrator as data blocks.
+- **Approvals in those sessions** are given there. The orchestrator is told that one waits, and has no
+  way to answer it.
 
 ## 4. The trust check (Phase B)
 
