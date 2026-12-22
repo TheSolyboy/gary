@@ -104,6 +104,8 @@ export function GaryProvider({
  * view before it had chat) still opens that session's chat. */
 export type Route =
   | { name: "home" }
+  /** Gary's own page (the orchestrator), or one of his sessions opened from it (`#/gary/<id>`). */
+  | { name: "gary"; id?: string | null }
   | { name: "chat"; id: string | null; /** A new chat with this agent (`#/chat/@<agent>`). */ agent?: string }
   | { name: "jobs" }
   | { name: "skills" }
@@ -119,6 +121,8 @@ export type Route =
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(safeDecode);
   switch (parts[0]) {
+    case "gary":
+      return { name: "gary", id: parts[1] ?? null };
     case "chat":
     case "sessions":
       if (parts[1]?.startsWith("@")) return { name: "chat", id: null, agent: parts[1].slice(1) };
@@ -141,6 +145,12 @@ export function parseRoute(hash: string): Route {
   }
 }
 
+/** Where a session opens from a list: the orchestrator has a page of its own (API 38, the level
+ * from which every session says who made it). */
+export function routeOf(session: { id: string; orchestrator?: boolean; made_by?: string }): Route {
+  return session.orchestrator && session.made_by ? { name: "gary" } : { name: "chat", id: session.id };
+}
+
 function safeDecode(part: string): string {
   try {
     return decodeURIComponent(part);
@@ -155,6 +165,7 @@ export function routeHash(route: Route): string {
     if (route.agent) return `#/chat/@${encodeURIComponent(route.agent)}`;
     return "#/chat";
   }
+  if (route.name === "gary") return route.id ? `#/gary/${encodeURIComponent(route.id)}` : "#/gary";
   if (route.name === "memory" && route.session) {
     return `#/memory/${encodeURIComponent(route.session)}`;
   }

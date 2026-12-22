@@ -25,6 +25,11 @@ A job whose prompt says "job says: <words>" answers those words. The note its de
 turn with in the orchestrator is answered "The job found something you should see.", or
 "[SILENT]" when the words are "all quiet".
 
+``POST /_fake {"rules": [{"when": "<words>", ...}]}`` scripts the rest: the first rule whose words
+are in the last user message answers. ``says`` is the answer and ``seconds`` how long it takes;
+``calls`` are tool calls made first (``[{"name", "arguments"}]``, all in one step), said with
+``first``; ``error`` refuses the request, so the turn fails.
+
 `GET /_fake` says how many summaries were asked for (`summaries`), whether one waits now
 (`waiting`), and the settings.
 """
@@ -65,6 +70,7 @@ def serve(port: int) -> ThreadingHTTPServer:
         "turn_hold": False,
         "summaries": 0,
         "waiting": 0,
+        "rules": [],
     }
     lock = threading.Lock()
 
@@ -101,7 +107,7 @@ def serve(port: int) -> ThreadingHTTPServer:
                 return
             messages = request["messages"]
             summary = "handoff summaries" in json.dumps(messages[:1])
-            call = None
+            calls: list[dict[str, Any]] = []
             if summary:
                 with lock:
                     state["summaries"] += 1
@@ -120,7 +126,18 @@ def serve(port: int) -> ThreadingHTTPServer:
                 done = messages[max(i for i, m in enumerate(messages) if m["role"] == "user") + 1 :]
                 has_result = any(m["role"] == "tool" for m in done)
                 child = "You are a subagent" in json.dumps(messages[:1])
-                if child:
+                rule = next((r for r in state["rules"] if r["when"] in said), None)
+                if rule is not None:
+                    tokens = int(state["context"])
+                    if rule.get("error"):
+                        self.send_error(400, "no credit left")
+                        return
+                    if rule.get("calls") and not has_result:
+                        calls, text = list(rule["calls"]), str(rule.get("first") or "")
+                    else:
+                        time.sleep(float(rule.get("seconds") or 0))
+                        text = str(rule["says"])
+                elif child:
                     time.sleep(float(state["child_seconds"]))
                     text, tokens = f"Child report: {said.strip()[:80]}", 1_000
                 elif "[Gary note] The subagents" in said:
@@ -134,16 +151,14 @@ def serve(port: int) -> ThreadingHTTPServer:
                     tokens = 1_000
                 elif "delegate: " in said and not has_result:
                     goal = said.split("delegate: ", 1)[1].strip()
-                    call = {
-                        "name": "delegate",
-                        "arguments": {"tasks": [{"goal": goal, "name": "helper"}]},
-                    }
+                    task = {"goal": goal, "name": "helper"}
+                    calls = [{"name": "delegate", "arguments": {"tasks": [task]}}]
                     text, tokens = "Handing it off.", int(state["context"])
                 elif "delegate: " in said:
                     text, tokens = HANDED_OFF, int(state["context"])
                 elif "mid-turn read " in said and not has_result:
                     path = said.split("mid-turn read ", 1)[1].split()[0]
-                    call = {"name": "read_file", "arguments": {"path": path}}
+                    calls = [{"name": "read_file", "arguments": {"path": path}}]
                     text, tokens = "Reading it.", int(state["midturn"])
                 elif "mid-turn read " in said:
                     text, tokens = "I read it.", 12_000
@@ -155,16 +170,14 @@ def serve(port: int) -> ThreadingHTTPServer:
             self.end_headers()
             usage = {"prompt_tokens": tokens, "completion_tokens": 20}
             self.send({"choices": [{"delta": {"content": text}}]})
-            if call:
+            for index, call in enumerate(calls):
                 tool = {
-                    "index": 0,
+                    "index": index,
                     "id": f"call_{time.time_ns()}",
                     "function": {"name": call["name"], "arguments": json.dumps(call["arguments"])},
                 }
                 self.send({"choices": [{"delta": {"tool_calls": [tool]}}]})
-                finish = "tool_calls"
-            else:
-                finish = "stop"
+            finish = "tool_calls" if calls else "stop"
             self.send({"choices": [{"delta": {}, "finish_reason": finish}], "usage": usage})
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()

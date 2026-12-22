@@ -7,10 +7,13 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { THEMES_API, VOICE_API, type SessionSummary } from "../lib/api";
-import { lastChat, parseRoute, useGary, type Route } from "../lib/context";
+import { GARY_PAGE_API, THEMES_API, VOICE_API, type SessionSummary } from "../lib/api";
+import { lastChat, parseRoute, routeOf, useGary, type Route } from "../lib/context";
+import { markOf } from "../lib/marks";
+import { useMade, type MadeState } from "../lib/made";
 import { requestVoice } from "../lib/voice";
 import { useCached } from "../lib/hooks";
+import { useInFront } from "../lib/front";
 import { cacheKey } from "../lib/cache";
 import { usePref } from "../lib/prefs";
 import { tookList, useThemeList, useThemeSync } from "../lib/themes";
@@ -19,6 +22,7 @@ import { DEFAULT_ID, usable } from "../lib/theme";
 import { OWN_LOOK, themeName } from "../lib/themeLabel";
 import { GaryAsks, GuardButton, Protected, VoiceOnAir } from "./Guard";
 import { isJobSession, sessionTitle } from "../lib/strings";
+import { ChatMark } from "./ChatMark";
 import { DitherGlow } from "./Dither";
 import { Icon } from "./Icons";
 import { Quiff } from "./Quiff";
@@ -61,11 +65,12 @@ export interface Place {
   label: string;
 }
 
-/** The screens, in the order the rail and the bottom bar show them. Themes only from the API
- * level that has them. */
-export function places(api = THEMES_API): Place[] {
+/** The screens, in the order the rail and the bottom bar show them. Themes and Gary's own page
+ * only from the API level that has them, and his page (under his name) not while it is hidden. */
+export function places(api = THEMES_API, gary: string | null = null): Place[] {
   return [
     { route: { name: "home" }, icon: "home", label: "Home" },
+    ...(gary && api >= GARY_PAGE_API ? [{ route: { name: "gary" } as Route, icon: "lead", label: gary }] : []),
     { route: { name: "chat", id: lastChat() }, icon: "chat", label: "Chat" },
     { route: { name: "jobs" }, icon: "jobs", label: "Jobs" },
     { route: { name: "skills" }, icon: "skills", label: "Skills" },
@@ -88,26 +93,32 @@ function RailButton({
   place,
   current,
   count,
+  waits,
+  mark,
   go,
   dot,
 }: {
   place: Place;
   current: boolean;
   count?: number | null;
+  /** The number is of sessions that wait on the owner: said in words, and it stands out. */
+  waits?: boolean;
+  /** Something there has not been seen (Gary's own page). */
+  mark?: ReactNode;
   go: (r: Route) => void;
   dot?: "ok" | "err";
 }) {
-  const tip =
-    count !== undefined && count !== null
-      ? `${place.label} · ${count}`
-      : place.label;
+  const counted = count !== undefined && count !== null;
+  const what = waits && counted ? `${count} ${count === 1 ? "session waits" : "sessions wait"} on you` : "";
+  const tip = counted ? `${place.label} · ${what || count}` : place.label;
   return (
     <button
       className={`rb${current ? " act" : ""}`}
       {...part("nav-item")}
-      aria-label={place.label}
+      aria-label={what ? `${place.label}, ${what}` : place.label}
       aria-current={current ? "page" : undefined}
       data-tip={tip}
+      data-place={place.route.name}
       onClick={() => go(place.route)}
     >
       <Icon name={place.icon} />
@@ -115,13 +126,30 @@ function RailButton({
         {place.label}
       </span>
       {count !== undefined && count !== null && (
-        <em className="rc mono" aria-hidden="true">
+        <em className={`rc mono${waits ? " waits" : ""}`} aria-hidden="true" data-testid={waits ? "gary-waits" : undefined}>
           {count}
         </em>
       )}
+      {mark}
       {dot && <i className={dot === "ok" ? "okd" : "errd"} />}
     </button>
   );
+}
+
+/** The screens with Gary's own page among them, how many of his sessions wait on the owner, and
+ * the mark of the page itself (he works there, or wrote something not seen yet). */
+function useGaryPlace(route: Route): { all: Place[]; waits: number; mainMark: ReactNode } {
+  const { client, health, version } = useGary();
+  const front = useInFront();
+  const made: MadeState = useMade(client, health.api ?? 1, 12_000, version);
+  const all = places(health.api, made.hidden ? null : (made.main?.title || "Gary"));
+  const open = route.name === "gary" && !route.id;
+  const mark = made.main ? markOf(made.main, open && front) : "";
+  return {
+    all,
+    waits: made.waiting.length,
+    mainMark: mark && mark !== "job" ? <ChatMark mark={mark} waitingOn={made.main?.waiting_on} /> : null,
+  };
 }
 
 function Rail({
@@ -135,7 +163,7 @@ function Rail({
   open: boolean;
   setOpen: (open: boolean) => void;
 }) {
-  const { client, status, online, health } = useGary();
+  const { client, status, online } = useGary();
   const memory = useCached(
     status?.memory ? cacheKey(client, "memory:stats:") : null,
     () => (status?.memory ? client.memoryStats() : Promise.resolve(null)),
@@ -143,9 +171,10 @@ function Rail({
     120_000,
     { persist: true },
   );
-  const all = places(health.api);
+  const { all, waits, mainMark } = useGaryPlace(route);
   const settings = all[all.length - 1];
   const counts: Record<string, number | null | undefined> = {
+    gary: waits || null,
     jobs: status?.jobs,
     skills: status?.skills,
     memory: memory.data?.total,
@@ -183,6 +212,8 @@ function Rail({
             place={place}
             current={route.name === place.route.name}
             count={counts[place.route.name]}
+            waits={place.route.name === "gary"}
+            mark={place.route.name === "gary" && !waits ? mainMark : undefined}
             go={go}
           />
         ))}
@@ -214,10 +245,10 @@ function Rail({
 
 /** A narrow window or a phone: the rail becomes a bar at the bottom. */
 function TabBar({ route, go }: { route: Route; go: (r: Route) => void }) {
-  const { health } = useGary();
+  const { all, waits, mainMark } = useGaryPlace(route);
   return (
     <nav className="tabbar glass" aria-label="Screens" data-testid="tabbar" {...part("tabbar")}>
-      {places(health.api).map((place) => (
+      {all.map((place) => (
         <button
           key={place.label}
           className={route.name === place.route.name ? "on" : ""}
@@ -227,6 +258,14 @@ function TabBar({ route, go }: { route: Route; go: (r: Route) => void }) {
         >
           <Icon name={place.icon} small />
           <span>{place.label}</span>
+          {place.route.name === "gary" &&
+            (waits ? (
+              <em className="tbn" aria-label={`${waits} waiting on you`}>
+                {waits}
+              </em>
+            ) : (
+              mainMark
+            ))}
         </button>
       ))}
     </nav>
@@ -239,7 +278,8 @@ interface Choice {
   label: string;
   hint?: string;
   route: Route;
-  running?: boolean;
+  /** The mark of a session (lib/marks.ts). */
+  mark?: ReactNode;
   /** Done as well as going to the route (voice mode, inside the key press or click). */
   act?: () => void;
 }
@@ -252,7 +292,8 @@ function Palette({
   go: (r: Route) => void;
   onClose: () => void;
 }) {
-  const { client, health } = useGary();
+  const { client, health, version } = useGary();
+  const hidden = useMade(client, health.api ?? 1, 0, version).hidden;
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<SessionSummary[] | null>(null);
   const [at, setAt] = useState(0);
@@ -275,14 +316,15 @@ function Palette({
 
   const choices = useMemo<Choice[]>(() => {
     const q = query.trim().toLowerCase();
-    const screens: Choice[] = places(health.api).map((place) => ({
+    const screens: Choice[] = places(health.api, hidden ? null : "Gary").map((place) => ({
       key: `screen:${place.label}`,
       icon: place.icon,
       label: place.label,
       hint: "screen",
       route: place.route,
     }));
-    screens.splice(2, 0, {
+    const after = screens.findIndex((choice) => choice.route.name === "chat") + 1;
+    screens.splice(after, 0, {
       key: "new",
       icon: "plus",
       label: "New chat",
@@ -292,12 +334,12 @@ function Palette({
     if ((health.api ?? 1) >= VOICE_API) {
       // in the open chat, or a new one
       const here = parseRoute(window.location.hash);
-      screens.splice(3, 0, {
+      screens.splice(after + 1, 0, {
         key: "voice",
         icon: "mic",
         label: "Talk with Gary",
         hint: "voice mode",
-        route: here.name === "chat" ? here : { name: "chat", id: null },
+        route: here.name === "chat" || here.name === "gary" ? here : { name: "chat", id: null },
         act: () => requestVoice(client),
       });
     }
@@ -306,8 +348,10 @@ function Palette({
       icon: isJobSession(session.title, session.job) ? "jobs" : "chat",
       label: sessionTitle(session.title, session.id),
       hint: session.snippet ? session.snippet.replace(/[[\]]/g, "") : undefined,
-      route: { name: "chat", id: session.id },
-      running: session.running,
+      route: routeOf(session),
+      mark: markOf(session) && markOf(session) !== "job" ? (
+        <ChatMark mark={markOf(session)} waitingOn={session.waiting_on} />
+      ) : null,
     }));
     return [
       ...screens.filter(
@@ -315,7 +359,7 @@ function Palette({
       ),
       ...sessions,
     ];
-  }, [query, found, health.api, client]);
+  }, [query, found, health.api, client, hidden]);
 
   useEffect(() => setAt(0), [query]);
 
@@ -367,7 +411,7 @@ function Palette({
             >
               <Icon name={choice.icon} small />
               <span>{choice.label}</span>
-              {choice.running && <i className="st run" />}
+              {choice.mark}
               {choice.hint && <em>{choice.hint}</em>}
             </button>
           ))}

@@ -138,6 +138,18 @@ export function splitInbox<T extends { job?: string | null; delivered_at?: numbe
   return { chats: sessions.filter((session) => !session.job), inbox };
 }
 
+/** The sessions Gary made (API 38) apart from the owner's own: a group of their own, the last
+ * active first. */
+export function splitMade<T extends { made_by?: string; updated_at: number }>(
+  sessions: T[],
+): { own: T[]; made: T[] } {
+  const made = sessions.filter((session) => session.made_by === "orchestrator");
+  return {
+    own: sessions.filter((session) => session.made_by !== "orchestrator"),
+    made: made.sort((a, b) => b.updated_at - a.updated_at),
+  };
+}
+
 /** The orchestrator (API 37) apart from the other sessions: it stands over every group. */
 export function splitMain<T extends { orchestrator?: boolean }>(sessions: T[]): { main: T | null; rest: T[] } {
   const main = sessions.find((session) => session.orchestrator) ?? null;

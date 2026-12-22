@@ -9,12 +9,13 @@ import { AgentPicker, ModelPicker } from "../components/Pickers";
 import { TopBar, uptime } from "../components/Shell";
 import { ATTACH_API, ApiError, ORCHESTRATOR_API, VOICE_API, type PlanWindow, type SessionSummary, type VoiceSettings } from "../lib/api";
 import { requestVoice, voiceKey } from "../lib/voice";
-import { handOff, openSettings, useGary, type Route } from "../lib/context";
+import { handOff, openSettings, routeOf, useGary, type Route } from "../lib/context";
 import { centreOf, pageWave } from "../lib/wave";
 import { GARY, useAgents } from "../lib/agents";
 import type { Agent } from "../lib/api";
 import { useCached, useThemeStamp } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
+import { markLabel, markOf, unseen } from "../lib/marks";
 import { cellDate, levelColours } from "../lib/usageMonth";
 import { halfGrid, type YearCell } from "../lib/usageHalf";
 import { PLAN_LABEL, PLAN_REFRESH_MS, PLAN_USAGE_DAYS, PLAN_USAGE_KEY } from "../lib/plan";
@@ -119,7 +120,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
         pending.clear();
       }
       touch();
-      go({ name: "chat", id: session.id });
+      go(routeOf(session));
       wave?.();
     } catch (e) {
       setError((e as Error).message);
@@ -134,7 +135,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
     )
     .slice(0, 5);
   const main = all.find((s) => s.orchestrator);
-  const latest = all.find((s) => !s.orchestrator && !isJobSession(s.title, s.job));
+  const latest = all.find((s) => !s.orchestrator && s.made_by !== "orchestrator" && !isJobSession(s.title, s.job));
   // the models line shows what Home writes to: the orchestrator's own model
   const chosenModel = model ?? ((hasMain && main ? main.model : agent.model) || status?.model) ?? "";
 
@@ -197,7 +198,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                       // voice mode opens inside this tap (sound needs it), in the orchestrator,
                       // or in a new chat when there is none
                       requestVoice(client);
-                      if (hasMain && main) go({ name: "chat", id: main.id });
+                      if (hasMain && main) go(routeOf(main));
                       else go({ name: "chat", id: null, ...(agent.id !== "gary" ? { agent: agent.id } : {}) });
                     }}
                     aria-label="Talk with Gary"
@@ -272,7 +273,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                   </button>
                 ))}
               </div>
-              <button className="va" onClick={() => go({ name: "chat", id: all[0]?.id ?? null })}>
+              <button className="va" onClick={() => go(all[0] ? routeOf(all[0]) : { name: "chat", id: null })}>
                 Open chat <Icon name="arrow" small />
               </button>
             </div>
@@ -295,6 +296,9 @@ export function Home({ go }: { go: (r: Route) => void }) {
     </>
   );
 }
+
+/** A chat with something not seen yet: its title is stronger, as in the session list. */
+const rowClass = (s: SessionSummary) => `tr${unseen(markOf(s)) ? " unread" : ""}`;
 
 export function SessionTable({
   sessions,
@@ -320,7 +324,7 @@ export function SessionTable({
         {sessions.map((s) => {
           const job = isJobSession(s.title, s.job);
           return (
-            <button className="tr" key={s.id} onClick={() => go({ name: "chat", id: s.id })}>
+            <button className={rowClass(s)} key={s.id} onClick={() => go(routeOf(s))}>
               <span className="nm">
                 <b>{sessionTitle(s.title, s.id)}</b>
                 <em>
@@ -330,7 +334,7 @@ export function SessionTable({
                 </em>
               </span>
               <span>
-                <StatusChip running={s.running} job={job} />
+                <StatusChip session={s} job={job} />
               </span>
               <span className="mut">{ago(s.updated_at)}</span>
             </button>
@@ -352,13 +356,13 @@ export function SessionTable({
       {sessions.map((s) => {
         const job = isJobSession(s.title, s.job);
         return (
-          <button className="tr" key={s.id} onClick={() => go({ name: "chat", id: s.id })}>
+          <button className={rowClass(s)} key={s.id} onClick={() => go(routeOf(s))}>
             <span className="nm">
               <b>{sessionTitle(s.title, s.id)}</b>
               <em>{s.orchestrator ? "Main thread" : job ? "Scheduled job" : s.cwd ? homePath(s.cwd) : s.id}</em>
             </span>
             <span>
-              <StatusChip running={s.running} job={job} />
+              <StatusChip session={s} job={job} />
             </span>
             <span className="ag">
               <i className={`ad ${job ? "violet" : "orange"}`} />
@@ -375,15 +379,32 @@ export function SessionTable({
   );
 }
 
-function StatusChip({ running, job }: { running?: boolean; job: boolean }) {
-  if (running)
+/** The same states and colours as the mark in the chat lists (lib/marks.ts): green is only for a
+ * chat that finished and has not been seen. */
+function StatusChip({ session, job }: { session: SessionSummary; job: boolean }) {
+  const mark = markOf(session);
+  const label = markLabel(mark, session.waiting_on);
+  if (mark === "waits")
     return (
-      <i className="chip run">
+      <i className="chip waits" title={label} data-mark={mark}>
+        <Icon name={session.waiting_on === "approval" ? "shield" : "ask"} small />
+        waits
+      </i>
+    );
+  if (mark === "run")
+    return (
+      <i className="chip run" title={label} data-mark={mark}>
         <Spinner />
         running
       </i>
     );
-  return job ? <i className="chip wait">job</i> : <i className="chip ok">done</i>;
+  if (unseen(mark))
+    return (
+      <i className={`chip ${mark === "error" ? "err" : "ok"}`} title={label} aria-label={label} data-mark={mark}>
+        {mark === "error" ? "failed" : "new"}
+      </i>
+    );
+  return job ? <i className="chip wait">job</i> : <i className="chip idle">done</i>;
 }
 
 const PLAN_DOTS = 32;
