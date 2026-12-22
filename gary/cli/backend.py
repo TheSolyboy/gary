@@ -180,7 +180,7 @@ class LocalBackend:
         the owner picked (``{label, prompt, action}``): its prompt is sent, its label shown.
         ``voice``: the message was spoken and the answer will be read aloud."""
         session = self.store.get_session(session_id)
-        agent = self.runtime.agent_for(session.profile if session else None)
+        agent = self.runtime.agent_of(session)
         blocks = self._claim(session_id, attachments) if attachments else None
         before = [{"type": "text", "text": p} for p in preface or []] or None
         label = None
@@ -257,7 +257,7 @@ class LocalBackend:
     async def compact(self, session_id: str) -> CompactionResult | None:
         # the session's own agent, as a compaction inside one of its turns
         session = self.store.get_session(session_id)
-        agent = self.runtime.agent_for(session.profile if session else None)
+        agent = self.runtime.agent_of(session)
         return await agent.compact(session_id)
 
     async def artifacts(self, session_id: str | None = None) -> list[dict[str, Any]]:
@@ -386,7 +386,7 @@ class LocalBackend:
         from gary.memory.browse import session_state
 
         session = self.store.get_session(session_id)
-        agent = self.runtime.agent_for(session.profile if session else None)
+        agent = self.runtime.agent_of(session)
         memory = agent.memory or self.runtime.memory
         return await session_state(memory, self.browser, session_id)
 

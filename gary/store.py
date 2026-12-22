@@ -489,6 +489,170 @@ class Store:
     def orchestrator_waits(self) -> bool:
         return self.conn.execute("SELECT 1 FROM orchestrator_queue LIMIT 1").fetchone() is not None
 
+    def name_orchestrator(self, name: str) -> None:
+        """The orchestrator carries the agent's own name (Gary's, from the config)."""
+        self.conn.execute(
+            f"UPDATE sessions SET title = ? WHERE {IS_MAIN} AND title != ?", (name, name)
+        )
+
+    # the sessions the orchestrator made (gary/orchestration.py) --------------------------------
+
+    def mark_made(self, session_id: str, by: str = "orchestrator") -> None:
+        self.conn.execute(
+            "INSERT OR IGNORE INTO orchestrator_sessions (session_id, made_by, created_at)"
+            " VALUES (?, ?, ?)",
+            (session_id, by, time.time()),
+        )
+
+    def made_by(self, session_ids: Iterable[str]) -> dict[str, str]:
+        """Who made each of these sessions, for those the owner did not."""
+        ids = list(dict.fromkeys(session_ids))
+        out: dict[str, str] = {}
+        for start in range(0, len(ids), 500):
+            chunk = ids[start : start + 500]
+            marks = ",".join("?" * len(chunk))
+            rows = self.conn.execute(
+                "SELECT session_id, made_by FROM orchestrator_sessions"
+                f" WHERE session_id IN ({marks})",
+                chunk,
+            )
+            out.update({str(r[0]): str(r[1]) for r in rows})
+        return out
+
+    def made_sessions(self, limit: int = 50) -> list[Session]:
+        """The sessions the orchestrator made, the last active first."""
+        rows = self.conn.execute(
+            "SELECT s.* FROM sessions s JOIN orchestrator_sessions o ON o.session_id = s.id"
+            " ORDER BY s.updated_at DESC, s.rowid DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [_session(r) for r in rows]
+
+    def made_ids(self) -> set[str]:
+        rows = self.conn.execute("SELECT session_id FROM orchestrator_sessions")
+        return {str(r[0]) for r in rows}
+
+    def queue_send(self, session_id: str, text: str, *, tainted: bool) -> None:
+        self.conn.execute(
+            "INSERT INTO orchestrator_outbox (session_id, text, tainted, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (session_id, text, int(tainted), time.time()),
+        )
+
+    def take_send(self, session_id: str) -> tuple[str, bool] | None:
+        """The oldest message the orchestrator queued for this session, taken."""
+        row = self.conn.execute(
+            "SELECT id, text, tainted FROM orchestrator_outbox WHERE session_id = ?"
+            " ORDER BY id LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        self.conn.execute("DELETE FROM orchestrator_outbox WHERE id = ?", (row["id"],))
+        return str(row["text"]), bool(row["tainted"])
+
+    def queued_sends(self, session_id: str | None = None) -> dict[str, int]:
+        """How many messages wait, by session."""
+        where, params = ("WHERE session_id = ?", (session_id,)) if session_id else ("", ())
+        rows = self.conn.execute(
+            f"SELECT session_id, COUNT(*) FROM orchestrator_outbox {where} GROUP BY session_id",
+            params,
+        )
+        return {str(r[0]): int(r[1]) for r in rows}
+
+    def drop_sends(self, session_id: str) -> int:
+        cursor = self.conn.execute(
+            "DELETE FROM orchestrator_outbox WHERE session_id = ?", (session_id,)
+        )
+        return cursor.rowcount
+
+    def add_report(
+        self,
+        session_id: str,
+        kind: str,
+        *,
+        by: str = "",
+        state: str = "",
+        after: int = 0,
+        detail: str = "",
+    ) -> None:
+        self.conn.execute(
+            "INSERT INTO orchestrator_reports"
+            " (session_id, kind, by, state, after, detail, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (session_id, kind, by, state, after, detail, time.time()),
+        )
+
+    def reports_wait(self) -> bool:
+        row = self.conn.execute("SELECT 1 FROM orchestrator_reports LIMIT 1").fetchone()
+        return row is not None
+
+    def take_reports(self) -> list[dict[str, Any]]:
+        """What came back from the orchestrator's sessions, oldest first; taken, so each is told
+        once."""
+        rows = self.conn.execute("SELECT * FROM orchestrator_reports ORDER BY id").fetchall()
+        self.conn.executemany(
+            "DELETE FROM orchestrator_reports WHERE id = ?", [(r["id"],) for r in rows]
+        )
+        return [dict(r) for r in rows]
+
+    def answers(self, session_id: str, after: int = 0, limit: int = 1) -> list[str]:
+        """The texts of the newest ``limit`` messages Gary wrote after message ``after`` (those
+        with text), oldest first. A note a client draws (a restart's) is not an answer."""
+        rows = self.conn.execute(
+            "SELECT content, meta FROM messages WHERE session_id = ? AND id > ?"
+            " AND role = 'assistant' ORDER BY id DESC",
+            (session_id, after),
+        )
+        out: list[str] = []
+        for row in rows:
+            if len(out) >= limit:
+                break
+            if row["meta"] and '"notice"' in row["meta"]:
+                continue
+            blocks = json.loads(row["content"])
+            text = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text").strip()
+            if text:
+                out.append(text)
+        return list(reversed(out))
+
+    def last_notice(self, session_id: str) -> str | None:
+        """``meta.notice`` of the session's newest message (``restarted``: a restart cut its
+        turn off), or None."""
+        row = self.conn.execute(
+            "SELECT meta FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if row is None or not row["meta"]:
+            return None
+        with contextlib.suppress(ValueError):
+            notice = json.loads(row["meta"]).get("notice")
+            return str(notice) if notice else None
+        return None
+
+    def last_request(self, session_id: str) -> dict[str, Any] | None:
+        """The newest message to the session's agent that someone wrote (not a tool round, not
+        a note): ``{id, said, speaker, from}``; ``said`` is what a human typed, ``from`` is
+        "orchestrator" for the orchestrator's."""
+        rows = self.conn.execute(
+            "SELECT id, speaker, said, meta FROM messages WHERE session_id = ?"
+            " AND role = 'user' AND (speaker IS NOT NULL OR meta LIKE '%\"from\"%')"
+            " ORDER BY id DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if rows is None:
+            return None
+        meta: dict[str, Any] = {}
+        if rows["meta"]:
+            with contextlib.suppress(ValueError):
+                meta = json.loads(rows["meta"])
+        return {
+            "id": int(rows["id"]),
+            "said": str(rows["said"] or "").strip(),
+            "speaker": rows["speaker"],
+            "from": meta.get("from"),
+        }
+
     # forks (docs/design/fork.md) ---------------------------------------------------------------
 
     def fork_session(

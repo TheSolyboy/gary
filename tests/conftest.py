@@ -28,13 +28,25 @@ class FakeProvider:
         # When set, a subagent's requests take their turns from here: with delegation in the
         # background a parent and its children ask at the same time, in no fixed order.
         self.child_turns: list[list[Any]] | None = None
+        # The same for any other mark in the system prompt (the orchestrator and the sessions it
+        # made ask at the same time): a request whose system prompt holds the mark takes its
+        # turn from that list.
+        self.routes: dict[str, list[list[Any]]] = {}
 
     async def stream(self, **request: Any):
         self.requests.append(copy.deepcopy(request))
         queue = self.turns
-        if self.child_turns is not None and SUBAGENT_MARK in str(request.get("system") or ""):
+        system = str(request.get("system") or "")
+        if self.child_turns is not None and SUBAGENT_MARK in system:
             queue = self.child_turns
-        for item in queue.pop(0):
+        for mark, turns in self.routes.items():
+            if mark in system:
+                queue = turns
+                break
+        turn = queue.pop(0)
+        if callable(turn):  # made when it is asked for (it may name what earlier turns made)
+            turn = turn(request)
+        for item in turn:
             if callable(item):
                 await item()
             elif isinstance(item, Exception):

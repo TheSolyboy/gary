@@ -434,6 +434,40 @@ MIGRATIONS: list[str] = [
         run_id  INTEGER PRIMARY KEY REFERENCES job_runs (id) ON DELETE CASCADE
     );
     """,
+    # 24: the orchestrator works through sessions (docs/design/orchestrator.md): the sessions it
+    # made, the messages it sent that wait behind a running turn there, and what came back from
+    # them that it has not been told yet. Tables of their own (no new column on a table an older
+    # Gary reads with SELECT *): to an older Gary they are ordinary chats, and its messages in
+    # them (marked in `messages.meta`, which every Gary already has) are the user's.
+    """
+    CREATE TABLE orchestrator_sessions (
+        session_id  TEXT PRIMARY KEY REFERENCES sessions (id) ON DELETE CASCADE,
+        made_by     TEXT NOT NULL DEFAULT 'orchestrator',
+        created_at  REAL NOT NULL
+    );
+    CREATE TABLE orchestrator_outbox (
+        id          INTEGER PRIMARY KEY,
+        session_id  TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        text        TEXT NOT NULL,
+        tainted     INTEGER NOT NULL DEFAULT 0,
+        created_at  REAL NOT NULL
+    );
+    CREATE INDEX orchestrator_outbox_session ON orchestrator_outbox (session_id, id);
+    -- kind: ended (a turn there ended), waits (it waits on the owner), restarted (a restart
+    -- cut its turn off); by: who wrote the message that turn answered (orchestrator, owner,
+    -- gary: the session itself, a background process or its subagents); after: the last
+    -- message before that turn
+    CREATE TABLE orchestrator_reports (
+        id          INTEGER PRIMARY KEY,
+        session_id  TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        kind        TEXT NOT NULL,
+        by          TEXT NOT NULL DEFAULT '',
+        state       TEXT NOT NULL DEFAULT '',
+        after       INTEGER NOT NULL DEFAULT 0,
+        detail      TEXT NOT NULL DEFAULT '',
+        created_at  REAL NOT NULL
+    );
+    """,
 ]
 
 

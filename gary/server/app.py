@@ -513,7 +513,18 @@ USAGE_DAYS_MAX = 366
 #     an app does not draw. It is `unread` after a turn of Gary's own until POST .../seen. To an
 #     older app it is an ordinary session, such a turn shows as "[SILENT]", and a job that
 #     delivers there reads as one that delivers to the Inbox.
-API_LEVEL = 37
+# 38: the orchestrator works through sessions (docs/design/orchestrator.md): it is shown under
+#     the agent's own name (Gary's), and its title cannot be changed (409). `made_by` on every
+#     session ("orchestrator" for one it made, else "owner", "job" or "subagent"); its messages
+#     in such a session are user messages with `meta.from: "orchestrator"`, and a turn it starts
+#     there has source "orchestrator" and the first event `from_orchestrator` {name, text}. What
+#     comes back from its sessions starts a turn in it with source "sessions" and the first event
+#     `sessions_reported` {sessions: [{session, title, agent, kind, state, by}]}. GET
+#     /v1/orchestrator/sessions: its sessions by state {waiting, working, idle}, each {id, title,
+#     agent, made_by, state, waiting_on, status, last_activity, queued}; the orchestrator's
+#     /watch says `sessions` in hello and sends `orchestrator_sessions` (the same shape) when one
+#     changes. An older app sees ordinary chats, its messages as the user's, and no panel.
+API_LEVEL = 38
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -712,6 +723,8 @@ class TurnHub:
         for key in finished[: max(0, len(finished) - FINISHED_TURNS_KEPT)]:
             del self.turns[key]
         self.tell(turn.session_id, {"type": "turn_started", "source": turn.source})
+        if self.main is not None:
+            self.main.crew.changed(turn.session_id)
 
     def start(
         self,
@@ -728,11 +741,13 @@ class TurnHub:
         voice: bool = False,
         language: str = "",
         tainted: bool = False,
+        meta: dict[str, Any] | None = None,
     ) -> ActiveTurn:
         """``speaker``: the human who typed ``text`` ("owner", "channel:<platform>:<user>"),
         None for a turn no human started (see Agent.run_turn). ``label``: the next-step button
         the owner tapped (``text`` is its prompt). ``voice``: ``text`` was spoken and the
-        answer is read aloud. ``tainted``: ``text`` itself carries outside content."""
+        answer is read aloud. ``tainted``: ``text`` itself carries outside content. ``meta``:
+        marks the stored message (the orchestrator's in one of its sessions)."""
         if self.running(session_id) or session_id in self.runtime.processes.busy:
             raise HttpError(409, "a turn is already running in this session")
         turn = ActiveTurn(session_id, source)
@@ -741,7 +756,14 @@ class TurnHub:
             turn.after = self.runtime.store.last_message_id(session_id)
             if source == "user":
                 self.runtime.store.orchestrator_used()
+                # what came back from its sessions and was not told yet goes with his message
+                told = self.main.crew.for_owner()
+                if told is not None:
+                    preface = [told[0], *(preface or [])]
+                    tainted = tainted or told[1]
             text += self.main.hint(session_id, source)
+        elif self.main is not None and self.main.crew.made(session_id):
+            turn.after = self.runtime.store.last_message_id(session_id)
         turn.task = asyncio.create_task(
             self._run(
                 turn,
@@ -755,6 +777,7 @@ class TurnHub:
                 voice,
                 language,
                 tainted,
+                meta,
             )
         )
         return turn
@@ -772,13 +795,15 @@ class TurnHub:
         voice: bool = False,
         language: str = "",
         tainted: bool = False,
+        meta: dict[str, Any] | None = None,
     ) -> None:
         closing: dict[str, Any] = {"type": "stream_end"}
         session = self.runtime.store.get_session(turn.session_id)
-        agent = self.runtime.agent_for(session.profile if session else None)
+        agent = self.runtime.agent_of(session)
         try:
             for event in first or []:
                 await turn.publish(to_wire(event))
+                self._seen(turn, to_wire(event))
             blocks = [{"type": "text", "text": p} for p in preface or []] or None
             async for event in agent.run_turn(
                 turn.session_id,
@@ -791,11 +816,13 @@ class TurnHub:
                 **({"voice": True} if voice else {}),
                 **({"language": language} if voice and language else {}),
                 **({"tainted": True} if tainted else {}),
+                **({"meta": meta} if meta else {}),
             ):
                 turn.keep(event)
                 wire = to_wire(event)
                 await turn.publish(wire)
                 self._emit(turn, wire)
+                self._seen(turn, wire)
         except asyncio.CancelledError:
             closing = {"type": "interrupted"}
         except Exception as exc:  # report it to the client instead of dying silently
@@ -810,9 +837,18 @@ class TurnHub:
             await asyncio.shield(turn.publish(closing, last=True))
             self._emit(turn, closing)
             self.tell(turn.session_id, {"type": "turn_ended", "source": turn.source})
+            if self.main is not None:
+                with contextlib.suppress(Exception):  # told to the orchestrator, if it made it
+                    self.main.crew.ended(turn, closing["type"])
             # What waited for the turn to end: subagents' reports, a subagent's approval, a
             # background process that ended during the turn and was not told about yet.
             self._soon(self.after_turn(turn.session_id))
+
+    def _seen(self, turn: ActiveTurn, wire: dict[str, Any]) -> None:
+        """An event of a turn: the orchestrator follows those of the sessions it made."""
+        if self.main is not None:
+            with contextlib.suppress(Exception):  # a listener must never break a turn
+                self.main.crew.seen(turn, wire)
 
     def _soon(self, work: Any) -> None:
         task = asyncio.get_running_loop().create_task(work)
@@ -865,6 +901,10 @@ class TurnHub:
             return
         if self.main is not None and self.main.start_jobs(session_id):
             return
+        if self.main is not None and self.main.crew.start_reports(session_id):
+            return
+        if self.main is not None and self.main.crew.next_send(session_id):
+            return  # a message the orchestrator queued for this session goes now
         await self.notify(session_id)
 
     def child_event(self, session_id: str, event: Event) -> None:
@@ -880,6 +920,7 @@ class TurnHub:
             # if it is still waiting when this turn ends
             turn.put(wire)
             self._emit(turn, wire)
+            self._seen(turn, wire)
         elif isinstance(event, ApprovalNeeded):
             self._soon(self.after_turn(session_id))
         else:
@@ -921,6 +962,7 @@ class TurnHub:
                 wire = to_wire(approval)
                 await turn.publish(wire)
                 self._emit(turn, wire)
+                self._seen(turn, wire)
             # an approval that comes while this turn runs is put into it by ``child_event``
             changed = self.delegations.changed
             while True:
@@ -1016,7 +1058,7 @@ class App:
         # delegate calls whose subagents that stop cut off: their chats are told
         self.hub.recover()
         # chats whose turn a restart cut off say so, instead of just ending
-        runtime.store.close_interrupted_turns(
+        cut_off = runtime.store.close_interrupted_turns(
             t("error.restarted"), INTERRUPTED, since=time.time() - 2 * 86400
         )
         self.hub.on_event = self._turn_event
@@ -1025,7 +1067,10 @@ class App:
         self.main = Orchestrator(runtime, self.hub, self.jobs)
         self.main.to_inbox = self._to_inbox
         self.hub.main = self.main
+        runtime.set_orchestration(self.main.crew)
         self.main.recover()
+        # the orchestrator's sessions that the restart cut off are told there
+        self.main.crew.recover(cut_off)
         self.learning = LearningStore(runtime.store.conn)
         self.dreams = DreamScheduler(runtime, busy=lambda sid: self.hub.running(sid) is not None)
         self.scheduler = Scheduler(
@@ -1138,6 +1183,10 @@ class App:
             return Response(200, {"agents": self._agents()})
         if route[:1] == ["sessions"]:
             return await self._sessions(method, route[1:], request)
+        if route == ["orchestrator", "sessions"]:
+            if method != "GET":
+                raise HttpError(405, "method not allowed")
+            return Response(200, self.main.crew.panel(_int(request.query.get("limit"), 50)))
         if route == ["orchestrator"]:
             if method != "POST":
                 raise HttpError(405, "method not allowed")
@@ -1887,6 +1936,7 @@ class App:
         window = context_window(session.model, compression)
         data = session_json(
             session,
+            made_by=self._made_by(session, self.store.made_by([session.id])),
             message_count=self.store.message_count(session.id),
             answered=bool(self.store.answered([session.id])),
             orchestrator=self.main.owns(session.id),
@@ -1929,6 +1979,15 @@ class App:
             data["messages"] = [self._with_summaries(m) for m in self.store.messages(session.id)]
         return data
 
+    @staticmethod
+    def _made_by(session: Session, made: dict[str, str]) -> str:
+        """Who made a session: the orchestrator, a job, a delegate call, or the owner."""
+        if session.id in made:
+            return made[session.id]
+        if session.kind == "job":
+            return "job"
+        return "subagent" if session.parent_id else "owner"
+
     def _run_state(self, session: Session) -> str | None:
         """A child marked running is only running while its turn is here, or while it waits
         for its turn in a delegate call that runs in the background (``queued``)."""
@@ -1967,12 +2026,14 @@ class App:
                 if request.query.get("q"):
                     hits = store.search(request.query["q"], limit)
                     answered = store.answered(h.session.id for h in hits)
+                    made = store.made_by(h.session.id for h in hits)
                     return Response(
                         200,
                         {
                             "sessions": [
                                 session_json(
                                     h.session,
+                                    made_by=self._made_by(h.session, made),
                                     snippet=h.snippet,
                                     answered=h.session.id in answered,
                                     orchestrator=h.session.id == main,
@@ -1985,12 +2046,14 @@ class App:
                     main = self.main.session().id  # it stands: there before its first word
                 listed = store.list_sessions(limit)
                 answered = store.answered(s.id for s in listed)
+                made = store.made_by(s.id for s in listed)
                 return Response(
                     200,
                     {
                         "sessions": [
                             session_json(
                                 s,
+                                made_by=self._made_by(s, made),
                                 running=self.hub.running(s.id) is not None,
                                 answered=s.id in answered,
                                 orchestrator=s.id == main,
@@ -2040,6 +2103,8 @@ class App:
             store.set_pinned(session.id, pinned)
             return Response(200, self._describe(self._session(session.id)))
         if method == "POST" and action == ["title"]:
+            if self.main.owns(session.id):
+                raise HttpError(409, t("orchestration.rename"))
             title = request.json().get("title")
             if not isinstance(title, str) or not " ".join(title.split()):
                 raise HttpError(400, "send {title} as text")
@@ -2188,7 +2253,7 @@ class App:
             if self.hub.running(session.id):
                 raise HttpError(409, "a turn is running in this session")
             # the session's own agent, as a compaction inside one of its turns
-            agent = self.runtime.agent_for(session.profile)
+            agent = self.runtime.agent_of(session)
             result = await agent.compact(session.id)
             return Response(200, {"result": asdict(result) if result else None})
         raise HttpError(404, "not found")
@@ -2224,6 +2289,8 @@ class App:
                 "compacting": self.runtime.compactions.active(session_id),
                 "processes": [p.info() for p in self.runtime.processes.of_session(session_id)],
             }
+            if self.main.owns(session_id):
+                hello["sessions"] = self.main.crew.panel()  # the right panel, at once
             index = 1
             yield index, "hello", hello
             while True:

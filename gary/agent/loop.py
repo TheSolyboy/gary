@@ -377,6 +377,11 @@ class Agent:
         self.dream_id: int | None = None
         # [agents.<id>] auto_memory: False turns off recall before and saving after every turn
         self.auto_memory = True
+        # The orchestrator's own agent (gary/orchestration.py): only the tools orchestrating
+        # needs, so its system prompt names only those; ``orchestration`` starts and talks to
+        # its sessions (set by the daemon, None elsewhere).
+        self.limited = False
+        self.orchestration: Any = None
         # Memories a spoken turn's recall found after the turn had ended, by session: the
         # session's next turn gets them (block, the memory_recalled event to show).
         self._late_memory: dict[str, tuple[str, MemoryRecalled]] = {}
@@ -402,6 +407,7 @@ class Agent:
         label: str | None = None,
         voice: bool = False,
         language: str = "",
+        meta: dict[str, Any] | None = None,
     ) -> AsyncIterator[Event]:
         """One turn. ``attachments`` are reference blocks of files already in this session's
         uploads folder (see ``gary.attachments``); they are stored with the message and turned
@@ -457,6 +463,7 @@ class Agent:
             language=(self.config.voice.language or language or self._last_heard(session_id))
             if voice
             else "",
+            meta=meta,
         )
         try:
             async for event in turn:
@@ -809,7 +816,7 @@ class Agent:
         if system is None:
             found = await asyncio.to_thread(project.load, work_dir)
             lessons = self._lessons(session)
-            limited = self.config.agent(self.agent_id).tools is not None
+            limited = self.limited or self.config.agent(self.agent_id).tools is not None
             system = build_system_prompt(
                 cwd=work_dir,
                 learn=self.tools.get("learn") is not None,
@@ -819,6 +826,7 @@ class Agent:
                     *self.prompt_sections,
                     *self._persona(),
                     *([t("orchestrator.prompt")] if store.orchestrator_id() == session_id else []),
+                    *self._made_section(session_id),
                     learned.prompt_section(lessons),
                     project.section(found),
                 ],
@@ -1722,6 +1730,12 @@ class Agent:
         # other, and is never compacted twice at once
         child.compressor.tracker = self.compressor.tracker
         return child
+
+    def _made_section(self, session_id: str) -> list[str]:
+        """A session the orchestrator made: who writes in it (its system prompt, first turn)."""
+        if self.store.made_by([session_id]).get(session_id) != "orchestrator":
+            return []
+        return [t("orchestration.session_prompt", name=self.config.agent(None).name)]
 
     def _lessons(self, session: Any) -> list[learned.Lesson]:
         """The lessons this agent's new session carries (see docs/design/learning.md), noted on

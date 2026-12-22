@@ -12,6 +12,7 @@ from typing import Any
 import httpx2
 import pytest
 
+import gary.orchestration
 import gary.orchestrator
 from gary.config import ConfigError, load_config, parse_config
 from gary.jobs.runner import JobError, JobStore
@@ -28,6 +29,7 @@ provider = base.provider
 
 ON = base.CONFIG.replace("[orchestrator]\nenabled = false\n", "")
 WINDOW = 200_000
+MADE = "## Who writes here"  # in the system prompt of a session the orchestrator made
 
 
 def client(home, port: int) -> httpx2.Client:
@@ -135,7 +137,7 @@ def test_there_is_one_and_it_is_first_in_every_list(api, provider):
     first = listed(api)
     assert [s["orchestrator"] for s in first] == [True]  # it stands before its first word
     main = first[0]["id"]
-    assert first[0]["title"] == "Orchestrator" and first[0]["agent"] == "gary"
+    assert first[0]["title"] == "Gary" and first[0]["agent"] == "gary"
     assert main_id(api) == main and main_id(api) == main  # never a second one
     assert api.post(f"/v1/sessions/{main}/discard").json() == {"discarded": False}
 
@@ -154,7 +156,7 @@ def test_what_the_owner_writes_there_is_a_turn_with_its_own_prompt(api, provider
     assert run_turn(api, main, "keep an eye on things")[-1]["type"] == "stream_end"
     detail = api.get(f"/v1/sessions/{main}").json()
     assert detail["orchestrator"] is True and detail["message_count"] == 2
-    assert detail["title"] == "Orchestrator"  # the first message does not name it
+    assert detail["title"] == "Gary"  # the first message does not name it
     assert "## This is the main thread" in provider.requests[0]["system"]
     run_turn(api, new_session(api), "hello")
     assert "## This is the main thread" not in provider.requests[1]["system"]
@@ -310,27 +312,32 @@ def test_a_failed_run_is_told_there_and_is_in_the_inbox(api, provider):
     assert api.get("/v1/status").json()["inbox_unread"] == 1
 
 
-def test_a_background_process_there_may_also_end_in_silence(api, provider, pushes, tmp_path):
+def test_a_sessions_report_there_may_also_end_in_silence(api, provider, pushes, monkeypatch):
+    monkeypatch.setattr(gary.orchestration, "REPORT_WAIT", 0.2)
     main = main_id(api)
+    provider.routes = {MADE: [text_turn("Checked, nothing new.")]}
     provider.turns = [
-        tool_turn(("c1", "terminal", {"command": "sleep 2.5", "background": True, "notify": True})),
+        tool_turn(("s1", "sessions", {"action": "start", "title": "Look", "message": "look"})),
         text_turn("Started."),
         text_turn("[SILENT]"),
     ]
-    run_turn(api, main, "start it", cwd=str(tmp_path))
-    _wait_for(lambda: len(provider.requests) == 3 and idle(api, main))
-    assert "answer exactly [SILENT]" in str(provider.requests[2]["messages"][-1])
+    run_turn(api, main, "look at it")
+    _wait_for(lambda: len(provider.requests) == 4 and idle(api, main))
+    assert "answer exactly [SILENT]" in str(provider.requests[-1]["messages"][-1])
     assert shown(api, main)[-1] == "Started." and pushes == []
 
 
-def test_delegated_work_that_ends_is_a_message_and_a_push(api, provider, pushes):
+def test_a_sessions_answer_that_comes_back_is_a_message_and_a_push(
+    api, provider, pushes, monkeypatch
+):
+    monkeypatch.setattr(gary.orchestration, "REPORT_WAIT", 0.2)
     main = main_id(api)
+    provider.routes = {MADE: [[_slow(0.5), *text_turn("Looks fine.")]]}
     provider.turns = [
-        tool_turn(("d1", "delegate", {"tasks": [{"goal": "look", "name": "looker"}]})),
+        tool_turn(("s1", "sessions", {"action": "start", "title": "Look", "message": "look"})),
         text_turn("Handed off."),
         text_turn("It is done: all fine."),
     ]
-    provider.child_turns = [[_slow(0.5), *text_turn("Looks fine.")]]
     run_turn(api, main, "look at it")
     assert pushes == []  # a turn the owner started is pushed only to a phone that asked for it
     _wait_for(lambda: _last_answer(api, main) == "It is done: all fine." and idle(api, main))
@@ -455,7 +462,7 @@ def test_a_jobs_run_and_a_subagent_cannot_use_the_tool(api, provider):
     run_job(api, job)
     assert "works only in a chat" in str(provider.requests[1]["messages"][-1])
     assert api.get(f"/v1/jobs/{job}").json()["deliver"] == "silent"
-    run_turn(api, main_id(api), "look")
+    run_turn(api, new_session(api), "look")  # the orchestrator itself cannot delegate
     _wait_for(lambda: len(provider.requests) == 6)
     with_tool = [any(t["name"] == "jobs" for t in r["tools"]) for r in provider.requests[2:]]
     assert sorted(with_tool) == [False, True, True, True]  # the subagent has none

@@ -61,6 +61,24 @@ class Orchestrator:
         self.to_inbox: Any = None
         # the runs a turn that is going now tells about, by chat
         self._telling: dict[str, list[tuple[Job, JobRun]]] = {}
+        from gary.orchestration import Crew
+
+        # the sessions it made and talks to (gary/orchestration.py)
+        self.crew = Crew(self)
+        self.fresh_prompt()
+
+    def fresh_prompt(self) -> None:
+        """A system prompt written before the orchestrator worked through sessions (or before
+        its part of the prompt last changed) is written again at its next turn: it named tools
+        it no longer has."""
+        session_id = self.store.orchestrator_id()
+        session = self.store.get_session(session_id) if session_id else None
+        if session is None or session.system_prompt is None:
+            return
+        if t("orchestrator.prompt") in session.system_prompt:
+            return
+        self.store.set_system_prompt(session.id, None)
+        self.store.strip_thinking(session.id)  # signed under the old prompt
 
     @property
     def enabled(self) -> bool:
@@ -74,7 +92,7 @@ class Orchestrator:
         session = self.store.orchestrator(
             model=str(agent.model or config.model),
             profile=config.profile,
-            title=t("orchestrator.title"),
+            title=agent.name,  # the agent's own name: it is Gary's thread
         )
         if made and agent.effort and agent.effort != config.effort:
             self.store.set_effort(session.id, agent.effort)
@@ -145,7 +163,9 @@ class Orchestrator:
 
     def hint(self, session_id: str, source: str) -> str:
         """What the note of a turn Gary starts here says on top: silence is allowed."""
-        if source in ("user", JOB_SOURCE) or not self.owns(session_id):
+        from gary.orchestration import REPORT_SOURCE
+
+        if source in ("user", JOB_SOURCE, REPORT_SOURCE) or not self.owns(session_id):
             return ""
         return "\n\n" + t("orchestrator.may_be_silent")
 

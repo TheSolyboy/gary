@@ -28,9 +28,23 @@ from gary.tools import builtin_registry
 from gary.tools.artifact import ARTIFACT
 from gary.tools.base import ToolRegistry
 from gary.tools.jobs import JOBS
+from gary.tools.sessions import SESSIONS
 from gary.tools.suggest import SUGGEST
 
 log = logging.getLogger(__name__)
+
+# The orchestrator's tools (docs/design/orchestrator.md): only what orchestrating needs. No
+# terminal, file writing, browser, computer, web fetch, MCP or delegate: it does no work itself,
+# it starts sessions with the sessions tool and talks to the agents there.
+ORCHESTRATOR_TOOLS = (
+    "jobs",
+    "todo",
+    "memory_recall",
+    "clarify",
+    "suggest",
+    "send_file",
+    "read_file",
+)
 
 
 class Runtime:
@@ -87,6 +101,7 @@ class Runtime:
             self.tools.register(SUGGEST)
         # [orchestrator] enabled: shown everywhere, and the jobs tool (which jobs report to it)
         self.store.hide_orchestrator = not config.orchestrator.enabled
+        self.store.name_orchestrator(config.agent(DEFAULT_AGENT).name)
         if config.orchestrator.enabled:
             self.tools.register(JOBS)
         # Background processes started from any of this Gary's sessions.
@@ -208,7 +223,33 @@ class Runtime:
             unattended[agent_id].auto_memory = agent.auto_memory
         self.agents = agents
         self.unattended_agents = unattended
+        self.orchestrator_agent = self._orchestrator_agent()
         self._wire()
+
+    def _orchestrator_agent(self) -> Agent:
+        """Gary in the orchestrator: his model, memory and approvals, but only the tools that
+        orchestrating needs, from those he has, and the sessions tool."""
+        gary = self.agent
+        keep = [tool for tool in gary.tools.tools() if tool.name in ORCHESTRATOR_TOOLS]
+        built = Agent(
+            config=gary.config,
+            store=self.store,
+            providers=self.providers,
+            tools=ToolRegistry([*keep, SESSIONS]),
+            policy=self.policy,
+            prompt_sections=list(gary.prompt_sections),
+            memory=gary.memory,
+        )
+        built.auto_memory = gary.auto_memory
+        built.limited = True
+        return built
+
+    def agent_of(self, session: Any) -> Agent:
+        """The agent that runs a session's turns: the orchestrator's own for the orchestrator,
+        else the one its profile names."""
+        if session is not None and session.id == self.store.orchestrator_id():
+            return self.orchestrator_agent
+        return self.agent_for(session.profile if session is not None else None)
 
     def _own_tools(self, agent: AgentConfig, tools: ToolRegistry) -> ToolRegistry:
         """The tools one agent gets: all of them, or only those its ``tools`` list names, plus
@@ -239,7 +280,9 @@ class Runtime:
     def _wire(self) -> None:
         """What every agent shares: the processes, who can answer, the subagent sink."""
         nobody = getattr(self, "unattended_agents", {DEFAULT_AGENT: self.unattended})
+        main = getattr(self, "orchestrator_agent", None)
         every = [self.agent, self.unattended, *self.agents.values(), *nobody.values()]
+        every += [main] if main is not None else []
         alone = {id(a) for a in nobody.values()} | {id(self.unattended)}
         for agent in {id(a): a for a in every}.values():
             agent.processes = self.processes
@@ -251,6 +294,13 @@ class Runtime:
             agent.delegations = getattr(self, "delegations", None)
             agent.on_title = self._title_named
             agent.compressor.tracker = self.compactions
+        if main is not None:
+            main.orchestration = getattr(self, "orchestration", None)
+
+    def set_orchestration(self, crew: Any) -> None:
+        """The daemon starts the orchestrator's sessions (gary/orchestration.py)."""
+        self.orchestration = crew
+        self._wire()
 
     def _log_skill(self, ctx: Any, change: dict[str, str], before: str | None, after: str) -> None:
         """A skill created or changed, live or by a dream: one learning log entry."""
@@ -343,6 +393,7 @@ class Runtime:
             self.tools.unregister(SUGGEST.name)
         # [orchestrator] enabled likewise for the jobs tool, and for whether it is in the lists
         self.store.hide_orchestrator = not config.orchestrator.enabled
+        self.store.name_orchestrator(config.agent(DEFAULT_AGENT).name)  # Gary renamed
         if config.orchestrator.enabled and self.tools.get(JOBS.name) is None:
             self.tools.register(JOBS)
         elif not config.orchestrator.enabled and self.tools.get(JOBS.name) is not None:
@@ -389,7 +440,8 @@ class Runtime:
         for agent in [*self.agents.values(), *self.unattended_agents.values()]:
             agent.prompt_sections = list(self.agent.prompt_sections)
         # an agent without skill_view (or the MCP tools) isn't told about skills (or servers)
-        for agent in [self.agent, self.unattended, *self.agents.values()]:
+        self.orchestrator_agent.prompt_sections = list(self.agent.prompt_sections)
+        for agent in [self.agent, self.unattended, *self.agents.values(), self.orchestrator_agent]:
             self._fit_sections(agent)
         for agent in self.unattended_agents.values():
             self._fit_sections(agent)

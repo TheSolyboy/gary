@@ -192,6 +192,26 @@ class JobsReported:
 
 
 @dataclass(frozen=True)
+class SessionsReported:
+    """Sessions the orchestrator made have news (gary/orchestration.py): a turn there ended, one
+    waits on the owner, or a restart cut one off. Their answers start this turn in the
+    orchestrator. ``sessions``: ``{session, title, agent, kind, state, by}`` of each, where
+    ``kind`` is ended, waits or restarted and ``by`` who wrote the message the turn answered
+    (orchestrator, owner, gary)."""
+
+    sessions: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class FromOrchestrator:
+    """The first event of a turn the orchestrator started in one of its sessions: what it wrote
+    there (``text``) and the name it writes under (``name``, Gary's)."""
+
+    name: str
+    text: str
+
+
+@dataclass(frozen=True)
 class SkillChanged:
     """``skill_manage`` created or changed a skill (``action`` create, patch or write_file)."""
 
@@ -398,6 +418,8 @@ Event = (
     | SubagentFinished
     | SubagentsReported
     | JobsReported
+    | SessionsReported
+    | FromOrchestrator
     | SkillChanged
     | ProcessNote
     | ReviewStarted
@@ -435,6 +457,8 @@ _WIRE_NAMES: dict[type, str] = {
     SubagentFinished: "subagent_finished",
     SubagentsReported: "subagents_reported",
     JobsReported: "jobs_reported",
+    SessionsReported: "sessions_reported",
+    FromOrchestrator: "from_orchestrator",
     SkillChanged: "skill_changed",
     SkillLoaded: "skill_loaded",
     ProcessNote: "process_note",
@@ -509,6 +533,8 @@ _PLAIN: dict[str, type] = {
     "subagent_finished": SubagentFinished,
     "subagents_reported": SubagentsReported,
     "jobs_reported": JobsReported,
+    "sessions_reported": SessionsReported,
+    "from_orchestrator": FromOrchestrator,
     "skill_changed": SkillChanged,
     "skill_loaded": SkillLoaded,
     "process_note": ProcessNote,

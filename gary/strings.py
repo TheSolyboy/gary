@@ -270,27 +270,34 @@ EN: dict[str, str] = {
     ),
     # the orchestrator (gary/orchestrator.py): its title, its part of the system prompt, and the
     # notes that start a turn there
-    "orchestrator.title": "Orchestrator",
     "orchestrator.prompt": (
         "## This is the main thread\n"
         "This chat is the orchestrator: the one standing thread where the user talks to you, "
-        "with no end and no single topic. You are the one with the overview here.\n"
-        "- Hand work that takes more than a few steps to subagents with delegate, and stay free "
-        "to talk. Keep track of what runs, what came back and what is still open, and say it "
-        "when asked.\n"
-        "- Results reach you here on their own: jobs that deliver to the main thread, background "
-        "processes and subagents that ended. They come as a [Gary note], not from the user. "
-        "Decide what each is worth. Write to the user when they would want to know now: what "
-        "they asked for is done, something failed or needs them, something changed that matters. "
-        "Your answer goes to their phone, so lead with the point and keep it short. If it is "
-        "not worth interrupting them for, answer exactly [SILENT] and nothing else: they then "
-        "see nothing.\n"
-        '- The user decides in words which jobs report here ("put the backup check in the main '
-        'thread"). Change it with the jobs tool, also when their words only imply it, and say '
-        "what you changed. A reminder or a routine they ask for is a job you add with the "
-        "same tool. Do not make up routines, briefings or reminders they did not ask for.\n"
+        "with no end and no single topic. You do no work yourself here. You have no terminal, "
+        "no file writing and no web. You plan, hand each piece of work to a session with an "
+        "agent, keep the overview, and report back.\n"
+        "- When there is work, start a session for it with the sessions tool: the agent that "
+        "fits (Gary unless another is better), a short title, the working directory, and a first "
+        "message that is complete in itself, as the user would write it to you. Talk to the "
+        "agents there as the user talks to you: follow up with send, read what they wrote with "
+        "read. One session per piece of work; send more to the same session to go on with it.\n"
+        "- Their answers come back here by themselves as a [Gary note], not from the user. Check "
+        "them, follow up where something is missing, and tell the user what matters, short, the "
+        "point first. Your answer goes to their phone. If it is not worth interrupting them for, "
+        "answer exactly [SILENT] and nothing else: they then see nothing.\n"
+        "- The user may open any of those sessions and talk to the agent there directly; the "
+        "note says so when they did. Approvals and questions in a session are the user's to "
+        "answer there, on screen. You cannot answer them; tell the user when one waits.\n"
+        "- Answer plain questions and small talk yourself, and use memory recall for what you "
+        "know about the user. Read a session's files with read_file and send one to the user "
+        "with send_file.\n"
+        "- Results of jobs that deliver to the main thread also come here. The user decides in "
+        'words which jobs report here ("put the backup check in the main thread"). Change it '
+        "with the jobs tool, also when their words only imply it, and say what you changed. A "
+        "reminder or a routine they ask for is a job you add with the same tool. Do not make up "
+        "routines, briefings or reminders they did not ask for.\n"
         "- Older parts of this chat are summarized over time. Keep what must last in memory or "
-        "a file."
+        "in the sessions."
     ),
     "orchestrator.job_ran": 'The job "{name}" ({id}) ran and delivered here.',
     "orchestrator.job_failed": 'The job "{name}" ({id}) failed.',
@@ -304,6 +311,88 @@ EN: dict[str, str] = {
         "This is the main thread: if the user does not need to hear of this, answer exactly "
         "[SILENT] and nothing else instead."
     ),
+    # the orchestrator's sessions (gary/orchestration.py, gary/tools/sessions.py)
+    "orchestration.session_prompt": (
+        "## Who writes here\n"
+        "{name}'s main thread (the orchestrator) started this session and writes to you here "
+        "on the user's behalf; the user may also write here directly. Do the work you are given "
+        "and check it. End each turn with a short report: what you did, what you found, what is "
+        "open, and which files you changed. Only that last answer goes back to the main thread."
+    ),
+    "orchestration.no_daemon": (
+        "Sessions can only be started from the main thread while Gary runs as a daemon "
+        "(gary serve)."
+    ),
+    "orchestration.started": (
+        'Started the session "{title}" ({id}) with {agent}. Its turn runs now; its answer comes '
+        "back here as a note when the turn ends. Do not wait for it."
+    ),
+    "orchestration.sent": (
+        'Sent to "{title}" ({id}). Its turn runs now; the answer comes back here as a note.'
+    ),
+    "orchestration.queued": (
+        'Queued for "{title}" ({id}): a turn runs there now, and your message goes when it '
+        "ends ({count} waiting)."
+    ),
+    "orchestration.not_yours": (
+        "That session is not one you started. You may read it, but only the user writes in it."
+    ),
+    "orchestration.no_session": "There is no session '{ref}'. Your sessions: {known}",
+    "orchestration.too_many": (
+        "{count} of your sessions are working already, the most at once. Wait for one to "
+        "report, or send to one of them."
+    ),
+    "orchestration.stopped": 'Stopped the turn in "{title}" ({id}).',
+    "orchestration.stopped_dropped": " {count} queued message(s) for it were dropped.",
+    "orchestration.not_running": 'Nothing runs in "{title}" ({id}); there was nothing to stop.',
+    "orchestration.none": "You have started no sessions yet.",
+    "orchestration.state_working": "working",
+    "orchestration.state_waiting": "waits for the user",
+    "orchestration.state_idle": "idle",
+    "orchestration.reported": "Your sessions reported: {names}",
+    "orchestration.report_ended": "## {title} ({id}, {agent}): {state}",
+    "orchestration.report_waits": "## {title} ({id}, {agent}): waits for the user",
+    "orchestration.report_restarted": "## {title} ({id}, {agent}): cut off by a restart",
+    "orchestration.by_orchestrator": "It answered your message.",
+    "orchestration.by_owner": (
+        "The user wrote this turn's message in that session directly, not you. Their words: {said}"
+    ),
+    "orchestration.by_gary": (
+        "Nobody wrote this turn's message: the session started it itself (a background "
+        "process or its subagents ended)."
+    ),
+    "orchestration.answer": "Its answer:",
+    "orchestration.no_answer": "[no answer]",
+    "orchestration.waits_approval": "It asks the user to approve: {what}",
+    "orchestration.waits_question": "It asks the user: {what}",
+    "orchestration.waits_secret": "It needs a value from the user: {what}",
+    "orchestration.waits_note": (
+        "Only the user can answer it, in that session on screen; their phone was told already."
+    ),
+    "orchestration.report_ask": (
+        "This note comes from Gary, not from the user. Decide what the user should hear of it "
+        "now, and follow up in the sessions where something is missing. If the user needs to "
+        "hear nothing, answer exactly [SILENT] and nothing else."
+    ),
+    "orchestration.cut": "[cut here; the whole answer is in the session]",
+    "orchestration.ended_done": "done",
+    "orchestration.ended_stopped": "stopped",
+    "orchestration.ended_failed": "failed",
+    "orchestration.status_working": "Working",
+    "orchestration.status_tool": "Running {what}",
+    "orchestration.status_writing": "Writing",
+    "orchestration.status_approval": "Waits for your approval: {what}",
+    "orchestration.status_question": "Asks you: {what}",
+    "orchestration.status_secret": "Needs a value from you: {what}",
+    "orchestration.status_restarted": "Cut off by a restart",
+    "orchestration.status_queued": "{count} message(s) queued",
+    "orchestration.status_empty": "No answer yet",
+    "orchestration.rename": (
+        "The main thread carries the agent's own name; change the name in Settings."
+    ),
+    "cli.from_orchestrator": "from {name}: {text}",
+    "cli.orchestrator_turn": "{name}'s main thread wrote in this session.",
+    "sessions.role_orchestrator": "{name} (main thread)",
     # review after build (gary/agent/review.py) and next steps as buttons
     "review.bad_model": "The review model {model} cannot be used: {error}",
     "review.timeout": "The review took longer than {seconds} s and was stopped.",

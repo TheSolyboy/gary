@@ -52,6 +52,10 @@ _LINE_TOOL = {
     "- Ask the user with clarify": "clarify",
     "- When you worked out a procedure": "skill_manage",
 }
+# The tools that do work themselves. An agent with none of them (the orchestrator, which hands
+# all work to sessions) is not told to do the work instead of describing it.
+_WORK_TOOLS = frozenset({"terminal", "write_file", "patch_file", "web_fetch", "computer"})
+_WORK_LINE = "- Do the work instead of describing it"
 _KINDS = (
     ("terminal", "a terminal"),
     ("read_file", "files"),
@@ -67,6 +71,8 @@ def limited_base(tools: set[str]) -> str:
     out = []
     for line in lines:
         needs = next((tool for start, tool in _LINE_TOOL.items() if line.startswith(start)), None)
+        if line.startswith(_WORK_LINE) and not tools & _WORK_TOOLS:
+            continue
         if needs is None or needs in tools:
             out.append(line)
     kinds = [word for tool, word in _KINDS if tool in tools]
