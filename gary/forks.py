@@ -125,8 +125,9 @@ def fork(
     forked = store.fork_session(
         session.id, ids[index], title=fork_title(session.title), todos=todos_at(copied)
     )
-    if store.orchestrator_id() == session.id:
-        # a fork of the orchestrator is an ordinary chat: it writes a system prompt of its own
+    if store.is_orchestrator(session.id) or store.member(session.id) is not None:
+        # a fork of an orchestrator, or of a session one made, is an ordinary chat: it writes a
+        # system prompt of its own
         store.set_system_prompt(forked.id, None)
         store.strip_thinking(forked.id)
     if uploads is not None:

@@ -47,7 +47,8 @@ def api(start):  # noqa: F811
 
 
 def row(api, session: str) -> dict[str, Any]:
-    return next(s for s in listed(api) if s["id"] == session)
+    every = listed(api) + api.get("/v1/orchestrators").json()["orchestrators"]
+    return next(s for s in every if s["id"] == session)
 
 
 def marks(api, session: str) -> tuple[bool, bool]:

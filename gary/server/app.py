@@ -61,9 +61,17 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     POST /v1/vault/items/{id}/reveal              {passphrase}: the one route with values
     POST /v1/vault/import | export                {csv, format?} | {passphrase}
     GET  /v1/vault/uses                           every fill, command secret and reveal
-    POST /v1/orchestrator                         Gary's one standing chat (docs/design/
-                                                  orchestrator.md), like GET /v1/sessions/{id};
-                                                  made when there is none; 409 while hidden
+    GET  /v1/orchestrators                        {orchestrators}, last active first (docs/design/
+                                                  orchestrator.md); ?archived=1 for those too
+    POST /v1/orchestrators                        {name, instructions?, folder?, session_model?,
+                                                  session_effort?, model?, effort?}: a new one
+    GET/PATCH/DELETE /v1/orchestrators/{id}       one of them; PATCH any setting or {archived};
+                                                  DELETE takes its sessions too
+    GET  /v1/orchestrators/{id}/sessions          {waiting, working, idle, resolved, artifacts}
+    POST /v1/sessions/{id}/resolve                {resolved}: a session an orchestrator made
+    POST /v1/orchestrator                         for apps from before there were several: the
+    GET  /v1/orchestrator/sessions                one used last, like GET /v1/sessions/{id};
+                                                  409 when there is none or they are hidden
     GET  /v1/sessions/{id}/watch                  the session's own events (SSE): hello,
                                                   turn_started {source}, turn_ended, processes,
                                                   memory_saved {bank, outcome, saves, memories}
@@ -288,7 +296,8 @@ from gary.jobs.runner import ERROR as JOB_FAILED
 from gary.jobs.runner import MAIN, Job, JobContext, JobError, JobRun, JobStore, Scheduler
 from gary.learning.dream import DreamScheduler, agent_ids
 from gary.learning.store import YOU, LearningError, LearningStore
-from gary.orchestrator import Orchestrator
+from gary.orchestrator import OrchestratorRow, Orchestrators, SettingsError, check_settings
+from gary.orchestrator import create as create_orchestrator
 from gary.providers.registry import parse_model
 from gary.push import (
     DeviceError,
@@ -533,7 +542,22 @@ USAGE_DAYS_MAX = 366
 #     orchestrator's panel too. Each of `sessions_reported.sessions` has `text`, the answer as one
 #     line of plain text (at most 200 characters), and the stored message of that turn keeps the
 #     same list in `meta.sessions_reported`. `inbox_unread` still counts job chats only.
-API_LEVEL = 39
+# 40: orchestrators (docs/design/orchestrator.md): as many as the owner wants, one for each project,
+#     and none made by itself. An orchestrator is its session (all ids are session ids) with
+#     settings of its own: /v1/orchestrators and /v1/orchestrators/{id} {id, name, archived,
+#     instructions, folder, session_model, session_effort, model, effort, counts {waiting,
+#     working, idle, resolved}, unread, unread_error, running, waiting_on, last_activity, status,
+#     created_at}. `session_model` null is Auto; `effort` null is the default. GET
+#     /v1/orchestrators/{id}/sessions, and `sessions` in hello and `orchestrator_sessions` on its
+#     /watch: {waiting, working, idle, resolved, artifacts: [{id, title, kind, session,
+#     updated_at}]}; an entry has `model` and `resolved_by` (owner, orchestrator, time or null)
+#     too, and one that failed is in `waiting` until it is seen. POST /v1/sessions/{id}/resolve
+#     {resolved}. Every session has `orchestrator_ref` {id, name} or null: the one that made it.
+#     GET /v1/sessions has neither the orchestrators nor their sessions; with `q` both. A job that
+#     delivers to one has `deliver_to` {id, name}. `orchestrators_waiting` in /v1/status. While
+#     they are off these answer 409, and the list is empty. An older app gets the one used last
+#     from POST /v1/orchestrator, or a 409.
+API_LEVEL = 40
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -691,7 +715,7 @@ class TurnHub:
         self._later: set[asyncio.Task[Any]] = set()
         # told about every event of every turn (gary serve sends some of them to the phone)
         self.on_event: Callable[[ActiveTurn, dict[str, Any]], None] | None = None
-        self.main: Orchestrator | None = None  # the app sets it
+        self.main: Orchestrators | None = None  # the app sets it
         self.closing = False  # Gary stops: a turn that ends now was cut off
 
     def _emit(self, turn: ActiveTurn, event: dict[str, Any]) -> None:
@@ -747,6 +771,9 @@ class TurnHub:
         for key in finished[: max(0, len(finished) - FINISHED_TURNS_KEPT)]:
             del self.turns[key]
         self.tell(turn.session_id, {"type": "turn_started", "source": turn.source})
+        if self.main is not None:
+            with contextlib.suppress(Exception):
+                self.main.crew.reopened(turn.session_id)
         self.panel_changed(turn.session_id)
 
     def start(
@@ -773,14 +800,19 @@ class TurnHub:
         marks the stored message (the orchestrator's in one of its sessions)."""
         if self.running(session_id) or session_id in self.runtime.processes.busy:
             raise HttpError(409, "a turn is already running in this session")
+        if self.main is not None:
+            if self.main.archived(session_id):
+                raise HttpError(409, t("orchestration.archived"))
+            if self.main.owns(session_id):
+                self.main.fresh_prompt(session_id)  # its settings may have changed
         turn = ActiveTurn(session_id, source)
         self._register(turn)
         if self.main is not None and self.main.owns(session_id):
             turn.after = self.runtime.store.last_message_id(session_id)
             if source == "user":
-                self.runtime.store.orchestrator_used()
+                self.runtime.store.orchestrator_used(session_id)
                 # what came back from its sessions and was not told yet goes with his message
-                told = self.main.crew.for_owner()
+                told = self.main.crew.for_owner(session_id)
                 if told is not None:
                     preface = [told[0], *(preface or [])]
                     tainted = tainted or told[1]
@@ -910,6 +942,8 @@ class TurnHub:
         """Run a short turn that tells the model which of its background processes ended, if
         the session is idle and has such notes. A running turn takes them itself."""
         await asyncio.sleep(0)  # let the turn that just ended finish closing
+        if self.main is not None and self.main.archived(session_id):
+            return
         registry = self.runtime.processes
         if not registry.pending.get(session_id):
             return
@@ -935,6 +969,8 @@ class TurnHub:
         await asyncio.sleep(0)  # let the turn that just ended finish closing
         if self.running(session_id) or session_id in self.runtime.processes.busy:
             return
+        if self.main is not None and self.main.archived(session_id):
+            return  # at rest: it goes on when the orchestrator is brought back
         waiting = self.results.get(session_id)
         if waiting:
             call_id, children, text, interrupted = waiting.pop(0)
@@ -1116,7 +1152,7 @@ class App:
         self.hub.on_event = self._turn_event
         self.pusher = Pusher(runtime.config.push, runtime.config.home)
         self.jobs = JobStore(runtime.store, runtime.config.timezone)
-        self.main = Orchestrator(runtime, self.hub, self.jobs)
+        self.main = Orchestrators(runtime, self.hub, self.jobs)
         self.main.to_inbox = self._to_inbox
         self.hub.main = self.main
         runtime.set_orchestration(self.main.crew)
@@ -1240,16 +1276,19 @@ class App:
             return Response(200, {"agents": self._agents()})
         if route[:1] == ["sessions"]:
             return await self._sessions(method, route[1:], request)
-        if route == ["orchestrator", "sessions"]:
-            if method != "GET":
+        if route[:1] == ["orchestrators"]:
+            return await self._orchestrators(method, route[1:], request)
+        if route in (["orchestrator"], ["orchestrator", "sessions"]):
+            # an app from before API 40 knows one: the one used last
+            if method != ("GET" if len(route) == 2 else "POST"):
                 raise HttpError(405, "method not allowed")
-            return Response(200, self.main.crew.panel(_int(request.query.get("limit"), 50)))
-        if route == ["orchestrator"]:
-            if method != "POST":
-                raise HttpError(405, "method not allowed")
-            if not self.main.enabled:
-                raise HttpError(409, "the orchestrator is hidden ([orchestrator] enabled = false)")
-            return Response(200, self._describe(self.main.session()))
+            row = self._shown_orchestrators().last_used()
+            if row is None:
+                raise HttpError(409, t("orchestration.no_one"))
+            if len(route) == 2:
+                limit = _int(request.query.get("limit"), 50)
+                return Response(200, self.main.crew.panel(row.id, limit))
+            return Response(200, self._describe(self._session(row.id)))
         if method == "POST" and route == ["uploads"]:
             return self._upload(request)
         if route[:1] == ["config"]:
@@ -1906,6 +1945,7 @@ class App:
             "memory": self.runtime.memory is not None,
             "jobs": len(self.jobs.every()),
             "inbox_unread": self.store.unread_count(),
+            "orchestrators_waiting": self.main.waiting(),
             "artifacts": ArtifactStore(self.store.conn).count(),
             "web": self.site is not None and self.site.built,
         }
@@ -1997,7 +2037,7 @@ class App:
         data = session_json(
             session,
             **self._marks(session, self.store.unread([session.id])),
-            made_by=self._made_by(session, self.store.made_by([session.id])),
+            **self._made(session, self.store.made_by([session.id])),
             message_count=self.store.message_count(session.id),
             answered=bool(self.store.answered([session.id])),
             orchestrator=self.main.owns(session.id),
@@ -2049,13 +2089,94 @@ class App:
         }
 
     @staticmethod
-    def _made_by(session: Session, made: dict[str, str]) -> str:
-        """Who made a session: the orchestrator, a job, a delegate call, or the owner."""
+    def _made(session: Session, made: dict[str, tuple[str, str]]) -> dict[str, Any]:
+        """Who made a session: an orchestrator (and which), a job, a delegate call, or the
+        owner."""
         if session.id in made:
-            return made[session.id]
-        if session.kind == "job":
-            return "job"
-        return "subagent" if session.parent_id else "owner"
+            main, name = made[session.id]
+            return {"made_by": "orchestrator", "orchestrator_ref": {"id": main, "name": name}}
+        by = "job" if session.kind == "job" else "subagent" if session.parent_id else "owner"
+        return {"made_by": by, "orchestrator_ref": None}
+
+    # orchestrators ---------------------------------------------------------------------------
+
+    def _shown_orchestrators(self) -> Orchestrators:
+        if not self.main.enabled:
+            raise HttpError(409, t("orchestration.hidden"))
+        return self.main
+
+    async def _orchestrators(self, method: str, route: list[str], request: Request) -> Response:
+        if not route and method == "GET":
+            archived = request.query.get("archived") in ("1", "true")
+            found = self.main.listed(archived=archived) if self.main.enabled else []
+            return Response(200, {"orchestrators": found})
+        main = self._shown_orchestrators()
+        if method != "GET" and request.headers.get("x-gary-agent"):
+            # their instructions reach every later session (docs/design/security.md)
+            raise HttpError(403, "Gary can't change orchestrators this way")
+        if not route:
+            if method != "POST":
+                raise HttpError(405, "method not allowed")
+            fields = self._orchestrator_settings(request.json())
+            row = create_orchestrator(self.store, self.runtime.config, fields)
+            return Response(201, main.describe(row))
+        row = self._orchestrator(route[0])
+        if route[1:] == ["sessions"] and method == "GET":
+            limit = _int(request.query.get("limit"), 50)
+            return Response(200, main.crew.panel(row.id, limit))
+        if len(route) > 1:
+            raise HttpError(404, "not found")
+        if method == "GET":
+            return Response(200, main.describe(row))
+        if method == "PATCH":
+            fields = self._orchestrator_settings(request.json(), row)
+            return Response(200, main.describe(await main.change(row, fields)))
+        if method == "DELETE":
+            return Response(200, await self._delete_orchestrator(row))
+        raise HttpError(405, "method not allowed")
+
+    def _orchestrator(self, ref: str) -> OrchestratorRow:
+        session = self.store.resolve_session(ref)
+        row = self.store.orchestrator(session.id) if session is not None else None
+        if row is None:
+            raise HttpError(404, f"no orchestrator matches '{ref}'")
+        return row
+
+    def _orchestrator_settings(
+        self, body: Any, row: OrchestratorRow | None = None
+    ) -> dict[str, Any]:
+        try:
+            return check_settings(self.store, body, self._check_model, row=row)
+        except SettingsError as exc:
+            raise HttpError(exc.status, str(exc)) from exc
+
+    async def _delete_orchestrator(self, row: OrchestratorRow) -> dict[str, Any]:
+        """The orchestrator and its sessions, for good. Files and branches they made stay."""
+        await self.main.archive(row.id)  # nothing starts there from now on
+        members = self.main.crew.ids_of(row.id)
+        gone = 0
+        for session_id in [*members, row.id]:
+            session = self.store.get_session(session_id)
+            if session is None:
+                continue
+            await self._delete_session(session)
+            gone += session_id != row.id
+        return {"deleted": True, "sessions": gone}
+
+    def _resolve(self, session: Session, request: Request) -> Response:
+        self._shown_orchestrators()
+        if request.headers.get("x-gary-agent"):
+            raise HttpError(403, "Gary can't change orchestrators this way")
+        if not self.main.crew.made(session.id):
+            raise HttpError(409, t("orchestration.not_there"))
+        body = request.json()
+        resolved = body.get("resolved") if isinstance(body, dict) else None
+        if not isinstance(resolved, bool):
+            raise HttpError(400, "send {resolved} as true or false")
+        problem = self.main.crew.set_resolved(session.id, "owner" if resolved else None)
+        if problem:
+            raise HttpError(409, problem)
+        return Response(200, self.main.crew.entry(self._session(session.id)))
 
     def _run_state(self, session: Session) -> str | None:
         """A child marked running is only running while its turn is here, or while it waits
@@ -2091,7 +2212,6 @@ class App:
         if not route:
             if method == "GET":
                 limit = _int(request.query.get("limit"), 20)
-                main = self.store.orchestrator_id()
                 if request.query.get("q"):
                     hits = store.search(request.query["q"], limit)
                     answered = store.answered(h.session.id for h in hits)
@@ -2105,20 +2225,17 @@ class App:
                                     h.session,
                                     **self._marks(h.session, unread),
                                     running=self.hub.running(h.session.id) is not None,
-                                    made_by=self._made_by(h.session, made),
+                                    **self._made(h.session, made),
                                     snippet=h.snippet,
                                     answered=h.session.id in answered,
-                                    orchestrator=h.session.id == main,
+                                    orchestrator=self.main.owns(h.session.id),
                                 )
                                 for h in hits
                             ]
                         },
                     )
-                if main is None and self.main.enabled:
-                    main = self.main.session().id  # it stands: there before its first word
                 listed = store.list_sessions(limit)
                 answered = store.answered(s.id for s in listed)
-                made = store.made_by(s.id for s in listed)
                 unread = store.unread(s.id for s in listed)
                 return Response(
                     200,
@@ -2127,10 +2244,10 @@ class App:
                             session_json(
                                 s,
                                 **self._marks(s, unread),
-                                made_by=self._made_by(s, made),
+                                **self._made(s, {}),  # theirs are not in this list
                                 running=self.hub.running(s.id) is not None,
                                 answered=s.id in answered,
-                                orchestrator=s.id == main,
+                                orchestrator=False,
                             )
                             for s in listed
                         ]
@@ -2164,13 +2281,17 @@ class App:
         if method == "GET" and action == [""]:
             return Response(200, self._describe(session, messages="messages" in request.query))
         if method == "DELETE" and action == [""]:
+            if self.main.owns(session.id):  # its sessions go too: only where that is said
+                raise HttpError(409, t("orchestration.delete_there"))
             return Response(200, await self._delete_session(session))
         if method == "POST" and action == ["seen"]:
             store.mark_seen(session.id)
             if self.main.owns(session.id):
-                store.orchestrator_used()
+                store.orchestrator_used(session.id)
             self.hub.panel_changed(session.id)
             return Response(200, {"unread": False})
+        if method == "POST" and action == ["resolve"]:
+            return self._resolve(session, request)
         if method == "POST" and action == ["pin"]:
             pinned = request.json().get("pinned")
             if not isinstance(pinned, bool):
@@ -2178,9 +2299,11 @@ class App:
             store.set_pinned(session.id, pinned)
             return Response(200, self._describe(self._session(session.id)))
         if method == "POST" and action == ["title"]:
-            if self.main.owns(session.id):
-                raise HttpError(409, t("orchestration.rename"))
             title = request.json().get("title")
+            row = store.orchestrator(session.id)
+            if row is not None:  # its title is its name
+                await self.main.change(row, self._orchestrator_settings({"name": title}, row))
+                return Response(200, self._describe(self._session(session.id)))
             if not isinstance(title, str) or not " ".join(title.split()):
                 raise HttpError(400, "send {title} as text")
             title = " ".join(title.split())
@@ -2352,6 +2475,8 @@ class App:
             uploads.remove_session(sid)
             self.hub.turns.pop(sid, None)
             self.hub.panel_changed(sid)
+            self.main.crew.forget(sid)
+        self.store.forget_orchestrator()
         return {"deleted": deleted}
 
     async def _watch(self, session_id: str):
@@ -2369,7 +2494,7 @@ class App:
                 "processes": [p.info() for p in self.runtime.processes.of_session(session_id)],
             }
             if self.main.owns(session_id):
-                hello["sessions"] = self.main.crew.panel()  # the right panel, at once
+                hello["sessions"] = self.main.crew.panel(session_id)  # the right panel, at once
             index = 1
             yield index, "hello", hello
             while True:
@@ -2417,7 +2542,6 @@ class App:
                     raise HttpError(400, str(exc)) from exc
                 self.runtime.reconfigure(config)
                 self.main.recover()  # hidden now: what waited for it goes to the Inbox
-                self.main.fresh_prompt()  # its agents may have changed
                 self.scheduler.default_model = config.model
                 self.jobs.default_zone = config.timezone
                 await self.channels.apply(config)
@@ -3029,6 +3153,9 @@ class App:
     def _job_json(self, job: Job, last: JobRun | None) -> dict[str, Any]:
         data = asdict(job)
         data.pop("watch_output", None)
+        # the orchestrator a `deliver: "main"` job delivers to
+        to, name = data.pop("deliver_to"), data.pop("deliver_name")
+        data["deliver_to"] = {"id": to, "name": name} if to else None
         data["continue"] = data.pop("continue_session")
         data["running"] = self.scheduler.running(job.id)
         return {**data, "last_run": asdict(last) if last else None}
@@ -3085,6 +3212,12 @@ class App:
             fields["skills"] = [s.strip() for s in skills if s.strip()]
         if "deliver" in body:
             fields["deliver"] = body.get("deliver") or "inbox"
+        if body.get("deliver_to"):
+            to = body["deliver_to"]
+            to = to.get("id") if isinstance(to, dict) else to  # as it is sent back, or the id
+            if not isinstance(to, str) or not to:
+                raise HttpError(400, "deliver_to must be the id of an orchestrator")
+            fields["deliver_to"] = to
         if "cwd" in body:
             fields["cwd"] = str(body.get("cwd") or "")
         return fields
@@ -3191,6 +3324,8 @@ class App:
             return  # hidden: it never reaches a phone
         session = self.store.get_session(turn.session_id)
         agent = self.runtime.config.agent(session.profile if session else None).name
+        if main and session is not None:
+            agent = session.title  # an orchestrator goes by its name
         if kind == "approval_needed":
             self.pusher.spawn(
                 approval_message(agent, turn.session_id, event), collapse=str(event.get("id") or "")
@@ -3217,7 +3352,7 @@ class App:
 
     def _job_delivered(self, job: Job, run: JobRun, session_id: str) -> None:
         """A run delivered into its chat: tell the phones, unless the job says not to. One that
-        was for the orchestrator, which is hidden, waits unread in the Inbox without a push."""
+        was for an orchestrator, while they are hidden, waits unread in the Inbox without a push."""
         self.hub.tell(session_id, {"type": "job_delivered", "job": job.id, "run": run.id})
         if job.push and (job.deliver != MAIN or self.main.enabled):
             self.pusher.spawn(
@@ -3225,7 +3360,7 @@ class App:
             )
 
     def _to_inbox(self, job: Job, run: JobRun) -> None:
-        """A run the orchestrator could not take after all: into the job's chat in the Inbox."""
+        """A run an orchestrator could not take after all: into the job's chat in the Inbox."""
         assert run.session_id is not None
         self.store.mark_delivered(run.session_id, error=run.status == JOB_FAILED)
         self._job_delivered(job, run, run.session_id)

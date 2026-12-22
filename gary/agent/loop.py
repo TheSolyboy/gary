@@ -82,6 +82,7 @@ CHANGED = "The action changed after it was checked. It was not run."
 # turn itself (a subagent's own side effects are checked in its own turn, and so are those of a
 # session the orchestrator starts or writes to, which outside content follows).
 UNCHECKED_TOOLS = frozenset({"todo", "clarify", "delegate", "sessions", "vault_list", "computer"})
+# (but new instructions of an orchestrator are checked: they reach every later session)
 # (the computer tool checks each step itself: only the steps that commit go to the check)
 # Tools whose call is announced while the model is still writing its input (tool_writing), so a
 # client can show it at once: an artifact's content can take a minute to stream.
@@ -301,6 +302,11 @@ def open_tool_calls(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if not messages or messages[-1]["role"] != "assistant":
         return []
     return [b for b in messages[-1]["content"] if b.get("type") == "tool_use"]
+
+
+def _instructs(tool: str, args: Any) -> bool:
+    """An orchestrator changes its own instructions (the sessions tool)."""
+    return tool == "sessions" and isinstance(args, dict) and args.get("action") == "instructions"
 
 
 def _has_outside_content(
@@ -1604,7 +1610,9 @@ class Agent:
         """Whether this call goes to the trust check (docs/design/security.md §4.1): an MCP
         call that isn't read-only, a command that hit an approval rule, and, once outside
         content is in the turn, every call that isn't read-only."""
-        if tool.name in UNCHECKED_TOOLS or tool.reads_only(args):
+        if tool.reads_only(args):
+            return False
+        if tool.name in UNCHECKED_TOOLS and not _instructs(tool.name, args):
             return False
         if reason is not None or tool.name == "mcp_call":
             return True
@@ -1749,18 +1757,17 @@ class Agent:
         return child
 
     def _main_section(self, session_id: str) -> list[str]:
-        """The orchestrator: what it is and how it works, and the agents it can start."""
-        if self.store.orchestrator_id() != session_id:
-            return []
-        from gary.orchestration import agents_section
+        """An orchestrator: what it is and how it works, its settings, whom it can start."""
+        from gary.orchestration import main_sections
 
-        return [t("orchestrator.prompt"), agents_section(self.config)]
+        return main_sections(self.store, self.config, session_id)
 
     def _made_section(self, session_id: str) -> list[str]:
-        """A session the orchestrator made: who writes in it (its system prompt, first turn)."""
-        if self.store.made_by([session_id]).get(session_id) != "orchestrator":
-            return []
-        return [t("orchestration.session_prompt", name=self.config.agent(None).name)]
+        """A session an orchestrator made: who writes in it, and the project's instructions as
+        they are now (its system prompt, first turn)."""
+        from gary.orchestration import made_sections
+
+        return made_sections(self.store, session_id)
 
     def _lessons(self, session: Any) -> list[learned.Lesson]:
         """The lessons this agent's new session carries (see docs/design/learning.md), noted on
