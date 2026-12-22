@@ -1,5 +1,5 @@
 /**
- * The orchestrator (docs/design/orchestrator.md, API 37) in the web UI against a real daemon and
+ * The one orchestrator of a Gary at API 37 to 39 (from API 40: e2e/orchestrators.spec.ts) in the web UI against a real daemon and
  * a fake model (no real model call): Home's message lands in it, on Gary's own page; a
  * job that delivers there gives a turn in it, and one Gary finds not worth a word leaves nothing
  * to see; a message from Home waits for a turn that runs; it is compacted while idle; hidden in
@@ -49,7 +49,9 @@ const fake = (settings: Record<string, unknown>) =>
 
 /** The orchestrator, made anew, so each project starts from an empty one. */
 test.beforeAll(async () => {
-  expect((await api("/v1/health")).api).toBeGreaterThanOrEqual(37);
+  const { api: level } = await api("/v1/health");
+  expect(level).toBeGreaterThanOrEqual(37);
+  test.skip(level >= 40, "this Gary has several orchestrators: e2e/orchestrators.spec.ts");
   await fake({ hold: false, turn_hold: false, context: 2_000, child_seconds: 2 });
   await api("/v1/config", { method: "PATCH", body: JSON.stringify({ orchestrator: { enabled: true } }) });
   const main = await post("/v1/orchestrator");

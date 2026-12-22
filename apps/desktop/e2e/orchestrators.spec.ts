@@ -398,6 +398,27 @@ test("Home sends where it was told last", async ({ page }, info) => {
   expect(await page.evaluate(() => window.location.hash)).toMatch(/^#\/chat\//);
 });
 
+test("a job delivers to the one it was told to", async ({ page }) => {
+  const house = await byName("House");
+  for (const job of (await api("/v1/jobs")).jobs) await api(`/v1/jobs/${job.id}`, { method: "DELETE" });
+  await signIn(page);
+  await at(page, "#/jobs");
+  await page.getByTestId("new-job").click();
+  await page.locator("#job-name").fill("Backup check");
+  await page.locator("#job-prompt").fill("job says: disk 2 is missing");
+  await expect(page.getByTestId("job-to-orchestrator")).toHaveCount(2);
+  await page.getByLabel("To House").check();
+  await expect(page.getByTestId("job-to-inbox")).not.toBeChecked();
+  await page.getByTestId("save-job").click();
+  await expect(page.getByTestId("job-card")).toContainText("House");
+  const [job] = (await api("/v1/jobs")).jobs;
+  expect(job).toMatchObject({ deliver: "main", deliver_to: { id: house.id, name: "House" } });
+  await post(`/v1/jobs/${job.id}/run`);
+  await at(page, `#/orchestrators/${house.id}`);
+  await expect(page.getByTestId("process-note").filter({ hasText: 'The job "Backup check"' })).toHaveCount(1);
+  await expect(page.locator(".m.gary").last()).toContainText("The job found something you should see.");
+});
+
 test("old links go to the right place", async ({ page }) => {
   const house = await byName("House");
   const made = (await api(`/v1/orchestrators/${house.id}/sessions`)).idle[0];

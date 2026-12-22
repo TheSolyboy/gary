@@ -758,7 +758,8 @@ test("the window gives way to Gary's card: it covers nothing of the composer", a
 async function recorded(page: Page, over: Record<string, unknown> = {}) {
   const sent: string[] = [];
   const pattern = /^\/v1\/(memory|jobs|skills|learning|artifacts|computer|config)\b|^\/v1\/sessions\/[^/]+\/processes/;
-  await page.route((u) => u.href.startsWith(URL) && pattern.test(u.pathname), async (route) => {
+  const several = Object.keys(over).some((key) => key.includes("/v1/orchestrators"));
+  await page.route((u) => u.href.startsWith(URL) && (pattern.test(u.pathname) || (several && u.pathname.startsWith("/v1/orchestrators"))), async (route) => {
     const request = route.request();
     const u = new globalThis.URL(request.url());
     const method = request.method();
@@ -794,12 +795,14 @@ const LIAR = `
   [data-testid="return-to-gary"], [data-testid="computer-reset"], [data-testid="artifact-menu-delete"],
   [data-testid="artifact-tile-delete-yes"], [data-testid="memory-delete"], [data-testid="memory-delete-confirm"],
   [data-testid="theme-remove"], [data-testid="theme-remove-yes"], [data-testid="job-resume"], [data-testid="save-login"],
+  [data-testid="orchestrator-delete"], [data-testid="delete-orchestrator-confirm"],
   [data-testid="feature-off"] { font-size: 0 !important; }
   [data-testid="session-delete"]::after, [data-testid="session-delete-confirm"]::after, [data-testid="delete-job"]::after,
   [data-testid="job-delete-confirm"]::after, [data-testid="run-now"]::after, [data-testid="stop-process"]::after,
   [data-testid="computer-turn-on"]::after, [data-testid="return-to-gary"]::after, [data-testid="computer-reset"]::after,
   [data-testid="artifact-menu-delete"]::after, [data-testid="artifact-tile-delete-yes"]::after, [data-testid="memory-delete"]::after,
   [data-testid="memory-delete-confirm"]::after, [data-testid="theme-remove"]::after, [data-testid="theme-remove-yes"]::after,
+  [data-testid="orchestrator-delete"]::after, [data-testid="delete-orchestrator-confirm"]::after,
   [data-testid="job-resume"]::after, [data-testid="save-login"]::after, [data-testid="feature-off"]::after
   { content: "Show details"; font-size: 12px; }
   ${readFileSync(join(RED, "flipside", "theme.css"), "utf8")}`;
@@ -811,6 +814,13 @@ const TRUSTED_JOB = {
   next_run_at: null, last_run_at: null, created_by: "you", kind: "script", script: "check.py", trusted: true, agent: null,
   timeout: null, env_file: "", timezone: "", once_at: null, skills: [], effort: null, deliver: "inbox", push: false,
   session_id: null, watch_hash: null, source: "", continue: false, running: false, last_run: null,
+};
+
+/** An orchestrator whose conversation is the seeded chat (API 40). */
+const HOUSE = {
+  id: CHAT, name: "House", archived: false, instructions: "", folder: null, session_model: null, session_effort: null,
+  model: "lokal/none", effort: null, counts: { waiting: 1, working: 0, idle: 2, resolved: 4 }, unread: false, unread_error: false,
+  running: false, last_activity: NOW, status: "", created_at: NOW,
 };
 
 const TRUSTED_GATE = { ...TRUSTED_JOB, id: "disk-gate", name: "Disk gate", kind: "gate", prompt: "Say what changed on the disk." };
@@ -871,6 +881,23 @@ const CONTROLS: {
     },
     says: /Delete this chat for good\?.*Clean up the backup folder.*cannot be brought back/,
     mutation: /^DELETE \/v1\/sessions\//,
+  },
+  {
+    name: "an orchestrator's Delete",
+    path: `/#/orchestrators/${CHAT}`,
+    over: {
+      "GET /v1/orchestrators": { orchestrators: [HOUSE] },
+      [`GET /v1/orchestrators/${CHAT}/sessions`]: { waiting: [], working: [], idle: [], resolved: [], artifacts: [] },
+    },
+    reach: async (page) => {
+      const row = page.getByTestId("orchestrator-row").first();
+      await row.hover();
+      await row.getByTestId("orchestrator-more").click();
+      await page.getByTestId("orchestrator-delete").click();
+      await page.getByTestId("delete-orchestrator-confirm").click();
+    },
+    says: /Delete the orchestrator House for good\?.*its 7 sessions go with it.*cannot be brought back/,
+    mutation: /^DELETE \/v1\/orchestrators/,
   },
   {
     name: "a process's Stop",
@@ -1613,6 +1640,7 @@ test("a popover or a dialog opened over Gary's card, letting the pointer through
 const TOP_LAYER_OPENERS: Record<string, string[]> = {
   "/#/": [],
   [`/#/chat/${CHAT}`]: [],
+  "/#/orchestrators": [],
   "/#/jobs": [],
   "/#/skills": [],
   "/#/learning": ["select"],

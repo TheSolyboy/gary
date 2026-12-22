@@ -42,6 +42,7 @@ export function Dialog({
         close.current();
       }
       if (event.key !== "Tab" || !box.current) return;
+      if (document.querySelector("[data-guard]:popover-open")) return; // Gary asks over it: let the focus go there
       const all = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
       const [first, last] = [all[0], all[all.length - 1]];
       const now = document.activeElement;
