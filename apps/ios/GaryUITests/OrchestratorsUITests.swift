@@ -37,7 +37,9 @@ final class OrchestratorsUITests: XCTestCase {
         search.tap()
         search.typeText("nightly")
         let found = row(app, "Fix the nightly backup")
-        XCTAssertTrue(found.waitForExistence(timeout: 10), "the search does not find it")
+        // what is found stands under the pages, behind the keyboard: a scroll puts it away
+        for _ in 0..<4 where !found.waitForExistence(timeout: 3) { app.swipeUp() }
+        XCTAssertTrue(found.exists, "the search does not find it")
         XCTAssertTrue(found.label.contains("Gary"), found.label)
         keep(app, "orchestrators-search")
         app.buttons["Clear search"].tap()

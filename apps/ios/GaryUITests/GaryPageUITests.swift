@@ -173,8 +173,10 @@ final class GaryPageUITests: XCTestCase {
         return json?["sessions"] as? [[String: Any]] ?? []
     }
 
+    /// Asked of the session itself: an orchestrator's sessions are in no list.
     private func unread(_ id: String) -> Bool? {
-        sessions().first { $0["id"] as? String == id }?["unread"] as? Bool
+        let json = try? JSONSerialization.jsonObject(with: Data(request("GET", "/v1/sessions/\(id)").utf8)) as? [String: Any]
+        return json?["unread"] as? Bool
     }
 
     private func newChats() -> [String] {
