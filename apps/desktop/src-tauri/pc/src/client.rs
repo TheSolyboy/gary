@@ -1153,6 +1153,8 @@ mod tests {
         assert_eq!((view.link, view.questions.len(), world.pc.on()), (Link::Off, 0, false));
         world.pc.turn(true).unwrap();
         assert!(world.pc.on());
+        // the old connection has to be gone, or it takes the word meant for the new one
+        tokio::time::sleep(Duration::from_millis(500)).await;
         world.gary.send(json!({"type": "removed"}));
         let begun = Instant::now();
         while world.pc.paired() {

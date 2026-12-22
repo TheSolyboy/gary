@@ -30,6 +30,8 @@ export interface ToolRow {
   /** Present while, and after, the tool waited for the user. `trustReason`: why the trust
    * check asked ("You didn't name this recipient"), when it was the check that asked. */
   approval?: { reason: string; state: ApprovalState; trustReason?: string };
+  /** The PC the call would run on asks the person at it, for this reason. */
+  asked?: { where: string; why: string };
   /** The trust check let this call run, because of these words of the owner's. */
   trust?: TrustNote;
   /** When the row started, by the app's clock, for the running timer. */
@@ -954,6 +956,12 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
       }
       break;
     }
+    case "tool_waiting": {
+      const row = findRow(t, String(event.id));
+      const where = String(event.where ?? "");
+      if (row) row.asked = where ? { where, why: String(event.why ?? "") } : undefined;
+      break;
+    }
     case "secret_needed":
       t.items.push({
         kind: "secret",
@@ -1159,6 +1167,7 @@ export function applyEvent(previous: Transcript, event: WireEvent, now = Date.no
       const row = findRow(t, String(event.id));
       if (row) {
         const denied = row.approval?.state === "denied";
+        row.asked = undefined;
         row.status = denied ? "denied" : event.is_error ? "error" : "ok";
         if (row.approval && row.approval.state !== "denied") row.approval.state = "approved";
         row.seconds = Number(event.seconds ?? 0);
@@ -1405,7 +1414,7 @@ const KINDS: Record<string, Kind> = {
 const KIND_ORDER = ["subagent", "command", "read", "edit", "write", "search", "web", "fetch", "skill", "learn", "memory", "mcp", "other"];
 
 export function toolKind(name: string): string {
-  if (name === "terminal" || name === "process") return "command";
+  if (name === "terminal" || name === "process" || name === "pc_run") return "command";
   if (name === "read_file") return "read";
   if (name === "write_file") return "write";
   if (name === "patch_file") return "edit";

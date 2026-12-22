@@ -328,7 +328,7 @@ export function Icon({
 
 /** The icon a tool row gets, by tool name. */
 export function toolIcon(name: string): string {
-  if (name === "terminal" || name === "process") return "terminal";
+  if (name === "terminal" || name === "process" || name === "pc_run") return "terminal";
   if (/file|patch|search_files/.test(name)) return "file";
   if (/web|browser|fetch/.test(name)) return "globe";
   if (name.startsWith("mcp")) return "plug";

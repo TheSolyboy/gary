@@ -53,10 +53,17 @@ async def _run(nodes: Nodes, name: str, args: dict[str, Any], ctx: ToolContext) 
     agent = ctx.agent
     asked: list[ApprovalNeeded] = []
 
+    waiting = False
+
     def on_state(said: dict[str, Any], reply: Callable[[bool], None]) -> None:
+        nonlocal waiting
         if said.get("state") != ASKING:
             settle()  # answered at the PC
+            if waiting:
+                waiting = False
+                ctx.send(ToolWaiting(ctx.call_id, ""))
             return
+        waiting = True
         why = " ".join(str(said.get("why") or "").split())[:200]
         reason = t("pc.asks", name=link.node.name, why=why)
         ctx.send(ToolWaiting(ctx.call_id, link.node.name, why))

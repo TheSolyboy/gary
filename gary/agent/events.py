@@ -72,8 +72,8 @@ class ApprovalNeeded:
 @dataclass(frozen=True)
 class ToolWaiting:
     """A tool call waits for a yes somewhere else than here: at the PC it would run on
-    (``where``, its name), which asks for the reason ``why``. The call goes on, or ends, with its
-    ``tool_finished``."""
+    (``where``, its name), which asks for the reason ``why``. An empty ``where``: that is over,
+    and the call runs."""
 
     id: str
     where: str

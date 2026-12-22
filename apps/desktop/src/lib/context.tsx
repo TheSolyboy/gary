@@ -11,6 +11,7 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import { GaryClient, type AttachmentRef, type Connection, type Fetch, type Health, type Status } from "./api";
+import { thisPc } from "./pcs";
 import { WEB } from "./target";
 
 export interface GaryState {
@@ -53,7 +54,11 @@ export function GaryProvider({
   fetchImpl?: Fetch;
   children: ReactNode;
 }) {
-  const client = useMemo(() => new GaryClient(connection, fetchImpl), [connection, fetchImpl]);
+  const client = useMemo(() => {
+    const made = new GaryClient(connection, fetchImpl);
+    if (!WEB) made.writtenOn = thisPc;
+    return made;
+  }, [connection, fetchImpl]);
   const [status, setStatus] = useState<Status | null>(first);
   const [online, setOnline] = useState(true);
   const [version, setVersion] = useState(0);

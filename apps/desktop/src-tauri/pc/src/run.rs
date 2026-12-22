@@ -42,15 +42,48 @@ impl Output {
     fn text(&self) -> String {
         if self.dropped == 0 {
             let all = [self.head.as_slice(), self.tail.as_slice()].concat();
-            return String::from_utf8_lossy(&all).trim_end().to_string();
+            return decode(&all).trim_end().to_string();
         }
         format!(
             "{}\n\n[... {} bytes left out ...]\n\n{}",
-            String::from_utf8_lossy(&self.head),
+            decode(&self.head),
             self.dropped,
-            String::from_utf8_lossy(&self.tail).trim_end()
+            decode(&self.tail).trim_end()
         )
     }
+}
+
+#[cfg(not(windows))]
+fn decode(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// Programs write UTF-8 here (the command line asks for it), but `cmd.exe` itself keeps to the
+/// code page it started with: a line that is not UTF-8 is read as that.
+#[cfg(windows)]
+fn decode(bytes: &[u8]) -> String {
+    bytes
+        .split_inclusive(|byte| *byte == b'\n')
+        .map(|line| match std::str::from_utf8(line) {
+            Ok(text) => text.to_string(),
+            Err(_) => old_letters(line).unwrap_or_else(|| String::from_utf8_lossy(line).into_owned()),
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn old_letters(line: &[u8]) -> Option<String> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MultiByteToWideChar(page: u32, flags: u32, from: *const u8, len: i32, to: *mut u16, room: i32) -> i32;
+    }
+    const OEM: u32 = 1;
+    let len = i32::try_from(line.len()).ok()?;
+    let mut wide = vec![0u16; line.len()];
+    // SAFETY: both pointers are to buffers of the lengths given; a code page never makes more
+    // UTF-16 units than it has bytes.
+    let made = unsafe { MultiByteToWideChar(OEM, 0, line.as_ptr(), len, wide.as_mut_ptr(), len) };
+    (made > 0).then(|| String::from_utf16_lossy(&wide[..made as usize]))
 }
 
 /// Kills the process tree unless the command has ended by itself.

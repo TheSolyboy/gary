@@ -63,12 +63,14 @@ import {
   verdict,
 } from "../lib/gate";
 import { useCached } from "../lib/hooks";
+import { PCS_API } from "../lib/pcs";
 import { usePref } from "../lib/prefs";
 import { WEB } from "../lib/target";
 import { useUpdates } from "../lib/updates";
 import { hasThemes, tookList, useWorn } from "../lib/themes";
 import { DEFAULT_ID } from "../lib/theme";
 import { OWN_LOOK, themeName } from "../lib/themeLabel";
+import { PcSettings } from "../components/PcSettings";
 import { ThemePreview } from "../components/ThemePreview";
 import { agentToolsNote, modelLabel } from "../lib/strings";
 import { transportName } from "../lib/transport";
@@ -212,6 +214,7 @@ export function settingsGroups(
         { id: "appearance", label: "Appearance" },
         { id: "keys", label: "Keyboard shortcuts" },
         { id: "connection", label: web ? "Signed in" : "Connection" },
+        { id: "pcs", label: "PCs" },
         ...(web ? [] : [{ id: "updates", label: "Updates" }]),
         { id: "about", label: "About" },
       ],
@@ -348,6 +351,8 @@ export function Settings({
     body = <KeysSection />;
   } else if (page.id === "connection") {
     body = <ConnectionSections onConnected={onConnected} expires={expires} />;
+  } else if (page.id === "pcs") {
+    body = api >= PCS_API ? <PcSettings /> : <TooOld id="pcs" title="PCs" />;
   } else if (!WEB && page.id === "updates") {
     body = (
       <div id="set-updates" data-testid="settings-updates">
