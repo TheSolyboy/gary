@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import threading
 import time
 from typing import Any
 
@@ -18,8 +19,8 @@ import gary.orchestration
 from gary import db
 from gary.store import Store
 from tests.conftest import text_turn, tool_turn
-from tests.test_compacting import Gate, eventually
-from tests.test_orchestration import idle, reported, start_call, tool_result, users
+from tests.test_compacting import Gate, eventually, fill, summary_turn
+from tests.test_orchestration import client_like, idle, reported, start_call, tool_result, users
 from tests.test_orchestrator import (  # noqa: F401
     add_job,
     listed,
@@ -31,7 +32,7 @@ from tests.test_orchestrator import (  # noqa: F401
     text,
 )
 from tests.test_serve import new_session, run_turn
-from tests.test_serve_agentic import _last_answer, _slow
+from tests.test_serve_agentic import _last_answer, _slow, _watch
 
 OBJECT = {
     "id",
@@ -714,10 +715,10 @@ def test_a_provider_with_hundreds_of_models_does_not_fill_the_prompt(home):
     from gary.orchestration import MODELS_ALL, MODELS_EACH, find_model, models_text
 
     names = json.dumps([f"m-{i}" for i in range(300)])
-    toml = 'model = "a/m-0"\n' + "".join(
-        f'[providers.{p}]\ntype = "openai"\nbase_url = "http://127.0.0.1:9"\napi_key = "x"\nmodels = {names}\n'
-        for p in "abcdef"
-    )
+    toml = 'model = "a/m-0"\n'
+    for p in "abcdef":
+        toml += f'[providers.{p}]\ntype = "openai"\nbase_url = "http://127.0.0.1:9"\n'
+        toml += f'api_key = "x"\nmodels = {names}\n'
     config = parse_config(home, toml)
     text_ = models_text(config)
     assert text_.count("/m-") <= MODELS_ALL + 6 and f"{300 - MODELS_EACH} more of a" in text_
@@ -1005,3 +1006,70 @@ def test_the_terminal_through_a_daemon(api, home, provider):
             await remote.aclose()
 
     asyncio.run(go())
+
+
+# each by itself -----------------------------------------------------------------------------------
+
+
+def test_the_cap_on_sessions_at_work_is_each_ones_own(api, provider, monkeypatch):
+    monkeypatch.setattr(gary.orchestration, "MAX_WORKING", 1)
+    app, site = two(api, provider)
+    gate = Gate()
+    provider.routes[main_of("App")] += [start_call("A1"), start_call("A2"), text_turn("One.")]
+    provider.routes[main_of("Site")] += [start_call("S1"), text_turn("One.")]
+    for name in ("App", "Site"):
+        provider.routes[made_of(name)] += [[gate.wait, *text_turn("ok")]]
+    run_turn(api, app, "go")
+    assert "1 of your sessions are working already" in tool_result(provider, "s1")
+    run_turn(api, site, "go")
+    assert [e["title"] for e in panel(api, app)["working"]] == ["A1"]
+    assert [e["title"] for e in panel(api, site)["working"]] == ["S1"]
+    for name in ("App", "Site"):
+        provider.routes[main_of(name)] += [text_turn("Told.")]
+    gate.open.set()
+    reported(api, app)
+    reported(api, site)
+
+
+def test_a_panel_is_sent_only_to_those_who_watch_that_one(api, provider):
+    app, site = two(api, provider)
+    seen: dict[str, list[dict[str, Any]]] = {app: [], site: []}
+    stop = threading.Event()
+    clients = [client_like(api), client_like(api)]
+    for client, main in zip(clients, (app, site), strict=True):
+        _watch(client, main, seen[main], stop)
+        eventually(lambda main=main: any("sessions" in e for e in seen[main]))
+    work(api, provider, "App", app, "Paint it", "Blue now.")
+    eventually(
+        lambda: any(e["type"] == "orchestrator_sessions" and e["idle"] for e in seen[app][1:])
+    )
+    assert not [e for e in seen[site] if e["type"] == "orchestrator_sessions"]
+    sent = next(e for e in seen[app] if e["type"] == "orchestrator_sessions")
+    assert set(sent) - {"type", "replay"} == {
+        "waiting",
+        "working",
+        "idle",
+        "resolved",
+        "artifacts",
+    }
+    stop.set()
+    for client in clients:
+        client.close()
+
+
+def test_each_is_compacted_while_it_is_idle_itself(start, home, provider):
+    api = start(
+        "\n[compression]\ncontext_window = 200000\n"
+        "[orchestrator]\ncompact_at = 40000\nidle_minutes = 10\n"
+    )
+    names = ("App", "Site", "Busy")
+    ids = [create(api, name) for name in names]
+    provider.turns = [summary_turn(), summary_turn()]
+    store = Store(home / "gary.db")
+    for main in ids:
+        fill(store, main, tokens=60_000)
+        store.orchestrator_used(main, time.time() - (0 if main == ids[2] else 660))
+    eventually(lambda: provider.turns == [])
+    eventually(lambda: all(store.context_tokens(main) < 50_000 for main in ids[:2]))
+    assert store.context_tokens(ids[2]) >= 60_000  # used a moment ago
+    store.close()
