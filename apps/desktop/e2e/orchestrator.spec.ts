@@ -104,7 +104,7 @@ async function job(name: string, says: string) {
 test("Home writes to the orchestrator, first in the list; New chat is still a new chat", async ({ page }, info) => {
   const main = (await post("/v1/orchestrator")).id;
   await signIn(page);
-  await expect(page.getByTestId("sessions-table").locator("button.tr").first()).toContainText("Orchestrator");
+  await expect(page.getByTestId("sessions-table").locator("button.tr").first()).toContainText("Gary");
   await shot(page, info, "home");
   await fromHome(page, "Keep an eye on things");
   expect(await here(page)).toBe(main);
@@ -126,7 +126,7 @@ test("Home writes to the orchestrator, first in the list; New chat is still a ne
   const again = await list(page, info);
   const rows = again.getByTestId("session-row");
   await expect(rows.first()).toHaveAttribute("data-orchestrator", "true");
-  await expect(rows.first()).toContainText("Orchestrator");
+  await expect(rows.first()).toContainText("Gary");
   await expect(again.locator('[data-orchestrator="true"]')).toHaveCount(1);
   await shot(page, info, "list");
   // its menu has no Pin: it stands first anyway
@@ -225,5 +225,5 @@ test("hidden in Settings it is gone, and shown again it is as it was", async ({ 
   const back = await post("/v1/orchestrator");
   expect([back.id, back.message_count]).toEqual([main, count]);
   await at(page, "#/");
-  await expect(page.getByTestId("sessions-table").locator("button.tr").first()).toContainText("Orchestrator");
+  await expect(page.getByTestId("sessions-table").locator("button.tr").first()).toContainText("Gary");
 });
