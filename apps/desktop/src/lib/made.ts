@@ -98,9 +98,13 @@ function show(client: GaryClient, id: string | null, panel: MadePanelData, loade
     waiting: waiting.length,
     working: working.length,
     idle: idle.length,
-    resolved: resolved.length,
+    // the panel has the newest of them only
+    ...(resolved.length < RESOLVED_SENT ? { resolved: resolved.length } : {}),
   });
 }
+
+/** How many resolved sessions the daemon puts in a panel, at most. */
+const RESOLVED_SENT = 50;
 
 const loading = new Map<string, { again: boolean }>();
 

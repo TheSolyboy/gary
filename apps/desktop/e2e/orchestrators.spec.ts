@@ -272,6 +272,11 @@ test("a session opens beside the list and the panel, with a way back", async ({ 
 
 test("the list of chats has none of them; a search finds them and says whose they are", async ({ page }, info) => {
   const own = await post("/v1/sessions", { cwd: "" });
+  await fetch(`${URL}/v1/sessions/${own.id}/turns`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "Hello" }),
+  }).then((answer) => answer.text());
   await post(`/v1/sessions/${own.id}/title`, { title: "My own chat about the database" });
   await signIn(page);
   const home = await page.getByTestId("sessions-table").innerText();

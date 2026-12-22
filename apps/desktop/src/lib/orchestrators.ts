@@ -8,7 +8,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { ORCHESTRATORS_API, type GaryClient, type Orchestrator, type SessionSummary } from "./api";
 import { cacheKey, invalidate, onCacheClear, watch } from "./cache";
-import { modelLabel } from "./strings";
+import { markOf, type Mark } from "./marks";
 
 export interface OrchestratorsState {
   /** Those in use, the last active first. */
@@ -100,10 +100,12 @@ export function dropOrchestrator(client: GaryClient, id: string): void {
 }
 
 /** Its panel said how many sessions it has in each state: the list and the rail say the same. */
-export function countOrchestrator(client: { base: string }, id: string, counts: Orchestrator["counts"]): void {
+export function countOrchestrator(client: { base: string }, id: string, news: Partial<Orchestrator["counts"]>): void {
   const now = orchestratorsNow(client);
   const old = now.list.find((one) => one.id === id)?.counts;
-  if (!old || (Object.keys(counts) as (keyof typeof counts)[]).every((key) => counts[key] === old[key])) return;
+  if (!old) return;
+  const counts = { ...old, ...news };
+  if ((Object.keys(counts) as (keyof typeof counts)[]).every((key) => counts[key] === old[key])) return;
   publish(client.base, { ...now, list: now.list.map((one) => (one.id === id ? { ...one, counts } : one)) });
 }
 
@@ -142,6 +144,10 @@ export function useOrchestrators(client: GaryClient, api: number, every: number,
 /** How many of their sessions wait on the owner, in all. */
 export const waitingIn = (list: Orchestrator[]): number => list.reduce((sum, one) => sum + one.counts.waiting, 0);
 
+/** The mark of its row: its own conversation's, or that its sessions work. */
+export const orchestratorMark = (one: Orchestrator, seen: boolean): Mark =>
+  markOf({ ...one, running: one.running || one.counts.working > 0 }, seen);
+
 export const sessionsOf = ({ counts }: Orchestrator): number =>
   counts.waiting + counts.working + counts.idle + counts.resolved;
 
@@ -149,12 +155,6 @@ export const sessionsOf = ({ counts }: Orchestrator): number =>
  * chats (one the app kept from before an upgrade may still have them). */
 export const ofOrchestrator = (session: Pick<SessionSummary, "orchestrator" | "orchestrator_ref" | "made_by">): boolean =>
   Boolean(session.orchestrator || session.orchestrator_ref || session.made_by === "orchestrator");
-
-/** What its sessions run on, in words. */
-export function sessionModelText(one: Pick<Orchestrator, "session_model" | "session_effort">): string {
-  const model = one.session_model ? modelLabel(one.session_model) : "Auto";
-  return one.session_effort ? `${model}, ${one.session_effort} effort` : model;
-}
 
 const LAST = "gary.lastOrchestrator";
 

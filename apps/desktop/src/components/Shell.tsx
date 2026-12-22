@@ -11,7 +11,7 @@ import { GARY_PAGE_API, ORCHESTRATORS_API, THEMES_API, VOICE_API, type SessionSu
 import { lastChat, parseRoute, routeOf, useGary, type Route } from "../lib/context";
 import { markOf } from "../lib/marks";
 import { useMade, type MadeState } from "../lib/made";
-import { ofOrchestrator, useOrchestrators, waitingIn } from "../lib/orchestrators";
+import { ofOrchestrator, orchestratorMark, useOrchestrators, waitingIn } from "../lib/orchestrators";
 import { requestVoice } from "../lib/voice";
 import { useCached } from "../lib/hooks";
 import { useInFront } from "../lib/front";
@@ -157,10 +157,8 @@ function useGaryPlace(route: Route): { all: Place[]; waits: number; mainMark: Re
     const { list, off } = orchestrators;
     // the one whose conversation is open here is seen
     const seen = front && route.name === "orchestrators" && !route.session ? route.id : null;
-    const marks = list.map((one) =>
-      markOf({ running: one.running || one.counts.working > 0, unread: one.unread, unread_error: one.unread_error }, one.id === seen),
-    );
-    const mark = (["error", "new", "run"] as const).find((state) => marks.includes(state));
+    const marks = list.map((one) => orchestratorMark(one, one.id === seen));
+    const mark = (["waits", "error", "new", "run"] as const).find((state) => marks.includes(state));
     return { all: places(api, off ? null : "Orchestrators"), waits: waitingIn(list), mainMark: mark ? <ChatMark mark={mark} /> : null };
   }
   const all = places(api, made.hidden ? null : (made.main?.title || "Gary"));

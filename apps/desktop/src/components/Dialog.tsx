@@ -31,23 +31,31 @@ export function Dialog({
     }
     return () => before?.focus?.({ preventScroll: true });
   }, []);
+  // on the document: a picker that closes leaves the focus on nothing, and the keys still work
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (document.querySelector(".pop.floating")) return; // the picker that is open has the keys
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        close.current();
+      }
+      if (event.key !== "Tab" || !box.current) return;
+      const all = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+      const [first, last] = [all[0], all[all.length - 1]];
+      const now = document.activeElement;
+      if (box.current.contains(now) && now !== box.current && now !== (event.shiftKey ? first : last)) return;
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, []);
   return createPortal(
     <div
       className="dlg-wrap"
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          if (document.querySelector(".pop.floating")) return; // it closes the picker that is open
-          event.stopPropagation();
-          onClose();
-        }
-        if (event.key !== "Tab" || !box.current?.contains(event.target as Node)) return;
-        const all = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
-        const edge = event.shiftKey ? all[0] : all[all.length - 1];
-        if (event.target !== edge && event.target !== box.current) return;
-        event.preventDefault();
-        (event.shiftKey ? all[all.length - 1] : all[0])?.focus();
-      }}
     >
       <div
         ref={box}

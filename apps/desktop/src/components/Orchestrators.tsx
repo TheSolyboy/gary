@@ -5,8 +5,8 @@ import { useRef, useState, type ReactNode } from "react";
 import type { Orchestrator, OrchestratorFields } from "../lib/api";
 import { useGary } from "../lib/context";
 import { useInFront } from "../lib/front";
-import { markOf, unseen } from "../lib/marks";
-import { dropOrchestrator, putOrchestrator, sessionsOf, type OrchestratorsState } from "../lib/orchestrators";
+import { unseen } from "../lib/marks";
+import { dropOrchestrator, orchestratorMark, putOrchestrator, sessionsOf, type OrchestratorsState } from "../lib/orchestrators";
 import { part } from "../lib/parts";
 import { ago } from "../lib/strings";
 import { ChatMark } from "./ChatMark";
@@ -20,7 +20,7 @@ import { RowMenu, RowMore, useRowMenu } from "./RowMenu";
 export type OrchestratorAsk = { kind: "new" } | { kind: "settings" | "delete"; id: string };
 
 const INSTRUCTIONS_MAX = 16_000;
-const NAME_MAX = 60;
+const NAME_MAX = 80;
 
 /** The first thing to say of one that has said nothing yet. */
 const statusOf = (one: Orchestrator) =>
@@ -87,7 +87,7 @@ export function OrchestratorPane({
         </div>
       );
     const selected = one.id === current;
-    const mark = markOf({ running: one.running || one.counts.working > 0, unread: one.unread, unread_error: one.unread_error }, front && selected);
+    const mark = orchestratorMark(one, front && selected);
     const waits = one.counts.waiting;
     return (
       <div
@@ -106,7 +106,7 @@ export function OrchestratorPane({
           aria-current={selected ? "true" : undefined}
           onClick={() => open(one.id)}
         >
-          <ChatMark mark={mark} />
+          <ChatMark mark={mark} waitingOn={one.waiting_on} />
           <span className="on">{one.name}</span>
           {waits > 0 ? (
             <b className="owaits" role="img" aria-label={`${waits} ${waits === 1 ? "session waits" : "sessions wait"} on you`} data-testid="orchestrator-waits">

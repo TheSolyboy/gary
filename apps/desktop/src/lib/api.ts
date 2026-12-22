@@ -716,6 +716,8 @@ export interface Orchestrator {
   unread: boolean;
   unread_error: boolean;
   running: boolean;
+  /** Its own conversation waits for the owner: "approval", "question" or null. */
+  waiting_on?: string | null;
   last_activity: number;
   /** One line of plain text: what it does now, or the first line of its last answer. */
   status: string;
