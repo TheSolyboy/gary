@@ -1,7 +1,7 @@
 import XCTest
 
-/// Gary's own page and "finished, not seen yet" (docs/design/orchestrator.md, API 38 and 39) in
-/// the real app against the fake gary serve (apps/ios/ci/fake_daemon.py on 127.0.0.1:7517; without
+/// An orchestrator's page, its sheet and a session it made, "finished, not seen yet", and the group
+/// in the side bar of a Gary below API 40 (docs/design/orchestrator.md) in the real app against the fake gary serve (apps/ios/ci/fake_daemon.py on 127.0.0.1:7517; without
 /// it the tests skip): the page, the strip and its sheet, a session he made and the way back, his
 /// group in the side bar, and the green mark that goes when the chat is opened.
 final class GaryPageUITests: XCTestCase {
@@ -14,7 +14,7 @@ final class GaryPageUITests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        fake(#"{"crew": "off"}"#)
+        fake(#"{"api": 40, "crew": "off"}"#)
         for id in ["s-files", "s-tools"] { _ = request("POST", "/v1/sessions/\(id)/seen", "{}") }
         for id in newChats() { _ = request("DELETE", "/v1/sessions/\(id)") }
     }
@@ -30,7 +30,8 @@ final class GaryPageUITests: XCTestCase {
 
         let strip = app.buttons["crew-strip"].firstMatch
         XCTAssertTrue(strip.waitForExistence(timeout: 10), "no strip over the message field")
-        XCTAssertTrue(strip.label.contains("2 wait on you, 1 working, 3 idle"), strip.label)
+        // two wait and one failed unseen
+        XCTAssertTrue(strip.label.contains("3 wait on you, 1 working, 2 idle"), strip.label)
         keep(app, "gary-page")
         strip.tap()
         let rows = app.buttons.matching(identifier: "crew-session")
@@ -53,8 +54,8 @@ final class GaryPageUITests: XCTestCase {
     }
 
     @MainActor
-    func testHisSessionsAreAGroupInTheSideBar() throws {
-        fake(#"{"crew": "on"}"#)
+    func testBelowAPI40HisSessionsAreAGroupInTheSideBar() throws {
+        fake(#"{"api": 39, "crew": "on"}"#)
         let app = launch(page: "sidebar")
         let main = app.buttons["session-main"].firstMatch
         XCTAssertTrue(main.waitForExistence(timeout: 60), "no row for Gary's page")

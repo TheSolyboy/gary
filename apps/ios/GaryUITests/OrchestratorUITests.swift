@@ -1,7 +1,7 @@
 import XCTest
 
-/// The orchestrator (docs/design/orchestrator.md, API 37) in the real app against the fake gary
-/// serve (apps/ios/ci/fake_daemon.py on 127.0.0.1:7517; without it the tests skip): it stands
+/// The one orchestrator of a Gary at API 37 to 39 (many: OrchestratorsUITests) in the real app
+/// against the fake gary serve (apps/ios/ci/fake_daemon.py on 127.0.0.1:7517; without it the tests skip): it stands
 /// under Home in the side bar, as Gary's own row with no Pin in its menu, Home's message lands in it, and hidden it is
 /// gone and Home starts a new chat.
 final class OrchestratorUITests: XCTestCase {
@@ -9,11 +9,13 @@ final class OrchestratorUITests: XCTestCase {
         continueAfterFailure = false
         try XCTSkipUnless(
             request("GET", "/v1/health").contains("\"ok\""), "the fake gary serve is not running on 127.0.0.1:7517")
+        _ = request("POST", "/v1/_fake", #"{"api": 39}"#)
         show(true)
     }
 
     override func tearDownWithError() throws {
         show(true)
+        _ = request("POST", "/v1/_fake", #"{"api": 40}"#)
     }
 
     @MainActor
