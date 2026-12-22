@@ -448,7 +448,10 @@ struct OrchestratorSection: View {
     var body: some View {
         Section {
             SettingToggle(
-                title: "Show the orchestrator", hint: "First in the list. Home and chosen jobs write there.",
+                title: many ? "Orchestrators" : "Show the orchestrator",
+                hint: many
+                    ? "A standing conversation for each project, with sessions of its own."
+                    : "First in the list. Home and chosen jobs write there.",
                 on: main.enabled
             ) { on in set("enabled", .bool(on)) }
             .accessibilityIdentifier("orchestrator-enabled")
@@ -473,14 +476,24 @@ struct OrchestratorSection: View {
                 }
             }
         } header: {
-            Text("Orchestrator")
+            Text(many ? "Orchestrators" : "Orchestrator")
         } footer: {
-            Text(main.enabled
-                ? "Your main thread with Gary. Once it is over the size and nobody has used it for a while, older parts are summarized."
-                : "Hidden: Home starts a new chat, and nothing in it reaches your phone. Nothing is deleted.")
+            Text(note)
         }
         .listRowBackground(Palette.hi.opacity(0.05))
         .disabled(app.savingConfig)
+    }
+
+    /// As many as the owner wants (API 40); these settings are common to all of them.
+    private var many: Bool { hasOrchestrators(app.health?.api) }
+
+    private var note: String {
+        switch (many, main.enabled) {
+        case (true, true): "Once one is over the size and nobody has used it for a while, its older parts are summarized."
+        case (true, false): "Hidden: Home starts a new chat, and nothing in them reaches your phone. Nothing is deleted."
+        case (false, true): "Your main thread with Gary. Once it is over the size and nobody has used it for a while, older parts are summarized."
+        case (false, false): "Hidden: Home starts a new chat, and nothing in it reaches your phone. Nothing is deleted."
+        }
     }
 
     private func number(_ key: String, _ now: Int) -> Binding<Int> {

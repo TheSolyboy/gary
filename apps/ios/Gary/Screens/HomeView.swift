@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 /// Home (from the side bar), the desktop's Home on a phone: a composer (the message, with its
-/// files, goes to the orchestrator, or starts a new chat when that is hidden), the agents (a tap
+/// files, starts a new chat or goes to the orchestrator chosen there), the agents (a tap
 /// starts a chat with one), quick starts, the
 /// Claude plan, this half of the year's usage as a grid of days, Gary's status, and the recent
 /// sessions. Every card paints what this phone kept at once
@@ -84,8 +84,12 @@ struct HomeView: View {
         .garyGlass(16)
     }
 
+    /// The owner's chats: from API 40 no orchestrator and none of their sessions, also in a list
+    /// this phone kept from before.
+    private var mine: [SessionSummary] { ownChats(sessions, api: app.health?.api) }
+
     private var quickStarts: some View {
-        let latest = splitMain(sessions).rest.first { !$0.isJob }
+        let latest = splitMain(mine).rest.first { !$0.isJob }
         return VStack(spacing: 8) {
             quick("Check server", "RAM, disk and processes", icon: "server.rack") {
                 Task { await checkServer() }
@@ -166,7 +170,7 @@ struct HomeView: View {
     }
 
     private var recent: some View {
-        let shown = sessions.filter { filter == "all" ? true : filter == "jobs" ? isJobSession($0.title) : !isJobSession($0.title) }
+        let shown = mine.filter { filter == "all" ? true : filter == "jobs" ? isJobSession($0.title) : !isJobSession($0.title) }
             .prefix(5)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -221,6 +225,7 @@ struct HomeView: View {
             if app.config == nil { app.config = try? await kept.config() }
         }
         guard let client = app.client else { return }
+        await app.refreshOrchestrators()  // where the message can go
         async let freshSessions = try? client.sessions(limit: 30)
         // every day of this half of the year (January to June, or July to December)
         async let freshUsage = try? client.usage(days: 184)
@@ -271,7 +276,7 @@ final class HomeComposer: FileTray {
         Drafts().save(Drafts.home, text)
     }
 
-    /// Open the orchestrator (or a new chat) and send this there at once; Home's composer is
+    /// Open the chosen orchestrator (or a new chat) and send this there at once; Home's composer is
     /// empty again. When Gary does not answer, it stays here with the reason.
     func send() async {
         guard canSend, let app else { return }
@@ -352,7 +357,7 @@ struct HomeComposerBox: View {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachButton(tray: composer)
                 ComposerField(
-                    placeholder: "Ask Gary, or give him a job", text: $composer.text, focused: $focused,
+                    placeholder: app.homeChoice.map { "Message \($0.name)" } ?? "Ask Gary, or give him a job", text: $composer.text, focused: $focused,
                     identifier: "home-composer"
                 ) { images in
                     composer.addPasted(images)
@@ -377,6 +382,7 @@ struct HomeComposerBox: View {
                 .accessibilityLabel("Send")
                 .accessibilityIdentifier("home-send")
             }
+            if !app.openOrchestrators.isEmpty { HomeTargetMenu() }
         }
         .padding(12)
         .garyGlass(20)
@@ -388,6 +394,40 @@ struct HomeComposerBox: View {
         .onAppear {
             if app.launch.demo == "home-draft" { composer.text = "Remind me to call the garage tomorrow" }
         }
+    }
+}
+
+/// Where Home's message goes: a new chat, or one of the orchestrators. The last choice stays.
+struct HomeTargetMenu: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let chosen = app.homeChoice
+        Menu {
+            Picker("Send to", selection: Binding(get: { chosen?.id ?? "" }, set: { app.chooseHome($0.isEmpty ? nil : $0) })) {
+                Label("New chat", systemImage: "square.and.pencil").tag("")
+                ForEach(app.openOrchestrators) { one in
+                    Label(one.name, systemImage: "square.stack.3d.up").tag(one.id)
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: chosen == nil ? "square.and.pencil" : "square.stack.3d.up")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(chosen == nil ? Palette.muted : Palette.orange)
+                Text(chosen?.name ?? "New chat").lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.dim)
+            }
+            .font(Typeface.sans(13, .medium, relativeTo: .footnote))
+            .foregroundStyle(Palette.text)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .garyCard(10, selected: chosen != nil)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Send to \(chosen?.name ?? "New chat")")
+        .accessibilityHint("Choose a new chat or an orchestrator")
+        .accessibilityIdentifier("home-target")
     }
 }
 

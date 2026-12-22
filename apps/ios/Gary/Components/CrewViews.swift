@@ -1,9 +1,10 @@
 import GaryKit
 import SwiftUI
 
-// Gary's own page (docs/design/orchestrator.md): his name and the live Quiff at the top, the cards
-// for what he sends to his sessions and what comes back, the strip over the message field with
-// its sheet, and in a session he made, who wrote what. And the one mark every chat's row has.
+// An orchestrator's page (docs/design/orchestrator.md; before API 40 Gary's own): its name and the
+// live Quiff at the top, the cards for what it sends to its sessions and what comes back, the strip
+// over the message field with its sheet, and in a session it made, who wrote what. And the one mark
+// every chat's row has.
 
 /// "Gary's", "Atlas'".
 func possessive(_ name: String) -> String {
@@ -83,6 +84,37 @@ struct AgentTag: View {
     }
 }
 
+/// Whose session it is, in what a search finds: the orchestrator's name on the accent.
+struct OrchestratorTag: View {
+    let name: String
+
+    var body: some View {
+        Text(name)
+            .font(Typeface.chip)
+            .foregroundStyle(Palette.orangeLight)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: Corners.of(6)).fill(Palette.orange.opacity(0.14)))
+            .frame(maxWidth: 110, alignment: .trailing)
+            .accessibilityIdentifier("session-orchestrator")
+    }
+}
+
+/// How many wait on the owner: a number on the accent.
+struct WaitingBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(Typeface.mono(12, .semibold, relativeTo: .caption))
+            .foregroundStyle(ButtonPart.main.foreground)
+            .padding(.horizontal, 6)
+            .frame(minWidth: 20, minHeight: 20)
+            .background { ButtonGround(part: .main, corner: 6) }
+    }
+}
+
 /// The right end of a chat's row: what it does now, or when something last happened there.
 struct RowEnd: View {
     let session: SessionSummary
@@ -110,11 +142,14 @@ struct RowEnd: View {
 
 // --- the top of his page -----------------------------------------------------------------------------
 
-/// His name, the live Quiff (the only one on this page) and one line: what he does now, or the
-/// model he runs on. A tap on the line opens the model, the effort and the context.
+/// Its name, the live Quiff (the only one on this page) and one line: what it does now, or the
+/// model it runs on. A tap on the line opens the model, the effort and the context; the gear opens
+/// its settings (API 40).
 struct GaryHero: View {
     let chat: ChatModel
     let choose: () -> Void
+    @Environment(AppModel.self) private var app
+    @State private var settings: OrchestratorEdit?
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -125,7 +160,7 @@ struct GaryHero: View {
             .accessibilityIdentifier("turn-quiff")
             .accessibilityValue("page")
             VStack(alignment: .leading, spacing: 2) {
-                Text(chat.agent.name)
+                Text(chat.mainName)
                     .font(Typeface.sans(26, .semibold, relativeTo: .title))
                     .tracking(-0.4)
                     .lineLimit(1)
@@ -137,6 +172,28 @@ struct GaryHero: View {
                     .accessibilityIdentifier("gary-line")
             }
             Spacer(minLength: 0)
+            if let one = app.orchestrator(chat.id) {
+                Button {
+                    app.dismissKeyboard()
+                    settings = OrchestratorEdit(made: one)
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Settings of \(one.name)")
+                .accessibilityIdentifier("orchestrator-settings")
+            }
+        }
+        .sheet(item: $settings) { edit in
+            OrchestratorForm(edit: edit)
+        }
+        // a screenshot of the settings
+        .onChange(of: app.orchestrator(chat.id), initial: true) { _, one in
+            if app.launch.demo == "orchestrator-settings", settings == nil, let one { settings = OrchestratorEdit(made: one) }
         }
         .padding(.horizontal, 16)
         .padding(.top, 2)
@@ -276,40 +333,62 @@ struct CrewCardRow: View {
 
 // --- in a session he made ---------------------------------------------------------------------------------
 
-/// At the top of a session Gary made: whose it is, and who the owner writes to here.
+/// At the top of a session an orchestrator made: whose it is, and who the owner writes to here. A
+/// tap opens the orchestrator (API 40).
 struct MadeNote: View {
-    let maker: Agent
+    let maker: String
     let agent: Agent
+    var page: String? = nil
+    @Environment(AppModel.self) private var app
 
     var body: some View {
+        if let page {
+            Button {
+                app.open(session: page)
+            } label: {
+                line.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens \(maker)")
+            .accessibilityIdentifier("made-by-gary")
+        } else {
+            line
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("made-by-gary")
+        }
+    }
+
+    private var line: some View {
         HStack(alignment: .center, spacing: 7) {
             MiniQuiff()
             Text(words)
                 .font(Typeface.small)
                 .foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+            if page != nil {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.dim)
+            }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("made-by-gary")
     }
 
     private var words: String {
-        let made = "\(maker.name) made this session."
-        return agent.id == maker.id ? made : made + " You write to \(agent.name)."
+        let made = "\(maker) made this session."
+        return agent.name == maker ? made : made + " You write to \(agent.name)."
     }
 }
 
-/// What Gary wrote in a session he made: an outlined bubble where the owner's is filled.
+/// What an orchestrator wrote in a session it made: an outlined bubble where the owner's is filled.
 struct FromMainBubble: View {
     let text: String
-    let maker: Agent
+    let maker: String
 
     var body: some View {
         let plain = plainMessages(Look.shared.paint.theme)
         VStack(alignment: plain ? .leading : .trailing, spacing: 5) {
             HStack(spacing: 6) {
                 MiniQuiff()
-                Text("from \(maker.name)").font(Typeface.label).foregroundStyle(Palette.muted)
+                Text("from \(maker)").font(Typeface.label).foregroundStyle(Palette.muted)
             }
             if plain {
                 words.frame(maxWidth: .infinity, alignment: .leading)
@@ -325,7 +404,7 @@ struct FromMainBubble: View {
         .frame(maxWidth: .infinity, alignment: plain ? .leading : .trailing)
         .padding(.leading, plain ? 0 : 40)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("From \(maker.name): \(text)")
+        .accessibilityLabel("From \(maker): \(text)")
         .accessibilityIdentifier("from-gary")
     }
 
@@ -336,14 +415,17 @@ struct FromMainBubble: View {
 
 // --- the strip and the sheet --------------------------------------------------------------------------------
 
-/// Over the message field on his page: how many of his sessions wait, work and rest. A tap opens
-/// them.
+/// Over the message field on an orchestrator's page: how many of its sessions wait, work and rest.
+/// A tap opens them.
 struct CrewStrip: View {
+    /// The orchestrator, and its name.
+    let id: String
+    let name: String
     @Environment(AppModel.self) private var app
     @State private var open = false
 
     var body: some View {
-        if let panel = app.crew, !panel.isEmpty {
+        if let panel = app.crews[id], !panel.isEmpty {
             Button {
                 app.dismissKeyboard()
                 open = true
@@ -351,16 +433,21 @@ struct CrewStrip: View {
                 label(panel)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(possessive(app.mainAgent.name)) sessions: \(panel.words.lead), \(panel.words.rest)")
+            .accessibilityLabel(spoken(panel))
             .accessibilityIdentifier("crew-strip")
             .sheet(isPresented: $open) {
-                CrewSheet()
+                CrewSheet(id: id, name: name)
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
             }
             // a screenshot of the sheet
-            .onAppear { if app.launch.demo == "crew-sheet" { open = true } }
+            .onAppear { if app.launch.demo?.hasPrefix("crew-sheet") == true { open = true } }
         }
+    }
+
+    private func spoken(_ panel: CrewPanel) -> String {
+        let words = [panel.words.lead, panel.words.rest].filter { !$0.isEmpty }
+        return "\(possessive(name)) sessions: \(words.joined(separator: ", "))"
     }
 
     private func label(_ panel: CrewPanel) -> some View {
@@ -384,30 +471,33 @@ struct CrewStrip: View {
     }
 }
 
-/// His sessions: what waits on the owner, what works and what is done, with a search. It follows
-/// them live while it is open (his page's own stream).
+/// An orchestrator's sessions: the artifacts they made, what waits on the owner, what works, what
+/// is done and (collapsed) what is resolved, with a search. It follows them live while it is open
+/// (the page's own stream).
 struct CrewSheet: View {
+    let id: String
+    let name: String
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var showResolved = false
+    @State private var allArtifacts = false
+    @State private var problem: String?
 
     var body: some View {
-        let groups = (app.crew ?? CrewPanel()).groups(matching: query)
+        let panel = app.crews[id] ?? CrewPanel()
+        let groups = panel.groups(matching: query)
         NavigationStack {
             List {
+                if let problem {
+                    NoteRow(icon: "exclamationmark.triangle", text: problem, error: true)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .onTapGesture { self.problem = nil }
+                }
+                if query.isEmpty, !panel.artifacts.isEmpty { artifacts(panel.artifacts) }
                 ForEach(groups) { group in
-                    Section {
-                        ForEach(group.sessions) { session in
-                            row(session, in: group.mark)
-                        }
-                    } header: {
-                        HStack(spacing: 6) {
-                            Text(group.title)
-                            Text("\(group.sessions.count)").font(Typeface.chip)
-                        }
-                        .font(Typeface.label)
-                        .foregroundStyle(group.mark == .waiting ? Palette.orangeLight : Palette.dim)
-                    }
+                    section(group)
                 }
                 if groups.isEmpty {
                     Text(query.isEmpty ? "No sessions yet." : "No session matches \"\(query)\".")
@@ -421,8 +511,11 @@ struct CrewSheet: View {
             .searchable(
                 text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search sessions")
             .garyScreen()
-            .navigationTitle("\(possessive(app.mainAgent.name)) sessions")
+            .navigationTitle("\(possessive(name)) sessions")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: ArtifactPageRoute.self) { route in
+                ArtifactViewer(ref: ArtifactRef(id: route.id), inChat: true)
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -430,22 +523,122 @@ struct CrewSheet: View {
                 }
             }
         }
-        .task { await app.refreshCrew() }
+        .task { await app.refreshCrew(id) }
+        // a screenshot of what is under Resolved
+        .onAppear { if app.launch.demo == "crew-sheet-resolved" { showResolved = true } }
     }
 
-    private func row(_ session: MadeSession, in mark: ChatMark) -> some View {
+    private func heading(_ title: String, count: Int, waiting: Bool = false) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            Text("\(count)").font(Typeface.chip)
+        }
+        .font(Typeface.label)
+        .foregroundStyle(waiting ? Palette.orangeLight : Palette.dim)
+    }
+
+    // --- what they made ---------------------------------------------------------------------------
+
+    /// The newest few, and the rest on a tap.
+    private func artifacts(_ list: [MadeArtifact]) -> some View {
+        Section {
+            ForEach(allArtifacts ? list : Array(list.prefix(3))) { made in
+                NavigationLink(value: ArtifactPageRoute(id: made.id)) {
+                    HStack(spacing: 10) {
+                        ArtifactKindIcon(kind: made.kind, side: 28)
+                        Text(made.title.isEmpty ? "Untitled" : made.title)
+                            .font(Typeface.sans(15, .medium, relativeTo: .callout))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(ago(made.updatedAt)).font(Typeface.chip).foregroundStyle(Palette.muted)
+                    }
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                .accessibilityIdentifier("crew-artifact")
+            }
+            if list.count > 3 {
+                Button(allArtifacts ? "Fewer" : "\(list.count - 3) more") { allArtifacts.toggle() }
+                    .font(Typeface.small)
+                    .foregroundStyle(Palette.muted)
+                    .buttonStyle(.plain)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .accessibilityIdentifier("crew-artifacts-more")
+            }
+        } header: {
+            heading("Artifacts", count: list.count)
+        }
+    }
+
+    // --- the groups -------------------------------------------------------------------------------
+
+    /// Resolved is closed until it is opened; a search looks in it too.
+    private func section(_ group: CrewGroup) -> some View {
+        let shown = !group.resolved || showResolved || !query.isEmpty
+        return Section {
+            if shown {
+                ForEach(group.sessions) { session in
+                    row(session, in: group)
+                }
+            }
+        } header: {
+            if group.resolved {
+                Button {
+                    showResolved.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        heading(group.title, count: group.sessions.count)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Palette.dim)
+                            .rotationEffect(.degrees(shown ? 90 : 0))
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(shown ? "Open" : "Closed")
+                .accessibilityIdentifier("crew-resolved")
+            } else {
+                heading(group.title, count: group.sessions.count, waiting: group.mark == .waiting)
+            }
+        }
+    }
+
+    private func row(_ session: MadeSession, in group: CrewGroup) -> some View {
         Button {
             dismiss()
-            app.open(session: session.id, from: app.mainID)
+            app.open(session: session.id, from: id)
         } label: {
-            CrewSessionRow(session: session, mark: mark, agent: app.agent(session.agent))
+            CrewSessionRow(
+                session: session, mark: group.mark, agent: app.agent(session.agent),
+                resolved: group.resolved ? (session.resolvedWords(by: name) ?? "Resolved") : nil)
         }
         .buttonStyle(.plain)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 3, leading: 14, bottom: 3, trailing: 14))
-        .accessibilityValue(session.mark(in: mark).label ?? "Idle")
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            resolveButton(session, group.resolved).tint(group.resolved ? Palette.planned : Palette.ok)
+        }
+        .contextMenu { resolveButton(session, group.resolved) }
+        .accessibilityValue(session.mark(in: group.mark).label ?? (group.resolved ? "Resolved" : "Idle"))
         .accessibilityIdentifier("crew-session")
+    }
+
+    /// Resolve, or Reopen; not there on a Gary below API 40.
+    @ViewBuilder
+    private func resolveButton(_ session: MadeSession, _ resolved: Bool) -> some View {
+        if hasOrchestrators(app.health?.api) {
+            Button {
+                Task { problem = await app.resolve(session.id, !resolved, of: id) }
+            } label: {
+                Label(resolved ? "Reopen" : "Resolve", systemImage: resolved ? "arrow.uturn.backward" : "checkmark.circle")
+            }
+            .accessibilityIdentifier(resolved ? "crew-reopen" : "crew-resolve")
+        }
     }
 }
 
@@ -454,6 +647,8 @@ struct CrewSessionRow: View {
     /// The group it stands in.
     let mark: ChatMark
     let agent: Agent
+    /// Under Resolved: who resolved it, in words.
+    var resolved: String? = nil
 
     private var state: ChatMark { session.mark(in: mark) }
 
@@ -476,14 +671,20 @@ struct CrewSessionRow: View {
                     .lineLimit(2)
                 HStack(spacing: 5) {
                     Circle().fill(Palette.agent(agent)).frame(width: 7, height: 7)
-                    Text(agent.name).font(Typeface.chip).foregroundStyle(Palette.muted)
+                    Text(under).font(Typeface.chip).foregroundStyle(Palette.muted).lineLimit(1)
                 }
             }
             .multilineTextAlignment(.leading)
         }
         .padding(12)
         .garyCard(13, selected: mark == .waiting)
+        .opacity(resolved == nil ? 1 : 0.75)
         .contentShape(Rectangle())
+    }
+
+    /// Who works in it and on which model; when it is resolved, who said so.
+    private var under: String {
+        [agent.name, resolved ?? session.model.map(modelLabel) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -520,7 +721,7 @@ struct CrewSessionRow: View {
 
 // --- what the chat screen needs for it -----------------------------------------------------------------------
 
-/// On Gary's own page, his name and the live Quiff over the transcript, where a chat has its
+/// On an orchestrator's page, its name and the live Quiff over the transcript, where a chat has its
 /// title. In every chat: what ended there is seen when the chat shows again (the side bar closed,
 /// a page went away). Apart from ChatScreen's body, which is large enough for the compiler.
 struct GaryPage: ViewModifier {
@@ -535,6 +736,10 @@ struct GaryPage: ViewModifier {
             }
             .onChange(of: app.chatOnScreen) { _, shows in
                 if shows { chat.seeIfShown() }
+            }
+            // its name and settings, as they are now
+            .task(id: chat.isMain) {
+                if chat.isMain { await app.refreshOrchestrators() }
             }
     }
 }

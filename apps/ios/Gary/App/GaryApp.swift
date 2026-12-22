@@ -97,6 +97,7 @@ struct MainShell: View {
                         .navigationDestination(for: AppPage.self) { page in
                             switch page {
                             case .home: HomeView()
+                            case .orchestrators: OrchestratorsView()
                             case .jobs: JobsView()
                             case .skills: SkillsView()
                             case .learning: LearningView()

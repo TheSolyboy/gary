@@ -108,11 +108,13 @@ struct ChatScreen: View {
                     ForkedFromRow(origin: origin) { id in app.open(session: id) }
                 }
                 if chat.isMade {
-                    MadeNote(maker: app.mainAgent, agent: chat.agent)
+                    MadeNote(
+                        maker: app.makerName(chat.session?.summary), agent: chat.agent,
+                        page: chat.session?.summary.orchestratorRef?.id)
                 }
                 ForEach(blocks) { block in
                     if case .fromMain(_, let text)? = block.user {
-                        FromMainBubble(text: text, maker: app.mainAgent)
+                        FromMainBubble(text: text, maker: app.makerName(chat.session?.summary))
                     } else if case .user(_, let text, let files)? = block.user {
                         // what was typed lands on the newest message as pixels
                         UserBubble(
@@ -370,8 +372,9 @@ struct ChatScreen: View {
         choosing = true
     }
 
-    /// The side bar's button, or in a session opened from Gary's page the way back to it (the
-    /// side bar still opens with a swipe).
+    /// The side bar's button, or the way back: in a session opened from an orchestrator's page to
+    /// that page, and from there to the list it was opened from (the side bar still opens with a
+    /// swipe).
     @ViewBuilder
     private var leading: some View {
         if let page = app.cameFrom {
@@ -380,8 +383,16 @@ struct ChatScreen: View {
             } label: {
                 Image(systemName: "chevron.left")
             }
-            .accessibilityLabel("Back to \(app.mainAgent.name)")
+            .accessibilityLabel("Back to \(app.orchestrator(page)?.name ?? app.mainAgent.name)")
             .accessibilityIdentifier("back-to-gary")
+        } else if app.fromList, chat.isMain {
+            Button {
+                app.show(.orchestrators)
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .accessibilityLabel("Back to Orchestrators")
+            .accessibilityIdentifier("back-to-orchestrators")
         } else {
             Button {
                 app.setSidebar(true)
@@ -779,7 +790,7 @@ struct Composer: View {
                 }
             }
             ProcessStrip(chat: chat)
-            if chat.isMain { CrewStrip() }
+            if chat.isMain, let id = chat.id { CrewStrip(id: id, name: chat.mainName) }
             if chat.compacting {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).tint(Palette.orange)
