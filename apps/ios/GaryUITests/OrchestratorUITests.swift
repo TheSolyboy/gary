@@ -2,7 +2,7 @@ import XCTest
 
 /// The orchestrator (docs/design/orchestrator.md, API 37) in the real app against the fake gary
 /// serve (apps/ios/ci/fake_daemon.py on 127.0.0.1:7517; without it the tests skip): it stands
-/// first in the side bar with no Pin in its menu, Home's message lands in it, and hidden it is
+/// under Home in the side bar, as Gary's own row with no Pin in its menu, Home's message lands in it, and hidden it is
 /// gone and Home starts a new chat.
 final class OrchestratorUITests: XCTestCase {
     override func setUpWithError() throws {
@@ -17,14 +17,15 @@ final class OrchestratorUITests: XCTestCase {
     }
 
     @MainActor
-    func testItIsFirstInTheSideBarWithoutPin() throws {
+    func testItHasItsOwnRowInTheSideBarWithoutPin() throws {
         let app = launch(page: "sidebar")
         let main = app.descendants(matching: .any).matching(identifier: "session-main").firstMatch
         XCTAssertTrue(main.waitForExistence(timeout: 60), "no orchestrator in the side bar")
         let other = app.descendants(matching: .any).matching(identifier: "session-row").firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 10), "no other chat in the side bar")
         XCTAssertLessThan(main.frame.minY, other.frame.minY, "it is not first")
-        app.staticTexts["Orchestrator"].firstMatch.press(forDuration: 1.2)
+        XCTAssertGreaterThan(main.frame.minY, app.buttons["sidebar-home"].frame.minY, "it is not under Home")
+        main.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Delete"].waitForExistence(timeout: 8), "no menu")
         XCTAssertFalse(app.buttons["Pin"].exists, "Pin is in its menu")
         keep(app, "orchestrator-menu")
@@ -35,7 +36,7 @@ final class OrchestratorUITests: XCTestCase {
     func testItIsFirstInHomesList() throws {
         let app = launch(page: "home")
         XCTAssertTrue(app.buttons["home-send"].waitForExistence(timeout: 60), "Home did not open")
-        let main = app.staticTexts["Orchestrator"].firstMatch
+        let main = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Main thread")).firstMatch
         for _ in 0..<6 where !(main.exists && main.isHittable) { app.swipeUp() }
         XCTAssertTrue(main.waitForExistence(timeout: 10), "no orchestrator on Home")
         app.swipeUp()
@@ -58,7 +59,7 @@ final class OrchestratorUITests: XCTestCase {
         app.buttons["sidebar"].tap()
         XCTAssertTrue(app.buttons["sidebar-home"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Something of its own"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.staticTexts["Orchestrator"].exists, "it is hidden but listed")
+        XCTAssertFalse(app.buttons["session-main"].exists, "it is hidden but listed")
         for id in newChats() { _ = request("DELETE", "/v1/sessions/\(id)") }
     }
 
