@@ -10317,6 +10317,10 @@ html[data-shape="square"] :is(.ab, .gen, .tb, .pill, .hold) {
   gap: 5px;
   color: var(--ok-text);
 }
+.dlg .fine,
+.srow.orow > em {
+  color: var(--mut);
+}
 .dlg .ssub {
   margin-top: 20px;
 }

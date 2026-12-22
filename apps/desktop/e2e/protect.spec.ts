@@ -823,6 +823,11 @@ const HOUSE = {
   running: false, last_activity: NOW, status: "", created_at: NOW,
 };
 
+const HOUSE_SESSIONS = (state: string, n: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    id: `${state}-${i}`, title: `Some work ${i}`, agent: "gary", state, waiting_on: null, status: "", last_activity: NOW, queued: 0,
+  }));
+
 const TRUSTED_GATE = { ...TRUSTED_JOB, id: "disk-gate", name: "Disk gate", kind: "gate", prompt: "Say what changed on the disk." };
 const TRUSTED_WATCH = { ...TRUSTED_JOB, id: "disk-watch", name: "Disk watch", kind: "watch", prompt: "Say what changed on the disk." };
 const JOBS_OF = (job: unknown) => ({ jobs: [job], scripts: ["check.py", "other.py"], sandbox: true, push: false });
@@ -887,7 +892,9 @@ const CONTROLS: {
     path: `/#/orchestrators/${CHAT}`,
     over: {
       "GET /v1/orchestrators": { orchestrators: [HOUSE] },
-      [`GET /v1/orchestrators/${CHAT}/sessions`]: { waiting: [], working: [], idle: [], resolved: [], artifacts: [] },
+      [`GET /v1/orchestrators/${CHAT}/sessions`]: {
+        waiting: HOUSE_SESSIONS("waiting", 1), working: [], idle: HOUSE_SESSIONS("idle", 2), resolved: HOUSE_SESSIONS("resolved", 4), artifacts: [],
+      },
     },
     reach: async (page) => {
       const row = page.getByTestId("orchestrator-row").first();
