@@ -7,9 +7,9 @@ name: Desktop check
 on:
   push:
     branches-ignore: [main]
-    paths: ["apps/desktop/src-tauri/**", ".github/workflows/desktop-check.yml"]
+    paths: ["apps/desktop/src-tauri/**", "tests/test_pc_app.py", ".github/workflows/desktop-check.yml"]
   pull_request:
-    paths: ["apps/desktop/src-tauri/**", ".github/workflows/desktop-check.yml"]
+    paths: ["apps/desktop/src-tauri/**", "tests/test_pc_app.py", ".github/workflows/desktop-check.yml"]
   workflow_dispatch:
 
 permissions:
