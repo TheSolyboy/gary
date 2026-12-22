@@ -312,6 +312,14 @@ class Store:
         ).fetchall()
         return _session(rows[0]) if len(rows) == 1 else None
 
+    def find_session(self, ref: str) -> Session | None:
+        """``resolve_session``, or the orchestrator with that name (the terminal)."""
+        found = self.resolve_session(ref)
+        if found is None and not self.hide_orchestrator:
+            row = self.orchestrator_named(ref)
+            found = self.get_session(row.id) if row is not None else None
+        return found
+
     def latest_session(self, profile: str | None = None) -> Session | None:
         if profile is None:
             row = self.conn.execute(

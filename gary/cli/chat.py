@@ -57,7 +57,7 @@ from gary.agent.events import (
 from gary.artifacts import artifact_row
 from gary.cli import commands
 from gary.cli.backend import LocalBackend, RemoteBackend, connect
-from gary.cli.main import number, sessions_text, usage_line
+from gary.cli.main import number, orchestrator_lines, sessions_text, usage_line
 from gary.config import DEFAULT_AGENT, Config, ConfigError, load_config
 from gary.providers.base import MAX_TOKENS, REFUSAL
 from gary.providers.registry import parse_model
@@ -975,7 +975,7 @@ class Chat:
     def _sessions_text(self) -> str:
         sessions = self.runner.run(self.backend.list_sessions(10))
         made = self.runner.run(self.backend.made_sessions())
-        return sessions_text(sessions, made, self.config.agent(None).name)
+        return sessions_text(sessions, made, self.runner.run(self.backend.orchestrators()))
 
     def _sync_session(self) -> None:
         """A new session or another model: the context window and what the status line says."""
@@ -1486,6 +1486,34 @@ class Chat:
             vault_text(run(backend.vault_call("GET", "")), run(backend.vault_call("GET", "items")))
         )
 
+    def _orchestrator(self, rest: str) -> None:
+        """List them, open one by its name, or make one (``new NAME``)."""
+        console, backend, run = self.console, self.backend, self.runner.run
+        word, _, name = rest.partition(" ")
+        found = run(backend.orchestrators())
+        named = next((o for o in found if o["name"].casefold() == rest.casefold()), None)
+        if not rest:
+            console.info("\n".join(orchestrator_lines(found)) or t("sessions.no_orchestrators"))
+            return
+        if named is None and word == "new" and name.strip():
+            session = run(backend.create_orchestrator(name.strip()))
+            said = t("sessions.orchestrator_made", name=session.title, id=session.id)
+        elif named is None:
+            console.error(t("sessions.no_orchestrator", name=rest))
+            return
+        else:
+            opened = run(backend.find_session(named["id"]))
+            if opened is None:
+                console.error(t("cli.session_not_found", ref=rest))
+                return
+            session = opened
+            count = run(backend.message_count(session.id))
+            said = t("cli.resumed", title=session.title, count=count)
+        with contextlib.suppress(Exception):
+            run(backend.discard_if_empty(self.session.id))
+        self._switch(session)
+        console.notice(said)
+
     def _command(self, command: commands.Command | None, word: str, rest: str) -> None:
         console, backend, run = self.console, self.backend, self.runner.run
         name = command.name if command else ""
@@ -1507,6 +1535,8 @@ class Chat:
             self._effort(rest.strip().lower())
         elif name == "/agent":
             self._agent(rest.strip())
+        elif name == "/orchestrator":
+            self._orchestrator(" ".join(rest.split()))
         elif name == "/resume":
             if not rest:
                 console.info(self._sessions_text())
