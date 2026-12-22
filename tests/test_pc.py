@@ -426,3 +426,15 @@ def test_a_short_drop_keeps_the_tools(home, monkeypatch):
         assert changes == [1, 0]
 
     asyncio.run(main())
+
+
+def test_the_pc_knows_the_same_dangerous_commands():
+    """A `*` on a PC's list never lets one of these through (pc/src/danger.txt)."""
+    from pathlib import Path
+
+    from gary.agent.approval import DEFAULT_RULES
+
+    kept = Path(__file__).parent.parent / "apps/desktop/src-tauri/pc/src/danger.txt"
+    assert kept.read_text(encoding="utf-8").splitlines() == [
+        rule.pattern.pattern for rule in DEFAULT_RULES if rule.applies_to("pc_run")
+    ]

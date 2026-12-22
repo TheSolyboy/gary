@@ -6,6 +6,10 @@
 //! Updates come from the updater plugin (signed, from the latest GitHub release);
 //! the web UI decides when to check and asks before it installs. `update_kind` tells it whether
 //! this copy can replace itself.
+//!
+//! PC control (`pc`, off until this PC is paired) is the other thing the shell does itself.
+
+mod pc;
 
 use serde::Serialize;
 use std::path::PathBuf;
@@ -191,7 +195,12 @@ fn allow_microphone(window: &tauri::WebviewWindow) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // first of all: a second start shows the window of the first. With PC control on, the app
+        // may be running with its window closed, and two copies would take the PC's connection
+        // from each other.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| pc::show_main(app)))
         .setup(|_app| {
+            pc::setup(_app.handle());
             #[cfg(target_os = "linux")]
             if let Some(window) = _app.get_webview_window("main") {
                 allow_microphone(&window);
@@ -203,7 +212,24 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![local_gary, update_kind, save_download])
-        .run(tauri::generate_context!())
-        .expect("error while running Gary");
+        .plugin(tauri_plugin_dialog::init())
+        .on_window_event(pc::window_event)
+        .invoke_handler(tauri::generate_handler![
+            local_gary,
+            update_kind,
+            save_download,
+            pc::pc_node,
+            pc::pc_open,
+            pc::pc_view,
+            pc::pc_pair,
+            pc::pc_unpair,
+            pc::pc_on,
+            pc::pc_rules,
+            pc::pc_answer,
+            pc::pc_stop,
+            pc::pc_pick_folder
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while running Gary")
+        .run(pc::run_event);
 }

@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pc",
+  "description": "The window where the person at this PC says what Gary may do on it (docs/design/pc.md). It shows nothing from the network but the calls themselves, as plain text, and it is the only window that can answer them or change the rules.",
+  "windows": [
+    "pc"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-pc-view",
+    "allow-pc-pair",
+    "allow-pc-unpair",
+    "allow-pc-on",
+    "allow-pc-rules",
+    "allow-pc-answer",
+    "allow-pc-stop",
+    "allow-pc-pick-folder"
+  ]
+}
