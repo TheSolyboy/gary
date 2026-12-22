@@ -700,6 +700,7 @@ EN: dict[str, str] = {
     "sessions.col_title": "title",
     "sessions.orchestrators": "Orchestrators (gary -r NAME opens one)",
     "sessions.orchestrator_count": "{count} sessions",
+    "sessions.orchestrator_one": "1 session",
     "sessions.orchestrator_waiting": ", {count} waiting on you",
     "sessions.orchestrator_archived": ", archived",
     "sessions.orchestrator_made": 'Made the orchestrator "{name}" ({id}).',

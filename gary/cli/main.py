@@ -104,7 +104,9 @@ def orchestrator_lines(orchestrators: Sequence[dict[str, Any]]) -> list[str]:
     for one in orchestrators:
         when = datetime.fromtimestamp(one["last_activity"]).strftime("%d.%m %H:%M")
         counts = one["counts"]
-        about = t("sessions.orchestrator_count", count=sum(counts.values()))
+        total = sum(counts.values())
+        key = "sessions.orchestrator_one" if total == 1 else "sessions.orchestrator_count"
+        about = t(key, count=total)
         if counts.get("waiting"):
             about += t("sessions.orchestrator_waiting", count=counts["waiting"])
         if one.get("archived"):

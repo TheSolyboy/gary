@@ -1,198 +1,210 @@
-# The orchestrator
+# Orchestrators
 
-Gary's main thread: one standing chat with a page of its own, first on Home and in `gary sessions`. The owner talks to Gary
-there. Gary does no work in it: he starts ordinary sessions with an agent, talks to them as the
-owner talks to him, reads what they answer and reports. The owner can open any of those sessions
-and talk to the agent there directly. It is also the one chat Gary writes in by himself.
+One standing chat for each project: one for the app, one for the house, as many as the owner wants.
+He talks to an orchestrator about everything in that project. It does no work: it starts sessions with
+an agent, talks to them as the owner talks to Gary, reads what they answer and reports. The owner can
+open any of those sessions and talk to the agent there directly. An orchestrator also writes by itself,
+when a session or a job gives it something worth telling.
 
-It is shown under the agent's own name ("Gary", or `[agents.gary] name`), never renamed by the
-titles model, and its title cannot be changed by hand. "Orchestrator" is the word in code and docs.
+None is made by itself. Each has a name, one conversation, its own settings, sessions, jobs and panel,
+and nothing is shared between two of them. They are Gary's: his memory and approvals, and his model
+unless they have one of their own. The other agents in `[agents]` work in the sessions.
 
-There is one for each Gary. The other agents in `[agents]` have none.
+Before API 40 there was exactly one, called "Gary". It is the first orchestrator now, with its name,
+history, sessions and jobs, and can be renamed and deleted like the others.
 
-## What it is made of
+## What one is made of
 
-An ordinary session (`kind` NULL, Gary's own profile), so everything a chat can do works in it: attachments, approvals, voice mode, compaction, search, the terminal. Which
-session it is stands in a table of its own, with when a person last used it and how far it was
-compacted while idle. Migrations 23 and 24 add tables and no column:
+An ordinary session (`kind` NULL, Gary's own profile), so everything a chat can do works in it:
+attachments, approvals, voice mode, compaction, search, the terminal. **Its id is the session's id.**
+What makes it an orchestrator is a row in a table of its own:
 
 | Table | Holds |
 |---|---|
-| `orchestrator` | the one row: `session_id`, `used_at`, `compacted_through` |
-| `orchestrator_jobs` | the jobs that deliver into it |
-| `orchestrator_queue` | job runs that ended and are not told there yet |
-| `orchestrator_sessions` | the sessions it made (24) |
-| `orchestrator_outbox` | its messages that wait behind a running turn (24) |
-| `orchestrator_reports` | what came back from its sessions and is not told there yet (24) |
+| `orchestrators` | `session_id`, the name and settings, `used_at`, `compacted_through`, `archived_at` (26) |
+| `orchestrator_members` | the sessions each one made, and whether they are resolved (26) |
+| `orchestrator_targets` | which one a job delivers to (26) |
+| `orchestrator_queue` | job runs that ended and are not told yet (23) |
+| `orchestrator_outbox` | messages to its sessions that wait behind a running turn (24) |
+| `orchestrator_reports` | what came back from its sessions and is not told yet (24) |
+| `orchestrator`, `orchestrator_sessions`, `orchestrator_jobs` | the same as an older Gary knows it, below |
 
-No new column on `sessions` or `jobs`, because an older Gary reads those with `SELECT *`. Rolled
-back, the chat and the sessions it made are ordinary ones. A job that delivers there is stored with `deliver = 'inbox'`
-beside its row in `orchestrator_jobs`, so an older Gary puts its results in the Inbox.
+The last two queues need no orchestrator in them: a report belongs to the one that made its session,
+and a run to the one its job delivers to.
 
-It is made the first time it is needed: when the sessions are listed, when Home writes, or when a
-job delivers. Deleting it by hand asks, as for any chat, and a new, empty one takes its place. The
-pruning of empty chats leaves it alone.
+Its system prompt is the usual one with four parts on top: what an orchestrator is (`orchestrator.prompt`
+in `gary/strings.py`), its settings, its instructions, and the agents and models it can start sessions
+with. When one of them has changed, the prompt is written again before its next turn. A fork of an
+orchestrator, or of one of its sessions, is an ordinary chat without those parts.
 
-Its system prompt is the usual one with a part on top of the rest (`orchestrator.prompt` in
-`gary/strings.py`): plan, hand each piece to a session, keep the overview, report short, and make up
-no routines. The agents it can start follow. A prompt from before that part or the agents changed is
-written again at the next start. A fork of it is an ordinary chat without that part.
+`Store` keeps them, `Orchestrators` (`gary/orchestrator.py`) is the daemon's side of them, and one
+`Crew` (`gary/orchestration.py`) has the sessions of all, everything in it kept by orchestrator.
 
 ## Its tools
 
 `sessions`, `jobs`, `todo`, `memory_recall`, `clarify`, `suggest`, `send_file` and `read_file` (what a
 session made). No terminal, file writing, browser, computer, web, MCP or `delegate`: those are for the
-agents in the sessions. `delegate` stays as it is in every other chat. The list is `ORCHESTRATOR_TOOLS`
-in `gary/runtime.py`, cut by `[agents.gary] tools` when that is set.
+agents in the sessions. The list is `ORCHESTRATOR_TOOLS` in `gary/runtime.py`, cut by `[agents.gary]
+tools` when that is set. Plain questions it answers from what it knows. Everything else goes to a
+session, and when several work in one git repository at once it tells each to use a worktree of its own.
 
 ## Its sessions
 
-One tool with actions, like `jobs`: one schema in each request instead of five, and one place that
-checks whose session it is.
+One tool with actions:
 
 | Action | Does |
 |---|---|
-| `start` | a new session: `agent` (Gary unless said), `title`, `cwd`, first `message` |
+| `start` | a new session: `agent` (Gary unless said), `title`, `cwd`, `model`, `effort`, first `message` |
 | `send` | a further message to one of its own; behind a running turn or a compaction it waits |
 | `read` | the state and the latest answers (`last`, 1 to 5, 6000 characters each) of any session |
 | `list` | its sessions with their state |
 | `stop` | the running turn of one of its own, and what waited to be sent there |
+| `resolve` | one of its own is finished and nothing more is expected |
+| `instructions` | its own instructions, replaced (`message`: the whole new text) |
 
-`start` and `send` return at once, as background delegation does. At most 8 of its sessions work at
-the same time. It writes in and stops only sessions it made. It may read any the owner points it to.
+`start` and `send` return at once. At most 8 of its sessions work at the same time, for each
+orchestrator. It writes in, stops and resolves only sessions it made itself, never another
+orchestrator's, and hears only of its own. It may read any session the owner points it to.
 
-A session it made is listed as usual, with `made_by: "orchestrator"`. What it writes there is a user
-message with `meta.from: "orchestrator"` and no speaker. The agent there is told who writes, and to end
-each turn with a short report. A spoken turn may use the tool too: with "Voice may only read" it is
-the hand-over, as `delegate` is in other chats.
+What it writes there is a user message with `meta.from: "orchestrator"` and no speaker. The agent there
+is told who writes, gets the project's instructions, and ends each turn with a short report.
+
+**They live only with it.** An orchestrator and its sessions are in no list of chats (`GET
+/v1/sessions`, "latest", `gary -c`). A search finds both, with the orchestrator's name.
+
+## Settings
+
+| Setting | Is |
+|---|---|
+| name | 1 to 80 characters, unique whatever the case. Not `main`, `inbox` or `silent` (jobs use them) |
+| instructions | up to 16,000 characters, given to it and to every new session it starts |
+| folder | where new sessions start unless it says otherwise. It must exist |
+| session model, session effort | what its sessions run on. Null is **Auto**: it picks for each piece of work |
+| model, effort | what the orchestrator itself runs on |
+
+A change of the instructions, folder or model reaches new sessions, not those that exist. The
+orchestrator itself knows it at its next turn.
+
+**The model of a session** is the one `start` names, else the one in the settings, else the agent's own.
+On Auto the prompt says how to choose: small and fast for simple, well defined work, the strongest for
+hard or open work. It lists what the owner's pickers offer (`gary/providers/catalog.py`: the last answer
+of each provider), at most 12 of one provider and about 40 in all, with how many more there are. A
+model that is not offered is an error that lists them. With a fixed model it leaves `model` out, unless
+the owner asks for another for one task.
+
+**It can change its instructions** when the owner asks it to remember something for the project. After
+outside content that goes through the trust check (below).
 
 ## Answers come back
 
 When a turn in one of its sessions ends, a report goes in `orchestrator_reports`: which messages the
-turn was, how it ended, and who wrote the message it answered. Two seconds later all that wait there
-become one turn in the orchestrator (source `sessions`), a `[Gary note]` with each answer. There Gary
+turn was, how it ended, and who wrote the message it answered. Two seconds later all that wait for that
+orchestrator become one turn in it (source `sessions`), a `[Gary note]` with each answer. There it
 follows up, tells the owner, or answers `[SILENT]`.
 
-- **The owner wrote there himself:** the note says so and quotes his words, so the orchestrator does
-  not take them for its agent's. A turn the session started itself (a process, its subagents) says
-  that too.
+- **The owner wrote there himself:** the note says so and quotes his words. A turn the session started
+  itself (a process, its subagents) says that too.
 - **An approval, a question or a value it needs** stays in the session, on screen and pushed from
   there. The orchestrator is told that the session waits, and cannot answer. One that is answered
   before it is told is no news.
 - **A turn the orchestrator stopped** is not reported back to it.
-- **The cap** is the one for turns no person started: 10 an hour. Over it, reports wait and go with
-  the owner's next message there. They also wait while it is hidden.
+- **The cap** is the one for turns no person started: 10 an hour, for each orchestrator. Over it,
+  reports wait and go with the owner's next message there. They also wait while it is archived or
+  the feature is off.
 - **A restart** loses none. A report leaves the table when the turn that tells it has ended. A turn
-  in a session that Gary's stop cut off is reported as cut off, and queued messages are sent. Nothing
-  is started again by itself: the orchestrator decides.
+  that Gary's stop cut off is reported as cut off, and queued messages are sent. Nothing is started
+  again by itself: the orchestrator decides.
 - **The turn that tells it fails** (no model answers): the chat is unread, and the reports are in it.
 
 In long-term memory and in dreams the orchestrator's messages stand as its own, never as the user's.
 A turn that tells reports is not saved: the sessions saved those answers themselves.
 
-## The right panel
+## The panel
 
-`GET /v1/orchestrator/sessions` gives its sessions, the last active first (`limit`, 50), as
-`{waiting, working, idle}`: waiting on the owner, a turn or something queued runs, done. Each is
+`GET /v1/orchestrators/{id}/sessions`: `{waiting, working, idle, resolved, artifacts}`, the last active
+first. A session is in the first of these that holds:
 
-`{id, title, agent, made_by, state, waiting_on, status, last_activity, queued, unread, unread_error}`
+1. **waiting**: it has an approval, a question or a value it needs from the owner.
+2. **working**: a turn, a compaction or its subagents run, or a message is queued for it.
+3. **waiting**, also: its last turn failed or was cut off, and he has not seen it.
+4. **resolved**: the owner or the orchestrator said so, or nothing has happened in it for 7 days.
+5. **idle**.
 
-`waiting_on` is `approval`, `question`, `secret` or null. `status` is one line: the approval or
-question, the tool that runs, or the first line of the last answer. The orchestrator's `/watch` has the
-same shape as `sessions` in `hello`, and sends `orchestrator_sessions` (whole, at most 5 times a second)
-when one changes. Streamed text sends nothing.
+Anything new (a turn, a message) opens a resolved one again, and so can the owner; the 7 days then
+count from there. One that works or waits for an answer cannot be resolved. One that failed can be by
+the owner, which marks it as seen, and not by the orchestrator. Resolved by time is not stored: it is
+worked out when asked.
 
-## His page and the lists
+Everything that is not resolved is in the panel, and the newest 50 resolved (`limit`). Each entry is
 
-In the desktop app and the web UI (API 38; an older Gary has the chat first in the list instead):
+`{id, title, agent, model, made_by, state, waiting_on, status, last_activity, queued, unread,
+unread_error, resolved_by}`
 
-- **"Gary" in the side bar**, under Home, with the number of sessions that wait on the owner. With none,
-  the mark of his own chat (below). `#/gary`; an old link to the chat goes there.
-- **The page** is the chat without the list of chats: his name at the top with what his sessions need, and
-  the panel on the right, as Waiting on you, Working and Idle. "Context" is its second tab. Under 1000
-  pixels the panel is a drawer behind a button in the top bar.
-- **Cards** instead of tool rows for `start` and `send`, and for what comes back (`sessions_reported`).
-  Each opens its session. `read`, `list` and `stop` are tool rows, and so is a call that was refused.
-- **A session opened from the page** (`#/gary/<id>`) keeps the panel. Opened from the list of chats it is
-  an ordinary chat. Both have a line that says Gary made it, and each message says who wrote it.
-- **In the list of chats** his sessions are a group of their own, after Jobs: how many are new, the first
-  five, then "N more". A pinned one is in Pinned.
+`waiting_on` is `approval`, `question`, `secret` or null (a failed one). `status` is one line: the
+approval or question, the tool that runs, or the first line of the last answer. `resolved_by` is
+`owner`, `orchestrator`, `time` or null. `artifacts` are the 12 newest its sessions and their subagents
+made: `{id, title, kind, session, updated_at}`.
+
+The orchestrator's `/watch` has the same shape as `sessions` in `hello`, and sends
+`orchestrator_sessions` (whole, at most 5 times a second) when one changes. Streamed text sends nothing.
 
 ## Outside content and the trust check
 
 - The orchestrator's messages in a session are the agent's words. They have no speaker, so the
   trust check never counts them as permission.
-- The owner's words for a session it made are what he typed there and in the orchestrator, as a
-  subagent sees its parent's.
+- The owner's words for a session are what he typed there and in the orchestrator that made it, as a
+  subagent sees its parent's. What he typed in another orchestrator is not among them.
+- **Instructions are never permission.** They are in the system prompt, which the check does not read.
+- **New instructions after outside content are checked.** `sessions` is otherwise not checked, as
+  `delegate` is not: what matters is what the session does, and that is checked there. But a page that
+  says "remember this for the project" would reach every later session, so the `instructions` action is
+  checked like any change, and the approval shows the text.
 - A message the orchestrator writes after outside content is marked `meta.outside`, and the session
   is checked from there on. Its answers then come back as data blocks, and the orchestrator's turn is
   marked the same way. So content cannot lose its mark by passing through a session.
-- `sessions` itself is not checked, as `delegate` is not: what matters is what the session does, and
-  that is checked there.
 
-## Home
+## Jobs
 
-Home's composer sends into it. New chats are started with "New chat" and from the list as before.
-
-- Another agent picked on Home: a new chat with that agent, since the orchestrator is Gary's.
-- A model picked on Home (desktop and web): the orchestrator goes on with that model.
-- A turn runs there: the message waits in the chat and is sent when the turn ends.
-- "Check server" goes there too. "Continue" opens the latest ordinary chat.
-- Hidden, or a Gary older than API 37: a new chat, as before.
-
-## When Gary writes first
-
-Two things start a turn there that no person started: news from its sessions (above), and a job that
-delivers there has run. A reminder is a one-time job. The second is a turn with source `job`, whose
-message is a `[Gary note]` with each result. All runs that wait are told in one turn. The
-result is wrapped as untrusted data and the turn is tainted from its start, so nothing a job
-printed can act without the trust check (docs/design/security.md). One result is cut at 8000
-characters; the whole is on the Jobs page.
-
-In each of them Gary decides. An answer makes the chat unread and is pushed to the phones (its
-first line). `[SILENT]`, the marker jobs already use, means the owner does not need to hear of it:
-the messages stay in the database for Gary, marked `meta.silent`, the apps draw nothing of them,
-and there is no push and no unread mark. A job whose own answer is silent starts no turn at all.
-A job with push off is told there without a push.
-
-There are no quiet hours, and no routine ships with Gary. The only cap is the one background
-processes have: 10 turns an hour that no person started, for each chat. Over it, a result goes to
-the job's chat in the Inbox. It also goes there when the turn that should tell it fails, and a run
-that failed is always in the Inbox too.
-
-A result waits in `orchestrator_queue` until its turn starts, so a restart loses none.
-
-## Which jobs deliver there
-
-The owner says it in words: "Put the backup check results in the main thread." Gary changes it
-with the `jobs` tool, and says so:
+A job delivers to one orchestrator, to its chat in the Inbox, or nowhere. A reminder is a one-time job.
+The owner says it in words: "Put the backup check results here." In the `jobs` tool:
 
 | Action | Does |
 |---|---|
 | `list` | every job with its id, schedule, delivery and last run |
-| `deliver` | sets one job's delivery: `main`, `inbox` or `silent` |
-| `add` | makes a prompt job, on a schedule or once (`at`), which is how he makes a reminder |
+| `deliver` | sets one job's delivery: `main` (this orchestrator), an orchestrator's name, `inbox`, `silent` |
+| `add` | a prompt job, on a schedule or once (`at`) |
 
-`add` is there because Gary has no other way: a command he runs cannot open the database in the
-sandbox, so `gary jobs add` fails for him. A job he makes is an `agent` job. Its prompt never
-counts as the owner's words, so its side effects are refused when nobody is there.
+In an ordinary chat there is no `main`, and `add` delivers to the Inbox unless one is named. A job Gary
+makes is an `agent` job: its prompt never counts as the owner's words. The tool is Gary's own, in a
+chat; a job's run, a subagent and the other agents cannot use it. In the terminal: `gary jobs add --to
+NAME`, or `--main` for the one used last. No routine ships with Gary.
 
-The tool is Gary's own, in a chat. A job's run, a subagent and the other agents cannot use it, and
-it is gone while the orchestrator is hidden. In the desktop app and the web UI the Jobs page can
-set it too, and `gary jobs add --main` in the terminal. The iPhone shows where a job delivers.
-Jobs made before keep their delivery.
+A run that ended waits in `orchestrator_queue` until its turn starts, so a restart loses none. All that
+wait for one orchestrator are told in one turn (source `job`), each as untrusted data cut at 8000
+characters, and the turn is tainted from its start. The run goes to the job's chat in the Inbox instead
+when the feature is off (without a push), the orchestrator is archived or deleted, the cap is reached,
+or the turn that should tell it fails. A run that failed is always in the Inbox too.
 
-## Hidden
+An answer makes the chat unread and is pushed to the phones under the orchestrator's name (its first
+line). `[SILENT]` means the owner does not need to hear of it: the messages stay in the database,
+marked `meta.silent`, the apps draw nothing of them, and there is no push and no unread mark. A job
+whose own answer is silent starts no turn. A job with push off is told without a push.
 
-`[orchestrator] enabled = false`, or the switch in Settings (General, and Features). It is in no
-list and not on Home, whose composer starts a new chat. Nothing is pushed from it, approvals
-included. Its jobs deliver to the Inbox, without a push. Nothing is deleted, and turned on again
-it is back as it was, jobs included.
+## Archive, delete, off
+
+- **Archived**, it is out of the lists and at rest. Its turn and those of its sessions stop, what waited
+  to be sent there is dropped, and its jobs deliver to the Inbox. Nothing starts in it or its sessions,
+  and writing there is refused (409) until it is brought back. It keeps its name.
+- **Deleted**, its sessions go with it. Files, branches and artifacts they made stay. Its jobs deliver to
+  the Inbox. Only `DELETE /v1/orchestrators/{id}` does it: `DELETE /v1/sessions/{id}` and `gary sessions
+  rm` refuse, since they do not say that sessions go too.
+- **`[orchestrator] enabled = false`** hides the whole feature: no list or search has them, the routes
+  answer 409, nothing is pushed from one, and jobs deliver to the Inbox. Nothing is deleted.
 
 ## Compacted while idle
 
-It never ends, so it grows. Every 30 seconds the daemon looks, and compacts it in the background
-with the ordinary summary compaction when all of this holds:
+One never ends, so it grows. Every 30 seconds the daemon looks, and compacts each one in the background
+when all of this holds (the settings are common, in `[orchestrator]`):
 
 - its context is at or over `compact_at` (200,000 tokens; 0 is never)
 - nobody has used it for `idle_minutes` (10): a message, or opening it in an app
@@ -200,19 +212,25 @@ with the ordinary summary compaction when all of this holds:
 - something was said since it was last compacted this way
 
 The last is stored (`compacted_through`), also after a compaction that failed or could not make it
-smaller: the same messages would give the same answer. One that a restart cut off is not stored,
-and is due again after the start. A message sent while it compacts waits for it, as with Compact
-in the apps, and they show the same notice. The compaction inside a turn, at `[compression]
-threshold`, is as in any chat.
+smaller. One that a restart cut off is due again after the start. A message sent while it compacts waits
+for it. After it, the next turn writes the system prompt again, with today's date, tools, skills and
+lessons: the summary has broken the provider's cache already.
 
-After it, the next turn writes the system prompt again, with today's date, tools, skills and
-lessons. In other chats the prompt is frozen for the provider's cache; here the summary has broken
-the cache already, and the chat would otherwise keep its first day's prompt for good.
+## An older Gary
+
+There is no new column in a table an older Gary reads with `SELECT *`. The three tables it knows are
+kept: `orchestrator` has the first orchestrator (when that is deleted, the one used last),
+`orchestrator_sessions` the sessions of all, and `orchestrator_jobs` the jobs, which are stored with
+`deliver = 'inbox'`. Rolled back to API 39, Gary finds his one orchestrator with its history; the others
+are ordinary chats, and all their sessions report to that one.
+
+Back on API 40, the next start takes over what it did (`Store.adopt_orchestrator`): a new main chat, the
+sessions it started, the jobs it moved. The names are as they were.
 
 ## Finished, not seen yet
 
-Every chat in the lists says when something in it waits to be seen, the orchestrator and its
-sessions too:
+Every chat in the lists says when something in it waits to be seen, orchestrators and their sessions
+too:
 
 - **Unread:** a turn there ended, with an answer or an error, after the owner last had the chat on
   screen, on any device. An app says so with `POST /v1/sessions/{id}/seen`, and only while the chat
@@ -222,71 +240,65 @@ sessions too:
 - **An error:** the unseen turn failed, a job's run failed, or a restart cut the turn off.
 - A message through Telegram or Discord leaves the chat unread: Gary cannot know who read it there.
 
-It is in `session_ends` (migration 25: `session_id`, `ended_at`, `error`, `stopped_at`), beside
-`sessions.seen_at`, which every Gary has. The table starts empty, so no chat from before an upgrade is
-unread. An older Gary leaves it alone.
-
-The mark at the left of a row shows the first of these that holds, each with a label for a screen
-reader: waits on the owner (accent), works (the running mark), finished with an error (red), finished
-(green, the title in a stronger weight). A job's chat has the same marks.
+It is in `session_ends` (migration 25), beside `sessions.seen_at`. The mark at the left of a row shows
+the first of these that holds, each with a label for a screen reader: waits on the owner (accent), works
+(the running mark), finished with an error (red), finished (green, the title in a stronger weight).
 
 ## For the apps
 
-API 39:
+API 40. All ids are session ids.
 
-- `unread`, `unread_error` (booleans) and `waiting_on` (`"approval"`, `"question"` or null) on every
-  session, in the list, a search and by itself. A value it needs is a `question` here
-- `unread` and `unread_error` in the panel's entries; it is sent again when one is seen. The panel's
-  own `waiting_on` keeps `secret`
-- `text` on each of `sessions_reported.sessions`: the answer as one line of plain text, at most 200
-  characters. For one that waits: what it waits for. For a failed turn without an answer: the error.
-  It can be empty
-- the stored user message of that turn has the same list in `meta`, so the cards are drawn again:
+| Route | Does |
+|---|---|
+| `GET /v1/orchestrators` | `{orchestrators: [...]}`, last active first; `?archived=1` includes the archived |
+| `POST /v1/orchestrators` | `{name, instructions?, folder?, session_model?, session_effort?, model?, effort?}` → 201 |
+| `GET /v1/orchestrators/{id}` | the object |
+| `PATCH /v1/orchestrators/{id}` | any setting, and `archived`; null sets a model, effort or folder back |
+| `DELETE /v1/orchestrators/{id}` | it and its sessions → `{deleted: true, sessions: n}` |
+| `GET /v1/orchestrators/{id}/sessions` | the panel |
+| `POST /v1/sessions/{id}/resolve` | `{resolved}` → the session's entry; 409 while it works or waits for an answer |
 
 ```json
-{"role": "user",
- "content": [{"type": "text", "text": "[Gary note] Your sessions reported: ..."}],
- "meta": {"sessions_reported": [
-   {"session": "20261222-101500-a1b2c3", "title": "Fix the nightly backup", "agent": "Gary",
-    "kind": "ended", "state": "done", "by": "orchestrator",
-    "text": "Works again. The full run went through: 14 folders in 6 minutes."}]}}
+{"id": "20261222-101500-a1b2", "name": "Lamp app", "archived": false,
+ "instructions": "", "folder": "/home/me/code/lamp",
+ "session_model": null, "session_effort": null,
+ "model": "anthropic/claude-opus-5-5", "effort": null,
+ "counts": {"waiting": 1, "working": 2, "idle": 3, "resolved": 4},
+ "unread": false, "unread_error": false, "running": false, "waiting_on": null,
+ "last_activity": 1797950000.0, "status": "The build is green.", "created_at": 1797900000.0}
 ```
 
-  `meta` may also have `silent` and `outside`. `kind`: `ended`, `waits`, `restarted`. `state`: `done`,
-  `failed`, `stopped`, or `waits`. `agent` is the agent's name. Turns stored before API 39 have none
-- `inbox_unread` counts job chats only, as before. No new push
+- `effort: null` is the default. `waiting_on` is what the orchestrator's own chat waits for.
+  `last_activity` counts its sessions. `status` is what it does now, or the first line of its last answer.
+- A setting that cannot be is a 400 with a plain reason; a name that is taken, a 409. While the feature
+  is off every route is a 409, but the list is empty.
+- On every session: `orchestrator` (this is one), `orchestrator_ref` `{id, name}` or null (the one that
+  made it) and `made_by` (`orchestrator`, `owner`, `job`, `subagent`).
+- `POST /v1/sessions/{id}/title` on one renames it.
+- `orchestrators_waiting` in `GET /v1/status`: how many of their sessions wait on the owner.
+- A job with `deliver: "main"` has `deliver_to` `{id, name}`. Send `deliver_to` as the id or that object.
+  Without it the job keeps the one it has, else it is the one used last.
+- **An app from before API 40** gets the one used last from `POST /v1/orchestrator` and `GET
+  /v1/orchestrator/sessions`, and a 409, as for hidden, when there is none.
 
-API 38:
+Events and stored messages, since API 37 to 39:
 
-- `made_by` on every session: `orchestrator`, `owner`, `job` or `subagent`
-- `meta.from: "orchestrator"` on its messages in a session
-- the panel and its live events, above
 - a turn it starts in a session has source `orchestrator` and the first event `from_orchestrator`
-  {`name`, `text`}
+  {`name`, `text`}; `name` is the orchestrator's
 - a turn its sessions start in it has source `sessions` and the first event `sessions_reported`
-  {`sessions`: [{`session`, `title`, `agent`, `kind`, `state`, `by`, `text`}]}; `kind` is `ended`, `waits` or
-  `restarted`, `by` is `orchestrator`, `owner` or `gary`
-- `POST .../title` on it answers 409
-
-An older app shows its messages as the owner's and its sessions as ordinary chats.
-
-API 37:
-
-
-- `orchestrator: true` on that session, first in `GET /v1/sessions`
-- `POST /v1/orchestrator`: the session, made when needed; 409 while hidden
-- `orchestrator` {`enabled`, `compact_at`, `idle_minutes`} in `GET` and `PATCH /v1/config`
-- `deliver: "main"` on a job
+  {`sessions`: [{`session`, `title`, `agent`, `kind`, `state`, `by`, `text`}]}. `kind` is `ended`, `waits`
+  or `restarted`, `state` is `done`, `failed`, `stopped` or `waits`, `by` is `orchestrator`, `owner` or
+  `gary`, and `text` is the answer as one line of at most 200 characters. The stored user message of that
+  turn has the same list in `meta.sessions_reported`, so the cards are drawn again
 - the event `jobs_reported` {`jobs`: [{`job`, `run`, `status`, `text`}]} first in a job's turn
 - the event `turn_silent` before `stream_end`, and `meta.silent` on that turn's stored messages
-- `unread` on it until `POST /v1/sessions/{id}/seen`
+- `unread`, `unread_error` and `waiting_on` (`"approval"`, `"question"` or null) on every session
 
-To an older app it is an ordinary chat. A silent turn shows there as "[SILENT]".
-
-In the terminal, `gary chat` shows its calls with the session's id, which sessions reported, and "Gary
-(main thread) >" over what it wrote in a session. `gary sessions` marks its sessions "[by Gary]".
+In the terminal, `gary sessions` lists them after the chats, `gary sessions orchestrators [NAME]` those
+or the sessions of one, `gary sessions new-orchestrator NAME` makes one and `gary -r NAME` opens it. In
+the chat it is `/orchestrator [name | new NAME]`. A command Gary runs cannot make one.
 
 Code: `gary/orchestrator.py`, `gary/orchestration.py`, `gary/tools/sessions.py`, `gary/tools/jobs.py`,
 and in `apps/desktop/src` `screens/Gary.tsx`, `components/Made.tsx`, `lib/made.ts` and `lib/marks.ts`.
-Tests: `tests/test_orchestrator.py`, `tests/test_orchestration.py`, `tests/test_unread.py`,
-`apps/desktop/e2e/orchestrator.spec.ts`, `apps/desktop/e2e/gary.spec.ts`, `apps/ios/GaryTests/OrchestratorTests.swift`.
+Tests: `tests/test_orchestrators.py`, `tests/test_orchestrator.py`, `tests/test_orchestration.py`,
+`tests/test_unread.py`.
