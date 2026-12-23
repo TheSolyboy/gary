@@ -26,6 +26,7 @@ struct HomeView: View {
                 if let windows = usage?.plan?.windows ?? (app.plan.isEmpty ? nil : app.plan), !windows.isEmpty {
                     PlanCard(windows: windows)
                 }
+                if !app.grokPlan.isEmpty { PlanCard(windows: app.grokPlan, title: "Grok plan") }
                 HalfCard(usage: usage)
                 statusCard
                 recent
@@ -232,7 +233,7 @@ struct HomeView: View {
         if let list = await freshSessions { sessions = list }
         if let fresh = await freshUsage {
             usage = fresh
-            app.plan = fresh.plan?.windows ?? []
+            app.takePlans(fresh)
         }
         await app.refreshStatus()
         await app.refreshAgents()

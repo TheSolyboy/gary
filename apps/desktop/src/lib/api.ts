@@ -634,6 +634,8 @@ export interface PlanWindow {
 export interface Usage {
   /** The Claude subscription's windows; null when no provider runs on it, or it cannot be asked. */
   plan?: { windows: PlanWindow[]; fetched_at: number } | null;
+  /** The Grok subscription's week (some plans: month), and the plan's name (API 43). */
+  grok_plan?: { windows: PlanWindow[]; tier: string | null; fetched_at: number } | null;
   daily: DayUsage[];
   week_start: number;
   week: UsageTotals;

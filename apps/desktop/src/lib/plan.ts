@@ -1,5 +1,5 @@
 /**
- * The Claude subscription's usage windows (`plan` in /v1/usage): labels, and the short form the
+ * The Claude and Grok subscriptions' usage windows (`plan` in /v1/usage): labels, and the short form the
  * session list shows under a chat. Home's Claude plan card shows every window in full.
  */
 
@@ -17,11 +17,15 @@ export const PLAN_LABEL: Record<string, string> = {
   seven_day: "Week, all models",
   seven_day_opus: "Week, Opus",
   seven_day_sonnet: "Week, Sonnet",
+  grok_week: "Week, all of Grok",
+  grok_month: "Month, all of Grok",
 };
 
 const SHORT: Record<string, string> = {
   five_hour: "5h",
   seven_day: "Week",
+  grok_week: "Grok week",
+  grok_month: "Grok month",
 };
 
 export interface CompactWindow {
@@ -35,9 +39,9 @@ export interface CompactWindow {
 }
 
 /** The 5-hour and weekly windows, in that order, short; empty when there is no plan. */
-export function compactPlan(plan: Usage["plan"], now = Date.now()): CompactWindow[] {
+export function compactPlan(plan: Usage["plan"] | Usage["grok_plan"], now = Date.now()): CompactWindow[] {
   if (!plan) return [];
-  return ["five_hour", "seven_day"].flatMap((key) => {
+  return ["five_hour", "seven_day", "grok_week", "grok_month"].flatMap((key) => {
     const w: PlanWindow | undefined = plan.windows.find((window) => window.key === key);
     if (!w || !Number.isFinite(w.percent)) return [];
     const percent = Math.round(Math.min(100, Math.max(0, w.percent)));

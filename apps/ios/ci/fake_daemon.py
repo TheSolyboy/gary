@@ -46,7 +46,7 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`,
 below 36 no background delegation, below 37 no orchestrator, below 38 no `made_by` or panel of
 the orchestrator's sessions, below 39 no `unread` on ordinary chats, below 40 one orchestrator);
-`{"api": 42}` puts it back (36: delegation in the background, see `s-deleg`, whose two subagents
+`{"api": 43}` puts it back (36: delegation in the background, see `s-deleg`, whose two subagents
 of a delegate call work on after its turn). The screenshot script uses it for "needs a newer Gary".
 
 The orchestrator (API 37): `s-main`, first in the list, with a job's delivery and Gary's own
@@ -90,7 +90,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 42
+API = 43
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -106,7 +106,35 @@ API = 42
 # `unread_error` and `waiting_on` on every session. API 40: many orchestrators, each with settings
 # and sessions of its own, which are in no list of chats (`orchestrator_ref` says whose they are).
 # API 41 (the owner's PCs, /v1/nodes) is not in the phone app, so not here.
+# API 43: the Grok subscription: /v1/grok (signed out until the second look after a sign-in began)
+# and `grok_plan` in /v1/usage while signed in.
 SHOWN_API = {"level": API}
+
+GROK = {"signed_in": False, "enabled": False, "looks": 0}  # looks: left before xAI says yes
+
+
+def grok_state() -> dict:
+    waiting = GROK["looks"] > 0
+    return {
+        "installed": True,
+        "install": "curl -fsSL https://x.ai/cli/install.sh | bash",
+        "signed_in": GROK["signed_in"],
+        "enabled": GROK["enabled"],
+        "login": {
+            "state": "waiting" if waiting else "idle",
+            "url": "https://accounts.x.ai/oauth2/device?user_code=AB12-CD34" if waiting else None,
+            "code": "AB12-CD34" if waiting else None,
+            "error": None,
+        },
+    }
+
+
+def grok_plan() -> dict | None:
+    if not (GROK["signed_in"] and GROK["enabled"]):
+        return None
+    week = {"key": "grok_week", "label": "week", "percent": 42.5, "left": 57.5, "resets_at": None}
+    return {"windows": [week], "tier": "SuperGrok", "fetched_at": NOW}
+
 
 # A 1x1 orange PNG, for attachment thumbnails.
 PNG = base64.b64decode(
@@ -1003,6 +1031,8 @@ def merge(into, changes):
                 found.update(fields)
         elif key == "claude_subscription":
             into["providers"]["subscription"] = "claude" if value else None
+        elif key == "grok_subscription":
+            GROK["enabled"] = bool(value)
         elif key in ("review", "suggestions"):
             problem = check_switches(key, value)
             if problem:
@@ -3221,6 +3251,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True})
         if rest and rest[0] == "voice":
             return self.voice(method, rest[1:], query, body)
+        if rest and rest[0] == "grok" and SHOWN_API["level"] >= 43:
+            if rest == ["grok", "login"]:
+                GROK["looks"] = 2 if method == "POST" else 0
+            elif rest == ["grok", "logout"]:
+                GROK["signed_in"] = False
+            elif GROK["looks"]:
+                GROK["looks"] -= 1
+                if not GROK["looks"]:
+                    GROK.update(signed_in=True, enabled=True)
+            return self.send_json(grok_state())
         if rest == ["status"]:
             return self.send_json(
                 {
@@ -3252,6 +3292,7 @@ class Handler(BaseHTTPRequestHandler):
         if rest == ["usage"]:
             return self.send_json(
                 {
+                    "grok_plan": grok_plan(),
                     "plan": {
                         "windows": [
                             {

@@ -145,6 +145,13 @@ class LocalBackend:
         usage = await asyncio.to_thread(plan_usage.fetch)
         return usage.to_json() if usage else None
 
+    async def plans(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """The Claude plan's windows and the Grok plan's, each None when there is none."""
+        from gary import grok_plan
+
+        grok = await asyncio.to_thread(grok_plan.fetch, self.config)
+        return await self.plan_usage(), grok.to_json() if grok else None
+
     async def context_tokens(self, session_id: str) -> int | None:
         """How full the session's context was at the last count, or None when not known."""
         return self.store.context_tokens(session_id)
@@ -577,6 +584,10 @@ class RemoteBackend:
 
     async def plan_usage(self) -> dict[str, Any] | None:
         return (await self._json("GET", "/v1/usage", params={"days": 1})).get("plan")
+
+    async def plans(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        usage = await self._json("GET", "/v1/usage", params={"days": 1})
+        return usage.get("plan"), usage.get("grok_plan")  # an older daemon has no grok_plan
 
     async def context_tokens(self, session_id: str) -> int | None:
         data = await self._json("GET", f"/v1/sessions/{session_id}")

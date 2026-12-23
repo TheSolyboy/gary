@@ -828,6 +828,8 @@ struct ProvidersPage: View {
         }
         .listRowBackground(dim)
 
+        if (app.health?.api ?? 1) >= GrokState.api { GrokPlanSection() }
+
         Section {
             ForEach(providerKeys.indices, id: \.self) { index in
                 let key = providerKeys[index]

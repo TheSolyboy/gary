@@ -25,7 +25,7 @@ add a provider or change the model. The installer (`install.sh`) runs it at the 
 
 | How | Providers | Signs in with |
 |---|---|---|
-| Subscription | ChatGPT (Plus, Pro, Team), Claude (Pro, Max) | `gary login chatgpt` / `gary login claude` |
+| Subscription | ChatGPT (Plus, Pro, Team), Claude (Pro, Max), Grok (SuperGrok, X Premium+) | `gary login chatgpt` / `gary login claude` / `gary login grok` |
 | API key | Anthropic, OpenAI, OpenRouter, Google Gemini, xAI, DeepSeek, Mistral, Groq, Cerebras, Together, Fireworks, Moonshot, Z.ai, Qwen, MiniMax, NVIDIA, Hugging Face, Vercel AI Gateway | a key in `.env` |
 | Coding plan | GLM Coding Plan, Kimi Code, MiniMax Coding Plan | the plan's own key |
 | Local | Ollama, LM Studio, any OpenAI-compatible server | nothing |
@@ -42,6 +42,42 @@ refresh token is single-use). Requests go to the Codex backend's Responses API w
 goes on. It can use the login Claude Code already has, sign in through the browser (Gary's own
 login, in `claude/.credentials.json`), or take a token from `claude setup-token`. See
 [Anthropic credentials](#anthropic-credentials).
+
+**Grok** (`type = "grok"`): runs on a Grok subscription through xAI's own `grok` command, which
+xAI documents for [scripts, bots and other apps](https://docs.x.ai/build/overview). Install it on
+the machine Gary runs on (`curl -fsSL https://x.ai/cli/install.sh | bash`), then sign in with a
+code in Settings > Providers or with `gary login grok`. The sign-in is Gary's own, in `grok/` in the
+Gary home (never `~/.grok`), and only the command itself reads it. `gary logout grok` forgets it.
+It is off until you sign in, and Gary needs nothing from xAI while it is off.
+
+Before you use it:
+
+- **Plans:** xAI names SuperGrok and X Premium+ for the `grok` command. Whether plain X Premium is
+  enough is not confirmed. The usage comes from the plan's own weekly pool, shared with Grok's apps.
+- **Terms:** xAI documents the command for use from other programs, but its
+  [terms](https://spacexsi.com/legal/terms-of-service) and
+  [acceptable use policy](https://spacexsi.com/legal/acceptable-use-policy) do not mention Gary, and
+  the policy forbids unauthorized automated access. Read them and decide for yourself: it is your
+  account.
+- **Not tried with a real account yet:** it is tested with the real command (1.0.116) against a
+  stand-in for xAI's servers. It leans on parts of the command that xAI may change.
+
+```toml
+[providers.grok]
+type = "grok"
+# command = "~/.grok/bin/grok"   # when it is not on the PATH or where xAI installs it
+# extra_usage = true             # go on with credits the account has bought (off: Gary stops)
+```
+
+- The command is an agent with tools of its own. Here it has none: it runs in an empty folder with a
+  locked config, sees one tool that reaches Gary's, and every other request from it is refused.
+  Gary's loop runs each call, with the same approvals and sandbox as for any model.
+- No API key is used or passed on. When the plan's included usage is gone Gary stops and says when it
+  starts over, also when the account has credits. The number is read at most once a minute, so
+  a request under way can pass the limit a little. For Grok by the token there is the `xai` provider.
+- Models, context windows and thinking levels are the ones xAI lists for the account.
+- It takes pictures but no PDFs, and it has no setting for `max_tokens`.
+- The command uses about 140 MB while Grok is in use, and is ended five minutes after.
 
 ## Example
 

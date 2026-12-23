@@ -169,7 +169,8 @@ def context_window(model_spec: str, config: CompressionConfig) -> int:
     """The model's context window in tokens.
 
     In this order: the provider's own ``context_window``, the ``[compression]`` override,
-    OpenRouter's stated window for models behind OpenRouter, the Claude table, or a default.
+    OpenRouter's stated window for models behind OpenRouter, xAI's for a Grok subscription, the
+    Claude table, or a default.
     """
     provider, _, model = model_spec.partition("/")
     if model and provider in config.provider_windows:
@@ -180,6 +181,12 @@ def context_window(model_spec: str, config: CompressionConfig) -> int:
         from gary.providers.windows import lookup
 
         known = lookup(model, config.home)
+        if known:
+            return known
+    if model and provider in config.grok_providers:
+        from gary.providers.grok_cli import window
+
+        known = window(model, config.home)
         if known:
             return known
     name = model_spec.rsplit("/", 1)[-1]

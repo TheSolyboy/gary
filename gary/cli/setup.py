@@ -168,6 +168,7 @@ class Wizard:
         services: Services | None = None,
         memory: MemorySetup | None = None,
         chatgpt_login: Callable[[Callable[[str, str], None]], Any] | None = None,
+        grok_login: Callable[[Callable[[str, str], None]], Any] | None = None,
         claude: ClaudeLogin | None = None,
         zones: Zones | None = None,
     ) -> None:
@@ -178,6 +179,7 @@ class Wizard:
         self.services = services or Services()
         self.memory = memory or MemorySetup()
         self.chatgpt_login = chatgpt_login or _chatgpt_login
+        self.grok_login = grok_login or _grok_login
         self.claude = claude or ClaudeLogin()
         self.zones = zones or Zones()
 
@@ -296,6 +298,8 @@ class Wizard:
             return self.connect_chatgpt(preset)
         if preset.id == "claude":
             return self.connect_claude(preset)
+        if preset.id == "grok":
+            return self.connect_grok(preset)
         if preset.kind == P.LOCAL:
             return self.connect_local(preset)
         return self.connect_key(preset)
@@ -410,6 +414,30 @@ class Wizard:
             self.home.set_secret("CLAUDE_CODE_OAUTH_TOKEN", token)
         choice = Choice(preset, preset.id, self._table(preset))
         choice.models = tuple(_anthropic_names())
+        return choice
+
+    def connect_grok(self, preset: P.Preset) -> Choice | None:
+        ask = self.ask
+        from gary.providers import grok_cli
+
+        if grok_cli.find() is None:
+            ask.say(t("grok.not_installed", command=grok_cli.INSTALL))
+            return None
+        if not (grok_cli.signed_in() and ask.confirm(t("setup.grok_reuse"), default=True)):
+            ask.say(t("setup.grok_intro"))
+
+            def show(url: str, code: str) -> None:
+                ask.say(t("setup.grok_code", url=url, code=code))
+                self.open_url(url)
+
+            try:
+                self.grok_login(show)
+            except grok_cli.GrokError as exc:
+                ask.say(t("setup.login_failed", error=exc))
+                return None
+            ask.say(t("setup.grok_ok"))
+        choice = Choice(preset, preset.id, self._table(preset))
+        choice.models = tuple(self.check(choice, env={}) or ())
         return choice
 
     def check(self, choice: Choice, env: dict[str, str]) -> list[str] | None:
@@ -621,6 +649,8 @@ def memory_llm(preset: P.Preset | None, name: str, model: str, home: Home) -> di
         if shutil.which("claude"):
             return {"provider": "claude-code", "model": "claude-haiku-5-5"}
         return None
+    if preset.id == "grok":
+        return None  # the engine has no way in that is Grok's own CLI
     key = os.environ.get(preset.api_key_env, "") if preset.api_key_env else ""
     if preset.type == "anthropic":
         return {"provider": "anthropic", "model": "claude-haiku-5-5", "api_key": key}
@@ -820,6 +850,12 @@ def _chatgpt_login(show: Callable[[str, str], None]) -> Any:
     return codex_auth.device_login(show)
 
 
+def _grok_login(show: Callable[[str, str], None]) -> None:
+    from gary.providers import grok_cli
+
+    grok_cli.device_login(show)
+
+
 def _open_browser(url: str) -> None:
     """Open the link when there is a screen to open it on; on a server the link is printed."""
     if sys.platform.startswith("linux") and not (
@@ -876,7 +912,7 @@ def setup_command(argv: list[str]) -> int:
 
 def login_command(argv: list[str]) -> int:
     which = argv[0] if argv else ""
-    if which not in ("chatgpt", "claude"):
+    if which not in ("chatgpt", "claude", "grok"):
         print(t("setup.login_usage"), file=sys.stderr)
         return 2
     ask = Asker()
@@ -897,14 +933,40 @@ def login_command(argv: list[str]) -> int:
                 t("setup.chatgpt_ok", plan=codex_auth.plan(codex_auth.access_token()) or "ChatGPT")
             )
             return 0
+        if which == "grok":
+            return _login_grok(ask)
         return 0 if ClaudeLogin().browser(ask, _open_browser) else 1
     except (Cancelled, KeyboardInterrupt):
         print("\n" + t("setup.cancelled_login"))
         return 130
 
 
+def _login_grok(ask: Asker) -> int:
+    """Sign in, and put the provider in the config so that its models can be picked."""
+    from gary.configedit import ChangeError, ConfigEditor
+    from gary.providers import grok_cli
+
+    def show(url: str, code: str) -> None:
+        ask.say(t("setup.grok_code", url=url, code=code))
+        _open_browser(url)
+
+    try:
+        _grok_login(show)
+        ConfigEditor(gary_home()).change({"grok_subscription": True})
+    except (grok_cli.GrokError, ChangeError) as exc:
+        ask.say(t("setup.login_failed", error=exc))
+        return 1
+    ask.say(t("setup.grok_ok"))
+    return 0
+
+
 def logout_command(argv: list[str]) -> int:
     which = argv[0] if argv else ""
+    if which == "grok":
+        from gary.providers import grok_cli
+
+        print(t("setup.logged_out" if grok_cli.forget() else "setup.not_logged_in", what="Grok"))
+        return 0
     if which == "chatgpt":
         from gary.providers import codex_auth
 

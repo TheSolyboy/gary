@@ -6,6 +6,7 @@ when it is a day old. A provider that cannot be asked keeps working: the picker 
 models from its ``models`` list in ``config.toml``, the built-in Claude models, and the models
 that have been used.
 
+A Grok subscription is asked through xAI's CLI, and ChatGPT through its own catalog.
 Providers that run on the Claude subscription are never asked. They get the list of an
 Anthropic provider with an API key when there is one, and the built-in list otherwise.
 """
@@ -62,6 +63,10 @@ def access(config: Config, provider: str) -> str:
         from gary.providers import codex_auth
 
         return SUBSCRIPTION if codex_auth.read() else MISSING
+    if entry.type == "grok":
+        from gary.providers import grok_cli
+
+        return SUBSCRIPTION if grok_cli.signed_in() else MISSING
     if entry.options.get("subscription"):
         return SUBSCRIPTION
     if entry.resolve_api_key():
@@ -82,6 +87,13 @@ def fetch_models(provider: ProviderConfig, *, transport: Any = None) -> list[str
             models = codex_auth.list_models()
             if not models:
                 raise CatalogError(f"{provider.name}: the ChatGPT catalog was empty")
+            return models
+        if provider.type == "grok":
+            from gary.providers import grok_cli
+
+            models = grok_cli.list_models(provider)
+            if not models:
+                raise CatalogError(f"{provider.name}: xAI listed no models")
             return models
     except CatalogError:
         raise
@@ -169,7 +181,7 @@ class Catalog:
             if not entry.models
             and (
                 access(self.config, name) in (KEY, NO_KEY)
-                or (entry.type == "codex" and access(self.config, name) == SUBSCRIPTION)
+                or (entry.type in ("codex", "grok") and access(self.config, name) == SUBSCRIPTION)
             )
         ]
 

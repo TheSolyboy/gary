@@ -31,6 +31,7 @@ PROVIDER_TYPES: dict[str, str | ProviderFactory] = {
     "anthropic": "gary.providers.anthropic:AnthropicProvider",
     "openai": "gary.providers.openai_compat:OpenAICompatProvider",
     "codex": "gary.providers.codex:CodexProvider",
+    "grok": "gary.providers.grok:GrokProvider",
 }
 
 
@@ -74,6 +75,8 @@ def media_support(config: ProviderConfig) -> tuple[bool, bool]:
     """
     if config.type in ("anthropic", "codex"):
         images, pdfs = True, True
+    elif config.type == "grok":
+        images, pdfs = True, False  # the CLI takes pictures, and has no way in for a PDF
     elif config.type == "openai":
         hosted = any(host in (config.base_url or "") for host in _FILE_HOSTS)
         images, pdfs = hosted, hosted
@@ -109,6 +112,14 @@ class ProviderRegistry:
             if old.providers.get(name) != config.providers.get(name):
                 dropped.append(self._instances.pop(name))
         return dropped
+
+    async def retire(self, type_name: str) -> None:
+        """Close the providers of one type: their login is gone. The next turn builds anew."""
+        for name, provider in list(self._instances.items()):
+            entry = self._config.providers.get(name)
+            if entry is not None and entry.type == type_name:
+                del self._instances[name]
+                await provider.aclose()
 
     def media_support(self, spec: str) -> tuple[bool, bool]:
         """(images, pdfs) for the provider of ``provider/model``."""

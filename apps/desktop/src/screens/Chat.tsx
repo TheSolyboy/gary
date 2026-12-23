@@ -1076,8 +1076,8 @@ export function Chat({
           </>
         }
       >
-        {/* the Claude plan's 5h and week windows, while a chat is open */}
-        <SessionPlan open={id !== null} />
+        {/* the Claude plan's 5h and week windows (a chat on Grok: Grok's), while a chat is open */}
+        <SessionPlan open={id !== null} model={model} />
         {/* Gary's page in a narrow window: his sessions fold away behind this */}
         {page && (
           <button

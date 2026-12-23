@@ -98,6 +98,7 @@ def _bool(value: Any, what: str) -> bool:
 
 # The provider Settings adds for the Claude subscription (what `gary init` and the docs call it).
 SUBSCRIPTION_PROVIDER = "claude"
+GROK_PROVIDER = "grok"  # and the one for the Grok subscription
 
 
 class ConfigEditor:
@@ -167,6 +168,8 @@ class ConfigEditor:
                 self._channels(doc, value)
             elif key == "claude_subscription":
                 self._subscription(doc, value)
+            elif key == "grok_subscription":
+                self._grok(doc, value)
             elif key == "serve":
                 self._switches(doc, "serve", value, ("web",))
             elif key == "ui":
@@ -610,6 +613,32 @@ class ConfigEditor:
         entry.pop("subscription", None)
         if set(entry) <= {"type"}:
             providers.pop(SUBSCRIPTION_PROVIDER, None)
+        if not providers:
+            doc.pop("providers", None)
+
+    @staticmethod
+    def _grok(doc: Any, value: Any) -> None:
+        """``true`` adds the provider ``grok``, which runs on the Grok subscription through
+        xAI's CLI; ``false`` takes it away again, unless something still uses it."""
+        on = _bool(value, "grok_subscription")
+        providers = _table(doc, "providers")
+        entry = providers.get(GROK_PROVIDER)
+        if entry is not None and entry.get("type") != "grok":
+            raise ChangeError(f"[providers.{GROK_PROVIDER}] is already another kind of provider")
+        if on:
+            if entry is None:
+                entry = tomlkit.table()
+                entry["type"] = "grok"
+                providers[GROK_PROVIDER] = entry
+            return
+        users = [str(doc.get("model", ""))] + [
+            str(agent.get("model", "")) for agent in doc.get("agents", {}).values()
+        ]
+        if entry is not None and any(m.startswith(f"{GROK_PROVIDER}/") for m in users):
+            raise ChangeError(
+                "The default model or an agent still uses Grok. Pick another model for them first."
+            )
+        providers.pop(GROK_PROVIDER, None)
         if not providers:
             doc.pop("providers", None)
 
