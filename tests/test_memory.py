@@ -859,6 +859,41 @@ async def test_save_receipts_and_missing_operations(config, monkeypatch):
         await memory.aclose()
 
 
+@pytest.mark.parametrize(
+    ("error", "last"),
+    [
+        (httpx2.ConnectTimeout, "failed"),
+        (httpx2.ConnectError, "failed"),
+        (httpx2.PoolTimeout, "failed"),
+        (httpx2.ReadTimeout, ""),
+        (httpx2.ReadError, ""),
+        (httpx2.WriteTimeout, ""),
+        (httpx2.RemoteProtocolError, ""),
+        (None, "failed"),  # an explicit HTTP rejection
+    ],
+)
+async def test_a_lost_reply_is_not_a_rejected_save(config, monkeypatch, error, last):
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET":
+            return httpx2.Response(200, json={"items": []})
+        if error is not None:
+            raise error("connection lost", request=request)
+        return httpx2.Response(403, text="denied")
+
+    memory = MemoryManager(config, transport=httpx2.MockTransport(reply))
+    monkeypatch.setattr(memory.service, "ensure_running", AsyncMock(return_value=True))
+    events = []
+    memory.on_saved = lambda session, event: events.append(event["outcome"])
+    try:
+        memory.retain_turn("s1", "Question", "Answer")
+        await memory.drain()
+        state = memory.save_state("s1")
+        assert state["saving"] == 0 and state["last"] == last
+        assert events == ([last] if last else [])
+    finally:
+        await memory.aclose()
+
+
 @pytest.mark.parametrize("confirmed", [False, True])
 async def test_closing_preserves_a_confirmed_save_even_if_its_preview_is_late(
     config, monkeypatch, confirmed

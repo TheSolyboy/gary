@@ -36,6 +36,7 @@ from gary.memory.provider import (
     NoteToRemember,
     PendingSave,
     RecallRequest,
+    RetainRequest,
     SaveReceipt,
     TurnToRemember,
 )
@@ -207,7 +208,7 @@ class MemoryManager:
                 self._finish_save(session_id, SaveReceipt("failed"))
                 return
             submitting = True
-            receipt = await self.provider.retain(turn)
+            receipt = await self._submit(turn)
         except (MemoryProviderError, TimeoutError):
             self._finish_save(session_id, SaveReceipt("failed"))
             return  # memory is a help, never a reason for a turn to fail
@@ -217,6 +218,16 @@ class MemoryManager:
             self._finish_save(session_id, SaveReceipt("unknown" if submitting else "failed"))
             raise
         self._follow(session_id, receipt)
+
+    async def _submit(self, request: RetainRequest) -> SaveReceipt | PendingSave:
+        try:
+            return await self.provider.retain(request)
+        except MemoryProviderError as exc:
+            if not exc.may_have_saved:
+                raise
+            return SaveReceipt("unknown")
+        except TimeoutError:
+            return SaveReceipt("unknown")
 
     def _follow(self, session_id: str, accepted: SaveReceipt | PendingSave) -> None:
         if isinstance(accepted, SaveReceipt):
@@ -393,7 +404,7 @@ class MemoryManager:
             return ToolResult(t("memory.cannot_start"), is_error=True)
         session_id = ctx.session_id
         try:
-            receipt = await self.provider.retain(
+            receipt = await self._submit(
                 NoteToRemember(session_id or None, args["content"], args.get("context"))
             )
         except (MemoryProviderError, TimeoutError) as exc:

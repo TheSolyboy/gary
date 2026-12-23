@@ -21,6 +21,11 @@ class MemoryProviderError(Exception):
         super().__init__(message)
         self.outcome = outcome
 
+    @property
+    def may_have_saved(self) -> bool:
+        """If a write timed out, the reply may have been lost after it was accepted."""
+        return self.outcome == "timeout"
+
 
 @dataclass(frozen=True)
 class Memory:

@@ -168,7 +168,7 @@ async def test_disabled_memory_never_opens_a_provider(config):
         runtime.close()
 
 
-async def test_manual_notes_and_searches_are_scoped_to_the_session(config, ctx):
+async def test_manual_notes_and_searches_are_scoped_to_the_session(config, ctx, monkeypatch):
     ctx.session_id = "chat"
     provider = FakeMemoryProvider(Memory("Green.", id="cover"))
     manager = MemoryManager(config, provider=provider)
@@ -184,6 +184,11 @@ async def test_manual_notes_and_searches_are_scoped_to_the_session(config, ctx):
         provider.receipt = SaveReceipt("failed")
         assert (await tools["memory_retain"].run(note, ctx)).is_error
         assert manager.save_state("chat")["last"] == "failed"
+        with monkeypatch.context() as patch:
+            patch.setattr(provider, "retain", AsyncMock(side_effect=TimeoutError))
+            lost = await tools["memory_retain"].run(note, ctx)
+            assert lost.is_error and "Could not confirm" in lost.output
+            assert manager.save_state("chat")["saves"] == 2
         # Close immediately, before the receipt watcher gets its first chance to run.
         provider.receipt = PendingSave(AsyncMock(return_value=SaveReceipt("saved")))
         assert "pending" in (await tools["memory_retain"].run(note, ctx)).output
@@ -242,7 +247,12 @@ async def test_provider_errors_do_not_break_a_turn(config, store, monkeypatch, o
         [found] = [e for e in events if isinstance(e, MemoryRecalled)]
         assert found.outcome == outcome and not found.memories
         await manager.drain()
-        assert manager.save_state(session)["last"] == "failed"
+        state = manager.save_state(session)
+        assert state["saving"] == 0
+        if outcome == "timeout":
+            assert state["saves"] == 0 and state["last"] == ""
+        else:
+            assert state["saves"] == 1 and state["last"] == "failed"
     finally:
         await manager.aclose()
     assert provider.closed == 1

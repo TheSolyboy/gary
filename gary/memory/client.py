@@ -25,6 +25,23 @@ class MemoryEngineError(MemoryProviderError):
         else:
             super().__init__(message)
 
+    @property
+    def may_have_saved(self) -> bool:
+        # A connect or pool timeout is before submission. Failures while sending the
+        # request or receiving the response leave the outcome of a write unknown.
+        return isinstance(
+            self.__cause__,
+            (
+                httpx2.WriteTimeout,
+                httpx2.WriteError,
+                httpx2.ReadTimeout,
+                httpx2.ReadError,
+                httpx2.RemoteProtocolError,
+                httpx2.CloseError,
+                httpx2.DecodingError,
+            ),
+        )
+
 
 # How a list of memories is narrowed to one tag. Measured against Hindsight 1.2.3 on a bank of
 # 20 000 memories: "any" and "all" also return every memory that has no tags at all (2025
