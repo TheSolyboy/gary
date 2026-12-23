@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -10,11 +9,21 @@ from urllib.parse import quote
 
 import httpx2
 
+from gary.memory.provider import Memory, MemoryProviderError
 from gary.net import tls_options
 
 
-class MemoryEngineError(Exception):
+class MemoryEngineError(MemoryProviderError):
     """Hindsight did not answer, or answered with an error."""
+
+    def __init__(self, message: str) -> None:
+        # Keep treating a ConnectTimeout as an engine that may need starting.
+        if "Connect" in message:
+            super().__init__(message, outcome="down")
+        elif "Timeout" in message:
+            super().__init__(message, outcome="timeout")
+        else:
+            super().__init__(message)
 
 
 # How a list of memories is narrowed to one tag. Measured against Hindsight 1.2.3 on a bank of
@@ -35,27 +44,10 @@ def session_tag(session_id: str) -> str:
     return f"session:{session_id}"
 
 
-@dataclass(frozen=True)
-class Memory:
-    text: str
-    kind: str | None = None
-    when: str | None = None
-    id: str | None = None  # the engine's id, so a client can point at the memory itself
-
-    def wire(self, limit: int = 400) -> dict[str, str | None]:
-        """What a client gets to show it: id, text (cut at ``limit``), kind and date."""
-        text = self.text.strip()
-        if len(text) > limit:
-            text = text[: limit - 1].rstrip() + "\u2026"
-        return {"id": self.id, "text": text, "kind": self.kind, "when": self.when}
-
-    def line(self) -> str:
-        date = f" ({self.when[:10]})" if self.when else ""
-        return f"- {self.text.strip()}{date}"
-
-
 class MemoryClient:
-    def __init__(self, base_url: str, bank: str, *, transport: Any = None) -> None:
+    def __init__(
+        self, base_url: str, bank: str, *, transport: httpx2.AsyncBaseTransport | None = None
+    ) -> None:
         self.bank = bank
         self._client = httpx2.AsyncClient(
             base_url=base_url.rstrip("/"),

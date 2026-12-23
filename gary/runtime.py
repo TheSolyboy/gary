@@ -10,9 +10,10 @@ import asyncio
 import contextlib
 import copy
 import logging
+from collections.abc import Callable
 from dataclasses import replace
 from fnmatch import fnmatchcase
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from gary.agent.approval import DENY, ApprovalPolicy
 from gary.agent.compacting import CompactionTracker
@@ -32,6 +33,12 @@ from gary.tools.base import ToolRegistry
 from gary.tools.pc import PC_TOOLS, pc_tools
 from gary.tools.sessions import SESSIONS
 from gary.tools.suggest import SUGGEST
+
+if TYPE_CHECKING:
+    import httpx2
+
+    from gary.memory.manager import MemoryManager
+    from gary.memory.provider import MemoryProvider
 
 log = logging.getLogger(__name__)
 
@@ -55,12 +62,14 @@ class Runtime:
         *,
         can_ask: bool,
         mcp_transports: Any = None,
-        memory_transport: Any = None,
+        memory_transport: httpx2.AsyncBaseTransport | None = None,
+        memory_factory: Callable[[str], MemoryProvider] | None = None,
     ) -> None:
         """``can_ask`` says whether someone is there to approve dangerous actions. When nobody
         is, they are refused instead of waiting for an answer that will not come."""
         self.config = config
         self._memory_transport = memory_transport
+        self._memory_factory = memory_factory
         self.store = Store(config.db_path)
         # The Vault (gary/vault): locked until the owner unlocks it, unless it opens itself
         # from its key file (auto-unlock), which fails closed on a wrong key.
@@ -117,7 +126,7 @@ class Runtime:
             )
             for tool in self.mcp.gary_tools():
                 self.tools.register(tool)
-        self.memory = None
+        self.memory: MemoryManager | None = None
         # The recall gate (gary/memory/gate.py): one for every bank, so a Settings change
         # reaches them all at once.
         from gary.memory.gate import RecallGate
@@ -126,11 +135,8 @@ class Runtime:
         if config.memory.enabled:
             from gary.memory.service import MemoryService
 
-            if MemoryService(config).installed:
-                from gary.memory.manager import MemoryManager
-
-                self.memory = MemoryManager(config, transport=memory_transport, gate=self.gate)
-                self.memory.on_saved = self._memory_saved
+            if memory_factory is not None or MemoryService(config).installed:
+                self.memory = self._make_memory(config)
                 for tool in self.memory.gary_tools():
                     self.tools.register(tool)
         self.agent = Agent(
@@ -154,7 +160,7 @@ class Runtime:
         )
         # The named agents ([agents.<id>]), each an Agent of its own; Gary is self.agent.
         self.agents: dict[str, Agent] = {DEFAULT_AGENT: self.agent}
-        self._banks: dict[str, Any] = {}  # memory managers for agents with a bank of their own
+        self._banks: dict[str, MemoryManager] = {}  # agents with a bank of their own
         # In the daemon: where a subagent's own events go, so its session can be followed live.
         self.on_child: Any = None
         # In the daemon: starts a job now through its scheduler (see set_job_starter).
@@ -169,7 +175,7 @@ class Runtime:
 
     def _build_agents(self) -> None:
         """One Agent per configured agent, with its default model and effort, its prompt, and
-        its own memory bank when it has one (a client for that bank on the same Hindsight)."""
+        its own memory bank when it has one."""
         config = self.config
         shared = [tool for tool in self.tools.tools() if not tool.name.startswith("memory_")]
         agents: dict[str, Agent] = {DEFAULT_AGENT: self.agent}
@@ -367,17 +373,24 @@ class Runtime:
         self.start_job = start
         self._wire()
 
-    def _bank(self, bank: str) -> Any:
-        if bank not in self._banks:
-            from gary.memory.manager import MemoryManager
+    def _make_memory(self, config: Config) -> MemoryManager:
+        """One provider per bank. Its manager owns it until this runtime closes."""
+        from gary.memory.manager import MemoryManager
 
+        factory = self._memory_factory
+        manager = MemoryManager(
+            config,
+            transport=self._memory_transport,
+            gate=self.gate,
+            provider=factory(config.memory.bank) if factory is not None else None,
+        )
+        manager.on_saved = self._memory_saved
+        return manager
+
+    def _bank(self, bank: str) -> MemoryManager:
+        if bank not in self._banks:
             settings = replace(self.config.memory, bank=bank)
-            self._banks[bank] = MemoryManager(
-                replace(self.config, memory=settings),
-                transport=self._memory_transport,
-                gate=self.gate,
-            )
-            self._banks[bank].on_saved = self._memory_saved
+            self._banks[bank] = self._make_memory(replace(self.config, memory=settings))
         return self._banks[bank]
 
     def _title_named(self, session_id: str, title: str) -> None:
@@ -482,6 +495,12 @@ class Runtime:
     def _fit_sections(self, agent: Agent) -> None:
         if agent.tools is self.tools:
             return
+        if self.memory is not None and agent.memory is not None and agent.memory is not self.memory:
+            # Another bank may offer different memory tools.
+            default = self.memory.prompt_section()
+            agent.prompt_sections = [
+                agent.memory.prompt_section() if s == default else s for s in agent.prompt_sections
+            ]
         skills = self.skills.prompt_section()
         servers = self.mcp.prompt_section() if self.mcp is not None else ""
         drop = set()

@@ -298,7 +298,7 @@ from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote
 
 from gary import __version__
@@ -352,6 +352,9 @@ from gary.voice import service as voice_service
 from gary.voice import terms as voice_terms
 from gary.voice.clips import Clips
 from gary.voice.trace import TraceError, Traces
+
+if TYPE_CHECKING:
+    from gary.memory.client import MemoryClient
 
 # Types a browser may show as they are; anything else is sent as text or as bytes.
 SAFE_INLINE = (
@@ -2904,10 +2907,7 @@ class App:
         if self._browser is None:
             from gary.memory.browse import MemoryBrowser
 
-            memory = self.runtime.memory
-            self._browser = MemoryBrowser(
-                self.runtime.config, client=memory.client if memory is not None else None
-            )
+            self._browser = MemoryBrowser(self.runtime.config, manager=self.runtime.memory)
         return self._browser
 
     def _banks(self) -> list[dict[str, Any]]:
@@ -2936,7 +2936,7 @@ class App:
 
             settings = replace(config.memory, bank=bank)
             self._bank_browsers[bank] = MemoryBrowser(
-                replace(config, memory=settings), client=self.runtime._bank(bank).client
+                replace(config, memory=settings), manager=self.runtime._bank(bank)
             )
         return self._bank_browsers[bank]
 
@@ -3144,6 +3144,7 @@ class App:
     def _learning_json(self, agent: str) -> dict[str, Any]:
         config = self.runtime.config
         settings = config.learning
+        memory = self.runtime.agent_for(agent).memory
         lessons = self.learning.lessons(agent)
         chosen = {
             lesson.id
@@ -3176,7 +3177,7 @@ class App:
             "dreams": [d.json() for d in self.learning.dreams(agent, 5)],
             "dreaming": self.dreams.running(agent),
             "next_dream": next_at.timestamp() if next_at else None,
-            "memory": self.runtime.agent_for(agent).memory is not None,
+            "memory": memory is not None and memory.client is not None,
             "settings": {
                 "live": settings.live,
                 "dream": settings.dream,
@@ -3185,12 +3186,15 @@ class App:
             },
         }
 
-    def _memory_client(self, bank: str) -> Any:
-        if self.runtime.memory is None:
+    def _memory_client(self, bank: str) -> MemoryClient | None:
+        manager = self.runtime.memory
+        if manager is None:
             return None
-        if bank == self.runtime.config.memory.bank:
-            return self.runtime.memory.client
-        return self.runtime._bank(bank).client
+        if bank != self.runtime.config.memory.bank:
+            manager = self.runtime._bank(bank)
+        if manager.client is None:
+            raise LearningError(t("memory.undo_unsupported"))
+        return manager.client
 
     async def _learning(self, method: str, route: list[str], request: Request) -> Response:
         query = request.query
