@@ -194,7 +194,7 @@ def test_the_app_itself_in_auto(api, daemon, provider, home, tmp_path):  # noqa:
     (tmp_path / ".env").write_text("KEY=1", encoding="utf-8")
     with started(daemon.port, home, tmp_path, mode="auto"):
         online(api, 60)
-        output, failed, seen = call(api, provider, "pc_run", {"command": "echo one && echo two"})
+        output, failed, seen = call(api, provider, "pc_run", {"command": "echo two && echo one"})
         assert not failed and "two" in output, output
         assert "tool_waiting" not in seen and "approval_needed" not in seen
         path = str(tmp_path / "new.txt")

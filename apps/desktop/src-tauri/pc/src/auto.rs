@@ -684,7 +684,7 @@ mod tests {
             .output()
             .unwrap();
         let short = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        println!("short name: {short}");
+        assert!(short.contains('~') || std::env::var_os("CI").is_none(), "no short name to try: {short}");
         if short.contains('~') {
             assert_eq!(world.why(&format!("type ..\\{short}"), true), "secret");
         }
