@@ -330,7 +330,7 @@ from gary.runtime import Runtime
 from gary.sandbox import settings as sandbox_settings
 from gary.server import web
 from gary.server.http import ByteStream, EventStream, HttpError, Request, Response
-from gary.store import Session, UsageTotals, month_start, week_start
+from gary.store import Session, UsageTotals, month_start, week_start, without_crew
 from gary.strings import t
 from gary.themes import market as theme_market
 from gary.themes import schema as theme_schema
@@ -848,6 +848,8 @@ class TurnHub:
                     preface = [told[0], *(preface or [])]
                     tainted = tainted or told[1]
             text += self.main.hint(session_id, source)
+            # which of its sessions can take new work (for the model; _shown leaves it out)
+            preface = [*(preface or []), self.main.crew.crew_note(session_id)]
         elif self.main is not None and self.main.crew.made(session_id):
             turn.after = self.runtime.store.last_message_id(session_id)
         ours = self.main is not None and (
@@ -2224,7 +2226,10 @@ class App:
 
     def _with_summaries(self, message: dict[str, Any]) -> dict[str, Any]:
         """A stored message, with the one-line summary the live stream shows on each tool call
-        (``tool_started.summary``), so a client can draw old turns the way it drew them live."""
+        (``tool_started.summary``), so a client can draw old turns the way it drew them live.
+        What only the model is to see in an orchestrator (``crew_note``) is left out."""
+        if message.get("role") == "user":
+            return {**message, "content": without_crew(message.get("content"))}
         content = message.get("content")
         if not isinstance(content, list) or not any(
             isinstance(block, dict) and block.get("type") == "tool_use" for block in content

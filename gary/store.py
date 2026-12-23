@@ -163,10 +163,22 @@ def title_from_text(text: str) -> str:
     return "\u201c" + cut.rstrip(" ,.;:") + "\u2026\u201d"
 
 
+# The list of its sessions that goes with every message to an orchestrator (``crew_note``). It is
+# for the model only: no client draws it and no search finds it.
+CREW_PREFIX = "[Your sessions] "
+
+
+def without_crew(content: Any) -> Any:
+    """A message's content without that list."""
+    if not isinstance(content, list):
+        return content
+    return [b for b in content if not str(b.get("text") or "").startswith(CREW_PREFIX)]
+
+
 def blocks_to_text(content: list[dict[str, Any]]) -> str:
     """The searchable text of a message: what was said, which tools ran and what they returned."""
     parts: list[str] = []
-    for block in content:
+    for block in without_crew(content):
         kind = block.get("type")
         if kind == "text":
             parts.append(block.get("text", ""))
@@ -1011,6 +1023,22 @@ class Store:
             "speaker": rows["speaker"],
             "from": meta.get("from"),
         }
+
+    def sent_by_main(self, session_id: str, limit: int) -> list[str]:
+        """The newest ``limit`` messages an orchestrator sent this session, oldest first."""
+        rows = self.conn.execute(
+            "SELECT content FROM messages WHERE session_id = ? AND role = 'user'"
+            ' AND meta LIKE \'%"from": "orchestrator"%\' ORDER BY id DESC LIMIT ?',
+            (session_id, limit),
+        ).fetchall()
+        out = []
+        for row in rows:
+            texts = [str(b.get("text") or "") for b in json.loads(row["content"])]
+            # not what Gary put beside it: a note, a new directory, memories
+            text = next((x for x in texts if x.strip() and not x.startswith("[")), "")
+            if text:
+                out.append(text)
+        return list(reversed(out))
 
     # forks (docs/design/fork.md) ---------------------------------------------------------------
 

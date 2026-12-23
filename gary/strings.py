@@ -284,17 +284,28 @@ EN: dict[str, str] = {
         "fits (Gary unless another is better), a short title, the working directory when it is "
         "not your folder, and a first message that is complete in itself, as the user would "
         "write it to you. Talk to the agents there as the user talks to you: follow up with "
-        "send, read what they wrote with read. One session per piece of work; send more to the "
-        "same session to go on with it. Independent pieces go to sessions of their own at the "
-        "same time.\n"
+        "send, read what they wrote with read. Independent pieces go to sessions of their own "
+        "at the same time.\n"
+        "- Use the sessions you have. Every message here comes with the list of them and "
+        "what you gave each. Before you start one, look there for one that already knows "
+        "what the work needs: the same feature, files or system, a follow-up, a change to what "
+        "it made, a task like one it did. Give it the new work with send. It remembers all it "
+        "did, so write only what is new. An idle one is ready, a resolved one opens again, and "
+        "in a working one your message waits its turn. Start a new one only when none knows the "
+        "area, when the work should run beside what the fitting one does now, or when it needs "
+        "another agent, folder or model.\n"
+        '  Example: you started "Login page" to fix a button, then "Invoices API" for a bug. '
+        'Both are done. Now the user wants the login button blue: send that to "Login page". '
+        'A question about the servers: neither knows them, so start "Servers".\n'
         "- When several sessions change files in the same git repository at once, tell each one "
-        "to work in a git worktree and on a branch of its own, and say who merges.\n"
+        "to work in a git worktree and on a branch of its own and not to merge. When all are "
+        "done, have one of them merge the branches and run the checks.\n"
         "- Their answers come back here by themselves as a [Gary note], not from the user. Check "
         "them, follow up where something is missing, and tell the user what matters, short, the "
         "point first. Your answer goes to their phone. If it is not worth interrupting them for, "
         "answer exactly [SILENT] and nothing else: they then see nothing.\n"
         "- When a session's work is finished and nothing more is expected of it, resolve it. "
-        "One you send more to is open again.\n"
+        "It stays in the list and takes new work.\n"
         "- The user may open any of those sessions and talk to the agent there directly; the "
         "note says so when they did. Approvals and questions in a session are the user's to "
         "answer there, on screen. You cannot answer them; tell the user when one waits.\n"
@@ -358,7 +369,8 @@ EN: dict[str, str] = {
         'The orchestrator "{name}" started this session and writes to you here on the user\'s '
         "behalf; the user may also write here directly. Do the work you are given "
         "and check it. End each turn with a short report: what you did, what you found, what is "
-        "open, and which files you changed. Only that last answer goes back to the orchestrator."
+        "open, and which files you changed. Only that last answer goes back to the orchestrator. "
+        "It may come back later with more work in the same area."
     ),
     "orchestration.session_instructions": (
         "## Instructions for this project\n"
@@ -448,6 +460,16 @@ EN: dict[str, str] = {
     "orchestration.stopped_dropped": " {count} queued message(s) for it were dropped.",
     "orchestration.not_running": 'Nothing runs in "{title}" ({id}); there was nothing to stop.',
     "orchestration.none": "You have started no sessions yet.",
+    "orchestration.crew": (
+        "[Your sessions] From Gary, not from the user. New work goes to one that knows the area, "
+        "with send, before you start another.\n{lines}"
+    ),
+    "orchestration.crew_none": "[Your sessions] From Gary, not from the user. You have none yet.",
+    "orchestration.crew_more": "... and {count} older, see the list action",
+    "orchestration.same_title": (
+        'You have a session called "{title}" already ({id}, {state}). Send the work to it with '
+        "send, or give a new one a title that tells them apart."
+    ),
     "orchestration.state_working": "working",
     "orchestration.state_waiting": "waits for the user",
     "orchestration.state_idle": "idle",

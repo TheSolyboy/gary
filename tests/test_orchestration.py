@@ -142,6 +142,47 @@ def test_it_keeps_the_name_the_owner_gave_it(start, provider):
     assert api.get(f"/v1/sessions/{main}").json()["title"] == "The tower"
 
 
+def test_it_sees_its_sessions_and_gives_new_work_to_one_it_has(api, provider, routed):
+    """With every message it gets the list of them, for its eyes only, and send takes a title."""
+    send = tool_turn(
+        ("s2", "sessions", {"action": "send", "session": "login page", "message": "Make it blue"})
+    )
+    routed[MAIN] += [start_call("Login page", "Fix the button"), text_turn("On it.")]
+    routed[MAIN] += [text_turn("Fixed."), send, text_turn("Sent."), text_turn("Blue now.")]
+    routed[MADE] += [text_turn("Fixed it."), text_turn("It is blue.")]
+    main = main_id(api)
+    run_turn(api, main, "fix the login button")
+    session = one_made(api)["id"]
+    reported(api, main)
+    run_turn(api, main, "make it blue")
+    reported(api, main, 2)
+    assert [m["id"] for m in made(api)] == [session]  # the same one, not a second
+    asked = [str(r["messages"]) for r in provider.requests if MAIN in str(r["system"])]
+    assert "You have none yet" in asked[0]
+    lines = [x for x in asked[-1].split("\\n") if x.startswith(f'- {session} "Login page"')]
+    assert "you gave it: Fix the button; Make it blue" in lines[-1]
+    # nobody else sees that list: not the clients, not a search
+    assert "[Your sessions]" not in str(messages(api, main))
+    found = api.get("/v1/sessions?q=gave").json()["sessions"]
+    assert main not in [s["id"] for s in found]
+
+
+def test_a_second_session_with_the_same_title_is_not_made(api, provider, routed):
+    routed[MAIN] += [start_call("Servers"), text_turn("On it."), text_turn("Done.")]
+    again = tool_turn(
+        ("s9", "sessions", {"action": "start", "title": "servers", "message": "check the disks"})
+    )
+    routed[MAIN] += [again, text_turn("I have one.")]
+    routed[MADE] += [text_turn("All well.")]
+    main = main_id(api)
+    run_turn(api, main, "check the servers")
+    session = one_made(api)["id"]
+    reported(api, main)
+    run_turn(api, main, "and the disks")
+    assert session in tool_result(provider, "s9") and "send" in tool_result(provider, "s9")
+    assert len(made(api)) == 1
+
+
 def test_the_orchestrator_has_no_working_tools(api, provider):
     provider.turns = [text_turn("Hi."), text_turn("Hello.")]
     main = main_id(api)

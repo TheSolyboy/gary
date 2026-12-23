@@ -104,16 +104,21 @@ def _summary(args: dict[str, Any]) -> str:
 SESSIONS = Tool(
     name=SESSIONS_TOOL,
     description=(
-        "Your way to get work done: sessions with an agent. start: a new one. send: more to one "
-        "of yours, queued while it works. read: a session's state and latest answers. list: "
-        "yours. stop: its running turn. resolve: it is finished. instructions: replace your own. "
-        "A turn starts at once and the call returns; the answer comes back as a note."
+        "Your way to get work done: sessions with an agent. send: new work, or more, to one you "
+        "have: it knows what it did before, and while it works the message waits its turn. "
+        "start: a new one, when none you have knows the area. read: a session's state and latest "
+        "answers. list: yours. stop: its running turn. resolve: it is finished. instructions: "
+        "replace your own. A turn starts at once and the call returns; the answer comes back as "
+        "a note."
     ),
     input_schema={
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": list(ACTIONS)},
-            "session": {"type": "string", "description": "send, read, stop, resolve: the id."},
+            "session": {
+                "type": "string",
+                "description": "send, read, stop, resolve: its id or its title.",
+            },
             "agent": {
                 "type": "string",
                 "description": "start: an agent's id from your agents; gary unless said.",

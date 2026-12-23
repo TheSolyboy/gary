@@ -48,6 +48,19 @@ one: those are for the agents in the sessions, and it asks one of them. The list
 tools` when that is set. Plain questions it answers from what it knows. Everything else goes to a
 session, and when several work in one git repository at once it tells each to use a worktree of its own.
 
+## It uses the sessions it has
+
+A session that did the login page knows it, so the next thing about the login page goes there. To
+make that the easy thing to do, every message an orchestrator gets carries the list of its sessions
+(`crew_note`): id, title, state, model, folder, when it was last active, and the last three things it
+was given. So it need not remember them or ask first. The open ones come first, then the resolved,
+15 in all. The list has only the orchestrator's own words, never an answer, which may carry outside
+content. It is stored in the message, so what the provider has cached stays the same, but no client
+gets it and no search finds it. `send` takes a title as well as an id, opens a resolved session again
+and waits its turn in a working one. `start` with the title of one it has is refused, with that one's
+id. The prompt says when a new one is right: none knows the area, the work should run beside what the
+fitting one does now, or it needs another agent, folder or model.
+
 ## Its sessions
 
 One tool with actions:

@@ -56,6 +56,9 @@ REPORT_WAIT = 2.0  # seconds to gather the reports of turns that end close toget
 PANEL_WAIT = 0.2  # seconds to gather changes before the panel is sent again
 MAX_WORKING = 8  # its sessions working at once
 LISTED = 30  # sessions in the tool's list
+CREW_LISTED = 15  # sessions in the list that goes with every message to it
+CREW_TASKS = 3  # of the latest messages it sent each
+TASK_CHARS = 90
 MAX_ANSWER = 6000  # characters of one answer in a report or a read
 STATUS_CHARS = 120
 REPORT_CHARS = 200  # a session's answer on its card in the apps
@@ -210,9 +213,19 @@ class Crew:
 
     # the tool's actions -----------------------------------------------------------------------
 
+    def _titled(self, main: str, title: str) -> Session | None:
+        """Its session with this title, the last active when there are several."""
+        wanted = " ".join(title.split()).casefold()
+        for member in self.store.members(main):
+            session = self.store.get_session(member.id)
+            if session is not None and " ".join(session.title.split()).casefold() == wanted:
+                return session
+        return None
+
     def _mine(self, main: str, ref: str) -> Session | ToolResult:
-        """The session ``ref`` names when this orchestrator made it, else why not."""
-        session = self.store.resolve_session(ref)
+        """The session ``ref`` names (its id or its title) when this orchestrator made it, else
+        why not."""
+        session = self._titled(main, ref) or self.store.resolve_session(ref)
         if session is None:
             return self._unknown(main, ref)
         if self.main_of(session.id) != main:
@@ -276,6 +289,11 @@ class Crew:
             folder = base / folder
         if not folder.is_dir():
             return ToolResult(f"cwd: {folder} is not a folder.", is_error=True)
+        twin = self._titled(main, title[:200])
+        if twin is not None:
+            state = self._state_word(self.states(main)[twin.id])
+            text = t("orchestration.same_title", title=twin.title, id=twin.id, state=state)
+            return ToolResult(text, is_error=True)
         profile = config.profile if agent_id == DEFAULT_AGENT else agent_id
         session = self.store.create_session(model=chosen, cwd=str(folder), profile=profile)
         self.store.set_title(session.id, title[:200])
@@ -357,7 +375,7 @@ class Crew:
         return ToolResult(t("orchestration.sent", title=session.title, id=session.id))
 
     def read(self, main: str, ref: str, last: int = 1) -> ToolResult:
-        session = self.store.resolve_session(ref)
+        session = self._titled(main, ref) or self.store.resolve_session(ref)
         if session is None:
             return self._unknown(main, ref)
         entry = self.entry(session)
@@ -408,6 +426,33 @@ class Crew:
         if len(members) > LISTED:
             lines.append(f"... and {len(members) - LISTED} more, older")
         return "\n".join(lines)
+
+    def crew_note(self, main: str) -> str:
+        """Its sessions with what it gave each, for every message it gets: it sees which one
+        knows the work without having to ask. Only its own words and titles, never an answer (that
+        may carry outside content)."""
+        members = self.store.members(main)
+        if not members:
+            return t("orchestration.crew_none")
+        states = self.states(main)
+        members.sort(key=lambda m: states[m.id] == RESOLVED)  # the last active first in each
+        lines = []
+        for member in members[:CREW_LISTED]:
+            session = self.store.get_session(member.id)
+            if session is None:
+                continue
+            agent = self.runtime.config.agent(session.profile)
+            who = "" if agent.id == DEFAULT_AGENT else f"{agent.name} · "
+            tasks = self.store.sent_by_main(session.id, CREW_TASKS)
+            given = "; ".join(_line(text, TASK_CHARS) for text in tasks)
+            lines.append(
+                f'- {session.id} "{session.title}" · {self._state_word(states[member.id])} · '
+                f"{who}{session.model} · {session.cwd} · {_when(session.updated_at)}"
+                + (f" · you gave it: {given}" if given else "")
+            )
+        if len(members) > CREW_LISTED:
+            lines.append(t("orchestration.crew_more", count=len(members) - CREW_LISTED))
+        return t("orchestration.crew", lines="\n".join(lines))
 
     async def halt(self, session_id: str) -> tuple[bool, int]:
         """Stop what runs in a session (its turn, then its background subagents), and drop what
