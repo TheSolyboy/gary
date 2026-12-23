@@ -36,8 +36,8 @@ from gary.tools.suggest import SUGGEST
 log = logging.getLogger(__name__)
 
 # The orchestrator's tools (docs/design/orchestrator.md): only what orchestrating needs. No
-# terminal, file writing, browser, computer, web fetch, MCP or delegate: it does no work itself,
-# it starts sessions with the sessions tool and talks to the agents there.
+# terminal, files, browser, computer, web, MCP or delegate: it does no work itself, not even
+# reading. It starts sessions with the sessions tool and talks to the agents there.
 ORCHESTRATOR_TOOLS = (
     "jobs",
     "todo",
@@ -45,7 +45,6 @@ ORCHESTRATOR_TOOLS = (
     "clarify",
     "suggest",
     "send_file",
-    "read_file",
 )
 
 

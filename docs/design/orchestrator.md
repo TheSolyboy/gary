@@ -42,9 +42,9 @@ orchestrator, or of one of its sessions, is an ordinary chat without those parts
 
 ## Its tools
 
-`sessions`, `jobs`, `todo`, `memory_recall`, `clarify`, `suggest`, `send_file` and `read_file` (what a
-session made). No terminal, file writing, browser, computer, web, MCP or `delegate`: those are for the
-agents in the sessions. The list is `ORCHESTRATOR_TOOLS` in `gary/runtime.py`, cut by `[agents.gary]
+`sessions`, `jobs`, `todo`, `memory_recall`, `clarify`, `suggest` and `send_file` (to show the owner what
+a session made). No terminal, browser, computer, web, MCP or `delegate`, and no files, not even to read
+one: those are for the agents in the sessions, and it asks one of them. The list is `ORCHESTRATOR_TOOLS` in `gary/runtime.py`, cut by `[agents.gary]
 tools` when that is set. Plain questions it answers from what it knows. Everything else goes to a
 session, and when several work in one git repository at once it tells each to use a worktree of its own.
 

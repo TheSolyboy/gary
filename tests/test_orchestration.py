@@ -148,7 +148,8 @@ def test_the_orchestrator_has_no_working_tools(api, provider):
     run_turn(api, main, "hello")
     tools = {t["name"] for t in provider.requests[-1]["tools"]}
     assert "sessions" in tools and "jobs" in tools and "todo" in tools
-    assert not tools & WORK_TOOLS and not any(n.startswith("mcp_") for n in tools)
+    assert not tools & {*WORK_TOOLS, "read_file", "search_files"}  # it does not even read
+    assert not any(n.startswith("mcp_") for n in tools)
     assert tools <= {*ORCHESTRATOR_TOOLS, "sessions"}  # only what orchestrating needs
     system = str(provider.requests[-1]["system"])
     assert MAIN in system and "You do no work yourself" in system
