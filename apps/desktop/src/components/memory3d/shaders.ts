@@ -103,7 +103,10 @@ void main() {
   vGlow = mix(uGlow, 1.0, solid);
   vCore = core * uPixel * 2.0 / max(px, 0.001);
   vSolid = solid;
-  gl_PointSize = aState > 2.5 ? 0.0 : clamp(px, 0.0, 260.0);
+  // one that gives no light (right at the lens, or lost in the dark) is not drawn: inside a whole
+  // bank those were hundreds of the largest squares on the screen, all of them empty
+  bool drawn = aState < 2.5 && (alpha > 0.004 || uMinPx > 0.0);
+  gl_PointSize = drawn ? clamp(px, 0.0, 220.0) : 0.0;
   vColor = col;
   vAlpha = alpha;
   vHot = clamp((aBright - 0.4) / 0.6 + aRecent * 0.3, 0.0, 1.0);
@@ -260,6 +263,10 @@ void main() {
   vEnd = corner.x < 0.5 ? aFromColor : aToColor;
   if (uFront > 0.5) at.z = -0.98 * at.w;
   gl_Position = at;
+  // too faint to see from end to end: no pixels for it
+  float ends = max(aAlpha.x, aAlpha.y) * uLineGain;
+  float nearest = 1.0 - smoothstep(uFogNear, uFogFar, min(-va.z, -vb.z));
+  if (ends * max(mix(uFogFloor * 0.15, 1.0, nearest * nearest), uKeep) < 0.004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 
 export const LINE_FRAGMENT = /* glsl */ `
