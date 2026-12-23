@@ -25,6 +25,7 @@ const VIEW: View = {
   on: true,
   server: "http://gary.test",
   name: "desk",
+  mode: "ask",
   rules: { folders: [{ path: "/code", write: false }], commands: ["git status"], remote_answers: false },
   questions: [],
   running: [],
@@ -44,6 +45,7 @@ const QUESTION: Question = {
   why: "the command is not on the list",
   chat: "Fix it",
   remember: { command: "npm test" },
+  here: false,
   until: Math.floor(Date.now() / 1000) + 600,
 };
 
@@ -55,6 +57,7 @@ function fake(view: Partial<View>) {
     unpair: vi.fn(none),
     on: vi.fn(none),
     rules: vi.fn(none),
+    mode: vi.fn(none),
     answer: vi.fn(none),
     stop: vi.fn(none),
     pickFolder: vi.fn(() => Promise.resolve<string | null>("/papers")),
@@ -119,6 +122,48 @@ describe("the window of PC control", () => {
     expect(shell.rules).toHaveBeenLastCalledWith({ ...VIEW.rules, remote_answers: true });
     fireEvent.click(screen.getByLabelText("Remove git status"));
     expect(shell.rules).toHaveBeenLastCalledWith({ ...VIEW.rules, commands: [] });
+  });
+
+  it("goes to Auto and back with one choice", async () => {
+    const shell = await open();
+    fireEvent.click(screen.getByRole("radio", { name: /^Auto/ }));
+    expect(shell.mode).toHaveBeenLastCalledWith("auto");
+    cleanup();
+    const auto = await open({ mode: "auto" });
+    expect((screen.getByRole("radio", { name: /^Auto/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByTestId("skipped")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /^Ask/ }));
+    expect(auto.mode).toHaveBeenLastCalledWith("ask");
+  });
+
+  it("skips permissions only after a warning and a hold", async () => {
+    const shell = await open();
+    const skip = () => screen.getByRole("radio", { name: /^Dangerously/ });
+    fireEvent.click(skip());
+    expect(screen.getByTestId("skip-warning")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("skip"), { detail: 1 });
+    await pass(2000);
+    expect(shell.mode).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(screen.queryByTestId("skip-warning")).toBeNull();
+    fireEvent.click(skip());
+    fireEvent.pointerDown(screen.getByTestId("skip"), { button: 0, pointerId: 1 });
+    await pass(2000);
+    expect(shell.mode).toHaveBeenCalledTimes(1);
+    expect(shell.mode).toHaveBeenCalledWith("skip");
+  });
+
+  it("says so for as long as they are skipped", async () => {
+    const shell = await open({ mode: "skip" });
+    expect(screen.getByTestId("skipped").textContent).toContain("Permissions are skipped");
+    expect(screen.queryByTestId("skip-warning")).toBeNull();
+    fireEvent.click(screen.getByText("Go back to asking"));
+    expect(shell.mode).toHaveBeenLastCalledWith("ask");
+  });
+
+  it("has no mode to choose before it is paired", async () => {
+    await open({ link: { state: "unpaired" }, on: false });
+    expect(screen.queryByTestId("mode")).toBeNull();
   });
 
   it("pairs with the Gary the app is connected to and shows the code", async () => {

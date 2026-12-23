@@ -30,13 +30,19 @@ What Gary protects, and what it doesn't. The design is in
   browser: they are in the container's profile volume, and the ones that last only as long as the
   browser are kept in the memory of the process that drives it, never on disk or in a chat.
 - **Your PCs.** A PC you pair ([docs/design/pc.md](design/pc.md)) decides itself what Gary may do on
-  it. Its lists are kept there, and what they don't cover waits for a yes at that PC. Gary, his
-  token or his server cannot change that.
+  it. The mode and the lists are kept there and can only be changed there, not by Gary, his token or
+  his server. In **Ask**, the default, what the lists don't cover waits for a yes at that PC.
 
 ## What is not protected
 
 - **The model can still be persuaded.** The limits are on what it can do, not on what it
   believes.
+- **A PC in Auto, or with permissions skipped.** Auto lets commands and files through and asks when
+  something plainly touches keys or passwords, wipes a disk or the home folder, or touches Gary's own
+  settings there. It reads the command's text, so a script or a command written another way gets past
+  it: it guards against accidents, not against someone who has talked the model into something.
+  *Dangerously skip permissions* asks about nothing, and whoever controls your Gary server then
+  controls that PC.
 - **Ordinary commands can still leak your other files.** A command that doesn't hit an approval
   rule, before any outside content is in the turn, runs without a check, and the network is
   open. Gary's own secrets are out of its reach; `~/.ssh`, browser profiles and other projects

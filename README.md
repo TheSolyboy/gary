@@ -124,7 +124,7 @@ through the trust check first.
 
 Pair a PC from the desktop app and Gary can run commands and read and write files there. The rules
 live on that PC: list the commands and folders he may use without asking, and everything else waits
-for your yes at the PC. [How it works](docs/design/pc.md).
+for your yes at the PC. Or choose Auto there, and be asked about little more than keys and passwords. [How it works](docs/design/pc.md).
 
 <img align="right" width="120" src="docs/readme/quiff/idle.gif" alt="Quiff">
 

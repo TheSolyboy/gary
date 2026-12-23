@@ -8,6 +8,7 @@ export const shell: Shell = {
   unpair: () => invoke("pc_unpair"),
   on: (on) => invoke("pc_on", { on }),
   rules: (rules) => invoke("pc_rules", { rules }),
+  mode: (mode) => invoke("pc_set_mode", { mode }),
   answer: (id, yes, always) => invoke("pc_answer", { id, yes, always }),
   stop: () => invoke("pc_stop"),
   pickFolder: () => invoke<string | null>("pc_pick_folder"),

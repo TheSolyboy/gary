@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { HoldButton } from "../components/HoldButton";
 import {
+  MODES,
   SYSTEM_NAMES,
   howLabel,
   minutesLeft,
@@ -14,6 +15,7 @@ import {
   rememberLabel,
   stateLine,
   toolLabel,
+  type Mode,
   type Question,
   type Rules,
   type Shell,
@@ -76,6 +78,18 @@ export function PcWindow({ shell }: { shell: Shell }) {
         </p>
       )}
 
+      {paired && view.mode === "skip" && (
+        <section className="skipped" role="status" data-testid="skipped">
+          <h2>Permissions are skipped</h2>
+          <p>
+            {view.on
+              ? "Gary can do anything you can on this PC, and nothing is asked about."
+              : "PC control is off. When it is on, nothing is asked about."}
+          </p>
+          <button onClick={() => act(shell.mode("ask"))}>Go back to asking</button>
+        </section>
+      )}
+
       {!paired && <Pair view={view} onPair={(name) => act(shell.pair(name))} />}
       {view.link.state === "pairing" && (
         <section>
@@ -109,6 +123,8 @@ export function PcWindow({ shell }: { shell: Shell }) {
         </section>
       )}
 
+      {paired && view.link.state !== "pairing" && <ModeSection mode={view.mode} onMode={(mode) => act(shell.mode(mode))} />}
+
       <RulesSection view={view} shell={shell} onSave={(rules) => act(shell.rules(rules))} onError={setError} />
 
       <section>
@@ -134,7 +150,8 @@ export function PcWindow({ shell }: { shell: Shell }) {
         <section>
           <h2>Unpair</h2>
           <p>
-            This PC is paired with the Gary at <span className="mono">{view.server}</span>. Unpairing keeps the rules.
+            This PC is paired with the Gary at <span className="mono">{view.server}</span>. Unpairing keeps the
+            lists and sets the mode back to Ask.
           </p>
           <button onClick={() => act(shell.unpair())}>Unpair this PC</button>
         </section>
@@ -162,7 +179,8 @@ function Pair({ view, onPair }: { view: View; onPair: (name: string) => void }) 
       <h2>Let Gary use this PC</h2>
       <p>
         Once paired, Gary can run commands here and read and write files, as you. What is on the lists below runs
-        without asking. Everything else is asked about in this window, and nothing happens until you say yes.
+        without asking. Everything else is asked about in this window, and nothing happens until you say yes. Once it
+        is paired you can choose here to be asked less.
       </p>
       {view.gary ? (
         <form onSubmit={submit}>
@@ -220,11 +238,51 @@ function Ask({ question, onAnswer }: { question: Question; onAnswer: (yes: boole
           {rememberLabel(question.remember)}
         </label>
       )}
+      {question.here && <p>Only this window can answer it.</p>}
       <div className="buttons">
         <button onClick={() => !settled() && onAnswer(false, false)}>No</button>
         <HoldButton label="Hold to allow" doneLabel="Allowed" accept={settled} onDone={() => onAnswer(true, always)} testId="allow" />
         <span>{minutesLeft(question.until, now)}</span>
       </div>
+    </section>
+  );
+}
+
+function ModeSection({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => void }) {
+  // skipping everything takes a second, slower step
+  const [warned, setWarned] = useState(false);
+  const pick = (next: Mode) => {
+    setWarned(next === "skip" && mode !== "skip");
+    if (next !== "skip" && next !== mode) onMode(next);
+  };
+  const shown = warned && mode !== "skip" ? "skip" : mode;
+  return (
+    <section data-testid="mode">
+      <h2 id="mode-title">Permissions</h2>
+      <div role="radiogroup" aria-labelledby="mode-title">
+        {MODES.map((item) => (
+          <label key={item.mode} className="mode">
+            <input type="radio" name="mode" checked={shown === item.mode} onChange={() => pick(item.mode)} />
+            <span>
+              <strong>{item.name}</strong>
+              {item.text}
+            </span>
+          </label>
+        ))}
+      </div>
+      {shown === "skip" && mode !== "skip" && (
+        <div className="warn" role="alert" data-testid="skip-warning">
+          <p>
+            Gary will be able to read your passwords and keys, delete everything and change his own permissions here, without
+            a question. So will anyone who talks him into something, on a web page or in a file, and anyone who gets into your
+            Gary server. It stays on until you turn it off.
+          </p>
+          <div className="buttons">
+            <button onClick={() => setWarned(false)}>Cancel</button>
+            <HoldButton label="Hold to skip permissions" doneLabel="Skipped" onDone={() => onMode("skip")} testId="skip" />
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -262,6 +320,9 @@ function RulesSection({
   return (
     <section data-testid="rules">
       <h2>What he may do without asking</h2>
+      {view.mode !== "ask" && (
+        <p>{view.mode === "auto" ? "These also run in Auto, and more does." : "These do not matter while permissions are skipped."}</p>
+      )}
       <h3>Folders</h3>
       <p>He reads files in these folders, and writes in them where you allow it. Files that look like keys or passwords are asked about all the same.</p>
       <ul>
@@ -323,7 +384,7 @@ function RulesSection({
       <div className="row">
         <p>
           {rules.remote_answers
-            ? "A yes in the Gary app on your phone or in a browser counts here too. Whoever has Gary's token can then say yes."
+            ? "A yes in the Gary app on your phone or in a browser counts here too, except about Gary's own settings on this PC. Whoever has Gary's token can then say yes."
             : "Only this window can say yes."}
         </p>
         <Toggle label="Answers from your other apps" on={rules.remote_answers} onChange={(on) => save({ remote_answers: on })} />

@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useGary } from "../lib/context";
 import { part } from "../lib/parts";
-import { confirmPc, listPcs, makeDefault, openPcWindow, pcLine, removePc, type PcState } from "../lib/pcs";
+import { confirmPc, listPcs, makeDefault, openPcWindow, pcLine, removePc, thisPcMode, PC_MODES, type PcMode, type PcState } from "../lib/pcs";
 import { isTauri } from "../lib/settings";
 import { Icon } from "./Icons";
 
@@ -13,16 +13,19 @@ const EVERY_MS = 3000;
 export function PcSettings() {
   const { client } = useGary();
   const [state, setState] = useState<PcState | null>(null);
+  const [mode, setMode] = useState<PcMode | null>(null);
   const [problem, setProblem] = useState("");
 
   useEffect(() => {
     let over = false;
     // a PC that asks to be paired, or comes online, shows up while the page is open
-    const read = () =>
-      listPcs(client).then(
+    const read = () => {
+      void thisPcMode().then((next) => !over && setMode(next));
+      return listPcs(client).then(
         (next) => !over && setState(next),
         (error: Error) => !over && setProblem(error.message),
       );
+    };
     void read();
     const timer = window.setInterval(() => void read(), EVERY_MS);
     return () => {
@@ -40,8 +43,8 @@ export function PcSettings() {
     <section {...part("card")} className="glass" id="set-pcs" data-testid="settings-pcs">
       <h2>PCs</h2>
       <p>
-        Gary can run commands and read and write files on your own PCs. Each PC decides what he may do without asking,
-        and asks you there about the rest.
+        Gary can run commands and read and write files on your own PCs. How much he asks about is set on each PC, in the
+        Gary app there.
       </p>
       {problem && (
         <p className="fine err" role="alert">
@@ -79,6 +82,11 @@ export function PcSettings() {
         </ul>
       )}
       {state && state.nodes.length === 0 && state.pairing.length === 0 && <p className="fine">No PC is paired.</p>}
+      {mode && (
+        <p className={mode === "skip" ? "fine err" : "fine"} data-testid="pcs-mode">
+          {PC_MODES[mode]}
+        </p>
+      )}
       {isTauri() ? (
         <div className="btns">
           <button

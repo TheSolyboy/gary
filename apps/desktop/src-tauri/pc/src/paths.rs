@@ -124,12 +124,12 @@ pub fn inside_any_case(path: &Path, folder: &Path) -> bool {
     low(path).starts_with(&low(folder))
 }
 
-const SECRET: &[&str] = &[
+pub(crate) const SECRET: &[&str] = &[
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".gary", ".password-store", "keychains",
     ".netrc", "_netrc", ".git-credentials", ".npmrc", ".pypirc", ".pgpass", "login data", "cookies",
     "logins.json", "key4.db", "gcloud",
 ];
-const SECRET_ENDS: &[&str] = &[".pem", ".key", ".p12", ".pfx", ".kdbx", ".ppk", ".keystore", ".jks"];
+pub(crate) const SECRET_ENDS: &[&str] = &[".pem", ".key", ".p12", ".pfx", ".kdbx", ".ppk", ".keystore", ".jks"];
 /// Files that run by themselves later: a hook, a shell's or an editor's start file.
 const STARTS: &[&str] = &[
     ".git", ".husky", ".vscode", ".idea", ".envrc", ".bashrc", ".bash_profile", ".bash_login", ".profile",

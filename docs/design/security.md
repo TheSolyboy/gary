@@ -84,6 +84,10 @@ the kernel.
 - **A checker is a model**: it can be wrong in both directions. The server only verifies that what
   it cites exists and that the terms it paired match; whether the cited words *cover* the action
   is its judgement. Every decision is in the trust log.
+- **The owner's PCs have modes of their own** (docs/design/pc.md). The PC decides, and the server can
+  neither see nor raise the mode. But in Auto the PC only reads a command for what it plainly touches,
+  which a persuaded model can write around, and with permissions skipped it asks about nothing: then
+  a persuaded model, or a daemon that is taken over, has that PC as its user has it.
 - **Read-only claims are trusted**: an MCP server that marks a sending tool `readOnlyHint` skips
   the check. That is T4; the owner chooses which MCP servers to connect.
 - **Skills (T5)** are trusted text the owner installed. They are not wrapped as data.

@@ -5,6 +5,9 @@ export interface Folder {
   write: boolean;
 }
 
+/** How much is asked about (gary-pc's `Mode`). */
+export type Mode = "ask" | "auto" | "skip";
+
 export interface Rules {
   folders: Folder[];
   commands: string[];
@@ -24,6 +27,8 @@ export interface Question {
   why: string;
   chat: string;
   remember: Remember | null;
+  /** No other app can answer it. */
+  here: boolean;
   until: number;
 }
 
@@ -46,6 +51,7 @@ export interface View {
   on: boolean;
   server: string;
   name: string;
+  mode: Mode;
   rules: Rules;
   questions: Question[];
   running: { what: string; chat: string }[];
@@ -62,6 +68,7 @@ export interface Shell {
   unpair(): Promise<void>;
   on(on: boolean): Promise<void>;
   rules(rules: Rules): Promise<void>;
+  mode(mode: Mode): Promise<void>;
   answer(id: string, yes: boolean, always: boolean): Promise<void>;
   stop(): Promise<void>;
   pickFolder(): Promise<string | null>;
@@ -70,6 +77,19 @@ export interface Shell {
 }
 
 export const SYSTEM_NAMES = { windows: "Windows PC", macos: "Mac", linux: "Linux PC" } as const;
+
+export const MODES: { mode: Mode; name: string; text: string }[] = [
+  { mode: "ask", name: "Ask", text: "What is on the lists below runs. Everything else waits for your yes." },
+  {
+    mode: "auto",
+    name: "Auto",
+    text:
+      "Commands and files go straight through. He asks when something plainly touches keys or saved passwords, can wipe " +
+      "a disk, your home folder or the system, or touches Gary's own settings here. This reads what a command says. A " +
+      "script or a command written another way can get past it, so it guards against accidents, not against someone who means harm.",
+  },
+  { mode: "skip", name: "Dangerously skip permissions", text: "Nothing is asked about, whatever it is." },
+];
 
 export function stateLine(view: View): string {
   switch (view.link.state) {
@@ -109,6 +129,8 @@ export function rememberLabel(remember: Remember): string {
 
 const HOW: Record<string, string> = {
   list: "on the list",
+  auto: "auto",
+  skip: "permissions skipped",
   yes: "you said yes",
   no: "you said no",
   "app-yes": "yes from another app",
@@ -120,7 +142,7 @@ const HOW: Record<string, string> = {
 
 export function howLabel(entry: LogEntry): string {
   const how = HOW[entry.how] ?? entry.how;
-  const done = ["list", "yes", "app-yes"].includes(entry.how);
+  const done = ["list", "auto", "skip", "yes", "app-yes"].includes(entry.how);
   return done && entry.failed ? `${how}, failed` : how;
 }
 

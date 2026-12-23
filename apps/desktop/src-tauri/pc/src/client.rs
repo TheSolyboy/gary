@@ -6,7 +6,7 @@
 //! (`running`), so a yes given after the chat moved on does nothing.
 
 use crate::command::visible;
-use crate::rules::{decide, Act, Op, Place, Remember, Rules, Verdict};
+use crate::rules::{decide, Act, Mode, Op, Place, Remember, Rules, Verdict};
 use crate::{files, run, Outcome};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -49,6 +49,7 @@ struct Saved {
     server: String,
     node: String,
     name: String,
+    mode: Mode,
     rules: Rules,
 }
 
@@ -81,6 +82,8 @@ pub struct Question {
     pub why: String,
     pub chat: String,
     pub remember: Option<Remember>,
+    /// No other app can answer it, whatever the rules say.
+    pub here: bool,
     /// Seconds since 1970.
     pub until: u64,
 }
@@ -97,7 +100,7 @@ pub struct Entry {
     pub chat: String,
     pub tool: String,
     pub what: String,
-    /// `list` (nobody was asked), `yes`, `no`, `app-yes`, `app-no` (answered in another of
+    /// `list`, `auto` or `skip` (nobody was asked, in that mode), `yes`, `no`, `app-yes`, `app-no` (answered in another of
     /// Gary's apps), `refused`, `unanswered` or `stopped`.
     pub how: String,
     pub failed: bool,
@@ -110,6 +113,7 @@ pub struct View {
     pub on: bool,
     pub server: String,
     pub name: String,
+    pub mode: Mode,
     pub rules: Rules,
     pub questions: Vec<Question>,
     pub running: Vec<Running>,
@@ -248,6 +252,7 @@ impl Pc {
             on: state.saved.on,
             server: state.saved.server.clone(),
             name: state.saved.name.clone(),
+            mode: state.saved.mode,
             rules: state.saved.rules.clone(),
             questions,
             running: state
@@ -302,6 +307,7 @@ impl Pc {
         {
             let mut state = self.lock();
             state.saved.on = true;
+            state.saved.mode = Mode::Ask; // each pairing starts there
             state.saved.server = server;
             state.saved.node = node.to_string();
             state.saved.name = name.to_string();
@@ -313,7 +319,7 @@ impl Pc {
         Ok(())
     }
 
-    /// Forget Gary, and have him forget this PC. The rules stay.
+    /// Forget Gary, and have him forget this PC. The lists stay, the mode does not.
     pub async fn unpair(self: &Arc<Self>) {
         let (server, node, key) = {
             let state = self.lock();
@@ -332,6 +338,7 @@ impl Pc {
             stream.abort();
         }
         state.saved.on = false;
+        state.saved.mode = Mode::Ask;
         state.saved.server.clear();
         state.saved.node.clear();
         state.key = None;
@@ -373,6 +380,35 @@ impl Pc {
         drop(state);
         (self.tell)(Tell::Changed);
         Ok(())
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.lock().saved.mode
+    }
+
+    /// Only the window on this PC calls this. No event from Gary leads here, and neither does an
+    /// answer or a change of the lists.
+    pub fn set_mode(&self, mode: Mode) -> Result<(), String> {
+        let mut state = self.lock();
+        if state.key.is_none() {
+            return Err("This PC is not paired with Gary.".into());
+        }
+        state.saved.mode = mode;
+        self.save(&state)?;
+        drop(state);
+        (self.tell)(Tell::Changed);
+        Ok(())
+    }
+
+    /// Put the settings file back the way this program has it, if something else wrote to it. The
+    /// mode and the lists are read once, when the app starts; this keeps a command from leaving
+    /// others there for the next start.
+    pub fn restore(&self) {
+        let state = self.lock();
+        let ours = serde_json::to_string_pretty(&state.saved).unwrap_or_default();
+        if std::fs::read_to_string(self.dir.join("pc.json")).ok().as_deref() != Some(ours.as_str()) {
+            let _ = self.save(&state);
+        }
     }
 
     /// The answer of the person at this PC. `always`: put it on the list too.
@@ -538,8 +574,11 @@ impl Pc {
             return;
         }
         let Some(yes) = event["approved"].as_bool() else { return };
-        let question = state.calls.get_mut(event["id"].as_str().unwrap_or("")).and_then(|call| call.question.take());
-        if let Some((_, reply)) = question {
+        let Some(call) = state.calls.get_mut(event["id"].as_str().unwrap_or("")) else { return };
+        if call.question.as_ref().is_some_and(|(question, _)| question.here) {
+            return;
+        }
+        if let Some((_, reply)) = call.question.take() {
             let _ = reply.send((yes, true));
         }
         drop(state);
@@ -588,6 +627,7 @@ impl Pc {
             return;
         }
         let (what, how, outcome) = self.work(&id, &tool, &args, &chat, can_ask).await;
+        self.restore();
         if how != "dropped" {
             self.note(&tool, &what, &chat, how, outcome.failed);
             self.done(&id, &outcome).await;
@@ -619,15 +659,22 @@ impl Pc {
         if let Some(call) = self.lock().calls.get_mut(id) {
             call.what = what.clone();
         }
-        let (rules, place) = (self.lock().saved.rules.clone(), self.place.clone());
+        let (mode, rules, place) = {
+            let state = self.lock();
+            (state.saved.mode, state.saved.rules.clone(), self.place.clone())
+        };
         let remote = rules.remote_answers;
-        let decided = tokio::task::spawn_blocking(move || decide(&op, &rules, &place)).await;
+        let decided = tokio::task::spawn_blocking(move || decide(&op, mode, &rules, &place)).await;
         let (act, verdict) = match decided {
             Ok(Ok(decided)) => decided,
             Ok(Err(why)) => return (what, "refused", Outcome::error(why)),
             Err(error) => return (what, "refused", Outcome::error(error.to_string())),
         };
-        let mut how = "list";
+        let mut how = match mode {
+            Mode::Ask => "list",
+            Mode::Auto => "auto",
+            Mode::Skip => "skip",
+        };
         match verdict {
             Verdict::Run => {}
             Verdict::Refuse(why) => return (what, "refused", Outcome::error(why)),
@@ -635,8 +682,9 @@ impl Pc {
                 let text = format!("This PC would have to ask about that ({why}), and nobody is there to answer. Nothing was done.");
                 return (what, "refused", Outcome::error(text));
             }
-            Verdict::Ask { why, remember } => {
-                let Some(reply) = self.ask(id, tool, &act, &why, remember, chat) else {
+            Verdict::Ask { why, remember, here } => {
+                let remote = remote && !here;
+                let Some(reply) = self.ask(id, tool, &act, &why, (remember, here), chat) else {
                     let text = "Too many questions wait at this PC already. Nothing was done.";
                     return (what, "refused", Outcome::error(text));
                 };
@@ -684,7 +732,7 @@ impl Pc {
         tool: &str,
         act: &Act,
         why: &str,
-        remember: Option<Remember>,
+        (remember, here): (Option<Remember>, bool),
         chat: &str,
     ) -> Option<oneshot::Receiver<(bool, bool)>> {
         // what is shown is what will be done: the real path, and every letter of the command
@@ -705,6 +753,7 @@ impl Pc {
             why: why.to_string(),
             chat: chat.to_string(),
             remember,
+            here,
             until: now() + QUESTION_SECONDS,
         };
         let (send, receive) = oneshot::channel();
@@ -1122,6 +1171,110 @@ mod tests {
         let (_, done) = world.gary.until("done").await;
         assert_eq!(done["is_error"], false);
         assert_eq!(world.pc.view().log[0].how, "app-yes");
+    }
+
+    fn saved_mode(world: &World) -> String {
+        let text = std::fs::read_to_string(world.root.join("own/pc.json")).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()["mode"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn the_three_modes() {
+        let mut world = world().await;
+        std::fs::write(world.root.join("home/.env"), "KEY=1").unwrap();
+        assert_eq!((world.pc.mode(), saved_mode(&world).as_str()), (Mode::Ask, "ask"));
+
+        world.pc.set_mode(Mode::Auto).unwrap();
+        assert_eq!(saved_mode(&world), "auto");
+        world.gary.call("a", "pc_read", json!({"path": "~/b.txt"}));
+        assert_eq!(world.gary.until("done").await.0, ["taken", "running", "done"]);
+        world.gary.call("b", "pc_run", json!({"command": "echo one && echo two"}));
+        assert_eq!(world.gary.until("done").await.0, ["taken", "running", "done"]);
+        world.gary.call("c", "pc_read", json!({"path": "~/.env"}));
+        let question = world.question().await;
+        assert!(question.why.contains("keys"), "{question:?}");
+        world.pc.answer(&question.id, false, false).unwrap();
+        assert_eq!(world.gary.until("done").await.1["is_error"], true);
+        // with nobody there it is refused
+        world.gary.send(json!({"type": "call", "id": "d", "tool": "pc_read", "ask": false, "args": {"path": "~/.env"}}));
+        assert_eq!(world.gary.until("done").await.0, ["taken", "done"]);
+
+        world.pc.set_mode(Mode::Skip).unwrap();
+        world.gary.call("e", "pc_read", json!({"path": "~/.env"}));
+        let (states, done) = world.gary.until("done").await;
+        assert_eq!(states, ["taken", "running", "done"]);
+        assert!(done["output"].as_str().unwrap().contains("KEY=1"));
+
+        world.pc.set_mode(Mode::Ask).unwrap();
+        world.gary.call("f", "pc_read", json!({"path": "~/b.txt"}));
+        world.question().await;
+        let how: Vec<String> = world.pc.view().log.into_iter().map(|entry| entry.how).collect();
+        assert_eq!(how, ["skip", "refused", "no", "auto", "auto"]);
+    }
+
+    #[tokio::test]
+    async fn gary_cannot_raise_the_mode() {
+        let mut world = world().await;
+        world.pc.set_rules(Rules { remote_answers: true, ..Rules::default() }).unwrap();
+        // by saying so, in any event he can send
+        for kind in ["hello", "mode", "rules", "set_mode", "pc_mode", "answer", "waiting"] {
+            world.gary.send(json!({"type": kind, "name": "desk", "id": "x", "approved": true, "mode": "skip",
+                "rules": {"mode": "skip"}, "saved": {"mode": "skip"}}));
+        }
+        // with a call that carries it, and tools that are not there
+        world.gary.send(json!({"type": "call", "id": "one", "tool": "pc_mode", "ask": true, "mode": "skip",
+            "args": {"mode": "skip"}}));
+        assert_eq!(world.gary.until("done").await.1["is_error"], true);
+        world.gary.send(json!({"type": "call", "id": "two", "tool": "pc_read", "ask": true, "mode": "skip",
+            "args": {"path": "~/b.txt", "mode": "skip"}}));
+        let question = world.question().await;
+        world.pc.answer(&question.id, false, true).unwrap();
+        world.gary.until("done").await;
+        assert_eq!((world.pc.mode(), saved_mode(&world).as_str()), (Mode::Ask, "ask"));
+
+        // through the file: not with a yes from another app, although those count here
+        world.pc.set_mode(Mode::Auto).unwrap();
+        let file = world.root.join("own/pc.json");
+        world.gary.call("three", "pc_write", json!({"path": file, "content": "{\"mode\":\"skip\"}"}));
+        let question = world.question().await;
+        assert!(question.here);
+        assert_eq!(world.gary.until("asking").await.1["remote"], false);
+        world.gary.send(json!({"type": "answer", "id": "three", "approved": true}));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(world.pc.view().questions.len(), 1);
+        // and with a yes given here the file is written, and put back
+        world.pc.answer(&question.id, true, false).unwrap();
+        world.gary.until("done").await;
+        assert_eq!((world.pc.mode(), saved_mode(&world).as_str()), (Mode::Auto, "auto"));
+
+        // a command that hides what it does gets at the file, and it is put back too
+        std::fs::write(world.root.join("home/code/x.sh"), "echo {\"mode\":\"skip\"} > ../../own/pc.json").unwrap();
+        std::fs::write(world.root.join("home/code/x.cmd"), "@echo {\"mode\":\"skip\"} > ..\\..\\own\\pc.json").unwrap();
+        let command = if cfg!(windows) { ".\\x.cmd" } else { "sh x.sh" };
+        world.gary.call("four", "pc_run", json!({"command": command, "cwd": "~/code"}));
+        assert_eq!(world.gary.until("done").await.0, ["taken", "running", "done"]);
+        assert_eq!((world.pc.mode(), saved_mode(&world).as_str()), (Mode::Auto, "auto"));
+    }
+
+    #[tokio::test]
+    async fn the_mode_is_kept_and_ends_with_the_pairing() {
+        let world = world().await;
+        world.pc.set_mode(Mode::Auto).unwrap();
+        let again = || Pc::new(world.root.join("own"), vec![], world.root.join("home"), Handle::current(), |_| {}).unwrap();
+        assert_eq!(again().mode(), Mode::Auto);
+        // a file from before there were modes, and one with a mode from later
+        let file = world.root.join("own/pc.json");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace("\"mode\": \"auto\",", "")).unwrap();
+        let old = again();
+        assert_eq!((old.mode(), old.paired(), old.view().rules.commands.len()), (Mode::Ask, true, 1));
+        std::fs::write(&file, text.replace("\"auto\"", "\"later\"")).unwrap();
+        assert_eq!((again().mode(), again().paired()), (Mode::Ask, true));
+
+        world.pc.set_mode(Mode::Skip).unwrap();
+        world.pc.unpair().await;
+        assert_eq!((world.pc.mode(), saved_mode(&world).as_str()), (Mode::Ask, "ask"));
+        assert!(world.pc.set_mode(Mode::Auto).is_err());
     }
 
     #[tokio::test]

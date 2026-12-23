@@ -46,6 +46,25 @@ export async function thisPc(): Promise<string | null> {
   }
 }
 
+export type PcMode = "ask" | "auto" | "skip";
+
+export const PC_MODES: Record<PcMode, string> = {
+  ask: "Gary asks on this PC before he does what is not on its lists.",
+  auto: "This PC is in Auto: Gary rarely asks there.",
+  skip: "Permissions are skipped on this PC: Gary can do anything there without asking.",
+};
+
+/** How much this PC asks about, only to show it: the page cannot change it. */
+export async function thisPcMode(): Promise<PcMode | null> {
+  if (!isTauri()) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<PcMode | null>("pc_mode");
+  } catch {
+    return null;
+  }
+}
+
 /** Open the window with this PC's rules and questions. The page cannot reach into it. */
 export async function openPcWindow(): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");

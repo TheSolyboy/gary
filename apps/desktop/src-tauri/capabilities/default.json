@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the Gary window may do: the core APIs, the store that keeps the connection, HTTP to the gary serve the user points it at (any http or https address, since that is the user's choice), checking for and installing signed updates, restarting after one, and opening the download page, or an artifact's own sandboxed page on that gary serve, in the browser. Of PC control it may only ask which PC this is and open that window (pc.json).",
+  "description": "What the Gary window may do: the core APIs, the store that keeps the connection, HTTP to the gary serve the user points it at (any http or https address, since that is the user's choice), checking for and installing signed updates, restarting after one, and opening the download page, or an artifact's own sandboxed page on that gary serve, in the browser. Of PC control it may only ask which PC this is and which mode is on there, and open that window (pc.json).",
   "windows": [
     "main"
   ],
@@ -11,6 +11,7 @@
     "allow-update-kind",
     "allow-save-download",
     "allow-pc-node",
+    "allow-pc-mode",
     "allow-pc-open",
     "store:default",
     {

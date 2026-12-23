@@ -4,13 +4,14 @@
 //!
 //! The window is one of its own, labelled `pc`, and nothing but that window can answer a question
 //! or change a rule: the main window shows what Gary writes, themes and artifacts included, so it
-//! gets to open the `pc` window and no further. The capabilities say so, and every command here
+//! gets to open the `pc` window, to read which mode is on, and no further. The capabilities say so, and every command here
 //! checks the label again.
 
 use gary_pc::client::{Pc, Tell, View};
-use gary_pc::rules::Rules;
+use gary_pc::rules::{Mode, Rules};
 use serde::Serialize;
 use std::sync::Arc;
+use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, UserAttentionType, WebviewWindow, Window, WindowEvent};
@@ -18,7 +19,8 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_store::StoreExt;
 
 const WINDOW: &str = "pc";
-const TRAY: &str = "pc";
+/// One icon for each mode, by its id, so that a change of mode makes a new one.
+const TRAYS: [(Mode, &str); 3] = [(Mode::Ask, "pc"), (Mode::Auto, "pc-auto"), (Mode::Skip, "pc-skip")];
 
 /// None when the app's own folder cannot be used: then there is no PC control.
 pub struct Control(Option<Arc<Pc>>);
@@ -80,7 +82,7 @@ fn open(app: &AppHandle, focus: bool) -> Result<WebviewWindow, String> {
         return Ok(window);
     }
     tauri::WebviewWindowBuilder::new(app, WINDOW, tauri::WebviewUrl::App("pc.html".into()))
-        .title("Gary on this PC")
+        .title(title(control(app).map_or(Mode::Ask, |pc| pc.mode())))
         .inner_size(600.0, 760.0)
         .min_inner_size(460.0, 480.0)
         .focused(focus)
@@ -109,35 +111,82 @@ fn show_state(app: &AppHandle) {
             let _ = window.set_always_on_top(false);
         }
     }
-    let there = app.tray_by_id(TRAY).is_some();
-    if pc.on() && !there && tray_works() {
-        if let Err(error) = make_tray(app) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.set_title(title(pc.mode()));
+    }
+    let (on, mode) = (pc.on(), pc.mode());
+    let mut gone = false;
+    for (other, id) in TRAYS {
+        if !(on && other == mode) && app.tray_by_id(id).is_some() {
+            let _ = app.remove_tray_by_id(id);
+            gone = true;
+        }
+    }
+    if on && !has_tray(app) && tray_works() {
+        if let Err(error) = make_tray(app, mode) {
             eprintln!("no tray icon: {error}");
         }
-    } else if !pc.on() && there {
-        let _ = app.remove_tray_by_id(TRAY);
-        // nothing says the app runs any more, so a window that was closed comes back
-        if app.get_webview_window("main").is_some_and(|window| !window.is_visible().unwrap_or(true)) {
-            show_main(app);
-        }
+    }
+    // nothing says the app runs any more, so a window that was closed comes back
+    if gone
+        && !has_tray(app)
+        && app.get_webview_window("main").is_some_and(|window| !window.is_visible().unwrap_or(true))
+    {
+        show_main(app);
     }
 }
 
-fn make_tray(app: &AppHandle) -> tauri::Result<()> {
+fn has_tray(app: &AppHandle) -> bool {
+    TRAYS.iter().any(|(_, id)| app.tray_by_id(*id).is_some())
+}
+
+fn title(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Skip => "Gary on this PC: permissions are skipped",
+        _ => "Gary on this PC",
+    }
+}
+
+/// The app's icon with a red dot in its corner, while the permissions are skipped.
+fn warning_icon(icon: &Image<'_>) -> Image<'static> {
+    let (width, height) = (icon.width() as i64, icon.height() as i64);
+    let mut pixels = icon.rgba().to_vec();
+    let size = width.min(height) / 4;
+    for y in 0..height {
+        for x in 0..width {
+            let (right, down) = (x - (width - 1 - size), y - (height - 1 - size));
+            if right * right + down * down <= size * size {
+                let at = ((y * width + x) * 4) as usize;
+                pixels[at..at + 4].copy_from_slice(&[255, 59, 48, 255]);
+            }
+        }
+    }
+    Image::new_owned(pixels, icon.width(), icon.height())
+}
+
+fn make_tray(app: &AppHandle, mode: Mode) -> tauri::Result<()> {
+    let (tooltip, line) = match mode {
+        Mode::Ask => ("Gary can use this PC", "He asks first"),
+        Mode::Auto => ("Gary can use this PC (Auto)", "Auto: he rarely asks"),
+        Mode::Skip => ("Gary can do anything on this PC: permissions are skipped", "PERMISSIONS ARE SKIPPED"),
+    };
+    let id = TRAYS.iter().find(|(known, _)| *known == mode).map_or("pc", |(_, id)| *id);
     let menu = Menu::with_items(
         app,
         &[
             &MenuItem::with_id(app, "main", "Open Gary", true, None::<&str>)?,
             &MenuItem::with_id(app, "rules", "Gary on this PC", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "mode", line, false, None::<&str>)?,
+            &MenuItem::with_id(app, "ask", "Go back to asking first", mode != Mode::Ask, None::<&str>)?,
             &CheckMenuItem::with_id(app, "on", "PC control is on", true, true, None::<&str>)?,
             &MenuItem::with_id(app, "stop", "Stop everything he does here", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
         ],
     )?;
-    let mut tray = TrayIconBuilder::with_id(TRAY)
-        .tooltip("Gary can use this PC")
+    let mut tray = TrayIconBuilder::with_id(id)
+        .tooltip(tooltip)
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "main" => show_main(app),
@@ -150,6 +199,12 @@ fn make_tray(app: &AppHandle) -> tauri::Result<()> {
                     let _ = pc.turn(false);
                 }
             }
+            // down only: up is chosen in the window
+            "ask" => {
+                if let Some(pc) = control(app) {
+                    let _ = pc.set_mode(Mode::Ask);
+                }
+            }
             "stop" => {
                 if let Some(pc) = control(app) {
                     pc.stop_all();
@@ -159,7 +214,7 @@ fn make_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         });
     if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
+        tray = tray.icon(if mode == Mode::Skip { warning_icon(icon) } else { icon.clone() });
     }
     tray.build(app).map(|_| ())
 }
@@ -189,7 +244,7 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
         return;
     }
     let app = window.app_handle();
-    if control(app).is_some_and(|pc| pc.on()) && app.tray_by_id(TRAY).is_some() {
+    if control(app).is_some_and(|pc| pc.on()) && has_tray(app) {
         api.prevent_close();
         let _ = window.hide();
     } else if let Some(other) = app.get_webview_window(WINDOW) {
@@ -200,10 +255,12 @@ pub fn window_event(window: &Window, event: &WindowEvent) {
 pub fn run_event(app: &AppHandle, event: RunEvent) {
     match event {
         RunEvent::Exit => {
+            let Some(pc) = control(app) else { return };
             // a command he runs ends with the app; a moment for that to happen
-            if control(app).is_some_and(|pc| pc.stop_all()) {
+            if pc.stop_all() {
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
+            pc.restore();
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { has_visible_windows: false, .. } => show_main(app),
@@ -217,6 +274,13 @@ pub fn run_event(app: &AppHandle, event: RunEvent) {
 #[tauri::command]
 pub fn pc_node(control: State<'_, Control>) -> Option<String> {
     control.0.as_ref().filter(|pc| pc.on()).and_then(|pc| pc.node())
+}
+
+/// The mode, to show it; None while PC control is off. Changing it is `pc_set_mode`, which this
+/// window does not have.
+#[tauri::command]
+pub fn pc_mode(control: State<'_, Control>) -> Option<Mode> {
+    control.0.as_ref().filter(|pc| pc.on()).map(|pc| pc.mode())
 }
 
 #[tauri::command]
@@ -289,6 +353,12 @@ pub fn pc_on(window: WebviewWindow, control: State<'_, Control>, on: bool) -> Re
 pub fn pc_rules(window: WebviewWindow, control: State<'_, Control>, rules: Rules) -> Result<(), String> {
     only_pc(&window)?;
     control.pc()?.set_rules(rules)
+}
+
+#[tauri::command]
+pub fn pc_set_mode(window: WebviewWindow, control: State<'_, Control>, mode: Mode) -> Result<(), String> {
+    only_pc(&window)?;
+    control.pc()?.set_mode(mode)
 }
 
 #[tauri::command]

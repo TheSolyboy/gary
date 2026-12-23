@@ -1,10 +1,11 @@
 //! What Gary may do on this PC without anybody being asked, and the decision for each call.
 //!
 //! Two lists: folders (to read, or to write in too) and commands. Whatever they do not let
-//! through is asked about. Nothing Gary sends can change them.
+//! through is asked about in Ask mode. In Auto it runs, but for what `auto` finds, and with the
+//! permissions skipped nothing is asked about. Nothing Gary sends can change the lists or the mode.
 
 use crate::command::{self, Listed};
-use crate::paths;
+use crate::{auto, paths};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,30 @@ pub const TIMEOUT: u64 = 120;
 pub const TIMEOUT_MAX: u64 = 600;
 const CONTENT_MAX: usize = 4_000_000;
 const COMMAND_MAX: usize = 20_000;
+
+/// How much is asked about.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Everything that is not on the lists.
+    #[default]
+    Ask,
+    /// Only keys and passwords, what wipes a disk or the home folder, and Gary's own settings.
+    Auto,
+    /// Nothing at all.
+    Skip,
+}
+
+/// A mode this version does not know is Ask, and does not cost the rest of the file.
+impl<'de> Deserialize<'de> for Mode {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Mode, D::Error> {
+        Ok(match Value::deserialize(from)?.as_str() {
+            Some("auto") => Mode::Auto,
+            Some("skip") => Mode::Skip,
+            _ => Mode::Ask,
+        })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Folder {
@@ -137,7 +162,8 @@ pub enum Remember {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Run,
-    Ask { why: String, remember: Option<Remember> },
+    /// `here`: only the window on this PC can answer, whatever `remote_answers` says.
+    Ask { why: String, remember: Option<Remember>, here: bool },
     Refuse(String),
 }
 
@@ -151,11 +177,42 @@ pub struct Place {
 }
 
 fn ask(why: impl Into<String>) -> Verdict {
-    Verdict::Ask { why: why.into(), remember: None }
+    Verdict::Ask { why: why.into(), remember: None, here: false }
 }
 
 /// Decide about one call. Err: it cannot be done at all, and why.
-pub fn decide(op: &Op, rules: &Rules, place: &Place) -> Result<(Act, Verdict), String> {
+pub fn decide(op: &Op, mode: Mode, rules: &Rules, place: &Place) -> Result<(Act, Verdict), String> {
+    let (act, verdict) = by_the_lists(op, rules, place)?;
+    if verdict == Verdict::Run {
+        return Ok((act, verdict)); // what is on the lists runs in every mode
+    }
+    let found = match (mode, &act) {
+        (Mode::Skip, _) => return Ok((act, Verdict::Run)),
+        (Mode::Ask, Act::Run { command, cwd, .. }) => {
+            let here = auto::touches_own(command, cwd, place, cfg!(windows));
+            let verdict = match verdict {
+                Verdict::Ask { why, remember, .. } => Verdict::Ask { why, remember: remember.filter(|_| !here), here },
+                other => other,
+            };
+            return Ok((act, verdict));
+        }
+        (Mode::Ask, _) => return Ok((act, verdict)),
+        (Mode::Auto, Act::Run { command, cwd, .. }) => auto::about_command(command, cwd, place, cfg!(windows)),
+        (Mode::Auto, Act::Read { path, .. } | Act::Write { path, .. } | Act::List { path }) => {
+            auto::about_file(path, place)
+        }
+    };
+    let Some(auto::Why { text, own }) = found else { return Ok((act, Verdict::Run)) };
+    // an exact command can go on the list, and then it is not asked about here either
+    let remember = match verdict {
+        Verdict::Ask { remember: Some(Remember::Command(command)), .. } if !own => Some(Remember::Command(command)),
+        _ => None,
+    };
+    Ok((act, Verdict::Ask { why: text, remember, here: own }))
+}
+
+/// What the two lists say.
+fn by_the_lists(op: &Op, rules: &Rules, place: &Place) -> Result<(Act, Verdict), String> {
     match op {
         Op::Run { command, cwd, timeout } => {
             let raw = match cwd {
@@ -213,7 +270,7 @@ fn about_command(
         // "always" only where it would have been enough
         let remember = (here && command::check_entry(command, windows).is_ok())
             .then(|| Remember::Command(command.to_string()));
-        return Verdict::Ask { why: "the command is not on the list".into(), remember };
+        return Verdict::Ask { why: "the command is not on the list".into(), remember, here: false };
     };
     if !here {
         return ask("the folder it runs in is not on the list");
@@ -298,7 +355,7 @@ fn about_file(
                 .filter(|parent| !paths::inside(&home, parent) && parent.is_dir())
                 .filter(|parent| paths::sensitive(&path, &home, write).is_none() && !parent.as_os_str().is_empty())
                 .map(|parent| Remember::Folder(Folder { path: parent.to_path_buf(), write }));
-            return Ok((path, Verdict::Ask { why: why.into(), remember }));
+            return Ok((path, Verdict::Ask { why: why.into(), remember, here: false }));
         }
     };
     let verdict = match paths::sensitive(&path, &folder.path, write) {
@@ -317,6 +374,7 @@ mod tests {
         _temp: tempfile::TempDir,
         place: Place,
         rules: Rules,
+        mode: Mode,
     }
 
     /// A home with `code` (read and write), `papers` (read) and `other` (not on the list).
@@ -338,23 +396,23 @@ mod tests {
             remote_answers: false,
         };
         let place = Place { own: vec![home.join("own")], home };
-        World { _temp: temp, place, rules }
+        World { _temp: temp, place, rules, mode: Mode::Ask }
     }
 
     impl World {
         fn run(&self, command: &str, cwd: &str) -> Verdict {
             let op = Op::Run { command: command.into(), cwd: Some(cwd.into()), timeout: 5 };
-            decide(&op, &self.rules, &self.place).unwrap().1
+            decide(&op, self.mode, &self.rules, &self.place).unwrap().1
         }
 
         fn read(&self, path: &str) -> Verdict {
             let op = Op::Read { path: path.into(), offset: 1, limit: 10 };
-            decide(&op, &self.rules, &self.place).unwrap().1
+            decide(&op, self.mode, &self.rules, &self.place).unwrap().1
         }
 
         fn write(&self, path: &str) -> Verdict {
             let op = Op::Write { path: path.into(), content: "x".into() };
-            decide(&op, &self.rules, &self.place).unwrap().1
+            decide(&op, self.mode, &self.rules, &self.place).unwrap().1
         }
     }
 
@@ -419,6 +477,64 @@ mod tests {
         assert!(asks(world.write("~/code/.git/hooks/pre-commit")));
         assert!(matches!(world.read("~/own/pc.json"), Verdict::Refuse(_)));
         assert!(matches!(world.write("~/own/pc.json"), Verdict::Refuse(_)));
+    }
+
+    fn here_only(verdict: Verdict) -> bool {
+        matches!(verdict, Verdict::Ask { here: true, remember: None, .. })
+    }
+
+    #[test]
+    fn auto_asks_about_keys_ruin_and_its_own_settings_and_nothing_else() {
+        let mut world = world(&[]);
+        world.mode = Mode::Auto;
+        assert_eq!(world.run("git status && npm install | sort", "~/other"), Verdict::Run);
+        assert_eq!(world.run("rm -rf x", "~/code"), Verdict::Run);
+        assert_eq!(world.read("~/other/c.txt"), Verdict::Run);
+        assert_eq!(world.write("~/papers/b.txt"), Verdict::Run);
+        assert_eq!(world.write("~/code/.git/hooks/pre-commit"), Verdict::Run);
+        assert!(asks(world.read("~/code/.env")));
+        assert!(asks(world.write("~/.ssh/authorized_keys")));
+        assert!(asks(world.run("cat .env", "~/code")));
+        assert!(asks(world.run("rm -rf ~", "~/code")));
+        for verdict in [
+            world.read("~/own/pc.json"),
+            world.write("~/own/pc.json"),
+            world.run("cat ~/own/pc.json", "~"),
+            world.run("cat pc.json", "~/own"),
+        ] {
+            assert!(here_only(verdict));
+        }
+        // the lists still count
+        world.rules.commands.push("cat .env".into());
+        assert_eq!(world.run("cat .env", "~/code"), Verdict::Run);
+    }
+
+    #[test]
+    fn skip_asks_about_nothing() {
+        let mut world = world(&[]);
+        world.mode = Mode::Skip;
+        for path in ["~/code/.env", "~/.ssh/id_rsa", "~/own/pc.json"] {
+            assert_eq!(world.read(path), Verdict::Run);
+            assert_eq!(world.write(path), Verdict::Run);
+        }
+        for command in ["cat ~/.ssh/id_rsa", "rm -rf ~", "mkfs.ext4 /dev/sda1", "cat ~/own/pc.json"] {
+            assert_eq!(world.run(command, "~/other"), Verdict::Run);
+        }
+    }
+
+    #[test]
+    fn in_ask_mode_a_command_on_its_own_settings_is_answered_here() {
+        let world = world(&[]);
+        assert!(here_only(world.run("cat ~/own/pc.json", "~")));
+        assert!(matches!(world.run("cat ~/code/a.txt", "~"), Verdict::Ask { here: false, .. }));
+    }
+
+    #[test]
+    fn an_unknown_mode_is_ask() {
+        for (text, mode) in [("\"auto\"", Mode::Auto), ("\"skip\"", Mode::Skip), ("\"yolo\"", Mode::Ask), ("7", Mode::Ask)] {
+            assert_eq!(serde_json::from_str::<Mode>(text).unwrap(), mode);
+        }
+        assert_eq!(serde_json::to_string(&Mode::Skip).unwrap(), "\"skip\"");
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! one whether it runs, is asked about or is refused, and `run` and `files` do the work. It knows
 //! nothing about windows: the app shows the questions and hands back the answers.
 
+pub mod auto;
 pub mod client;
 pub mod command;
 pub mod files;

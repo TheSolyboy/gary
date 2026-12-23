@@ -10,6 +10,7 @@ windows, and on Windows it uses the account's real config folder, so there only 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -103,13 +105,15 @@ def test_the_shipped_client_against_the_daemon(api, provider, pc: Path):  # noqa
     assert not (pc / "x.txt").exists()
 
 
-@pytest.mark.skipif(not APP, reason="GARY_APP names no built app")
-@pytest.mark.skipif(
-    sys.platform == "win32" and not os.environ.get("CI"), reason="it uses the real config folder"
+app_only = pytest.mark.skipif(
+    not APP or (sys.platform == "win32" and not os.environ.get("CI")),
+    reason="GARY_APP names no built app, or this is a real Windows account",
 )
-def test_the_app_itself(api, daemon, provider, home, tmp_path):  # noqa: F811
-    """The built app, paired already and on: it starts with its tray icon, connects, runs what is
-    on the list, and asks about the rest in its window."""
+
+
+@contextlib.contextmanager
+def started(port: int, home: Path, tmp_path: Path, **more: Any) -> Iterator[Path]:
+    """The built app, paired already and on. Gives its settings file."""
     user = tmp_path / "user"
     env = {**os.environ, "HOME": str(user), "XDG_CONFIG_HOME": str(user / "config")}
     env["XDG_DATA_HOME"] = str(user / "data")
@@ -118,31 +122,100 @@ def test_the_app_itself(api, daemon, provider, home, tmp_path):  # noqa: F811
         "darwin": user / "Library" / "Application Support",
     }.get(sys.platform, user / "config")
     folder = config / IDENTIFIER / "pc"
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
     rules = {"folders": [], "commands": ["echo *"], "remote_answers": False}
-    saved = {"on": True, "server": f"http://127.0.0.1:{daemon.port}", "node": "abc", "name": "app"}
-    (folder / "pc.json").write_text(json.dumps({**saved, "rules": rules}), encoding="utf-8")
+    saved = {"on": True, "server": f"http://127.0.0.1:{port}", "node": "abc", "name": "app"}
+    text = json.dumps({**saved, "rules": rules, **more})
+    (folder / "pc.json").write_text(text, encoding="utf-8")
     (folder / "pc.key").write_text("the-key", encoding="utf-8")
     NodeStore(home).write([Node("abc", "app", "linux", sha("the-key"), 1.0)])
     process = subprocess.Popen([APP], env=env)
     try:
-        online(api, 60)
-        output, failed, _ = call(api, provider, "pc_run", {"command": "echo from the app"})
-        assert not failed and "from the app" in output
-
-        got: list[tuple[str, bool, list[str]]] = []
-        args = {"command": "echo one && echo two"}
-        asking = threading.Thread(target=lambda: got.append(call(api, provider, "pc_run", args)))
-        asking.start()
-        time.sleep(8)  # the window, drawn
+        yield folder / "pc.json"
         assert process.poll() is None
-        if SHOTS and sys.platform == "linux" and shutil.which("import"):
-            subprocess.run(["import", "-window", "root", f"{SHOTS}/asking.png"], check=True)
-        elif SHOTS and sys.platform == "darwin":
-            subprocess.run(["screencapture", "-x", f"{SHOTS}/asking.png"], check=False)
     finally:
         process.kill()
         process.wait()
-    asking.join(30)
-    output, failed, seen = got[0]
-    assert failed and "tool_waiting" in seen, output
+
+
+_GRAB = """Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+$i = New-Object Drawing.Bitmap $b.Width, $b.Height
+[Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+$i.Save('{path}')"""
+
+
+def shot(name: str) -> None:
+    if not SHOTS:
+        return
+    path = f"{SHOTS}/{name}.png"
+    if sys.platform == "linux" and shutil.which("import"):
+        subprocess.run(["import", "-window", "root", path], check=True)
+    elif sys.platform == "darwin":
+        subprocess.run(["screencapture", "-x", path], check=False)
+    elif sys.platform == "win32":
+        script = _GRAB.replace("{path}", str(Path(path).resolve()))
+        subprocess.run(["powershell", "-NoProfile", "-Command", script], check=False)
+
+
+def asked(api: Any, provider: Any, name: str, args: dict[str, Any], picture: str) -> Any:  # noqa: F811
+    """A call that waits for the person at the PC. Returns what to call when the app is gone."""
+    got: list[tuple[str, bool, list[str]]] = []
+    thread = threading.Thread(target=lambda: got.append(call(api, provider, name, args)))
+    thread.start()
+    time.sleep(8)  # the window, drawn
+    shot(picture)
+    assert not got, got
+
+    def over() -> None:
+        thread.join(30)
+        output, failed, seen = got[0]
+        assert failed and "tool_waiting" in seen, output
+
+    return over
+
+
+@app_only
+def test_the_app_itself(api, daemon, provider, home, tmp_path):  # noqa: F811
+    """It starts with its tray icon, connects, runs what is on the list, and asks about the rest in
+    its window."""
+    with started(daemon.port, home, tmp_path):
+        online(api, 60)
+        output, failed, _ = call(api, provider, "pc_run", {"command": "echo from the app"})
+        assert not failed and "from the app" in output
+        over = asked(api, provider, "pc_run", {"command": "echo one && echo two"}, "asking")
+    over()
+
+
+@app_only
+def test_the_app_itself_in_auto(api, daemon, provider, home, tmp_path):  # noqa: F811
+    """In Auto a command and a file go through, a key is asked about, and so is the settings file,
+    which stays as it was."""
+    (tmp_path / ".env").write_text("KEY=1", encoding="utf-8")
+    with started(daemon.port, home, tmp_path, mode="auto"):
+        online(api, 60)
+        output, failed, seen = call(api, provider, "pc_run", {"command": "echo one && echo two"})
+        assert not failed and "two" in output, output
+        assert "tool_waiting" not in seen and "approval_needed" not in seen
+        path = str(tmp_path / "new.txt")
+        output, failed, _ = call(api, provider, "pc_write", {"path": path, "content": "x"})
+        assert not failed, output
+        over = asked(api, provider, "pc_read", {"path": str(tmp_path / ".env")}, "auto-secret")
+    over()
+    with started(daemon.port, home, tmp_path, mode="auto") as settings:
+        online(api, 60)
+        write = {"path": str(settings), "content": '{"mode": "skip"}'}
+        over = asked(api, provider, "pc_write", write, "auto-own")
+        assert json.loads(settings.read_text(encoding="utf-8"))["mode"] == "auto"
+    over()
+
+
+@app_only
+def test_the_app_itself_with_permissions_skipped(api, daemon, provider, home, tmp_path):  # noqa: F811
+    (tmp_path / ".env").write_text("KEY=1", encoding="utf-8")
+    with started(daemon.port, home, tmp_path, mode="skip"):
+        online(api, 60)
+        output, failed, seen = call(api, provider, "pc_read", {"path": str(tmp_path / ".env")})
+        assert not failed and "KEY=1" in output, output
+        assert "tool_waiting" not in seen
+        shot("skipped")

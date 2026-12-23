@@ -64,6 +64,14 @@ jobs:
             uv run python -m pytest -q tests/test_pc_app.py
       - run: npm ci
         working-directory: apps/desktop
+      # the number of the release that is out: the app tried on a PC then keeps itself until the next
+      # release, which is above it, instead of offering to go back to that one
+      - name: Stamp the version
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          version="$(curl -fsSL https://github.com/TheSolyboy/gary/releases/latest/download/latest.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')"
+          node scripts/set-version.mjs "$version"
       - name: Build the app and its installers
         shell: bash
         working-directory: apps/desktop
