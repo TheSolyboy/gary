@@ -13,7 +13,7 @@ struct CarScreenTests {
             CarWords.code, CarWords.table, CarWords.aside, CarWords.failed, CarWords.notRead, CarWords.notHeard,
             CarWords.notSent, CarWords.weak, CarWords.offline, CarWords.noMicrophone, CarWords.notSetUp,
         ] {
-            let low = line.lowercased()
+            let low = line.lowercased().replacingOccurrences(of: "microphone", with: "")
             for word in ["phone", "on screen", "unlock", "pick up", "settings", "tap", "app "] {
                 #expect(!low.contains(word), "\(line)")
             }
@@ -150,7 +150,7 @@ struct CarDriverTests {
         r.chat.heard = "Yes, approve it"
         await r.say()
         #expect(r.chat.sent.last == "Yes, approve it")
-        r.driver.follow(answer("Not from here."))
+        r.driver.follow(answer("Not from here. "))
         #expect(r.speaker.said.last == "Not from here.")
     }
 
