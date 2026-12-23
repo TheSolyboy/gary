@@ -117,10 +117,14 @@ test("a turn of the wheel is spent over several frames, not in one jump", async 
     el.querySelector("canvas")!.dispatchEvent(
       new WheelEvent("wheel", { deltaY: -100, clientX: innerWidth / 2, clientY: innerHeight / 2, bubbles: true, cancelable: true }),
     );
-    const until = performance.now() + 1800;
-    while (performance.now() < until) {
+    // counted in frames, not seconds: without a GPU on a busy machine a second may be one frame
+    const until = performance.now() + 30_000;
+    let still = 0;
+    while (still < 4 && performance.now() < until) {
       await new Promise((r) => requestAnimationFrame(r));
-      out.push(read());
+      const now = read();
+      still = out.length > 1 && now !== out[0] && Math.abs(now - out[out.length - 1]) < 1e-5 ? still + 1 : 0;
+      out.push(now);
     }
     return out;
   });
