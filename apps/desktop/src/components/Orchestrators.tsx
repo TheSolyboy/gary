@@ -3,6 +3,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import type { Orchestrator, OrchestratorFields } from "../lib/api";
+import { agentOf, useAgents } from "../lib/agents";
 import { useGary } from "../lib/context";
 import { useInFront } from "../lib/front";
 import { unseen } from "../lib/marks";
@@ -236,11 +237,15 @@ function Instructions({
 }
 
 export function NewOrchestrator({ onClose, onMade }: { onClose: () => void; onMade: (one: Orchestrator) => void }) {
-  const { client } = useGary();
+  const { client, status, health } = useGary();
+  const agents = useAgents(client, health.api ?? 1);
   const [name, setName] = useState("");
   const [instructions, setInstructions] = useState("");
   const [folder, setFolder] = useState("");
   const [model, setModel] = useState("");
+  /** Its own model is always a real one: Gary's, until another is picked. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const own = picked ?? (agentOf(agents, null).model || status?.model || "");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const valid = Boolean(name.trim()) && instructions.length <= INSTRUCTIONS_MAX;
@@ -256,6 +261,7 @@ export function NewOrchestrator({ onClose, onMade }: { onClose: () => void; onMa
         name: name.trim(),
         ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
         ...(folder.trim() ? { folder: folder.trim() } : {}),
+        ...(own ? { model: own } : {}),
         ...(model ? { session_model: model } : {}),
       });
       putOrchestrator(client, one);
@@ -326,7 +332,13 @@ export function NewOrchestrator({ onClose, onMade }: { onClose: () => void; onMa
           />
         </div>
         <div className="field">
+          <span className="flabel">Model for the orchestrator</span>
+          <span className="hint">What you talk with, and what hands out the work.</span>
+          <ModelPicker model={own} onPick={setPicked} testId="orchestrator-model" />
+        </div>
+        <div className="field">
           <span className="flabel">Model for its sessions</span>
+          <span className="hint">{model ? "Unless you ask for another for one task." : "Auto: the orchestrator picks for each piece of work."}</span>
           <ModelPicker model={model} onPick={setModel} choices={AUTO} testId="orchestrator-session-model" />
         </div>
         {problem && (

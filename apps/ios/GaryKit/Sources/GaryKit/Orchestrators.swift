@@ -173,7 +173,7 @@ public struct OrchestratorDraft: Sendable, Equatable {
     /// nil is Auto.
     public var sessionModel: String?
     public var sessionEffort: String?
-    /// The orchestrator's own; nil is Gary's default.
+    /// The orchestrator's own: always a real model in the form; nil only before one is known.
     public var model: String?
     public var effort: String?
 

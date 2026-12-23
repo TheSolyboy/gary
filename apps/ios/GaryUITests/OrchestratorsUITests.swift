@@ -119,6 +119,10 @@ final class OrchestratorsUITests: XCTestCase {
         XCTAssertFalse(app.buttons["orchestrator-save"].isEnabled, "it can be made without a name")
         name.tap()
         name.typeText("Shop\n")
+        // its own model is a real one from the start
+        let own = app.buttons["orchestrator-model"]
+        for _ in 0..<4 where !(own.exists && own.isHittable) { app.swipeUp() }
+        XCTAssertTrue(own.label.contains("Opus"), own.label)
         let model = app.buttons["orchestrator-session-model"]
         for _ in 0..<4 where !(model.exists && model.isHittable) { app.swipeUp() }
         XCTAssertTrue(model.label.contains("Auto"), model.label)
@@ -133,6 +137,7 @@ final class OrchestratorsUITests: XCTestCase {
         XCTAssertEqual(any(app, "gary-page").label, "Shop")
         let made = try XCTUnwrap(orchestrators().first)
         XCTAssertEqual(made["session_model"] as? String, "claude/claude-haiku-5-5")
+        XCTAssertTrue((made["model"] as? String)?.contains("opus") == true, "\(made["model"] ?? "no model")")
 
         // its settings: another name and a folder
         app.buttons["orchestrator-settings"].tap()

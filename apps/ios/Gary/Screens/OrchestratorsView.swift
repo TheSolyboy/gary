@@ -287,8 +287,8 @@ struct OrchestratorEdit: Identifiable, Equatable {
     var id: String { made?.id ?? "+new" }
 }
 
-/// A new orchestrator (name, instructions, folder, its sessions' model), or one's settings: those,
-/// the model it runs on itself, and Archive and Delete.
+/// A new orchestrator (name, instructions, folder, the model it runs on and its sessions' model),
+/// or one's settings: those, and Archive and Delete.
 struct OrchestratorForm: View {
     let edit: OrchestratorEdit
     @Environment(AppModel.self) private var app
@@ -315,11 +315,9 @@ struct OrchestratorForm: View {
                 nameSection
                 instructionsSection
                 folderSection
+                ownSection
                 sessionsSection
-                if let made = edit.made {
-                    ownSection
-                    endSection(made)
-                }
+                if let made = edit.made { endSection(made) }
             }
             .scrollContentBackground(.hidden)
             .garyScreen(guarded: true)
@@ -338,8 +336,21 @@ struct OrchestratorForm: View {
             guard !filled else { return }  // back from a pushed list of models
             filled = true
             if let made = edit.made { draft = OrchestratorDraft(made) }
+            takeModel()
         }
+        .onChange(of: usual) { takeModel() }
         .task { await app.loadModels() }
+    }
+
+    /// Gary's own model.
+    private var usual: String {
+        let mine = app.agent(nil).model
+        return mine.isEmpty ? app.status?.model ?? "" : mine
+    }
+
+    /// An orchestrator's own model is always a real one: Gary's, until another is picked.
+    private func takeModel() {
+        if draft.model == nil, !usual.isEmpty { draft.model = usual }
     }
 
     private var nameSection: some View {
@@ -409,7 +420,7 @@ struct OrchestratorForm: View {
 
     private var ownSection: some View {
         Section {
-            ModelChoice(title: "Model", selection: draft.model, allowDefault: "Gary's default") { draft.model = $0 }
+            ModelChoice(title: "Model", selection: draft.model) { draft.model = $0 }
                 .accessibilityIdentifier("orchestrator-model")
             effortPicker("Effort", none: "Default", $draft.effort)
                 .accessibilityIdentifier("orchestrator-effort")

@@ -169,6 +169,12 @@ test("without one the page says what it is for, and makes the first", async ({ p
   const dialog = page.getByTestId("new-orchestrator-dialog");
   await expect(dialog.getByTestId("orchestrator-name")).toBeFocused();
   await expect(dialog.getByTestId("orchestrator-session-model")).toHaveText("Auto");
+  // its own model is a real one from the start, and the list has no Auto
+  await expect(dialog.getByTestId("orchestrator-model")).toHaveText(/\w/);
+  await expect(dialog.getByTestId("orchestrator-model")).not.toHaveText(/auto|default/i);
+  await dialog.getByTestId("orchestrator-model").click();
+  await expect(page.getByTestId("session-model-auto")).toHaveCount(0);
+  await dialog.getByTestId("orchestrator-model").click();
   await dialog.getByTestId("orchestrator-name").fill("House");
   await dialog.getByTestId("orchestrator-instructions").fill("The house and its servers. Never delete a photo.");
   await dialog.getByTestId("orchestrator-folder").fill(join(FOLDER, "nowhere"));
@@ -181,6 +187,7 @@ test("without one the page says what it is for, and makes the first", async ({ p
   await expect(page.getByTestId("chat-title")).toHaveText("House");
   const house = await byName("House");
   expect(house).toMatchObject({ instructions: "The house and its servers. Never delete a photo.", folder: FOLDER, session_model: null });
+  expect((house as { model?: string }).model).toBeTruthy();
   expect(await page.evaluate(() => window.location.hash)).toBe(`#/orchestrators/${house.id}`);
 
   // the second, from the list; its name must be its own

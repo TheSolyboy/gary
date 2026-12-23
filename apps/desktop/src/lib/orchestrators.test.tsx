@@ -172,7 +172,7 @@ function screen(children: ReactNode, answer: (sent: Sent) => [number, unknown] =
     <GaryProvider
       connection={{ url: `http://screen${++n}.test`, token: "t" } as never}
       health={{ status: "ok", version: "1", api: 40 } as never}
-      status={null}
+      status={{ model: "local/large" } as never}
       onDisconnect={() => undefined}
       fetchImpl={fetchImpl as never}
     >
@@ -184,13 +184,14 @@ function screen(children: ReactNode, answer: (sent: Sent) => [number, unknown] =
 const nothing = () => undefined;
 
 describe("on screen", () => {
-  it("a new one needs a name only; Auto is no model, and a refusal is said", async () => {
+  it("a new one needs a name only; it has a model of its own, Auto is no model, and a refusal is said", async () => {
     let made: Orchestrator | null = null;
     let taken = true;
     const { getByTestId, sent, findByTestId } = screen(<NewOrchestrator onClose={nothing} onMade={(o) => (made = o)} />, () =>
       taken ? [409, { error: "There is one called House already." }] : [201, one("house")],
     );
     expect(getByTestId("orchestrator-session-model").textContent).toBe("Auto");
+    expect(getByTestId("orchestrator-model").getAttribute("title")).toBe("local/large");
     expect((getByTestId("orchestrator-create") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(getByTestId("orchestrator-name"), { target: { value: " House " } });
     fireEvent.click(getByTestId("orchestrator-create"));
@@ -199,7 +200,10 @@ describe("on screen", () => {
     fireEvent.change(getByTestId("orchestrator-folder"), { target: { value: "/srv/house" } });
     fireEvent.click(getByTestId("orchestrator-create"));
     await waitFor(() => expect(made?.id).toBe("house"));
-    expect(sent.map((s) => s.body)).toEqual([{ name: "House" }, { name: "House", folder: "/srv/house" }]);
+    expect(sent.map((s) => s.body)).toEqual([
+      { name: "House", model: "local/large" },
+      { name: "House", folder: "/srv/house", model: "local/large" },
+    ]);
   });
 
   it("a text is saved when its field is left, and one that is refused keeps the dialog open", async () => {
