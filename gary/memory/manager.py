@@ -197,6 +197,7 @@ class MemoryManager:
         user_text: str,
         answer: str,
     ) -> None:
+        submitting = False
         try:
             # Submit turns in order, without waiting for earlier ones to finish processing.
             if previous is not None and not previous.done():
@@ -205,12 +206,15 @@ class MemoryManager:
             if not await self._ready():
                 self._finish_save(session_id, SaveReceipt("failed"))
                 return
+            submitting = True
             receipt = await self.provider.retain(turn)
         except (MemoryProviderError, TimeoutError):
             self._finish_save(session_id, SaveReceipt("failed"))
             return  # memory is a help, never a reason for a turn to fail
         except BaseException:
-            self._finish_save(session_id, SaveReceipt("failed"))
+            # Cancellation can lose the reply after the provider accepted a write.
+            # A turn still waiting in Gary's queue definitely never got there.
+            self._finish_save(session_id, SaveReceipt("unknown" if submitting else "failed"))
             raise
         self._follow(session_id, receipt)
 

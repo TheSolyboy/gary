@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import replace
+from functools import partial
 from unittest.mock import AsyncMock
 
 import pytest
@@ -287,6 +288,32 @@ async def test_pending_saves_do_not_block_submissions_or_announce_unconfirmed_su
     finally:
         await manager.aclose()
     assert manager.save_state("three")["saving"] == 0 and events == [("two", "saved")]
+
+
+async def test_shutdown_during_submission_cannot_tell_if_the_write_landed(config, monkeypatch):
+    received = asyncio.Event()
+
+    class Writing(FakeMemoryProvider):
+        async def retain(self, request: RetainRequest) -> SaveReceipt:
+            await super().retain(request)
+            received.set()
+            return await asyncio.Future()  # accepted, but the reply never reaches Gary
+
+    provider = Writing()
+    manager = MemoryManager(config, provider=provider)
+    monkeypatch.setattr(manager, "drain", partial(manager.drain, seconds=0))
+    events = []
+    manager.on_saved = lambda sid, event: events.append((sid, event["outcome"]))
+    try:
+        manager.retain_turn("sent", "First", "OK")
+        manager.retain_turn("queued", "Second", "OK")
+        await asyncio.wait_for(received.wait(), 1)
+    finally:
+        await manager.aclose()
+    assert [r.session_id for r in provider.turns] == ["sent"]
+    assert manager.save_state("sent")["saving"] == manager.save_state("sent")["saves"] == 0
+    assert events == [("queued", "failed")]  # Gary knows this one never left
+    assert provider.closed == 1
 
 
 async def test_browsing_and_tidying_never_fall_back_to_another_engine(config, monkeypatch):
