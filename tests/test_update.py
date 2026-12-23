@@ -121,9 +121,14 @@ def test_it_refuses_inside_a_gary_chat_and_for_a_checkout(world, monkeypatch, ca
 def test_a_running_service_is_restarted(world, monkeypatch, capsys):
     folder, calls = world
     monkeypatch.setattr(up, "service_kind", lambda: "systemd")
+    asked: list[str] = []
+    # never a real gary serve, which a developer's machine may have on the usual port
+    monkeypatch.setattr(up, "answers", lambda url: not asked.append(url))
+    monkeypatch.setattr(up, "HEALTH_STEADY", 0.0)
+    monkeypatch.setattr(up.time, "sleep", lambda seconds: None)
     up.write_stamp(up.Commit(OLD, "2026-12-01", "old"), folder)
     assert up.update_command([]) == 0
-    assert ["systemctl", "--user", "restart", "gary.service"] in calls
+    assert asked and ["systemctl", "--user", "restart", "gary.service"] in calls
     assert "Restarted gary serve" in capsys.readouterr().out
 
 
