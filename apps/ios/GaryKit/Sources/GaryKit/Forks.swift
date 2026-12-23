@@ -52,3 +52,37 @@ public struct ForkOrigin: Decodable, Sendable, Equatable {
         self.message = message
     }
 }
+
+/// A chat and the forks made from it, which stand under it in the side bar (API 42).
+public struct ForkFamily: Sendable, Equatable, Identifiable {
+    public var head: SessionSummary
+    /// The oldest first, so a row stays where it is while one works in them.
+    public var forks: [SessionSummary]
+
+    public var id: String { head.id }
+    /// The newest in it: the family stands where that one would.
+    public var updatedAt: Double { max(head.updatedAt, forks.map(\.updatedAt).max() ?? 0) }
+
+    /// The forks to draw. Folded, the open one still shows, and so does one that works, waits or
+    /// has something new: nothing is missed.
+    public func shown(folded: Bool, current: String?) -> [SessionSummary] {
+        folded ? forks.filter { $0.id == current || chatMark($0) != .quiet } : forks
+    }
+}
+
+/// Chats with their forks under them, in the order of the chats. A fork stands by itself when its
+/// original is not in the list, or when it was pinned and the original was not.
+public func forkFamilies(_ sessions: [SessionSummary]) -> [ForkFamily] {
+    let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    func headID(_ session: SessionSummary) -> String? {
+        guard let id = session.forkOf, id != session.id, let head = byID[id] else { return nil }
+        return session.pinned == true && head.pinned != true ? nil : id
+    }
+    var under: [String: [SessionSummary]] = [:]
+    for session in sessions {
+        if let id = headID(session) { under[id, default: []].append(session) }
+    }
+    return sessions.filter { headID($0) == nil }.map { head in
+        ForkFamily(head: head, forks: (under[head.id] ?? []).sorted { $0.createdAt < $1.createdAt })
+    }
+}

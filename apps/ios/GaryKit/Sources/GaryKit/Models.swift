@@ -183,6 +183,8 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
     public var madeBy: String?
     /// Which orchestrator made it (API 40); nil for every other chat and from an older daemon.
     public var orchestratorRef: OrchestratorRef?
+    /// The chat in the same list that its family of forks began with (API 42).
+    public var forkOf: String?
     /// A subagent's session names its parent; a dream's or a job's has a kind.
     public var parentID: String?
     public var kind: String?
@@ -218,6 +220,7 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
         case waitingOn = "waiting_on"
         case madeBy = "made_by"
         case orchestratorRef = "orchestrator_ref"
+        case forkOf = "fork_of"
         case parentID = "parent_id"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -245,6 +248,7 @@ public struct SessionSummary: Decodable, Sendable, Equatable, Identifiable, Hash
         waitingOn = try? c.decodeIfPresent(String.self, forKey: .waitingOn)
         madeBy = try? c.decodeIfPresent(String.self, forKey: .madeBy)
         orchestratorRef = try? c.decodeIfPresent(OrchestratorRef.self, forKey: .orchestratorRef)
+        forkOf = try? c.decodeIfPresent(String.self, forKey: .forkOf)
         parentID = try? c.decodeIfPresent(String.self, forKey: .parentID)
         kind = try? c.decodeIfPresent(String.self, forKey: .kind)
     }

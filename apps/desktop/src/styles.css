@@ -1966,6 +1966,47 @@ button.tr:hover {
 .srow-w.menu > .srow em {
   visibility: hidden;
 }
+/* forks under the chat they were made from; the chevron folds them away */
+.srow-w.sfork {
+  margin-left: 18px;
+}
+.srow-w.sfork::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+.srow-w.sforks > .srow {
+  padding-right: 34px;
+}
+.srow-w.sforks > .smore {
+  right: 30px;
+}
+.sfold {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-top: -13px;
+  padding: 0;
+  border: 0;
+  border-radius: calc(7px * var(--rk));
+  background: transparent;
+  color: var(--dim);
+}
+.sfold:hover {
+  color: var(--o2);
+  background: rgba(var(--o-rgb), 0.16);
+}
+.sfold[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
 .smore:hover,
 .srow-w.menu > .smore {
   color: var(--o2);
@@ -2040,6 +2081,9 @@ button.tr:hover {
   }
   .srow-w > .srow {
     padding-right: 34px;
+  }
+  .srow-w.sforks > .srow {
+    padding-right: 60px;
   }
   .srow-w > .srow em {
     visibility: visible !important;

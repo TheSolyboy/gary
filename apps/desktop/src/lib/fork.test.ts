@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it } from "vitest";
 import type { SessionSummary } from "./api";
-import { FORK_RUNNING, FORK_UNANSWERED, forkOffer } from "./fork";
+import { FORK_RUNNING, FORK_UNANSWERED, families, forkOffer, keepFolded, readFolded } from "./fork";
+import { groupSessions } from "./strings";
 
 const CHAT: SessionSummary = {
   id: "s1",
@@ -36,5 +38,40 @@ describe("Fork in a chat's menu", () => {
   it("is offered against a daemon that does not say whether Gary has answered (34)", () => {
     const { answered: _, ...older } = CHAT;
     expect(forkOffer(older, 34)).toEqual({ why: null });
+  });
+});
+
+describe("a chat with its forks", () => {
+  const at = (id: string, updated_at: number, more: Partial<SessionSummary> = {}) => ({ ...CHAT, id, updated_at, created_at: updated_at, ...more });
+  const shape = (list: SessionSummary[]) => families(list).map((f) => [f.head.id, ...f.forks.map((s) => s.id)]);
+
+  it("has them under it, the oldest first, and stands where the newest of them would", () => {
+    const list = [at("b", 90, { fork_of: "root" }), at("other", 50), at("a", 40, { fork_of: "root" }), at("root", 10)];
+    expect(shape(list)).toEqual([["other"], ["root", "a", "b"]]);
+    const now = new Date(2026, 11, 23, 12).getTime();
+    const day = 86_400;
+    const today = groupSessions(
+      families([at("new", now / 1000 - 60, { fork_of: "old" }), at("mid", now / 1000 - day), at("old", now / 1000 - 9 * day)]),
+      now,
+    );
+    expect(today.map((g) => [g.group, ...g.sessions.map((f) => f.head.id)])).toEqual([
+      ["Today", "old"],
+      ["Yesterday", "mid"],
+    ]);
+  });
+
+  it("goes along when it is pinned; a fork pinned by itself, or without its original, stands alone", () => {
+    expect(shape([at("root", 1, { pinned: true }), at("a", 2, { fork_of: "root" })])).toEqual([["root", "a"]]);
+    expect(shape([at("a", 2, { fork_of: "root", pinned: true }), at("root", 1)])).toEqual([["a"], ["root"]]);
+    expect(shape([at("a", 2, { fork_of: "gone" }), at("b", 1, { fork_of: null })])).toEqual([["a"], ["b"]]);
+  });
+
+  beforeEach(() => localStorage.clear());
+  it("stays folded on this device", () => {
+    expect(readFolded().size).toBe(0);
+    keepFolded(new Set(["root"]));
+    expect([...readFolded()]).toEqual(["root"]);
+    localStorage.setItem("gary.forks.folded", "{broken");
+    expect(readFolded().size).toBe(0);
   });
 });

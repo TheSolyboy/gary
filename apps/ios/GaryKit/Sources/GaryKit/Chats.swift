@@ -9,13 +9,17 @@ public struct SessionGroup: Equatable, Sendable, Identifiable {
 
     public var id: String { title }
 
+    /// The same chats, each with its forks under it.
+    public var families: [ForkFamily] { forkFamilies(sessions) }
+
     public init(title: String, sessions: [SessionSummary]) {
         self.title = title
         self.sessions = sessions
     }
 }
 
-/// Sessions in the side bar's groups, newest first in each; empty groups are left out.
+/// Sessions in the side bar's groups, newest first in each; empty groups are left out. A chat's
+/// forks are in its group, right after it, and the newest of them all decides where they stand.
 public func groupSessions(
     _ sessions: [SessionSummary], now: Date = Date(), calendar: Calendar = .current
 ) -> [SessionGroup] {
@@ -26,16 +30,17 @@ public func groupSessions(
     let startOfToday = calendar.startOfDay(for: now)
     let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday) ?? startOfToday
     let split = splitMain(sessions)
-    for session in split.rest.sorted(by: { $0.updatedAt > $1.updatedAt }) {
-        let updated = Date(timeIntervalSince1970: session.updatedAt)
-        if session.pinned == true {
-            pinned.append(session)
+    for family in forkFamilies(split.rest).sorted(by: { $0.updatedAt > $1.updatedAt }) {
+        let updated = Date(timeIntervalSince1970: family.updatedAt)
+        let chats = [family.head] + family.forks
+        if family.head.pinned == true {
+            pinned += chats
         } else if updated >= startOfToday {
-            today.append(session)
+            today += chats
         } else if updated >= startOfYesterday {
-            yesterday.append(session)
+            yesterday += chats
         } else {
-            earlier.append(session)
+            earlier += chats
         }
     }
     return [

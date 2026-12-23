@@ -19,7 +19,7 @@ import { useInFront } from "../lib/front";
 import { markOf, unseen } from "../lib/marks";
 import { ofOrchestrator } from "../lib/orchestrators";
 import { INBOX_SHOWN, ago, groupSessions, sessionTitle, splitInbox, splitMade, splitMain } from "../lib/strings";
-import { FORK_RUNNING, forkOffer } from "../lib/fork";
+import { FORK_RUNNING, families, forkOffer, keepFolded, readFolded, type Family } from "../lib/fork";
 import { ChatMark } from "./ChatMark";
 import { askGary } from "./Guard";
 import { GaryMark } from "./GaryMark";
@@ -68,6 +68,7 @@ export function SessionPane({
   const [draft, setDraft] = useState("");
   const [allJobs, setAllJobs] = useState(false);
   const [allMade, setAllMade] = useState(false);
+  const [folded, setFolded] = useState(readFolded);
   const front = useInFront();
   /** Something works or waits: the list is asked more often, so its marks follow. */
   const [busy, setBusy] = useState(false);
@@ -82,7 +83,7 @@ export function SessionPane({
   // only the plain list is kept across a restart
   const list = useCached(
     cacheKey(client, `sessions:40:${shown}`),
-    () => client.sessions(40, shown || undefined),
+    () => client.sessions(40, shown || undefined, true),
     [client, version, shown, busy],
     shown ? undefined : busy ? 4_000 : 8_000,
     { persist: !shown, group: shown ? "session-search" : undefined, max: 8 },
@@ -242,7 +243,7 @@ export function SessionPane({
   };
 
   // a search answers by relevance, so its hits are not grouped by time
-  const row = (session: SessionSummary) => {
+  const row = (session: SessionSummary, family?: { forks?: number; fork?: boolean }) => {
     const title = sessionTitle(session.title, session.id);
     if (asking === session.id) {
       const why = problem?.id === session.id ? problem.text : null;
@@ -314,9 +315,10 @@ export function SessionPane({
     return (
       <div
         key={session.id}
-        className={`srow-w${menu?.id === session.id ? " menu" : ""}`}
+        className={`srow-w${menu?.id === session.id ? " menu" : ""}${family?.fork ? " sfork" : ""}${family?.forks ? " sforks" : ""}`}
         {...part("session")}
         data-testid="session-row"
+        data-fork={family?.fork ? "true" : undefined}
         data-pinned={session.pinned ? "true" : undefined}
         data-orchestrator={session.orchestrator ? "true" : undefined}
         data-unread={unread ? "true" : undefined}
@@ -382,11 +384,42 @@ export function SessionPane({
             <Icon name="more" small />
           </button>
         )}
+        {Boolean(family?.forks) && (
+          <button
+            className="sfold"
+            aria-label={`${family!.forks === 1 ? "The fork" : `The ${family!.forks} forks`} of ${title}`}
+            aria-expanded={!folded.has(session.id)}
+            title={folded.has(session.id) ? "Show its forks" : "Fold its forks away"}
+            data-testid="session-forks"
+            onClick={() => fold(session.id)}
+          >
+            <Icon name="chevron" small />
+          </button>
+        )}
         {problem?.id === session.id && (
           <div className="srow-err" role="alert">
             {problem.text}
           </div>
         )}
+      </div>
+    );
+  };
+
+  const fold = (id: string) => {
+    const next = new Set(folded);
+    if (!next.delete(id)) next.add(id);
+    setFolded(next);
+    keepFolded(next);
+  };
+  // a chat with its forks under it (docs/design/fork.md). Folded, the open one still shows, and
+  // so does one that works, waits or has something new: nothing is missed
+  const family = ({ head, forks }: Family<SessionSummary>) => {
+    if (!forks.length) return row(head);
+    const shut = folded.has(head.id);
+    return (
+      <div key={head.id} className="sfam" data-testid="session-family">
+        {row(head, { forks: forks.length })}
+        {forks.filter((s) => !shut || s.id === current || mark(s) !== "").map((s) => row(s, { fork: true }))}
       </div>
     );
   };
@@ -433,7 +466,7 @@ export function SessionPane({
                 </i>
               )}
             </h4>
-            {(allJobs ? inbox : inbox.slice(0, INBOX_SHOWN)).map(row)}
+            {(allJobs ? inbox : inbox.slice(0, INBOX_SHOWN)).map((session) => row(session))}
             {inbox.length > INBOX_SHOWN && (
               <button className="smorejobs" onClick={() => setAllJobs(!allJobs)} data-testid="inbox-more">
                 {allJobs ? "Fewer" : `${inbox.length - INBOX_SHOWN} more`}
@@ -452,7 +485,7 @@ export function SessionPane({
                 </i>
               )}
             </h4>
-            {(allMade ? made : made.slice(0, INBOX_SHOWN)).map(row)}
+            {(allMade ? made : made.slice(0, INBOX_SHOWN)).map((session) => row(session))}
             {made.length > INBOX_SHOWN && (
               <button className="smorejobs" onClick={() => setAllMade((all) => !all)} data-testid="made-more">
                 {allMade ? "Fewer" : `${made.length - INBOX_SHOWN} more`}
@@ -461,8 +494,8 @@ export function SessionPane({
           </section>
         )}
         {shown
-          ? sessions.map(row)
-          : groupSessions([...own, ...pinnedHere]).map(({ group, sessions: runOf }, index) => (
+          ? sessions.map((session) => row(session))
+          : groupSessions(families([...own, ...pinnedHere])).map(({ group, sessions: runOf }, index) => (
               <section
                 className="sgroup"
                 key={`${index}-${group}`}
@@ -473,7 +506,7 @@ export function SessionPane({
                   {group === "Pinned" && <Icon name="pin" small />}
                   {group}
                 </h4>
-                {runOf.map(row)}
+                {runOf.map(family)}
               </section>
             ))}
       </div>

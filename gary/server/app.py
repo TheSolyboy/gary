@@ -579,7 +579,10 @@ USAGE_DAYS_MAX = 366
 #     online, `node` on POST /v1/sessions/{id}/turns (the PC the owner writes from), and the event
 #     tool_waiting {id, where, why}: a call waits for a yes at that PC. An older app shows such a
 #     call as one that is still running.
-API_LEVEL = 41
+# 42: `fork_of` on each session of GET /v1/sessions: the chat in that list that its family of
+#     forks began with (a fork of a fork says the first one too), or null; and ?families=1, which
+#     adds the forks of the listed chats, and the originals of the listed forks, beyond `limit`.
+API_LEVEL = 42
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -2272,6 +2275,9 @@ class App:
                         },
                     )
                 listed = store.list_sessions(limit)
+                if request.query.get("families"):
+                    listed = store.with_families(listed)
+                roots, here = store.fork_roots(), {s.id for s in listed}
                 answered = store.answered(s.id for s in listed)
                 unread = store.unread(s.id for s in listed)
                 return Response(
@@ -2285,6 +2291,7 @@ class App:
                                 running=self.hub.running(s.id) is not None,
                                 answered=s.id in answered,
                                 orchestrator=False,
+                                fork_of=roots.get(s.id) if roots.get(s.id) in here else None,
                             )
                             for s in listed
                         ]

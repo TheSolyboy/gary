@@ -43,6 +43,26 @@ final class ForkMenuTests: XCTestCase {
     }
 
     @MainActor
+    func testAForkStandsUnderItsOriginalAndFoldsAway() throws {
+        XCTAssertTrue(request("POST", "/v1/sessions/s-tools/fork").contains("(fork)"), "no fork was made")
+        let app = launch()
+        let fold = app.buttons["session-forks"].firstMatch
+        XCTAssertTrue(fold.waitForExistence(timeout: 60), "the original has no chevron")
+        let original = app.staticTexts["Why is the backup job slow?"].firstMatch
+        let fork = app.staticTexts["Why is the backup job slow? (fork)"].firstMatch
+        for _ in 0..<4 where !(fork.exists && fork.isHittable) { app.swipeUp() }
+        XCTAssertTrue(fork.exists, "the fork is not in the list")
+        XCTAssertGreaterThan(fork.frame.minX, original.frame.minX + 10, "the fork is not set in")
+        XCTAssertLessThan(fork.frame.minY - original.frame.maxY, 60, "the fork is not right under it")
+        keep(app, "fork-under-its-original")
+        fold.tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: fork)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed, "it did not fold away")
+        fold.tap()
+        XCTAssertTrue(fork.waitForExistence(timeout: 5), "it did not come back")
+    }
+
+    @MainActor
     func testForkIsDisabledAndSaysWhyWhileATurnRuns() throws {
         let app = launch()
         let row = app.staticTexts["Clean up the old Docker images"].firstMatch

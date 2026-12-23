@@ -348,6 +348,46 @@ class Store:
         ).fetchall()
         return [_session(r) for r in rows]
 
+    def fork_roots(self) -> dict[str, str]:
+        """Each fork with the chat its family began with: a fork of a fork belongs to the first
+        one too. A fork whose original was deleted, or is no chat of its own (an orchestrator, a
+        session one made), has none, and begins a family of its own."""
+        sources = {
+            str(r[0]): str(r[1])
+            for r in self.conn.execute(
+                "SELECT f.session_id, f.source_id FROM session_forks f"
+                f" JOIN sessions ON sessions.id = f.source_id WHERE {LISTED} AND {AMONG_CHATS}"
+            )
+        }
+        roots = {}
+        for fork in sources:
+            root, seen = fork, {fork}
+            while (above := sources.get(root)) is not None and above not in seen:
+                root = above
+                seen.add(root)
+            roots[fork] = root
+        return roots
+
+    def with_families(self, listed: list[Session]) -> list[Session]:
+        """``list_sessions`` with every chat's forks, and every fork's original, also those too
+        old to be in it, in the same order: a list can keep a family together."""
+        roots = self.fork_roots()
+        here = {s.id for s in listed}
+        families = {roots.get(i, i) for i in here}
+        ids = {i for pair in roots.items() if pair[1] in families for i in pair} - here
+        if not ids:
+            return listed
+        marks = ",".join("?" * len(ids))
+        rows = self.conn.execute(
+            f"SELECT * FROM sessions WHERE id IN ({marks}) AND {HAS_MESSAGES} AND {LISTED}"
+            f" AND {AMONG_CHATS}",
+            tuple(ids),
+        ).fetchall()
+        return sorted(
+            [*listed, *(_session(r) for r in rows)],
+            key=lambda s: (s.pinned_at is None, -(s.pinned_at or 0), -s.updated_at),
+        )
+
     def inbox(self, limit: int = 50) -> list[Session]:
         """Job chats that a run delivered into, newest delivery first."""
         rows = self.conn.execute(

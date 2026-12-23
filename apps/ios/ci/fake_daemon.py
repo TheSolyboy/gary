@@ -46,7 +46,7 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`,
 below 36 no background delegation, below 37 no orchestrator, below 38 no `made_by` or panel of
 the orchestrator's sessions, below 39 no `unread` on ordinary chats, below 40 one orchestrator);
-`{"api": 41}` puts it back (36: delegation in the background, see `s-deleg`, whose two subagents
+`{"api": 42}` puts it back (36: delegation in the background, see `s-deleg`, whose two subagents
 of a delegate call work on after its turn). The screenshot script uses it for "needs a newer Gary".
 
 The orchestrator (API 37): `s-main`, first in the list, with a job's delivery and Gary's own
@@ -90,7 +90,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 41
+API = 42
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -2023,6 +2023,15 @@ def has_answer(sid):
     )
 
 
+def fork_root(sid):
+    """As gary/store.py `fork_roots`: the chat a fork's family began with, None for the rest."""
+    by_id = {s["id"]: s for s in SESSIONS}
+    root = sid
+    while (origin := by_id.get(root, {}).get("forked_from")) and origin["id"] in by_id:
+        root = origin["id"]
+    return root if root != sid else None
+
+
 def listed_row(s):
     """A session as GET /v1/sessions lists it."""
     # only GET /v1/sessions/{id} says where a fork came from; what starts with _ is the panel's
@@ -3324,9 +3333,13 @@ class Handler(BaseHTTPRequestHandler):
                 key=lambda s: (not s["orchestrator"], not s.get("pinned"), -s["updated_at"])
             )
             found = [s for s in listed if q in s["title"].lower()] if q else listed
-            return self.send_json(
-                {"sessions": [listed_row(s) for s in found[: int(query.get("limit", 30))]]}
-            )
+            rows = [listed_row(s) for s in found[: int(query.get("limit", 30))]]
+            if SHOWN_API["level"] >= 42 and not q:  # a search says nothing of families
+                here = {r["id"] for r in rows}
+                for row in rows:
+                    root = fork_root(row["id"])
+                    row["fork_of"] = root if root in here else None
+            return self.send_json({"sessions": rows})
         if rest and rest[0] == "orchestrators" and SHOWN_API["level"] >= 40:
             return self.orchestrators(method, rest[1:], query, json.loads(body or b"{}"))
         if rest == ["orchestrator", "sessions"] and method == "GET" and SHOWN_API["level"] >= 38:

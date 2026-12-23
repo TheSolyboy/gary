@@ -186,14 +186,21 @@ test("Fork in a chat's menu makes a new chat with the whole chat, opens it at th
   const made = await api(`/v1/sessions/${forkId}?messages=1`);
   expect(made.forked_from).toEqual({ id: original, title, message: 3 });
   expect(made.messages).toEqual(before);
-  // at the top of the list (nothing is pinned in this home), and the one open
+  // right under the chat it was made from, set in, and the one open; the two at the top of the
+  // list (nothing is pinned in this home)
   const pane = await sessionList(page, info);
-  const first = pane.getByTestId("session-row").first();
-  await expect(first).toContainText(`${title} (fork)`);
-  await expect(first.locator(".srow")).toHaveClass(/\bsel\b/);
+  const family = pane.getByTestId("session-family").first();
+  const rows = family.getByTestId("session-row");
+  await expect(rows).toHaveCount(2);
+  await expect(pane.getByTestId("session-row").first()).toContainText(title);
+  await expect(rows.nth(1)).toContainText(`${title} (fork)`);
+  await expect(rows.nth(1).locator(".srow")).toHaveClass(/\bsel\b/);
+  const [head, under] = [(await rows.nth(0).boundingBox())!, (await rows.nth(1).boundingBox())!];
+  expect(under.x).toBeGreaterThan(head.x + 10);
+  expect(under.y - (head.y + head.height)).toBeLessThan(6);
   await shot(page, info, "forked-chat");
   if (phone(info)) {
-    await first.locator(".srow").click();
+    await rows.nth(1).locator(".srow").click();
     await expect(pane).toBeHidden();
   }
 
@@ -213,6 +220,19 @@ test("Fork in a chat's menu makes a new chat with the whole chat, opens it at th
   await expect(page.locator(".m.gary")).toHaveCount(2);
   await expect(page.getByTestId("forked-from")).toHaveCount(0);
   await shot(page, info, "original-after-fork");
+
+  // folded away, also after a reload; and out again
+  await sessionList(page, info);
+  const fold = family.getByTestId("session-forks");
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await fold.click();
+  await expect(rows).toHaveCount(1);
+  await page.reload();
+  await sessionList(page, info);
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(rows).toHaveCount(1);
+  await fold.click();
+  await expect(rows).toHaveCount(2);
 });
 
 test("while a turn runs in a chat, its Fork is disabled and says why", async ({ page }, info) => {

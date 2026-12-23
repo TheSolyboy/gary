@@ -445,6 +445,42 @@ def test_a_fork_while_a_turn_runs(api, provider):
     assert len(api.get(f"/v1/sessions/{early.json()['id']}?messages=1").json()["messages"]) == 2
 
 
+def test_a_family_of_forks_begins_with_the_chat_still_there(store):
+    source = chat(store)
+    first = forks.fork(store, None, store.get_session(source)).id
+    second = forks.fork(store, None, store.get_session(first)).id  # a fork of the fork
+    assert store.fork_roots() == {first: source, second: source}
+    # a list too short for all of them is filled up with the family, and with nobody else
+    other = chat(store)
+    store.conn.execute("UPDATE sessions SET updated_at = 5 WHERE id = ?", (source,))
+    store.conn.execute("UPDATE sessions SET updated_at = 4 WHERE id = ?", (first,))
+    listed = [s for s in store.list_sessions(10) if s.id == second]
+    assert [s.id for s in store.with_families(listed)] == [second, source, first]
+    assert [s.id for s in store.with_families([store.get_session(other)])] == [other]
+    store.delete_session(source)
+    assert store.fork_roots() == {second: first}
+    store.delete_session(first)
+    assert store.fork_roots() == {}
+
+
+def test_the_list_says_which_chat_a_fork_belongs_to(api, provider):
+    provider.turns = [text_turn("One."), text_turn("Two.")]
+    source, other = serve.new_session(api), serve.new_session(api)
+    serve.run_turn(api, source, "a")
+    serve.run_turn(api, other, "b")
+    fork = api.post(f"/v1/sessions/{source}/fork", json={}).json()["id"]
+
+    def rows(query=""):
+        found = api.get(f"/v1/sessions{query}").json()["sessions"]
+        return {s["id"]: s["fork_of"] for s in found}
+
+    assert rows() == {source: None, other: None, fork: source}
+    assert rows("?limit=1") == {fork: None}  # what it came from is not in this list
+    assert rows("?limit=1&families=1") == {fork: source, source: None}
+    api.delete(f"/v1/sessions/{source}")
+    assert rows() == {other: None, fork: None}
+
+
 def test_the_lists_say_whether_gary_has_answered(api, provider, home):
     """API 35: `answered` on each session of GET /v1/sessions, of its search and of GET one."""
     assert api.get("/v1/health").json()["api"] >= 35

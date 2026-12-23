@@ -27,6 +27,8 @@ struct SideBar: View {
     @State private var renaming: SessionSummary?
     @State private var newTitle = ""
     @FocusState private var searching: Bool
+    /// The chats whose forks are folded away on this iPhone, their ids with spaces between.
+    @AppStorage("gary.forks.folded") private var foldedIDs = ""
 
     var body: some View {
         // job chats live on the Jobs page; a search still finds them
@@ -49,8 +51,11 @@ struct SideBar: View {
                 if !bar.made.isEmpty { madeGroup(bar) }
                 ForEach(bar.groups) { group in
                     Section {
-                        ForEach(group.sessions) { session in
-                            row(session)
+                        ForEach(group.families) { family in
+                            row(family.head, forks: family.forks.count)
+                            ForEach(family.shown(folded: folded.contains(family.id), current: openID)) { fork in
+                                row(fork, isFork: true)
+                            }
                         }
                     } header: {
                         Text(group.title)
@@ -333,7 +338,66 @@ struct SideBar: View {
     /// The page on screen, kept by show() for the side bar's highlight.
     private var openPage: AppPage? { app.shownPage }
 
-    private func row(_ session: SessionSummary) -> some View {
+    private var folded: Set<String> { Set(foldedIDs.split(separator: " ").map(String.init)) }
+
+    private var openID: String? {
+        if case .session(let id) = app.route { id } else { nil }
+    }
+
+    private func fold(_ id: String) {
+        var ids = foldedIDs.split(separator: " ").map(String.init)
+        if ids.contains(id) { ids.removeAll { $0 == id } } else { ids.append(id) }
+        withAnimation(.snappy(duration: 0.2)) { foldedIDs = ids.suffix(200).joined(separator: " ") }
+    }
+
+    /// The chevron of a chat with forks under it.
+    private func foldButton(_ session: SessionSummary, forks: Int) -> some View {
+        let shut = folded.contains(session.id)
+        return Button {
+            fold(session.id)
+        } label: {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Palette.dim)
+                .rotationEffect(.degrees(shut ? 0 : 90))
+                .frame(width: 34, height: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("\(forks == 1 ? "The fork" : "The \(forks) forks") of \(sessionTitle(session.title, id: session.id))")
+        .accessibilityValue(shut ? "Folded" : "Shown")
+        .accessibilityIdentifier("session-forks")
+    }
+
+    private func row(_ session: SessionSummary, forks: Int = 0, isFork: Bool = false) -> some View {
+        HStack(spacing: 0) {
+            chatRow(session)
+            if forks > 0 { foldButton(session, forks: forks) }
+        }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 1, leading: isFork ? 30 : 8, bottom: 1, trailing: 8))
+        .overlay(alignment: .leading) {
+            if isFork { Rectangle().fill(Palette.line).frame(width: 1).offset(x: -8) }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            deleteItem(session)
+        }
+        .swipeActions(edge: .leading) {
+            pinItem(session).tint(Palette.orange)
+            // a swipe offers Fork only when it can be pressed; the menu says why when it cannot
+            if let offer = forkOffer(session, api: app.health?.api), offer.why == nil {
+                Button {
+                    Task { await fork(session) }
+                } label: {
+                    Label("Fork", systemImage: "arrow.triangle.branch")
+                }
+                .tint(Palette.planned)
+            }
+        }
+    }
+
+    private func chatRow(_ session: SessionSummary) -> some View {
         let agent = app.agent(session.agentID)
         let current = app.route == .session(session.id)
         let mark = chatMark(session)
@@ -373,24 +437,6 @@ struct SideBar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 1, leading: 8, bottom: 1, trailing: 8))
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            deleteItem(session)
-        }
-        .swipeActions(edge: .leading) {
-            pinItem(session).tint(Palette.orange)
-            // a swipe offers Fork only when it can be pressed; the menu says why when it cannot
-            if let offer = forkOffer(session, api: app.health?.api), offer.why == nil {
-                Button {
-                    Task { await fork(session) }
-                } label: {
-                    Label("Fork", systemImage: "arrow.triangle.branch")
-                }
-                .tint(Palette.planned)
-            }
-        }
         .contextMenu {
             if (app.health?.api ?? 1) >= 21, session.orchestrator != true {
                 Button {
@@ -510,14 +556,14 @@ struct SideBar: View {
 
     private func load() async {
         // the chats as they were last time first (no wait, no empty list), then fresh ones
-        if !loaded, query.isEmpty, let kept = try? await app.kept?.sessions(limit: 60, query: nil) {
+        if !loaded, query.isEmpty, let kept = try? await app.kept?.sessions(limit: 60, query: nil, families: true) {
             take(kept)
             loaded = true
         }
         guard let client = app.client else { return }
         do {
             let asked = query
-            let found = try await client.sessions(limit: 60, query: asked)
+            let found = try await client.sessions(limit: 60, query: asked, families: true)
             guard asked == query else { return }  // typed on meanwhile: that search has its own answer
             take(found)
             problem = nil

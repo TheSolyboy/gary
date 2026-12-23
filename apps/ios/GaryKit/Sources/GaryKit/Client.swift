@@ -273,10 +273,13 @@ public final class GaryClient: Sendable {
 
     public func status() async throws -> Status { try await get("/v1/status") }
 
-    public func sessions(limit: Int = 30, query: String? = nil) async throws -> [SessionSummary] {
+    /// `families` (API 42): also the forks of the chats listed, and what the forks listed came from.
+    public func sessions(limit: Int = 30, query: String? = nil, families: Bool = false) async throws -> [SessionSummary] {
         var path = "/v1/sessions?limit=\(limit)"
         if let query, !query.trimmingCharacters(in: .whitespaces).isEmpty {
             path += "&q=" + percentEncode(query.trimmingCharacters(in: .whitespaces))
+        } else if families {
+            path += "&families=1"
         }
         struct Answer: Decodable { var sessions: [SessionSummary] }
         return try await get(path, as: Answer.self).sessions

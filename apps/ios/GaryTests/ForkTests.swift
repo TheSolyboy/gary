@@ -70,6 +70,33 @@ struct ForkTests {
         #expect(try JSONDecoder().decode(SessionDetail.self, from: Data(plain.utf8)).forkedFrom == nil)
     }
 
+    @Test func forksStandUnderTheirOriginal() throws {
+        func one(_ id: String, _ at: Double, of root: String? = nil, pinned: Bool = false) -> SessionSummary {
+            var row = SessionSummary(id: id, title: id, updatedAt: at, pinned: pinned)
+            row.forkOf = root
+            return row
+        }
+        func shape(_ list: [SessionSummary]) -> [[String]] { forkFamilies(list).map { [$0.head.id] + $0.forks.map(\.id) } }
+        #expect(shape([one("b", 90, of: "root"), one("other", 50), one("a", 40, of: "root"), one("root", 10)])
+            == [["other"], ["root", "a", "b"]])
+        #expect(shape([one("a", 2, of: "root", pinned: true), one("root", 1)]) == [["a"], ["root"]])
+        #expect(shape([one("a", 2, of: "gone")]) == [["a"]])
+        // the newest of the family decides where it stands
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let list = [one("new", 1_800_000_000 - 1, of: "old"), one("old", 1_800_000_000 - 9 * 86_400)]
+        let groups = groupSessions(list, now: now)
+        #expect(groups.map(\.title) == ["Today"] && groups[0].sessions.map(\.id) == ["old", "new"])
+        // folded, what is open or new still shows
+        var fresh = one("b", 3, of: "root")
+        fresh.unread = true
+        let family = ForkFamily(head: one("root", 1), forks: [one("a", 2, of: "root"), fresh])
+        #expect(family.shown(folded: false, current: nil).count == 2)
+        #expect(family.shown(folded: true, current: nil).map(\.id) == ["b"])
+        #expect(family.shown(folded: true, current: "a").map(\.id) == ["a", "b"])
+        let row = #"{"id": "f1", "profile": "default", "title": "x", "created_at": 1, "updated_at": 2, "fork_of": "s1"}"#
+        #expect(try JSONDecoder().decode(SessionSummary.self, from: Data(row.utf8)).forkOf == "s1")
+    }
+
     @Test func forksAreApi34() {
         #expect(hasForks(34) && hasForks(40))
         #expect(!hasForks(33) && !hasForks(nil))

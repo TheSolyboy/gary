@@ -31,8 +31,8 @@ checkpoints (Gary has none); forking from the person's own prompt (see the next 
 
 - The apps (desktop, web UI, iPhone): **Fork** in a chat's menu in the list of chats, beside Pin
   (desktop and web: the row's ... button or a right-click; iPhone: a long press on the row; a
-  swipe to the right also shows it, only while it can be pressed). It forks the whole chat, from its last answer, opens the new chat and puts
-  it at the top of the list. The item is not there for a session that cannot be forked (a
+  swipe to the right also shows it, only while it can be pressed). It forks the whole chat, from its last answer, and opens the new
+  chat, which stands under the original in the list (below). The item is not there for a session that cannot be forked (a
   subagent's or a dream's; the lists hold none of those today) nor against a daemon older than
   API 34. It is there but disabled, with the reason under it (and as the tooltip on the desktop),
   while a turn runs in that chat ("A turn is running. Fork when it ends.", the 409 below) and
@@ -46,6 +46,20 @@ Until December 2026 the apps had "Fork from here" under each of Gary's answers (
 a long press on the answer's name row). The owner asked for Fork where a chat is pinned instead:
 one place, beside the chat's other actions, and no control under every answer. Forking from an
 earlier answer stays in the terminal and in the API.
+
+## In the list of chats
+
+A chat's forks stand right under it, set in, the oldest first (API 42), and a chevron on the
+original folds them away, on that device. A fork of a fork stands under the same first chat. The
+family stands where the newest of it would: working in a fork brings its original along. Pinning
+the original takes the forks with it; a fork pinned by itself stands alone in Pinned. Folded, the
+open one still shows, and so does one that works, waits or has something new. When the original is
+deleted its forks are ordinary chats, or a family under the oldest fork they came from. A search
+shows no families.
+
+`GET /v1/sessions` says `fork_of` on each chat: the first chat of its family, when that one is in
+the same list, else null. `?families=1` adds the rest of each listed family, so an old original is
+there although the list has a limit.
 
 ## From which message
 

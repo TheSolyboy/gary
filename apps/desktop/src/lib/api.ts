@@ -691,6 +691,8 @@ export interface SessionSummary {
   orchestrator_ref?: { id: string; name: string } | null;
   /** API 35: Gary has answered in it, so there is an answer to fork from. */
   answered?: boolean;
+  /** API 42, in a list: the chat there that its family of forks began with. */
+  fork_of?: string | null;
   /** A subagent's session names its parent; a dream's or a job's has a kind. */
   parent_id?: string | null;
   kind?: string | null;
@@ -1285,8 +1287,10 @@ export class GaryClient {
   usage(days = 28) {
     return this.get<Usage>(`/v1/usage?days=${days}`);
   }
-  sessions(limit = 20, q?: string) {
+  /** `families` (API 42): also the forks of the chats listed, and what the forks listed came from. */
+  sessions(limit = 20, q?: string, families = false) {
     const query = new URLSearchParams({ limit: String(limit) });
+    if (families && !q) query.set("families", "1");
     if (q) query.set("q", q);
     return this.get<{ sessions: SessionSummary[] }>(`/v1/sessions?${query}`);
   }
