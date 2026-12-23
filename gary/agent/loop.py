@@ -55,6 +55,7 @@ from gary.agent.progress import NUDGE, STOP, ProgressWatch
 from gary.agent.prompt import build_system_prompt
 from gary.attachments import Uploads, describe
 from gary.config import Config, ConfigError
+from gary.jobs.scripts import is_silent
 from gary.learning import store as learned
 from gary.memory.gate import previous_answer
 from gary.providers import base as wire
@@ -426,6 +427,7 @@ class Agent:
         tainted: bool = False,
         preface: list[dict[str, Any]] | None = None,
         auto_memory: bool = True,
+        remember: str = "",
         label: str | None = None,
         voice: bool = False,
         language: str = "",
@@ -446,7 +448,9 @@ class Agent:
         and a caller that puts outside content there passes ``tainted`` too.
         ``auto_memory=False``: no automatic recall before the turn and no save after it (a
         scheduled job's run, as in Hermes); the memory tools stay. An agent with
-        ``auto_memory = false`` in its config never has them.
+        ``auto_memory = false`` in its config never has them. ``remember``: such a turn is saved
+        after all, under this text instead of ``user_text`` (what an orchestrator's sessions
+        reported: they have no memory of their own).
 
         ``label``: the owner tapped a next-step button: ``user_text`` is the step's prompt (what
         the model gets), ``label`` what the owner saw and chose; it is kept as their words.
@@ -490,6 +494,11 @@ class Agent:
         try:
             async for event in turn:
                 yield event
+            answer = str(shared.get("answer") or "")
+            if remember and self.auto_memory and self.memory is not None and not is_silent(answer):
+                self.memory.retain_turn(
+                    session_id, remember, answer, speaker=t("orchestration.reports_in_memory")
+                )
         finally:
             await turn.aclose()
             waiting = shared.get(TITLE_ANSWER)

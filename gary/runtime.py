@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import logging
 from dataclasses import replace
 from fnmatch import fnmatchcase
@@ -259,10 +260,30 @@ class Runtime:
 
     def agent_of(self, session: Any) -> Agent:
         """The agent that runs a session's turns: the orchestrators' own for an orchestrator,
-        else the one its profile names."""
+        else the one its profile names; in a session an orchestrator made, that one without the
+        memory the orchestrator has itself."""
         if session is not None and self.store.is_orchestrator(session.id):
             return self.orchestrator_agent
-        return self.agent_for(session.profile if session is not None else None)
+        agent = self.agent_for(session.profile if session is not None else None)
+        if session is None or self.store.member(session.id) is None:
+            return agent
+        return self._without_memory(agent)
+
+    def _without_memory(self, agent: Agent) -> Agent:
+        """An agent for a session an orchestrator made: the orchestrator has the memory, and tells
+        it what it needs. No recall, no saving and no memory tools. An agent with a memory bank of
+        its own keeps it: the orchestrator does not know what is in that one."""
+        if agent.memory is None or agent.memory is not self.orchestrator_agent.memory:
+            return agent
+        about = agent.memory.prompt_section()
+        built = copy.copy(agent)  # it shares everything else, what runs now included
+        built.memory = None
+        built.auto_memory = False
+        built.tools = ToolRegistry(
+            [tool for tool in agent.tools.tools() if not tool.name.startswith("memory_")]
+        )
+        built.prompt_sections = [part for part in agent.prompt_sections if part != about]
+        return built
 
     def _own_tools(self, agent: AgentConfig, tools: ToolRegistry) -> ToolRegistry:
         """The tools one agent gets: all of them, or only those its ``tools`` list names, plus

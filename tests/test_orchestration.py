@@ -16,6 +16,7 @@ import pytest
 import gary.orchestration
 from gary.runtime import ORCHESTRATOR_TOOLS
 from gary.store import Store
+from gary.tools.base import Tool, ToolResult
 from tests.conftest import text_turn, tool_turn
 from tests.test_compacting import eventually
 from tests.test_orchestrator import listed, main_id, messages, provider, pushes, start, text
@@ -711,7 +712,8 @@ def test_a_report_it_could_not_read_leaves_the_chat_unread(api, routed):
 # memory and learning ------------------------------------------------------------------------------
 
 
-def test_its_words_are_not_the_users_in_memory_or_in_dreams(start, home, routed, monkeypatch):
+def test_only_the_orchestrator_has_memory(start, home, provider, routed, monkeypatch):
+    """What its sessions need it tells them; what they reported is saved once, by it."""
     from types import SimpleNamespace
 
     from gary.learning.dream import session_lines
@@ -723,20 +725,34 @@ def test_its_words_are_not_the_users_in_memory_or_in_dreams(start, home, routed,
         settings = SimpleNamespace(recall_timeout_ms=0, auto_retain=True)
 
         def retain_turn(self, session_id, text, answer, speaker="User") -> None:
-            said.append(f"{speaker}: {text}")
+            said.append(f"{speaker}: {text} => {answer}")
+
+        def prompt_section(self) -> str:
+            return "## Memory\nYou have one."
+
+        def gary_tools(self) -> list[Any]:
+            return [recall]
 
         def __getattr__(self, name: str) -> Any:
             return lambda *a, **k: None
 
-    wire = Runtime._wire
+    async def nothing(args: dict[str, Any], ctx: Any) -> ToolResult:
+        return ToolResult("nothing")
+
+    recall = Tool("memory_recall", "test", {"type": "object", "properties": {}}, nothing)
+    built, one = Runtime._build_agents, Memory()
 
     def with_memory(self) -> None:
-        wire(self)
-        for agent in (self.agent, getattr(self, "orchestrator_agent", None)):
-            if agent is not None:
-                agent.memory = Memory()
+        self.memory = one
+        if self.tools.get("memory_recall") is None:
+            self.tools.register(recall)
+        self.agent.memory = one
+        built(self)
+        self.agent.prompt_sections = [one.prompt_section()]
+        for agent in (self.orchestrator_agent, *self.agents.values()):
+            agent.prompt_sections = [one.prompt_section()]
 
-    monkeypatch.setattr(Runtime, "_wire", with_memory)
+    monkeypatch.setattr(Runtime, "_build_agents", with_memory)
     api = start()
     routed[MAIN] += [start_call(), text_turn("On it."), text_turn("It is built.")]
     routed[MADE] += [text_turn("Built it."), text_turn("Blue now.")]
@@ -745,9 +761,22 @@ def test_its_words_are_not_the_users_in_memory_or_in_dreams(start, home, routed,
     reported(api, main)
     session = one_made(api)["id"]
     run_turn(api, session, "make it blue")
-    assert "User: build it" in said and "User: make it blue" in said
-    assert "The user's agent, an orchestrator of theirs (not the user): build the thing" in said
-    assert not any("Your sessions reported" in s for s in said)
+    # its own turns, and what came back; nothing from the session itself, whoever wrote there
+    eventually(lambda: len(said) >= 2)
+    assert said[0] == "User: build it => On it."
+    assert said[1] == (
+        "Sessions of the user's agent reported (not the user): "
+        '"Build it" (done): Built it. => It is built.'
+    )
+    assert not any("build the thing" in x or x.startswith("User: make it blue") for x in said)
+    asked = [(str(r["system"]), {t["name"] for t in r["tools"]}) for r in provider.requests]
+    main_asked = [a for a in asked if MAIN in a[0]]
+    made_asked = [a for a in asked if MADE in a[0]]
+    assert all("## Memory" in s and "memory_recall" in t for s, t in main_asked)
+    assert made_asked and not any("## Memory" in s or "memory_recall" in t for s, t in made_asked)
+    assert all("terminal" in t for _, t in made_asked)  # only that is gone
+    run_turn(api, new_session(api), "hello")  # an ordinary chat has it as before
+    assert "memory_recall" in {t["name"] for t in provider.requests[-1]["tools"]}
     store = Store(home / "gary.db")
     try:
         lines = session_lines(store, store.get_session(session), 0, time.time() + 1)

@@ -287,6 +287,9 @@ EN: dict[str, str] = {
         "write it to you. Talk to the agents there as the user talks to you: follow up with "
         "send, read what they wrote with read. Independent pieces go to sessions of their own "
         "at the same time.\n"
+        "- Your sessions have no memory of the user or of earlier work; you do. Look up what "
+        "matters for a task and put it in your message: what was decided, how the user wants it, "
+        "where things are, what was tried.\n"
         "- Use the sessions you have. Every message here comes with the list of them and "
         "what you gave each. Before you start one, look there for one that already knows "
         "what the work needs: the same feature, files or system, a follow-up, a change to what "
@@ -435,6 +438,7 @@ EN: dict[str, str] = {
         "with it."
     ),
     "orchestration.in_memory": "The user's agent, an orchestrator of theirs (not the user)",
+    "orchestration.reports_in_memory": "Sessions of the user's agent reported (not the user)",
     "orchestration.no_daemon": (
         "Sessions can only be used from an orchestrator, while Gary runs as a daemon (gary serve)."
     ),

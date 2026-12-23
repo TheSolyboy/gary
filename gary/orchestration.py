@@ -652,6 +652,19 @@ class Crew:
         )
         return True
 
+    def memory_text(self, meta: dict[str, Any] | None) -> str:
+        """What its sessions reported, short, for the memory it alone has."""
+        lines = []
+        for item in (meta or {}).get("sessions_reported") or []:
+            if item["kind"] == "waits":
+                continue  # nothing has come of it yet
+            line = f'"{item["title"]}" ({self._told_word(item)}): {item["text"]}'
+            request = self.store.last_request(item["session"]) if item["by"] == "owner" else None
+            if request is not None and request["said"]:
+                line += f" (the user had written there: {_line(request['said'], REPORT_CHARS)})"
+            lines.append(line)
+        return "\n".join(lines)
+
     def for_owner(self, main: str) -> tuple[str, bool] | None:
         """What came back and was not told yet, for the owner's own next message in the
         orchestrator (a note before it): (the note, whether it carries outside content)."""

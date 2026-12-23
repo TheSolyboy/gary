@@ -135,8 +135,12 @@ follows up, tells the owner, or answers `[SILENT]`.
   again by itself: the orchestrator decides.
 - **The turn that tells it fails** (no model answers): the chat is unread, and the reports are in it.
 
-In long-term memory and in dreams the orchestrator's messages stand as its own, never as the user's.
-A turn that tells reports is not saved: the sessions saved those answers themselves.
+**Memory** is the orchestrator's alone. A session it made has no recall, saves nothing and has no memory
+tools (`Runtime._without_memory`): it gets what it needs in the message, and an automatic recall on that
+message only costs time and fills it with things the orchestrator chose to leave out. The orchestrator
+saves what its sessions reported, with its own answer, unless it answered `[SILENT]`. An agent with a
+memory bank of its own keeps it, since the orchestrator does not know what is there. In dreams the
+orchestrator's messages stand as its own, never as the user's.
 
 ## The panel
 
