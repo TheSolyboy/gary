@@ -14,7 +14,14 @@ final class MemoryTests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "90 memories"))
             .firstMatch
         XCTAssertTrue(count.waitForExistence(timeout: 15))
-        app.segmentedControls["memory-mode"].buttons["List"].tap()
+        // while the 3D picture starts the app is busy, and a tap can be lost: again until it took
+        let list = app.segmentedControls["memory-mode"].buttons["List"]
+        for _ in 0..<3 where !list.isSelected {
+            list.tap()
+            let taken = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: list)
+            _ = XCTWaiter.wait(for: [taken], timeout: 10)
+        }
+        XCTAssertTrue(list.isSelected, "List cannot be chosen")
         let memory = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Jellyfin")).firstMatch
         XCTAssertTrue(memory.waitForExistence(timeout: 10))
     }
