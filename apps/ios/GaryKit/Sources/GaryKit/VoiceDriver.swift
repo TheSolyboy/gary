@@ -151,6 +151,11 @@ public final class VoiceDriver {
     public var onChange: (() -> Void)?
     /// Settings > Voice > Interrupt by talking.
     public var bargeIn: () -> Bool = { false }
+    /// How it talks where it is open (a phone's screen, or the car).
+    public var manner = VoiceManner.phone
+    /// The car: a command waits for approval, he has been told, and the conversation goes on in
+    /// another chat. The app gives the driver that chat (`attach`).
+    public var onAside: (() -> Void)?
     /// What the loop does, for its Gary (VoiceTrace.swift).
     public let trace: VoiceTrace
 
@@ -180,6 +185,13 @@ public final class VoiceDriver {
     /// His message was sent and its turn has not shown up in the transcript yet.
     private var awaitingTurn = false
     private var approvalSaid = false
+    // the car (`manner.hearsAll`): an answer he has not heard is read out when nobody talks
+    /// The chat as last seen.
+    private var latest: Transcript?
+    /// The answer as far as it was read out, or was there before he came.
+    private var answered = ""
+    /// He stopped this answer: what is left of it is not read out later.
+    private var skipping = false
     private var asked: Set<String> = []
     /// The language his last words were heard in: the answer is spoken in it.
     private var language = ""
@@ -209,6 +221,7 @@ public final class VoiceDriver {
         close()
         self.host = host
         language = ""
+        if manner.hearsAll { awaitingTurn = false }
         trace.start(host.traceSender())
         trace.add("open", ["barge_in": .bool(bargeIn())])
         traceEnding()
@@ -282,21 +295,71 @@ public final class VoiceDriver {
         speaker?.hush()
         waiting = []
         trace.add("lost")
+        hearAgain()
         dispatch(.lost(VoiceWords.lost))
+    }
+
+    /// Let the microphone and the sound go, and stay in the state it is in (the car, after a
+    /// failure: the music comes back). `retry` takes them again.
+    public func letGo() {
+        generation += 1
+        listeningOn = false
+        overOn = false
+        sending?.cancel()
+        sending = nil
+        waiting = []
+        speaker?.hush()
+        mic?.close()
+        mic = nil
+    }
+
+    /// The chat as it is when he comes to it: what is there already is not read out.
+    public func begin(with t: Transcript) {
+        latest = t
+        running = t.running
+        answered = answerSoFar(t.items)
+        skipping = false
+        // his message is on its way to this chat: its answer begins afresh
+        if awaitingTurn && state.phase == .thinking { return }
+        awaitingTurn = false
+        sentences = Sentences(code: manner.code, table: manner.table)
+        _ = sentences.end(answered)
+    }
+
+    /// The chat holds something he has not heard: an answer, or an approval that waits.
+    public var hasNews: Bool {
+        guard manner.hearsAll, let latest, !skipping else { return false }
+        if latest.running && !latest.pendingApprovals.isEmpty { return true }
+        return isNew(answerSoFar(latest.items))
+    }
+
+    /// Say a line of Gary's own as part of the answer (the car).
+    public func say(line: String) {
+        queue([line], always: true)
+    }
+
+    private func isNew(_ text: String) -> Bool {
+        func bare(_ s: String) -> String { String(s.unicodeScalars.filter { !$0.properties.isWhitespace }) }
+        let new = bare(text)
+        // a stored answer may lack the end of one that was cut off, and is spaced in its own way
+        return !new.isEmpty && !bare(answered).hasPrefix(new)
+    }
+
+    /// The sound is taken away in the middle of an answer: in the car it is read from its start
+    /// when he is back, since he has nowhere to read the rest.
+    private func hearAgain() {
+        guard manner.hearsAll, state.phase == .speaking || state.phase == .thinking, !state.muted, !awaitingTurn else {
+            return
+        }
+        answered = ""
     }
 
     /// The sound was taken away (a call, Siri, the app going to the background): everything
     /// stops, the microphone is let go, and voice mode waits for him to go on (`retry`).
     public func pause(_ message: String) {
         guard on, state.phase != .failed else { return }
-        generation += 1
-        speaker?.hush()
-        waiting = []
-        sending?.cancel()
-        sending = nil
-        listeningOn = false
-        mic?.close()
-        mic = nil
+        hearAgain()
+        letGo()
         dispatch(.micFailed(.paused, message))
     }
 
@@ -310,6 +373,7 @@ public final class VoiceDriver {
         let phase = state.phase
         guard phase == .speaking || phase == .thinking else { return }
         trace.add("interrupt", ["running": .bool(running)])
+        skipping = running
         speaker?.hush()
         waiting = []
         if running, let host {
@@ -377,17 +441,22 @@ public final class VoiceDriver {
         let phase = state.phase
         let wasRunning = running
         running = t.running
+        latest = t
+        // a new turn: he stopped the one before it, not this one
+        if !wasRunning && t.running { skipping = false }
         if phase == .off || phase == .failed || phase == .opening { return }
         // his message is on its way: until its turn shows, the transcript is the one before it
         if awaitingTurn {
             if !t.running { return }
             awaitingTurn = false
+            answered = ""
             trace.add("turn_started")
             dispatch(.turnStarted)
         } else if !wasRunning && t.running {
             trace.add("turn_started")
             dispatch(.turnStarted)
         }
+        if manner.hearsAll && !hearRest(t) { return }
         // an approval: say what was said before it, then one line, and wait for it on screen
         if t.running && !t.pendingApprovals.isEmpty {
             if state.phase != .waiting {
@@ -419,11 +488,60 @@ public final class VoiceDriver {
             }
         }
         if wasRunning && !t.running {
+            // nothing on a screen says that it went wrong
+            if let line = manner.failed, endedInError(t) { queue([line], always: true) }
             // what is still queued or playing is said before he is listened to again
             let speaking = !waiting.isEmpty || (speaker?.active ?? false)
             trace.add("turn_ended", ["speaking": .bool(speaking), "queued": .number(Double(waiting.count))])
             dispatch(.turnEnded(speaking: speaking))
+        } else if manner.hearsAll, !t.running, state.phase == .thinking, waiting.isEmpty, !(speaker?.active ?? false) {
+            // an answer read out later that had nothing to say
+            dispatch(.turnEnded(speaking: false))
         }
+    }
+
+    /// The car: what the chat holds that he has not heard is read out as soon as nobody talks, and
+    /// an approval is told and set aside. False when there is nothing more to do with `t` now.
+    private func hearRest(_ t: Transcript) -> Bool {
+        let waits = t.running && !t.pendingApprovals.isEmpty
+        if state.phase == .listening && (state.question ?? "").isEmpty {
+            let text = answerSoFar(t.items)
+            if skipping {
+                answered = text
+            } else if waits || isNew(text) {
+                // the answer that is read already goes on (a report under it), or a new one begins
+                if answered.isEmpty || !text.hasPrefix(answered) {
+                    sentences = Sentences(code: manner.code, table: manner.table)
+                }
+                waiting = []
+                spokeFirst = false
+                dispatch(.rejoin(running: t.running))
+            }
+        }
+        guard waits, let line = manner.aside else { return true }
+        // he is talking: it is told when he is done
+        guard state.phase == .thinking || state.phase == .speaking else { return false }
+        speakSoFar(t)
+        queue([line], always: true)
+        trace.add("aside")
+        // for him this turn is over; the command goes on waiting in its own chat
+        latest = nil
+        running = false
+        skipping = false
+        onAside?()
+        dispatch(.turnEnded(speaking: !waiting.isEmpty || (speaker?.active ?? false)))
+        return false
+    }
+
+    /// The turn's last word is an error's.
+    private func endedInError(_ t: Transcript) -> Bool {
+        guard state.phase == .thinking || state.phase == .speaking else { return false }
+        for item in t.items.reversed() {
+            if case .notice(_, .error, _) = item { return true }
+            if case .text = item { return false }
+            if item.isMessage { return false }
+        }
+        return false
     }
 
     /// What is new of the answer, said. While the model still writes, a sentence waits for its
@@ -431,8 +549,9 @@ public final class VoiceDriver {
     /// complete, a last piece without a full stop included, and is said at once, not when the call
     /// is over.
     private func speakSoFar(_ t: Transcript) {
-        if state.muted { return }
         let text = answerSoFar(t.items)
+        answered = text
+        if state.muted { return }
         queue(t.running && !textClosed(t.items) ? sentences.push(text) : sentences.end(text))
     }
 
@@ -467,7 +586,7 @@ public final class VoiceDriver {
         if after.phase != .speaking { overOn = false }
         if case .heard = event, after.phase == .thinking, before.question == nil {
             // a new message: its answer begins (an answer to a question goes on in the same turn)
-            sentences = Sentences()
+            sentences = Sentences(code: manner.code, table: manner.table)
             waiting = []
             spokeFirst = false
             approvalSaid = false
@@ -475,6 +594,12 @@ public final class VoiceDriver {
             talkOver.reset()
         }
         onChange?()
+        // the car: nobody talks any more, so what came meanwhile is read out
+        if manner.hearsAll, after.phase == .listening, before.phase != .listening, !awaitingTurn,
+            state.phase == .listening, let latest, hasNews
+        {
+            follow(latest)
+        }
     }
 
     /// Pieces to say, sent to the speaker as requests: the first alone, then what piled up.

@@ -712,12 +712,13 @@ public final class GaryClient: Sendable {
     /// the short code the spoken words were heard in (API 29), so the model answers in it.
     public func turn(
         _ session: String, text: String, attachments: [String] = [], step: NextStep? = nil, voice: Bool = false,
-        language: String = ""
+        language: String = "", preface: [String] = []
     ) -> AsyncThrowingStream<WireEvent, any Error> {
         var body: [String: JSONValue] = ["text": .string(text)]
         if !attachments.isEmpty { body["attachments"] = .array(attachments.map(JSONValue.string)) }
         if voice { body["voice"] = .bool(true) }
         if voice && !language.isEmpty { body["language"] = .string(language) }
+        if !preface.isEmpty { body["preface"] = .array(preface.map(JSONValue.string)) }
         if let step {
             body["label"] = .string(step.label)
             if !step.action.isEmpty { body["action"] = .string(step.action) }

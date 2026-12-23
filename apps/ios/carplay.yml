@@ -1,0 +1,26 @@
+# CarPlay, added to project.yml when the environment has GARY_CARPLAY=YES as xcodegen runs:
+#   GARY_CARPLAY=YES xcodegen generate
+# Off by default. The entitlement is one Apple gives to each app that asks for it
+# (https://developer.apple.com/carplay): a device or TestFlight build with it cannot be signed until
+# the App ID has the capability and the provisioning profile is made again. A simulator needs
+# neither. It needs the iOS 26.4 SDK (Xcode 26.4 or later).
+targets:
+  Gary:
+    info:
+      properties:
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneClassName: CPTemplateApplicationScene
+                UISceneConfigurationName: CarPlay
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarSceneDelegate
+        # an iPad has no CarPlay, and Gary has one window there
+        UIApplicationSceneManifest~ipad:
+          UIApplicationSupportsMultipleScenes: false
+    entitlements:
+      properties:
+        com.apple.developer.carplay-voice-based-conversation: true
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) GARY_CARPLAY

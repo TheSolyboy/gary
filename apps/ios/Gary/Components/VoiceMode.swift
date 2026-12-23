@@ -212,6 +212,8 @@ final class VoiceEngine {
     private var attached = false
     /// The engine has Apple's voice processing on (the call path), nil before it first started.
     private(set) var processing: Bool?
+    /// The sound is given back for a while (`rest`), the microphone's tap and the player kept.
+    private(set) var resting = false
     /// How far behind the player Gary is heard, in samples of playFormat (the output's latency),
     /// read each time a clip is given, so a headset that comes or goes counts at once.
     var lag: Double {
@@ -257,7 +259,27 @@ final class VoiceEngine {
         }
         player.play()
         running = true
+        resting = false
         return format
+    }
+
+    /// Give the sound back to other apps while there is nothing to say or hear (the car, a long
+    /// think): the music goes on.
+    func rest() {
+        guard running, !resting else { return }
+        resting = true
+        player.stop()
+        engine.pause()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// Take the sound again after `rest`. Throws when another has it (a call).
+    func wake() throws {
+        guard running, resting else { return }
+        try AVAudioSession.sharedInstance().setActive(true)
+        try engine.start()
+        player.play()
+        resting = false
     }
 
     /// Where the sound goes and comes from now, for the trace (port types, no names).
@@ -278,6 +300,7 @@ final class VoiceEngine {
     func stop() {
         guard running else { return }
         running = false
+        resting = false
         player.stop()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
@@ -424,6 +447,7 @@ final class PhoneSpeaker: VoiceSpeaker {
                 do {
                     let data = try await clip.fetch()
                     guard mine == self.round else { return }
+                    try self.engine.wake()
                     let decoded = try decodeClip(data, to: self.engine.playFormat)
                     // the engine stopped meanwhile: the clip is skipped (it counts as played)
                     guard self.engine.running else { continue }
@@ -556,24 +580,38 @@ final class VoiceModeModel {
     @ObservationIgnored private weak var chat: ChatModel?
     @ObservationIgnored private var ticking: Task<Void, Never>?
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    /// The car's conversation, while voice mode is open there (CarPlay). The phone does not open it then.
+    @ObservationIgnored private(set) weak var car: CarTalk?
+    /// A call or Siri took the sound in the car: it goes on by itself after.
+    @ObservationIgnored private var cut = false
     /// A screenshot's state: no microphone, a voice that is not there.
     @ObservationIgnored private var demo = false
 
     static let visualizerKey = "gary.voice.visualizer"
     static let bargeInKey = "gary.voice.bargeIn"
 
-    init() {
+    /// `mic` and `speaker` stand in for the phone's in tests.
+    init(
+        mic: (@MainActor () async throws -> any VoiceMicrophone)? = nil,
+        speaker: (@MainActor (VoiceSpeakerEvents) -> any VoiceSpeaker)? = nil
+    ) {
         kind = VisualizerKind.of(UserDefaults.standard.string(forKey: VoiceModeModel.visualizerKey))
         bargeIn = UserDefaults.standard.bool(forKey: VoiceModeModel.bargeInKey)
         let engine = self.engine
         driver = VoiceDriver(
             // the call path only with "Interrupt by talking" on (kept on the phone, read as it opens)
-            openMic: {
-                try await PhoneMic.open(engine, call: UserDefaults.standard.bool(forKey: VoiceModeModel.bargeInKey))
+            openMic: { [weak self] in
+                if let mic { return try await mic() }
+                // never in the car: nobody has tried talking over Gary there
+                let call = self?.car == nil && UserDefaults.standard.bool(forKey: VoiceModeModel.bargeInKey)
+                return try await PhoneMic.open(engine, call: call)
             },
-            makeSpeaker: { events in PhoneSpeaker(engine: engine, events: events) })
+            makeSpeaker: { events in 
+                if let speaker { return speaker(events) }
+                return PhoneSpeaker(engine: engine, events: events)
+            })
         driver.onChange = { [weak self] in self?.changed() }
-        driver.bargeIn = { [weak self] in self?.bargeIn ?? false }
+        driver.bargeIn = { [weak self] in self.map { $0.bargeIn && $0.car == nil } ?? false }
         watchTheSession()
     }
 
@@ -605,6 +643,10 @@ final class VoiceModeModel {
 
     /// Open voice mode in `chat`, or say in the chat why it cannot.
     func open(in chat: ChatModel, app: AppModel) {
+        if car != nil {
+            chat.voiceBlocked = VoiceModeModel.inCar
+            return
+        }
         // not read yet (just connected, or never asked): ask, then open
         if app.config?.voice == nil, settings == nil, hasVoiceMode(app.health?.api), let client = app.client {
             Task {
@@ -627,6 +669,8 @@ final class VoiceModeModel {
         app.dismissKeyboard()
         self.chat = chat
         demo = false
+        driver.manner = .phone
+        driver.onAside = nil
         let api = app.health?.api
         driver.open(ChatVoiceHost(chat: chat, client: client, api: api, settings: settings ?? app.config?.voice))
         if (app.health?.api ?? 1) >= voiceUsageAPI {
@@ -664,6 +708,64 @@ final class VoiceModeModel {
         chat = nil
     }
 
+    // --- the car (Car/CarTalk.swift) ---------------------------------------------------------
+
+    static let inCar = "Gary is talking in the car. End it there to talk here."
+
+    /// Open voice mode in the car, in `chat`. The conversation keeps the driver's place in the
+    /// chat over a pause, so an answer that came meanwhile is read out (`fresh`: another chat, or
+    /// the first time here).
+    func open(car: CarTalk, chat: ChatModel, host: any VoiceHost, fresh: Bool) {
+        if on, self.car == nil { close() }
+        self.car = car
+        self.chat = chat
+        demo = false
+        cut = false
+        driver.manner = .car
+        driver.onAside = { [weak self, weak car] in
+            // what still happens in the chat that waits is not told
+            self?.chat = nil
+            car?.setAside()
+        }
+        if fresh {
+            driver.begin(with: chat.transcript)
+        } else {
+            // read again while it was paused: the driver sees what came
+            driver.follow(chat.transcript)
+        }
+        driver.open(host)
+    }
+
+    /// The conversation in the car goes on in another chat (`host` is the same).
+    func move(to chat: ChatModel) {
+        self.chat = chat
+        driver.begin(with: chat.transcript)
+    }
+
+    /// Something in the car's chat waits to be read out.
+    var hasNews: Bool { driver.hasNews }
+
+    func say(line: String) { driver.say(line: line) }
+
+    /// Nobody talks in the car, or its screen is away: the microphone and the sound are let go.
+    func pause() { driver.pause(VoiceWords.paused) }
+
+    /// After a failure in the car: the sound goes, the state stays.
+    func letGo() { driver.letGo() }
+
+    /// A long think in the car: the music has the sound until there is something to say.
+    func rest() { engine.rest() }
+
+    /// Take the sound back for a line of the car's own. False when another has it.
+    func wake() -> Bool { (try? engine.wake()) != nil }
+
+    func leaveCar() {
+        close()
+        car = nil
+        driver.onAside = nil
+        driver.manner = .phone
+    }
+
     func interrupt() { driver.interrupt() }
     func sendNow() { driver.sendNow() }
     func hold() { driver.hold() }
@@ -674,6 +776,7 @@ final class VoiceModeModel {
     func follow(_ transcript: Transcript) {
         guard !demo else { return }
         driver.follow(transcript)
+        car?.heardNews()
     }
 
     /// The connection to Gary is gone.
@@ -692,6 +795,11 @@ final class VoiceModeModel {
     private func changed() {
         let before = state.phase
         state = driver.state
+        // he is listened to again after a rest: a call may have taken the sound meanwhile
+        if voiceHears(state.phase), engine.resting, (try? engine.wake()) == nil {
+            driver.pause(VoiceWords.paused)
+            return
+        }
         // the sound's route once the microphone is open, for the trace (port types only)
         if before == .opening && state.phase == .listening { driver.trace.add("audio", engine.route()) }
         if driver.on && state.phase != .failed {
@@ -702,7 +810,8 @@ final class VoiceModeModel {
             tap.current = VoiceSound()
         }
         // the screen stays awake while voice mode is open
-        UIApplication.shared.isIdleTimerDisabled = driver.on && state.phase != .failed
+        UIApplication.shared.isIdleTimerDisabled = driver.on && state.phase != .failed && car == nil
+        car?.changed(from: before)
     }
 
     private func startTicking() {
@@ -761,16 +870,23 @@ final class VoiceModeModel {
     }
 
     private func engineChanged() {
-        guard driver.on, !demo, engine.running, !engine.engine.isRunning else { return }
+        guard driver.on, !demo, engine.running, !engine.resting, !engine.engine.isRunning else { return }
         driver.pause(VoiceWords.paused)
+        car?.routeChanged()
     }
 
     private func interrupted(began: Bool, resume: Bool) {
         guard driver.on, !demo else { return }
         if began {
+            // in the car a pause of its own is not ended by a call that ends
+            cut = state.failure == nil
             driver.pause(VoiceWords.paused)
         } else if resume, state.failure?.kind == .paused {
-            driver.retry()
+            if let car {
+                if cut { car.talk() }
+            } else {
+                driver.retry()
+            }
         }
     }
 }

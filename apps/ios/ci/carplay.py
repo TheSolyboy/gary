@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Open Gary on the simulator's CarPlay screen, tap it as a driver would, and take pictures.
+
+    python3 apps/ios/ci/carplay.py <simulator udid> <path to Gary.app> <out dir>
+
+The simulator shows an app with the CarPlay entitlement in its (ad hoc) signature; Apple's grant is
+not needed there. There is no command for its CarPlay screen, so this clicks through Simulator's own
+menu and windows with System Events and CoreGraphics, and finds things on the screen by their words
+(tesseract). GitHub's macOS runners allow both. The fake gary serve listens on 127.0.0.1:7517.
+
+Exits 1 when Gary does not open in the car, a state is missing, or a button does nothing.
+"""
+
+import csv
+import io
+import json
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+UDID, APP, OUT = sys.argv[1:4]
+BUNDLE = "com.example.gary"
+FAKE = "http://127.0.0.1:7517"
+SIMULATOR = 'tell application "System Events" to tell process "Simulator" to '
+CAR = '(first window whose name contains "CarPlay")'
+CLICK = """import CoreGraphics
+import Foundation
+let a = CommandLine.arguments
+let p = CGPoint(x: Double(a[1])!, y: Double(a[2])!)
+for (type, wait) in [(CGEventType.mouseMoved, 0.2), (.leftMouseDown, 0.15), (.leftMouseUp, 0.1)] {
+    CGEvent(
+        mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type,
+        mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: wait)
+}
+"""
+problems = []
+
+
+def run(*command, limit=60):
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=limit)
+    except subprocess.TimeoutExpired:
+        return "timed out"
+    return (done.stdout + done.stderr).strip()
+
+
+def simctl(*rest, limit=120):
+    return run("xcrun", "simctl", *rest, limit=limit)
+
+
+def script(line):
+    return run("osascript", "-e", line)
+
+
+def numbers(line):
+    return [int(n) for n in re.findall(r"-?\d+", line)]
+
+
+def shot(name):
+    path = f"{OUT}/{name}.png"
+    simctl("io", UDID, "screenshot", "--display=external", path)
+    return path
+
+
+def words(path):
+    """Every word on the picture, with its middle."""
+    table = run("tesseract", path, "-", "--psm", "11", "tsv")
+    rows = csv.DictReader(io.StringIO(table), delimiter="\t", quoting=csv.QUOTE_NONE)
+    return [
+        (r["text"], int(r["left"]) + int(r["width"]) // 2, int(r["top"]) + int(r["height"]) // 2)
+        for r in rows
+        if (r.get("text") or "").strip() and (r.get("left") or "").isdigit()
+    ]
+
+
+def said(path):
+    return " ".join(w[0] for w in words(path))
+
+
+def tap(path, x, y):
+    """Tap the car's screen at a pixel of its picture."""
+    left, top, wide, high = numbers(
+        script(SIMULATOR + f"get {{position, size}} of group 1 of {CAR}")
+    )
+    size = numbers(run("sips", "-g", "pixelWidth", "-g", "pixelHeight", path).split("\n", 1)[1])
+    run("/tmp/click", str(left + x * wide / size[0]), str(top + y * high / size[1]))
+
+
+def connect():
+    """Simulator > I/O > External Displays > CarPlay, and its Run button."""
+    script('tell application "Simulator" to activate')
+    script(
+        SIMULATOR
+        + 'click menu item "CarPlay…" of menu 1 of menu item "External Displays" of menu 1'
+        ' of menu bar item "I/O" of menu bar 1'
+    )
+    time.sleep(3)
+    script(SIMULATOR + 'click button "Run" of window "TV Out Extended Setup"')
+    for _ in range(20):
+        time.sleep(6)
+        if any(w[0] == "Settings" for w in words(shot("car-home"))):
+            break
+    else:
+        sys.exit("the simulator's CarPlay screen did not come up")
+    script(SIMULATOR + f"set position of {CAR} to {{480, 60}}")
+    script(SIMULATOR + f'perform action "AXRaise" of {CAR}')
+
+
+def open_gary():
+    """Tap Gary on the car's home screen, until something else shows (the first tap may only bring
+    the window to the front)."""
+    for _ in range(5):
+        path = shot("car-home")
+        icon = [w for w in words(path) if w[0] == "Gary"]
+        if not icon:
+            return True
+        tap(path, icon[0][1], icon[0][2] - 95)
+        time.sleep(5)
+    return False
+
+
+def leave():
+    """Close Gary: the car goes back to its home screen."""
+    simctl("terminate", UDID, BUNDLE)
+    time.sleep(5)
+
+
+def expect(name, *any_of, wait=20):
+    """A picture that has one of these words on it."""
+    until = time.time() + wait
+    while True:
+        text = said(shot(name))
+        if any(w in text for w in any_of):
+            print(f"ok   {name}: {text}")
+            return True
+        if time.time() > until:
+            problems.append(f"{name}: wanted {any_of}, the screen says: {text}")
+            print("FAIL " + problems[-1])
+            return False
+        time.sleep(1)
+
+
+def fake(**body):
+    request = urllib.request.Request(FAKE + "/v1/_fake", json.dumps(body).encode(), method="POST")
+    request.add_header("Authorization", "Bearer ci-fake-token")
+    urllib.request.urlopen(request, timeout=5).read()
+
+
+def main():
+    with open("/tmp/click.swift", "w") as f:
+        f.write(CLICK)
+    print(run("swiftc", "/tmp/click.swift", "-o", "/tmp/click", limit=180))
+    simctl("install", UDID, APP)
+    simctl("privacy", UDID, "grant", "microphone", BUNDLE)
+    connect()
+
+    # 1. opened from the car alone: no window on the phone, and not connected to any Gary
+    if not open_gary():
+        sys.exit("Gary did not open on the car's screen")
+    expect("car-1-not-ready", "ready")
+    leave()
+
+    # 2. every state after another
+    simctl("launch", UDID, BUNDLE, "-garyDemo", "car-tour")
+    time.sleep(4)
+    open_gary()
+    for name, word in [
+        ("car-2-listening", "Listening"),
+        ("car-3-thinking", "Thinking"),
+        ("car-4-speaking", "Speaking"),
+        ("car-5-paused", "Paused"),
+        ("car-6-no-connection", "connection"),
+        ("car-7-microphone-off", "Microphone"),
+    ]:
+        expect(name, word, wait=60)
+    leave()
+
+    # 3. the real thing against the fake Gary: it opens in a conversation (a runner without a
+    # microphone pauses), End ends it and Talk starts it again
+    fake(voice="on")
+    simctl("launch", UDID, BUNDLE, "-garyURL", FAKE, "-garyToken", "ci-fake-token")
+    time.sleep(6)
+    open_gary()
+    if expect("car-8-open", "Listening", "Thinking", "Paused", wait=40) and "Listening" in said(
+        shot("car-8-open")
+    ):
+        path = shot("car-8-open")
+        end = [w for w in words(path) if w[0] == "End"]
+        if end:
+            tap(path, end[0][1], end[0][2])
+        else:
+            problems.append("no End button could be read")
+        if expect("car-9-ended", "Paused"):
+            path = shot("car-9-ended")
+            talk = [w for w in words(path) if w[0] == "Talk"]
+            if talk:
+                tap(path, talk[0][1], talk[0][2])
+                expect("car-10-again", "Listening", wait=30)
+    running = simctl("spawn", UDID, "launchctl", "list")
+    if BUNDLE not in running:
+        problems.append("Gary is not running any more")
+    fake(voice="off")
+    run("screencapture", "-x", f"{OUT}/mac.png")
+    print("\n".join(problems) or "all of it as it should be")
+    sys.exit(1 if problems else 0)
+
+
+main()

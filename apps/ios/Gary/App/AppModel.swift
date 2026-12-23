@@ -82,7 +82,7 @@ final class AppModel {
     /// Home's composer: its text and files stay while other pages are open.
     let homeComposer = HomeComposer()
     /// Voice mode (API 25): talking with Gary hands free in the chat on screen.
-    let voice = VoiceModeModel()
+    let voice: VoiceModeModel
     /// Home's talk button opened a new chat: it opens voice mode when it appears. Taken once.
     @ObservationIgnored private var voiceAsked = false
     /// Goes up when a picture in a chat has loaded (and grown): the chat keeps the newest in view.
@@ -99,7 +99,12 @@ final class AppModel {
     /// Push for this phone; set by the app delegate.
     @ObservationIgnored var push: PushCenter? = nil
 
-    init() {
+    /// The app's one model. The car can start the app with no window on the phone, so it is not made
+    /// by the window (CarPlay, Car/CarScene.swift).
+    static let shared = AppModel()
+
+    init(voice: VoiceModeModel? = nil) {
+        self.voice = voice ?? VoiceModeModel()
         store = ConnectionStore(accessGroup: Bundle.main.object(forInfoDictionaryKey: "GaryKeychainGroup") as? String)
         motion = MotionSetting(rawValue: UserDefaults.standard.string(forKey: "gary.motion") ?? "") ?? .full
         bigMotion = UserDefaults.standard.string(forKey: AppModel.bigMotionKey) != "off"
@@ -119,6 +124,39 @@ final class AppModel {
 
     /// At launch: the connection from the launch arguments (CI) or the Keychain, checked once.
     func start() async {
+        // the phone's window and the car both ask; whoever comes second waits for the first
+        if let starting { return await starting.value }
+        let first = Task { await begin() }
+        starting = first
+        await first.value
+    }
+
+    @ObservationIgnored private var starting: Task<Void, Never>? = nil
+
+    /// Whether Gary answers now, after asking (and connecting, when the app started without him).
+    func reach() async -> Bool {
+        await start()
+        guard let client else { return false }
+        if health == nil {
+            do {
+                try await connect(client.connection, save: false)
+                return true
+            } catch {
+                noteFailure(error)
+                return false
+            }
+        }
+        do {
+            health = try await client.health()
+            online = true
+            return true
+        } catch {
+            noteFailure(error)
+            return false
+        }
+    }
+
+    private func begin() async {
         await connectSaved()
         // CI hands the app a link as if the system had opened it (-garyOpen): the same way in
         if let link = launch.link { handle(url: link) }
@@ -476,7 +514,7 @@ final class AppModel {
     /// chosen there, before that the only one. Nil is a new chat: that is what was chosen, or
     /// they are hidden, or this Gary has none. Throws when Gary does not answer, or when the
     /// chosen one is gone, so the message stays where it was written.
-    private func mainThread() async throws -> String? {
+    func mainThread() async throws -> String? {
         guard let client, hasOrchestrator(health?.api) else { return nil }
         if hasOrchestrators(health?.api) {
             // a message sent before the list was read: ask first, so it goes where it was chosen to

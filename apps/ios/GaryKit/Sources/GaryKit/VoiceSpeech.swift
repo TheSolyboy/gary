@@ -151,8 +151,14 @@ public final class Sentences {
     private var read = 0
     private var saidCode = false
     private var saidTable = false
+    private let codeLine: String
+    private let tableLine: String
 
-    public init() {}
+    /// What is said in place of a code block and a table (in the car: that they are in the chat).
+    public init(code: String = OnScreen.code, table: String = OnScreen.table) {
+        codeLine = code
+        tableLine = table
+    }
 
     public func push(_ text: String) -> [String] {
         take(NSString(string: text), done: false)
@@ -224,7 +230,7 @@ public final class Sentences {
         read = close
         if saidCode { return "" }
         saidCode = true
-        return OnScreen.code
+        return codeLine
     }
 
     /// A table: rows until a line that is not one, then once that a table is on screen.
@@ -250,7 +256,7 @@ public final class Sentences {
         read = at
         if saidTable { return "" }
         saidTable = true
-        return OnScreen.table
+        return tableLine
     }
 }
 

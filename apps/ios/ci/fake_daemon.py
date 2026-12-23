@@ -2006,6 +2006,28 @@ def gate_turn():
     ], deploy
 
 
+# What a recording is heard as (`_fake {"hear": "..."}`), and whether an answer is stored when its
+# turn ends, as a real gary serve does (`_fake {"keep": true}`): the car's tests fork from it.
+HEARS = {"text": "What is in the backup folder?", "keep": False}
+
+# a spoken turn that waits for approval, and nobody answers it (the car's tests)
+DELETING = [
+    (0.0, {"type": "step_started", "model": "claude/claude-opus-5-5"}),
+    (0.2, {"type": "text_delta", "text": "I will delete the old builds."}),
+    (0.2, {"type": "tool_started", "id": "d1", "name": "terminal", "summary": "rm -rf build-old"}),
+    (
+        0.1,
+        {
+            "type": "approval_needed",
+            "id": "d1",
+            "reason": "deletes files",
+            "summary": "rm -rf build-old",
+        },
+    ),
+    (60.0, {"type": "stream_end"}),
+]
+
+
 def turn_model(chat, spoken):
     """The model that writes a turn's steps: the chat's, or for a spoken one the voice model
     (gary/agent/voice.py: "" is a fast model of the chat's provider, "chat" the chat's own)."""
@@ -2723,9 +2745,7 @@ class Handler(BaseHTTPRequestHandler):
                     },
                     415,
                 )
-            return self.send_json(
-                {"text": "What is in the backup folder?", "language": "en", "ms": 412}
-            )
+            return self.send_json({"text": HEARS["text"], "language": "en", "ms": 412})
         if rest == ["speak"] and method == "POST":
             asked = json.loads(body or b"{}")
             text = asked.get("text")
@@ -2782,6 +2802,10 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(delay)
                 if chat is not None and event["type"] == "stream_end":
                     chat.update(unread=True, unread_error=False)
+                    if HEARS["keep"]:
+                        MESSAGES.setdefault(chat["id"], []).append(
+                            {"role": "assistant", "content": [text("On it. Here is what I found.")]}
+                        )
                 self.wfile.write(
                     f"id: {seq}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
                 )
@@ -3248,6 +3272,10 @@ class Handler(BaseHTTPRequestHandler):
                 CONFIG["voice"]["enabled"] = ask["voice"] != "off"
                 CONFIG["secrets"]["ELEVENLABS_API_KEY"] = ask["voice"] == "on"
                 voice_ready()
+            if "hear" in ask:  # what the next recordings are heard as
+                HEARS["text"] = ask["hear"]
+            if "keep" in ask:
+                HEARS["keep"] = ask["keep"] is True
             return self.send_json({"ok": True})
         if rest and rest[0] == "voice":
             return self.voice(method, rest[1:], query, body)
@@ -3481,6 +3509,8 @@ class Handler(BaseHTTPRequestHandler):
                         }
                     )
                     return self.sse(script)
+                if data.get("voice") is True and "delete" in words.lower():
+                    return self.sse(DELETING)
                 if "coupon" in words.lower():
                     return self.sse(review_turn())
                 if "page" in words.lower():

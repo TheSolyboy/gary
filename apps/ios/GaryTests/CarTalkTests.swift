@@ -1,0 +1,252 @@
+import Foundation
+import GaryKit
+import Testing
+
+@testable import Gary
+
+// The conversation in the car, with the app's own model, chat and voice mode, and no car: the
+// microphone, the speaker and the iPhone's own voice are stand-ins. Those that need a Gary talk to
+// the fake gary serve (ci/fake_daemon.py on 127.0.0.1:7517) and are left out when it is not there.
+
+private let fake = "http://127.0.0.1:7517"
+
+private func fakeIsUp() async -> Bool {
+    var request = URLRequest(url: URL(string: fake + "/v1/health")!)
+    request.timeoutInterval = 3
+    return (try? await URLSession.shared.data(for: request)) != nil
+}
+
+private func tellFake(_ body: [String: Any]) async throws {
+    var request = URLRequest(url: URL(string: fake + "/v1/_fake")!)
+    request.httpMethod = "POST"
+    request.setValue("Bearer ci-fake-token", forHTTPHeaderField: "Authorization")
+    request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    _ = try await URLSession.shared.data(for: request)
+}
+
+@MainActor
+private final class Lines: CarVoice {
+    var said: [String] = []
+    func say(_ line: String, own: Bool) { said.append(line) }
+    func hush() {}
+}
+
+@MainActor
+private final class Car {
+    let app: AppModel
+    let talk: CarTalk
+    let lines = Lines()
+    private(set) var mics: [FakeMic] = []
+    private(set) var speakers: [FakeSpeaker] = []
+
+    init(mayHear: Bool = true) {
+        let box = Box()
+        let voice = VoiceModeModel(
+            mic: { box.mic() }, speaker: { box.speaker($0) })
+        app = AppModel(voice: voice)
+        talk = CarTalk(app: app, local: lines, mayHear: { mayHear })
+        box.car = self
+    }
+
+    @MainActor private final class Box {
+        weak var car: Car?
+        func mic() -> any VoiceMicrophone {
+            let mic = FakeMic()
+            car?.mics.append(mic)
+            return mic
+        }
+        func speaker(_ events: VoiceSpeakerEvents) -> any VoiceSpeaker {
+            let speaker = FakeSpeaker(events)
+            car?.speakers.append(speaker)
+            return speaker
+        }
+    }
+
+    func until(_ what: String, seconds: Double = 20, _ test: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while !test() {
+            try #require(Date() < end, "waited for: \(what), \(talk.screen), \(app.voice.state)")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// Say something: until he is heard, then Send on the car's screen.
+    func speak(_ words: String) async throws {
+        try await tellFake(["hear": words])
+        try await until("listening") { talk.screen == .listening && app.voice.state.phase == .listening }
+        let mic = try #require(mics.last)
+        mic.level = -70
+        try await Task.sleep(for: .milliseconds(500))
+        var frame = 0
+        try await until("hearing") {
+            mic.level = frame % 8 < 6 ? -20 : -36
+            frame += 1
+            return app.voice.state.phase == .hearing
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        mic.level = -70
+        talk.press(.send)
+    }
+
+    /// Play everything he is told, until he is listened to again.
+    func playOut() async throws {
+        try await until("listening after the answer") {
+            if let speaker = speakers.last, speaker.active {
+                if !speaker.queued.isEmpty { speaker.play() } else { speaker.done() }
+            }
+            return app.voice.state.phase == .listening
+        }
+    }
+
+    var said: [String] { speakers.flatMap(\.said) }
+}
+
+@MainActor
+@Suite("The conversation in the car", .serialized)
+struct CarTalkTests {
+    @Test func withoutTheMicrophoneHeIsToldAndNothingIsAsked() async {
+        let car = Car(mayHear: false)
+        car.talk.appear()
+        await car.talk.settled()
+        #expect(car.talk.screen == .noMicrophone)
+        #expect(car.lines.said == [CarWords.noMicrophone])
+        #expect(car.mics.isEmpty && !car.app.voice.on)
+        car.talk.leave()
+    }
+
+    @Test func aGaryThatDoesNotAnswerIsSaidAloudAndTalkTriesAgain() async throws {
+        let car = Car()
+        // nothing listens there: it fails at once
+        try? await car.app.connect(Connection(url: "http://127.0.0.1:1", token: "x"), save: false)
+        car.talk.appear()
+        await car.talk.settled()
+        // not connected to any Gary, or one that is away, by what this simulator has kept
+        #expect([.offline, .notSetUp].contains(car.talk.screen))
+        #expect(car.lines.said == [try #require(car.talk.screen.line)])
+        car.talk.press(.talk)
+        await car.talk.settled()
+        #expect(car.lines.said.count == 2)
+        #expect(car.mics.isEmpty)
+        car.talk.leave()
+        #expect(car.talk.screen == .paused)
+    }
+
+    @Test(.enabled("the fake gary serve is running", { await fakeIsUp() }), .timeLimit(.minutes(3)))
+    func aDriveWithAnApprovalThatWaits() async throws {
+        try await tellFake(["voice": "on", "keep": true, "orchestrators": "none"])
+        let car = Car()
+        do {
+            try await drive(car)
+        } catch {
+            Issue.record(error)
+        }
+        car.talk.leave()
+        try await tellFake([
+            "voice": "off", "keep": false, "orchestrators": "reset", "hear": "What is in the backup folder?",
+        ])
+    }
+
+    private func drive(_ car: Car) async throws {
+        try await car.app.connect(Connection(url: fake, token: "ci-fake-token"), save: false)
+        let talk = car.talk
+        talk.appear()
+        await talk.settled()
+        // it listens at once
+        try await car.speak("Read my notes")
+        try await car.until("an answer") { car.said.contains { $0.contains("On it.") } }
+        try await car.playOut()
+        try await car.until("the whole answer") { car.said.joined(separator: " ").contains("Here is what I found.") }
+        let first = try #require(talk.chat?.id)
+
+        // the phone cannot open voice mode beside it
+        let phone = ChatModel(app: car.app, route: .new(agent: nil))
+        car.app.voice.open(in: phone, app: car.app)
+        #expect(phone.voiceBlocked == VoiceModeModel.inCar)
+
+        // an approval: told, not answered, and the conversation goes on in a chat beside it
+        try await car.speak("Delete the old builds")
+        try await car.until("the line about it") {
+            if let speaker = car.speakers.last, !speaker.queued.isEmpty { speaker.play() }
+            return car.said.contains { $0.contains(CarWords.aside) }
+        }
+        await talk.settled()
+        try await car.playOut()
+        let second = try #require(talk.chat)
+        #expect(second.id != first)
+        #expect(second.transcript.items.contains { $0.kind == "text" })
+        #expect(second.transcript.pendingApprovals.isEmpty)
+        try await car.speak("Read my notes again")
+        try await car.until("an answer in the other chat") { second.transcript.running }
+        #expect(car.app.voice.state.phase == .thinking || car.app.voice.state.phase == .speaking)
+        try await car.playOut()
+
+        // Maps on the car's screen: the microphone goes; back: it listens again
+        let microphones = car.mics.count
+        talk.disappear()
+        #expect(talk.screen == .paused)
+        #expect(car.mics.allSatisfy(\.closed))
+        talk.appear()
+        await talk.settled()
+        try await car.until("listening again") { talk.screen == .listening }
+        #expect(car.mics.count == microphones + 1 && talk.chat === second)
+
+        // nobody talks: it pauses by itself, and Talk goes on
+        let now = ProcessInfo.processInfo.systemUptime
+        talk.tick(at: now)
+        talk.tick(at: now + CarClocks.quiet + 1)
+        #expect(talk.screen == .paused && car.mics.allSatisfy(\.closed))
+        talk.press(.talk)
+        await talk.settled()
+        try await car.until("listening after Talk") { talk.screen == .listening }
+
+        // End: it stays quiet, also when the car shows it again
+        talk.press(.end)
+        #expect(talk.screen == .paused && car.mics.allSatisfy(\.closed) && !car.app.voice.on)
+        talk.disappear()
+        talk.appear()
+        await talk.settled()
+        #expect(talk.screen == .paused)
+        #expect(car.lines.said.isEmpty)
+    }
+
+    @Test func aDroppedConnectionIsTriedAgainAndARefusalIsNot() async throws {
+        let tries = Tries()
+        let answer = try await CarVoiceHost.again(pause: .milliseconds(1)) {
+            if await tries.next() < 3 { throw ApiError(.down, "away") }
+            return 7
+        }
+        #expect(answer == 7)
+        #expect(await tries.count == 3)
+        await #expect(throws: ApiError.self) {
+            try await CarVoiceHost.again(pause: .milliseconds(1)) { () async throws -> Int in
+                _ = await tries.next()
+                throw ApiError(.http, "no", status: 409)
+            }
+        }
+        #expect(await tries.count == 4)
+    }
+
+    private actor Tries {
+        var count = 0
+        func next() -> Int {
+            count += 1
+            return count
+        }
+    }
+
+    @Test func eachStateHasAPictureThatFitsTheTemplate() throws {
+        for kind in VisualizerKind.allCases {
+            for screen in CarScreen.allCases {
+                let image = try #require(CarPictures(scale: 2, moving: true, kind: kind).image(for: screen))
+                #expect(image.size == CGSize(width: 150, height: 150))
+                // CarPlay takes a loop of 0.3 to 5 seconds
+                if screen.picture != nil {
+                    #expect(image.images?.count == CarPictures.count && image.duration == CarPictures.seconds)
+                } else {
+                    #expect(image.images == nil)
+                }
+            }
+        }
+        #expect(CarPictures(scale: 2, moving: false).image(for: .speaking)?.images == nil)
+    }
+}

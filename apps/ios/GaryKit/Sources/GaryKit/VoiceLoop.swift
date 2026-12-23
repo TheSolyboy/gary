@@ -140,6 +140,9 @@ public enum VoiceEvent: Sendable, Equatable {
     case interrupt
     case lost(String)
     case note(VoiceNoteKind, String)
+    /// There is an answer he has not heard, and nobody talks (the car only): it is read out.
+    /// `running`: its turn still runs.
+    case rejoin(running: Bool)
     case close
 }
 
@@ -169,6 +172,7 @@ extension VoiceEvent {
         case .interrupt: "interrupt"
         case .lost: "lost"
         case .note: "note"
+        case .rejoin: "rejoin"
         case .close: "close"
         }
     }
@@ -377,6 +381,13 @@ public func voiceStep(_ state: VoiceState, _ event: VoiceEvent) -> VoiceState {
         next.saying = ""
         next.muted = true
         next.turnDone = true
+        return next
+    case let .rejoin(running):
+        guard phase == .listening else { return state }
+        next.phase = .thinking
+        next.saying = ""
+        next.muted = false
+        next.turnDone = !running
         return next
     case let .note(kind, message):
         next.note = VoiceNote(kind: kind, message: message)

@@ -1,0 +1,108 @@
+name: CarPlay
+
+# Gary in CarPlay (apps/ios/Gary/Car), built with it on: the car's tests on a simulator, then the
+# simulator's own CarPlay screen, opened and tapped, with a picture of every state. No Apple account
+# and no CarPlay grant is used: a simulator takes the entitlement from an ad hoc signature.
+#
+# A workflow of its own because it needs the iOS 26.4 SDK, which the macos-15 runner of ios.yml does
+# not have, and because the app is built without CarPlay there, as it ships.
+
+on:
+  push:
+    branches: [main, dec/carplay]
+    paths: ["apps/ios/Gary/Car/**", "apps/ios/carplay.yml", "apps/ios/ci/carplay.py", ".github/workflows/carplay.yml"]
+  pull_request:
+    paths: ["apps/ios/Gary/Car/**", "apps/ios/carplay.yml", "apps/ios/ci/carplay.py", ".github/workflows/carplay.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: carplay-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GARY_CARPLAY: "YES"
+
+jobs:
+  carplay:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          which xcodegen || brew install xcodegen
+          which tesseract || brew install tesseract
+          xcodebuild -version
+
+      - name: Generate the Xcode project with CarPlay
+        working-directory: apps/ios
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          # it is on: the entitlement and the car's scene
+          grep -q carplay-voice-based-conversation Gary/Resources/Gary.entitlements
+          grep -q CarSceneDelegate Gary/Resources/Info.plist
+
+      - name: Pick a simulator
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          found = [
+              ([int(n) for n in runtime.split("iOS-")[1].split("-")], d["udid"])
+              for runtime, items in json.load(sys.stdin)["devices"].items() if "iOS-26-" in runtime
+              for d in items if d["name"] == "iPhone 17 Pro"
+          ]
+          print(max(found)[1])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+
+      - name: Build, and test the car's part
+        run: |
+          python3 apps/ios/ci/fake_daemon.py --port 7517 > "$RUNNER_TEMP/fake_daemon.log" 2>&1 &
+          sleep 1
+          set +e
+          xcodebuild test \
+            -project apps/ios/Gary.xcodeproj -scheme Gary -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -only-testing:GaryTests \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          grep -E "error:|warning: .*(Sendable|actor|concurrency)|✘|\*\* |Test run" "$RUNNER_TEMP/xcodebuild.log" | sort -u | tail -200
+          exit $status
+
+      - name: The car's screen
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/car"
+          open -a Simulator --args -CurrentDeviceUDID "$UDID"
+          xcrun simctl bootstatus "$UDID"
+          sleep 10
+          python3 apps/ios/ci/carplay.py "$UDID" \
+            "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Gary.app" "$RUNNER_TEMP/car"
+
+      - name: Upload the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: carplay-pictures
+          path: ${{ runner.temp }}/car
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: carplay-logs
+          path: |
+            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/fake_daemon.log
+            ~/Library/Logs/DiagnosticReports/Gary*
+          retention-days: 7

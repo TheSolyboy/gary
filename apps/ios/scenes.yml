@@ -1,0 +1,7 @@
+# The app's scenes: one window. carplay.yml, included after this, adds the car's.
+targets:
+  Gary:
+    info:
+      properties:
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false

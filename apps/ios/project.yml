@@ -1,6 +1,12 @@
 # The iPhone app. XcodeGen makes Gary.xcodeproj from this file; the project is never committed.
 #   brew install xcodegen && cd apps/ios && xcodegen generate
 name: Gary
+# one window; and CarPlay, off unless GARY_CARPLAY=YES (see carplay.yml). They are files of their
+# own because what is written here wins over what is included.
+include:
+  - path: scenes.yml
+  - path: carplay.yml
+    enable: ${GARY_CARPLAY}
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
@@ -49,8 +55,6 @@ targets:
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIUserInterfaceStyle: Dark
-        UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:

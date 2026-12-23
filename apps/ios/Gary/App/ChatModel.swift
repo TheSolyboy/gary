@@ -491,8 +491,9 @@ final class ChatModel: FileTray {
     /// What he said in voice mode, sent as his message with `voice: true` (API 25): for this turn
     /// the model answers in short spoken sentences. The composer's text stays as it is. False
     /// when it could not be sent (the problem line says why). `language`: the short code his words
-    /// were heard in (API 29; "" on an older Gary), so the model answers in it.
-    func sendSpoken(_ words: String, language: String = "") async -> Bool {
+    /// were heard in (API 29; "" on an older Gary), so the model answers in it. `note`: told to the
+    /// model before his words (the car), not shown.
+    func sendSpoken(_ words: String, language: String = "", note: String = "") async -> Bool {
         let prompt = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, !transcript.running, let client else { return false }
         if id == nil {
@@ -512,7 +513,7 @@ final class ChatModel: FileTray {
         sentRect = nil
         sentFlight = nil
         show(prompt, attachments: [])
-        follow(client.turn(id, text: prompt, voice: true, language: language), after: 0)
+        follow(client.turn(id, text: prompt, voice: true, language: language, preface: note.isEmpty ? [] : [note]), after: 0)
         Task {
             try? await Task.sleep(for: .milliseconds(900))
             await refreshSession()
