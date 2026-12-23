@@ -99,6 +99,7 @@ private final class Car {
     }
 
     var said: [String] { speakers.flatMap(\.said) }
+    var microphonesClosed: Bool { mics.allSatisfy { $0.closed } }
 }
 
 @MainActor
@@ -185,7 +186,7 @@ struct CarTalkTests {
         let microphones = car.mics.count
         talk.disappear()
         #expect(talk.screen == .paused)
-        #expect(car.mics.allSatisfy(\.closed))
+        #expect(car.microphonesClosed)
         talk.appear()
         await talk.settled()
         try await car.until("listening again") { talk.screen == .listening }
@@ -195,14 +196,14 @@ struct CarTalkTests {
         let now = ProcessInfo.processInfo.systemUptime
         talk.tick(at: now)
         talk.tick(at: now + CarClocks.quiet + 1)
-        #expect(talk.screen == .paused && car.mics.allSatisfy(\.closed))
+        #expect(talk.screen == .paused && car.microphonesClosed)
         talk.press(.talk)
         await talk.settled()
         try await car.until("listening after Talk") { talk.screen == .listening }
 
         // End: it stays quiet, also when the car shows it again
         talk.press(.end)
-        #expect(talk.screen == .paused && car.mics.allSatisfy(\.closed) && !car.app.voice.on)
+        #expect(talk.screen == .paused && car.microphonesClosed && !car.app.voice.on)
         talk.disappear()
         talk.appear()
         await talk.settled()
