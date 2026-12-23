@@ -15,6 +15,8 @@ from gary.server.info import TOKEN_FILE
 from tests import test_serve as serve
 from tests.conftest import Recorder, collect, make_agent
 from tests.test_grok import FAKE, Home, billing, call
+from tests.test_ios_fake_daemon import call as ask
+from tests.test_ios_fake_daemon import fake  # noqa: F401  the phone's stand-in, a fixture
 
 
 @pytest.fixture
@@ -112,3 +114,15 @@ def test_gary_cannot_sign_himself_in_or_out(grok, api):
     assert api.post("/v1/grok/login", headers=mark).status_code == 403
     assert api.post("/v1/grok/logout", headers=mark).status_code == 403
     assert grok_cli.signed_in()
+
+
+def test_the_phones_stand_in_answers_in_the_same_shape(grok, api, fake):  # noqa: F811
+    real = api.get("/v1/grok").json()
+    _, seen = ask(fake, "POST", "/v1/grok/login")
+    assert set(seen) == set(real) and set(seen["login"]) == set(real["login"])
+    assert seen["login"]["state"] == "waiting" and seen["login"]["code"]
+    ask(fake, "GET", "/v1/grok")
+    assert ask(fake, "GET", "/v1/grok")[1]["signed_in"]
+    plan = ask(fake, "GET", "/v1/usage")[1]["grok_plan"]
+    mine = grok_plan.parse(billing(1)).to_json()
+    assert set(plan) == set(mine) and set(plan["windows"][0]) == set(mine["windows"][0])
