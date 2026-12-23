@@ -8,7 +8,8 @@ Ways to pay (``kind``):
 
 - ``subscription``: a plan the user already pays for, signed in through the browser. ChatGPT
   (OpenAI allows its Codex login in other apps) and Claude (Anthropic does not, see
-  ``gary.subscription``; the wizard says so).
+  ``gary.subscription``; the wizard says so), and Grok (through xAI's own CLI, which is made
+  for it, see ``gary.providers.grok_cli``).
 - ``key``: an API key, paid per token.
 - ``plan``: a monthly coding plan that is used with an API key on its own endpoint.
 - ``local``: a model on this machine or the LAN, no key.
@@ -28,7 +29,7 @@ class Preset:
     label: str
     blurb: str  # one line in the wizard's list
     kind: str
-    type: str  # the provider type in gary.providers.registry: anthropic, openai or codex
+    type: str  # the provider type in gary.providers.registry
     base_url: str = ""
     api_key_env: str = ""
     signup: str = ""  # where to get a key, or what the plan is
@@ -58,6 +59,11 @@ PRESETS: tuple[Preset, ...] = (
         SUBSCRIPTION, "anthropic", signup="https://claude.ai/upgrade",
         options={"subscription": True}, memory="claude-code",
         prefer=("opus", "sonnet"),
+    ),
+    Preset(
+        "grok", "Grok", "SuperGrok or X Premium+: sign in with your xAI or X account",
+        SUBSCRIPTION, "grok", signup="https://grok.com/plans", memory="",
+        prefer=("grok-",),
     ),
     # API keys --------------------------------------------------------------------------------
     Preset(

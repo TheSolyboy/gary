@@ -42,6 +42,7 @@ PROTECTED_NAMES = (
     "vault",
     "devices.json",
     "push",
+    "grok",  # the Grok login and the CLI's copies of chats
 )
 # Files a command may read but not change.
 READ_ONLY_NAMES = ("config.toml",)

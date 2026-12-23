@@ -20,6 +20,29 @@ EN: dict[str, str] = {
         "Claude Code. Anthropic does not allow that, and it is your account at stake."
     ),
     "provider.subscription_missing": "The Claude subscription is not available: {error}",
+    # Grok on a subscription, through xAI's own CLI (gary/providers/grok.py)
+    "grok.not_installed": "xAI's grok command is not on this machine. Install it with: {command}",
+    "grok.too_old": "This version of the grok command is too old for Gary. Run: {command}",
+    "grok.signed_out": (
+        "Not signed in to Grok, or the sign-in has expired. Sign in again in Settings > "
+        "Providers, or run: gary login grok"
+    ),
+    "grok.login_failed": "xAI did not confirm the sign-in. The code may have run out: try again.",
+    "grok.no_start": "The grok command could not be started: {error}",
+    "grok.no_answer": "The grok command did not answer.",
+    "grok.stopped": "The grok command stopped.",
+    "grok.changed": (
+        "This version of the grok command reads chats in a way Gary does not know yet. "
+        "Update Gary, or install an older grok."
+    ),
+    "grok.no_model": "Your Grok plan does not offer the model {model} now. Pick another one.",
+    "grok.not_allowed": "xAI refused this for your account or plan: {message}",
+    "grok.spent": (
+        "The usage your Grok plan includes is used up.{resets} Gary does not go on with paid "
+        "credits. Pick another model, or wait."
+    ),
+    "grok.resets": " It starts over {when}.",
+    "grok.image_below": "[The picture is in the next message.]",
     # setup
     "setup.title": "Gary setup",
     "setup.tagline": "a personal AI agent on your own machine",
@@ -27,8 +50,8 @@ EN: dict[str, str] = {
         "gary setup: connect a model (a subscription, an API key, a coding plan or a local\n"
         "model), pick the default model, and set up memory and the background service.\n"
         "Run it again any time to add a provider or change the model.\n\n"
-        "gary login chatgpt|claude    sign in to a subscription\n"
-        "gary logout chatgpt|claude   forget that sign-in"
+        "gary login chatgpt|claude|grok    sign in to a subscription\n"
+        "gary logout chatgpt|claude|grok   forget that sign-in"
     ),
     "setup.need_terminal": "gary setup asks questions, so it needs a terminal.",
     "setup.welcome": (
@@ -39,7 +62,7 @@ EN: dict[str, str] = {
     "setup.no": "No",
     "setup.back": "Back",
     "setup.pay_question": "How do you want to pay for the model?",
-    "setup.pay_subscription": "A subscription I already have (ChatGPT, Claude)",
+    "setup.pay_subscription": "A subscription I already have (ChatGPT, Claude, Grok)",
     "setup.pay_key": (
         "An API key (Anthropic, OpenAI, Google, OpenRouter, xAI, DeepSeek and more: {count} in all)"
     ),
@@ -72,6 +95,16 @@ EN: dict[str, str] = {
         "Waiting for you to sign in (Ctrl+C to stop)..."
     ),
     "setup.chatgpt_ok": "Signed in to ChatGPT ({plan}).",
+    "setup.grok_intro": (
+        "Gary uses Grok through xAI's own grok command, which xAI offers for this. You approve\n"
+        "it in your browser, and Gary gets a sign-in of its own. Your plan's limits apply."
+    ),
+    "setup.grok_reuse": "You are already signed in to Grok. Use that login?",
+    "setup.grok_code": (
+        "\n  1. Open {url}\n  2. Check that the page shows the code  {code}\n\n"
+        "Waiting for you to sign in (Ctrl+C to stop)..."
+    ),
+    "setup.grok_ok": "Signed in to Grok.",
     "setup.login_failed": "Signing in didn't work: {error}",
     "setup.claude_warning": (
         "Heads up: Anthropic does not allow apps other than Claude Code to use a Claude Pro or\n"
@@ -153,8 +186,8 @@ EN: dict[str, str] = {
     "setup.again_done": "Nothing, I'm done",
     "setup.cancelled": "Setup stopped. Nothing after the last 'Saved' was written.",
     "setup.first_run": "Gary isn't set up yet, so let's do that first.\n",
-    "setup.login_usage": "usage: gary login chatgpt|claude",
-    "setup.logout_usage": "usage: gary logout chatgpt|claude",
+    "setup.login_usage": "usage: gary login chatgpt|claude|grok",
+    "setup.logout_usage": "usage: gary logout chatgpt|claude|grok",
     "setup.logged_out": "Signed out of {what}.",
     "setup.not_logged_in": "Gary wasn't signed in to {what}.",
     # approval reasons
@@ -780,13 +813,18 @@ EN: dict[str, str] = {
     "usage.plan": "Claude plan:",
     "usage.plan_line": "  {label}: {used} % used, {left} % left{resets}",
     "usage.plan_resets": ", resets {when}",
+    "usage.grok_plan": "Grok plan:",
     "usage.plan_unknown": "Claude plan: could not ask Anthropic right now.",
     "plan.five_hour": "5-hour window",
+    "plan.grok_week": "Week",
+    "plan.grok_month": "Month",
     "plan.seven_day": "Week, all models",
     "plan.seven_day_opus": "Week, Opus",
     "plan.seven_day_sonnet": "Week, Sonnet",
     "status.plan_five_hour": "5h",
     "status.plan_seven_day": "week",
+    "status.plan_grok_week": "grok",
+    "status.plan_grok_month": "grok",
     # cli: memory
     "recall.ok": "recalled {count} memories · {ms} ms",
     "recall.one": "recalled 1 memory · {ms} ms",

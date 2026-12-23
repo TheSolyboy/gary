@@ -64,6 +64,8 @@ import {
 } from "../lib/gate";
 import { useCached } from "../lib/hooks";
 import { PCS_API } from "../lib/pcs";
+import { GrokPlan } from "../components/GrokPlan";
+import { GROK_API } from "../lib/grok";
 import { usePref } from "../lib/prefs";
 import { WEB } from "../lib/target";
 import { useUpdates } from "../lib/updates";
@@ -769,7 +771,7 @@ function TitleSettings({
   );
 }
 
-/** Settings > Providers: the Claude plan, and the API keys of the providers Gary knows. */
+/** Settings > Providers: the Claude and Grok plans, and the API keys of the providers Gary knows. */
 function ProvidersSection({
   config,
   change,
@@ -779,6 +781,7 @@ function ProvidersSection({
   change: (changes: Record<string, unknown>) => Promise<void>;
   secret: (name: string, value: string | null) => Promise<void>;
 }) {
+  const api = useGary().health.api ?? 1;
   return (
     <Section
       id="providers"
@@ -792,6 +795,12 @@ function ProvidersSection({
         <p className="fine">
           Update Gary on the server to manage the subscription here.
         </p>
+      )}
+      {api >= GROK_API && (
+        <>
+          <h3 className="ssub">Grok plan</h3>
+          <GrokPlan change={change} onModels={forgetModels} />
+        </>
       )}
       <h3 className="ssub">
         API keys

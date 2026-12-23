@@ -3,13 +3,14 @@ import SwiftUI
 
 // Moved from Home (gone in round 2): Settings shows them under "Claude plan".
 
-/// The Claude subscription's windows (5 hours, the week), as Anthropic counts them.
+/// A subscription's windows: Claude's 5 hours and week, or Grok's week.
 struct PlanCard: View {
     let windows: [PlanWindow]
+    var title = "Claude plan"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionLabel(text: "Claude plan")
+            SectionLabel(text: title)
             ForEach(windows) { window in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {

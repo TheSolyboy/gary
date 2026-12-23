@@ -114,7 +114,8 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     GET  /v1/usage?days=28                        this week by model, tokens per day, this month
                                                   (`month`, `month_by_model`, `month_daily`: every
                                                   day of the month, later days empty), and `plan`:
-                                                  the Claude subscription's 5h and week windows
+                                                  the Claude subscription's 5h and week windows;
+                                                  `grok_plan`: the Grok subscription's week
     GET  /v1/jobs                                 every job with its last run, `push` (whether a
                                                   delivery reaches a phone, and why not) and
                                                   `scripts` (the files in the scripts folder)
@@ -129,6 +130,13 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   delivered, note (why nothing was delivered)
     POST /v1/jobs/{id}/run                        run it now (409 while it runs)
     POST /v1/sessions/{id}/seen                   the owner has the chat on screen: not unread
+    GET  /v1/grok                                 the Grok subscription: {installed, install,
+                                                  signed_in, enabled, login: {state, url, code,
+                                                  error}}; state is idle, starting, waiting or
+                                                  failed
+    POST /v1/grok/login                           sign in: the link and the code come with GET
+    DELETE /v1/grok/login                         stop signing in
+    POST /v1/grok/logout                          forget the sign-in
     GET  /v1/config                               the settings the apps edit, which secrets are
                                                   set (never their values), what waits for a
                                                   restart
@@ -329,6 +337,7 @@ from gary.push import (
 from gary.runtime import Runtime
 from gary.sandbox import settings as sandbox_settings
 from gary.server import web
+from gary.server.grok_login import GrokLogin
 from gary.server.http import ByteStream, EventStream, HttpError, Request, Response
 from gary.store import Session, UsageTotals, month_start, week_start, without_crew
 from gary.strings import t
@@ -582,7 +591,9 @@ USAGE_DAYS_MAX = 366
 # 42: `fork_of` on each session of GET /v1/sessions: the chat in that list that its family of
 #     forks began with (a fork of a fork says the first one too), or null; and ?families=1, which
 #     adds the forks of the listed chats, and the originals of the listed forks, beyond `limit`.
-API_LEVEL = 42
+# 43: the Grok subscription: /v1/grok (sign in with a link and a code, sign out), and `grok_plan`
+#     in /v1/usage. `subscription` under `providers` in /v1/config is Claude's only.
+API_LEVEL = 43
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -1221,6 +1232,7 @@ class App:
         self.channels = ChannelManager(self)
         # what this process started with, to tell which changes wait for a restart
         self.boot_config = runtime.config
+        self.grok_login = GrokLogin()
         self.boot_secrets = self._secrets_seen()
         self._manual_runs: set[asyncio.Task[Any]] = set()
         self._browser: Any = None
@@ -1245,6 +1257,7 @@ class App:
         await self.pusher.aclose()
         if self._browser is not None:
             await self._browser.aclose()
+        self.grok_login.cancel()
         for task in [*self._manual_runs, *self._theme_tasks]:
             task.cancel()
 
@@ -1313,6 +1326,7 @@ class App:
         if method == "GET" and route == ["usage"]:
             usage = self._usage(_int(request.query.get("days"), 28))
             usage["plan"] = await self._plan()
+            usage["grok_plan"] = await self._grok_plan()
             return Response(200, usage)
         if method == "GET" and route == ["models"]:
             return Response(200, await self._models())
@@ -1337,6 +1351,8 @@ class App:
             return self._upload(request)
         if route[:1] == ["config"]:
             return await self._config(method, route[1:], request)
+        if route[:1] == ["grok"]:
+            return await self._grok(method, route[1:], request)
         if route[:1] == ["channels"]:
             return await self._channels(method, route[1:])
         if route[:1] == ["jobs"]:
@@ -2029,6 +2045,13 @@ class App:
         usage = await asyncio.to_thread(plan_usage.fetch)
         return usage.to_json() if usage else None
 
+    async def _grok_plan(self) -> dict[str, Any] | None:
+        """The Grok subscription's week, when a provider runs on it."""
+        from gary import grok_plan
+
+        plan = await asyncio.to_thread(grok_plan.fetch, self.runtime.config)
+        return plan.to_json() if plan else None
+
     def _daily(self, days: int) -> list[dict[str, Any]]:
         """Tokens per local day for the last ``days`` days, today last, with empty days kept."""
         today = date.today()
@@ -2624,6 +2647,34 @@ class App:
             return Response(200, self._config_json())
         raise HttpError(404, "not found")
 
+    async def _grok(self, method: str, route: list[str], request: Request) -> Response:
+        """Signing in to the Grok subscription from an app: a link and a code to confirm at
+        x.ai. The sign-in itself never leaves this machine."""
+        if method == "GET" and not route:
+            return Response(200, self.grok_login.state(self.runtime.config))
+        if request.headers.get("x-gary-agent"):
+            raise HttpError(403, "Gary can't change its own settings")
+        if route == ["login"] and method == "POST":
+            self.grok_login.start(self.runtime.config, self._use_grok)
+        elif route == ["login"] and method == "DELETE":
+            self.grok_login.cancel()
+        elif route == ["logout"] and method == "POST":
+            # the CLI first: one that runs could write the sign-in back
+            self.grok_login.cancel()
+            await self.runtime.providers.retire("grok")
+            await self.grok_login.sign_out()
+        else:
+            raise HttpError(404, "not found")
+        return Response(200, self.grok_login.state(self.runtime.config))
+
+    def _use_grok(self) -> None:
+        """Signed in: its models can be picked at once."""
+        from gary import grok_plan
+
+        grok_plan.reset()
+        config, _ = self.editor.change({"grok_subscription": True})
+        self.runtime.reconfigure(config)
+
     async def _channels(self, method: str, route: list[str]) -> Response:
         config = self.runtime.config
         if method == "GET" and not route:
@@ -2684,9 +2735,14 @@ class App:
                 listed.append({"name": name, "type": provider.type, "access": how})
         return {
             "list": listed,
-            # the provider that runs on the subscription, if one does
+            # the provider that runs on the Claude subscription, if one does
             "subscription": next(
-                (p["name"] for p in listed if p["access"] == "subscription"), None
+                (
+                    p["name"]
+                    for p in listed
+                    if p["access"] == "subscription" and p["type"] == "anthropic"
+                ),
+                None,
             ),
             "claude_code_login": subscription.read_credentials() is not None,
         }

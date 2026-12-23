@@ -46,6 +46,13 @@ final class AppModel {
     var loadingModels = false
     /// The Claude plan's windows (5 hours, week), for the side bar and Settings.
     var plan: [PlanWindow] = []
+    /// The Grok plan's week, or month (API 43).
+    var grokPlan: [PlanWindow] = []
+
+    func takePlans(_ usage: Usage) {
+        plan = usage.plan?.windows ?? []
+        grokPlan = usage.grokPlan?.windows ?? []
+    }
     /// The last call to Gary failed with "down".
     var online = true
     /// The chat on screen. The app opens on a new one; a cold launch always does.
@@ -126,7 +133,7 @@ final class AppModel {
         use(saved)
         if let kept {
             if let list = try? await kept.agents() { agents = list }
-            if let usage = try? await kept.usage(days: 1) { plan = usage.plan?.windows ?? [] }
+            if let usage = try? await kept.usage(days: 1) { takePlans(usage) }
         }
         do {
             try await connect(saved, save: false)
@@ -185,6 +192,7 @@ final class AppModel {
             compactions = CompactionBoard()
             forgetOrchestrators()
             plan = []
+            grokPlan = []
             previewSha = nil
             previewTried = nil
             path = NavigationPath()
@@ -259,6 +267,7 @@ final class AppModel {
         compactions = CompactionBoard()
         forgetOrchestrators()
         plan = []
+        grokPlan = []
         // signed out: back to Gary's own look, and nothing of this Gary's theme is kept
         themeList = nil
         previewSha = nil
@@ -318,7 +327,7 @@ final class AppModel {
         guard let client else { return }
         if let asked = planAskedAt, Date().timeIntervalSince(asked) < 60 { return }
         planAskedAt = Date()
-        if let usage = try? await client.usage(days: 1) { plan = usage.plan?.windows ?? [] }
+        if let usage = try? await client.usage(days: 1) { takePlans(usage) }
     }
 
     // --- themes (API 24, docs/themes.md) ---------------------------------------------------------

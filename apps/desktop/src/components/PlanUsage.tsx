@@ -9,10 +9,12 @@ import type { Usage } from "../lib/api";
 import { cacheKey } from "../lib/cache";
 import { useGary } from "../lib/context";
 import { useCached } from "../lib/hooks";
+import { onGrok } from "../lib/grok";
 import { PLAN_REFRESH_MS, PLAN_USAGE_DAYS, PLAN_USAGE_KEY, compactPlan, type CompactWindow } from "../lib/plan";
 
-/** The plan windows, loaded while `on`; null until known or when there is no plan. */
-export function usePlanUsage(on: boolean): Usage["plan"] {
+/** The windows of the plan a chat's model runs on, loaded while `on`; null until known or when there
+ * is no plan. */
+export function usePlanUsage(on: boolean, grok: boolean): Usage["plan"] | Usage["grok_plan"] {
   const { client, version } = useGary();
   const loaded = useRef(0);
   const [stamp, setStamp] = useState(0);
@@ -35,7 +37,7 @@ export function usePlanUsage(on: boolean): Usage["plan"] {
     PLAN_REFRESH_MS,
     { persist: true },
   );
-  return usage.data?.plan ?? null;
+  return (grok ? usage.data?.grok_plan : usage.data?.plan) ?? null;
 }
 
 /** The row itself: "5h 42%" and "Week 18%", each with a thin bar; the reset time in its title. */
@@ -65,8 +67,8 @@ export function PlanCompact({ windows }: { windows: CompactWindow[] }) {
 }
 
 /** The plan row for the session list; nothing when no chat is open or there is no plan. */
-export function SessionPlan({ open }: { open: boolean }) {
-  const plan = usePlanUsage(open);
+export function SessionPlan({ open, model }: { open: boolean; model?: string }) {
+  const plan = usePlanUsage(open, onGrok(model));
   if (!open) return null;
   return <PlanCompact windows={compactPlan(plan)} />;
 }

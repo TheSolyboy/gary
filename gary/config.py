@@ -376,6 +376,7 @@ class CompressionConfig:
     # list states each model's window), and Gary's home for the cached list.
     provider_windows: dict[str, int] = field(default_factory=dict)
     openrouter_providers: frozenset[str] = frozenset()
+    grok_providers: frozenset[str] = frozenset()  # their models' windows come from xAI's CLI
     home: Path | None = None
 
 
@@ -1090,7 +1091,7 @@ def _gate(raw: dict[str, Any]) -> GateConfig:
     return config
 
 
-_COMPRESSION_INTERNAL = {"provider_windows", "openrouter_providers", "home"}
+_COMPRESSION_INTERNAL = {"provider_windows", "openrouter_providers", "grok_providers", "home"}
 
 
 def _with_windows(
@@ -1113,6 +1114,7 @@ def _with_windows(
         openrouter_providers=frozenset(
             name for name, entry in providers.items() if is_openrouter(entry.base_url)
         ),
+        grok_providers=frozenset(n for n, entry in providers.items() if entry.type == "grok"),
         home=home,
     )
 

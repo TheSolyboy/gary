@@ -564,6 +564,8 @@ public struct Usage: Decodable, Sendable, Equatable {
     }
 
     public var plan: Plan?
+    /// The Grok subscription's week, or month (API 43).
+    public var grokPlan: Plan?
     public var week: UsageTotals?
     public var daily: [Day]
     /// This month so far (API 12; older daemons leave it out).
@@ -575,6 +577,7 @@ public struct Usage: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case plan, week, daily, month
+        case grokPlan = "grok_plan"
         case monthDaily = "month_daily"
         case byModel = "by_model"
         case monthByModel = "month_by_model"
@@ -583,6 +586,7 @@ public struct Usage: Decodable, Sendable, Equatable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         plan = try? c.decodeIfPresent(Plan.self, forKey: .plan)
+        grokPlan = try? c.decodeIfPresent(Plan.self, forKey: .grokPlan)
         week = try? c.decodeIfPresent(UsageTotals.self, forKey: .week)
         daily = (try? c.decodeIfPresent([Day].self, forKey: .daily)) ?? []
         month = try? c.decodeIfPresent(UsageTotals.self, forKey: .month)

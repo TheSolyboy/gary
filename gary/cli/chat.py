@@ -503,14 +503,16 @@ def recall_text(event: MemoryRecalled) -> str:
     return t("recall.error")
 
 
-def plan_status(plan: dict[str, Any] | None) -> list[tuple[str, float]] | None:
-    """The status line's part of the Claude plan: the 5-hour window and the week, percent used."""
-    if not plan:
-        return None
+def plan_status(
+    plan: dict[str, Any] | None, grok: dict[str, Any] | None = None
+) -> list[tuple[str, float]] | None:
+    """The status line's part of the plans, percent used: Claude's 5-hour window and week, and
+    Grok's week."""
+    windows = [*(plan or {}).get("windows", []), *(grok or {}).get("windows", [])]
     shown = [
         (t(f"status.plan_{w['key']}"), float(w["percent"]))
-        for w in plan.get("windows", [])
-        if w.get("key") in ("five_hour", "seven_day")
+        for w in windows
+        if w.get("key") in ("five_hour", "seven_day", "grok_week", "grok_month")
     ]
     return shown or None
 
@@ -533,12 +535,12 @@ def _resets(iso: str | None) -> str:
     return t("usage.plan_resets", when=text)
 
 
-def plan_text(plan: dict[str, Any]) -> str:
-    """/usage's part about the Claude plan: every window, used and left, and when it resets."""
+def plan_text(plan: dict[str, Any], title: str = "usage.plan") -> str:
+    """/usage's part about a plan: every window, used and left, and when it resets."""
     windows = plan.get("windows") or []
     if not windows:
         return t("usage.plan_unknown")
-    lines = [t("usage.plan")]
+    lines = [t(title)]
     for w in windows:
         lines.append(
             t(
@@ -1032,10 +1034,10 @@ class Chat:
     async def _follow_plan(self) -> None:
         try:
             async with asyncio.timeout(PLAN_SECONDS):
-                data = await self.backend.plan_usage()
+                claude, grok = await self.backend.plans()
         except Exception:
             return  # keep what is shown
-        shown = plan_status(data)
+        shown = plan_status(claude, grok)
         self.console.plan = shown
         self.prompt.set_plan(shown)
 
@@ -1584,9 +1586,11 @@ class Chat:
                 t("usage.session", line=usage_line(in_session)),
                 t("usage.week", start=start, line=usage_line(in_week)),
             ]
-            plan = run(backend.plan_usage())
+            plan, grok = run(backend.plans())
             if plan:
                 lines.append(plan_text(plan))
+            if grok and grok.get("windows"):
+                lines.append(plan_text(grok, "usage.grok_plan"))
             console.info("\n".join(lines))
         elif name == "/sessions":
             console.info(self._sessions_text())

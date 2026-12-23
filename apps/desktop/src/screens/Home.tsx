@@ -314,6 +314,9 @@ export function Home({ go }: { go: (r: Route) => void }) {
             {usage.data?.plan && usage.data.plan.windows.length > 0 && (
               <PlanCard windows={usage.data.plan.windows} />
             )}
+            {usage.data?.grok_plan && usage.data.grok_plan.windows.length > 0 && (
+              <PlanCard windows={usage.data.grok_plan.windows} name="Grok plan" testId="grok-plan-card" />
+            )}
             <HalfCard daily={usage.data?.daily ?? null} />
             <StatusCard
               memoryTotal={memory.data?.total ?? null}
@@ -440,13 +443,21 @@ function StatusChip({ session, job }: { session: SessionSummary; job: boolean })
 
 const PLAN_DOTS = 32;
 
-/** The Claude subscription: how much of each window is used and how much is left. */
-function PlanCard({ windows }: { windows: PlanWindow[] }) {
+/** A subscription (Claude's, or Grok's): how much of each window is used and how much is left. */
+function PlanCard({
+  windows,
+  name = "Claude plan",
+  testId = "plan-card",
+}: {
+  windows: PlanWindow[];
+  name?: string;
+  testId?: string;
+}) {
   const first = windows[0];
   return (
-    <div {...part("card")} className="card glass plan" data-testid="plan-card">
+    <div {...part("card")} className="card glass plan" data-testid={testId}>
       <div className="ch">
-        <b>Claude plan</b>
+        <b>{name}</b>
         <em className={first.percent >= 80 ? "o" : ""}>{Math.round(first.left)} % left now</em>
       </div>
       {windows.map((w) => {

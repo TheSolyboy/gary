@@ -271,7 +271,7 @@ gary update                      # later: the newest Gary, its memory engine, an
                                  # (backs up config and database first; goes back if it fails)
 ```
 
-Gary works with a **ChatGPT** or **Claude** subscription, an API key from **Anthropic, OpenAI,
+Gary works with a **ChatGPT**, **Claude** or **Grok** subscription, an API key from **Anthropic, OpenAI,
 Google, OpenRouter, xAI, DeepSeek, Mistral, Groq** and ten more, a coding plan (**GLM, Kimi,
 MiniMax**), or a **local model** (Ollama, LM Studio, anything OpenAI-compatible). Run
 `gary setup` again any time to add one; every chat can switch models.
@@ -285,7 +285,7 @@ behind HTTPS: the token is the only lock.
 
 ```bash
 gary setup                # connect another provider, change the model
-gary login chatgpt        # sign in to a subscription (chatgpt or claude)
+gary login chatgpt        # sign in to a subscription (chatgpt, claude or grok)
 gary -c                   # continue the latest session
 gary -r a1b2              # continue a session by id, or part of it
 gary -p "what's the time?"  # one turn, answer on stdout
