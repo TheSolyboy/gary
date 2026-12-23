@@ -522,7 +522,10 @@ def approval(
 ) -> list[Row]:
     """The block that asks before something dangerous runs. The question is a row of its own,
     because the answer is typed at the end of it. ``trust``: the trust check's own reason, on
-    the row under the title when it says more than the rule."""
+    the row under the title when it says more than the rule. A summary of several lines (the
+    jobs tool's new job and its whole prompt) is shown whole, wrapped, with its reason."""
+    if name != "terminal" and "\n" in summary:
+        return _approval_card(width, name, summary, reason, cwd, trust)
     rows = [Row(width) for _ in range(5)]
     end = rows[0].put(INDENT, t("approval.title"), "o2 b")
     rows[0].put(end + 2, clip(reason, width - MARGIN - end - 2), "m")
@@ -536,6 +539,34 @@ def approval(
         end = rows[2].put(INDENT + 2, name, "b")
         rows[2].put(end + 2, clip(" ".join(summary.split()), width - MARGIN - end - 4))
     rows[3].put(INDENT + 2, clip(t("approval.where", cwd=cwd), width - MARGIN - INDENT - 2), "d")
+    for row in rows:
+        row.put(MARGIN, CURSOR_BAR, "o")
+    return rows
+
+
+def _approval_card(
+    width: int, name: str, summary: str, reason: str, cwd: str, trust: str
+) -> list[Row]:
+    """``approval`` for a summary of several lines: nothing is cut, every line wraps."""
+    rows = [Row(width)]
+    rows[0].put(INDENT, t("approval.title"), "o2 b")
+    room = width - MARGIN - INDENT
+    reasons = [reason] + ([trust] if trust and trust != reason else [])
+    for text in reasons:
+        for line in wrap(text, room):
+            row = Row(width)
+            row.put(INDENT, line, "m")
+            rows.append(row)
+    rows.append(Row(width))
+    for index, line in enumerate([name, *wrap(summary, room - 4)]):
+        row = Row(width)
+        row.fill(INDENT, width - MARGIN, PANEL)
+        row.put(INDENT + 2, line, "b" if index == 0 else "")
+        rows.append(row)
+    for text in (t("approval.where", cwd=cwd), ""):
+        row = Row(width)
+        row.put(INDENT + 2, clip(text, room - 2), "d")
+        rows.append(row)
     for row in rows:
         row.put(MARGIN, CURSOR_BAR, "o")
     return rows

@@ -19,8 +19,10 @@ import json
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from gary.agent import project, review, titles
 from gary.agent import voice as voice_rules
@@ -61,7 +63,6 @@ from gary.skills import slash
 from gary.store import THINKING_BLOCKS, Session, Store, title_from_text
 from gary.strings import t
 from gary.tools.base import ToolContext, ToolRegistry, ToolResult, truncate, validate_input
-from gary.tools.jobs import JOBS_TOOL
 from gary.tools.send_file import SEND_FILE_TOOL
 from gary.tools.suggest import STATE_KEY as SUGGESTED
 from gary.tools.suggest import SUGGEST_TOOL
@@ -329,6 +330,14 @@ def _has_outside_content(
     return False
 
 
+def _now(zone_name: str) -> str:
+    """The time on the owner's clock, for the trust check: "Wednesday 2026-12-23 14:05 CET"."""
+    zone = None
+    with contextlib.suppress(ValueError, OSError, KeyError):
+        zone = ZoneInfo(zone_name) if zone_name else None
+    return datetime.now(zone).astimezone(zone).strftime("%A %Y-%m-%d %H:%M %Z")
+
+
 def _action(name: str, args: dict[str, Any], summary: str) -> dict[str, Any]:
     """The proposed action as the trust check sees it: never a vault value (tools only ever
     carry item names)."""
@@ -374,6 +383,9 @@ class Agent:
         self.vault: Any = None  # the gary.vault.Vault of this Gary (set by the runtime)
         self.skills: Any = None  # the gary.skills.SkillSet of this Gary (set by the runtime)
         self.computer: Any = None  # the gary.computer.Computer of this Gary (set by the runtime)
+        # In the daemon: start a job now through its scheduler (the jobs tool's run). Returns
+        # False while that job is running already. None where no scheduler runs.
+        self.start_job: Callable[[Any], bool] | None = None
         self.on_child: Callable[[str], Callable[[Event | None], None]] | None = None
         # In the daemon: where a chat's delegate calls run their subagents after the call has
         # returned (gary/agent/delegations.py). None: the call waits for them.
@@ -1427,9 +1439,11 @@ class Agent:
 
         trusted: dict[str, Any] | None = None
         ran = False  # the tool itself ran (not refused, cut off or invalid)
+        approved = False  # the owner said yes to this call on a card (for a confirm tool)
         if result is None:
             assert tool is not None
             reason = self.policy.check(name, summary)
+            confirm = self._confirm(tool, args, context)
             refused = (
                 voice_rules.refusal(tool, args, main=self.limited)
                 if context.state.get("read_only")
@@ -1444,6 +1458,32 @@ class Agent:
                 result = ToolResult(refused, True)
             elif reason and self.policy.mode == DENY:
                 result = ToolResult(BLOCKED, True)
+            elif confirm is not None:
+                # The owner's own yes, whatever the approval mode: he asked for this very thing in
+                # his own words (the trust check finds them), or he says so on the card. With
+                # nobody there it does not run.
+                if not (context.interactive or self.parent_interactive) or (
+                    self.policy.mode == DENY
+                ):
+                    result = ToolResult(BLOCKED, True)
+                else:
+                    digest = action_hash(name, args)
+                    said: list[Any] = [ToolResult(DENIED, True), None]
+                    if self.trust.enabled:
+                        gate = self._trust_gate(
+                            call, tool, args, summary, reason, context, said, confirm
+                        )
+                        async for event in gate:
+                            yield event
+                    else:
+                        request = ApprovalNeeded(call["id"], name, summary, reason or confirm)
+                        yield request
+                        if await request.wait():
+                            said = [None, None]
+                    result, trusted = said
+                    if result is None and action_hash(name, args) != digest:
+                        result = ToolResult(CHANGED, True)
+                    approved = result is None
             elif self.trust.enabled and (
                 is_payment(reason)
                 or (
@@ -1480,7 +1520,7 @@ class Agent:
                 def emit(event: Event) -> None:
                     loop.call_soon_threadsafe(queue.put_nowait, event)
 
-                own = replace(context, emit=emit, call_id=call["id"])
+                own = replace(context, emit=emit, call_id=call["id"], approved=approved)
                 task = asyncio.ensure_future(self._call(tool, args, own))
                 getter: asyncio.Future[Event] | None = None
                 try:
@@ -1629,8 +1669,10 @@ class Agent:
         reason: str | None,
         context: ToolContext,
         outcome: list[Any],
+        confirm: str | None = None,
     ) -> AsyncIterator[Event]:
         """Check one call; ``outcome`` gets [result or None to run, trust info for the row].
+        ``confirm``: what the card says of a call that always needs the owner's word.
         Payments are never allowed by the check. Nobody there to ask means: not run."""
         session = self.store.get_session(context.session_id)
         action = _action(tool.name, args, summary)
@@ -1654,6 +1696,8 @@ class Agent:
                     "working_directory": str(context.cwd),
                     "after_outside_content": bool(context.state.get("tainted")),
                     "approval_rule": reason or None,
+                    # a job is for later: "in two hours" means something only from now
+                    **({"now": _now(self.config.timezone)} if confirm else {}),
                 },
             )
             entry = self.store.log_trust(
@@ -1678,7 +1722,7 @@ class Agent:
                 outcome[:] = [None, decision.wire()]
                 return
             ask_reason = decision.reason
-            decision_reason = reason or decision.reason
+            decision_reason = reason or confirm or decision.reason
         if not (context.interactive or self.parent_interactive) or self.policy.mode == DENY:
             self.store.trust_outcome(entry, "blocked")
             outcome[:] = [ToolResult(BLOCKED, True), None]
@@ -1690,6 +1734,17 @@ class Agent:
         approved = await request.wait()
         self.store.trust_outcome(entry, "approved" if approved else "denied")
         outcome[:] = [None if approved else ToolResult(DENIED, True), None]
+
+    @staticmethod
+    def _confirm(tool: Any, args: dict[str, Any], context: ToolContext) -> str | None:
+        """The card reason for a call that must always have the owner's word (``Tool.confirm``),
+        or None. A check that fails asks, never lets the call through unasked."""
+        if tool.confirm is None:
+            return None
+        try:
+            return tool.confirm(args, context)
+        except Exception:
+            return t("approval.confirm")
 
     @staticmethod
     async def _call(tool: Any, args: dict[str, Any], context: ToolContext) -> ToolResult:
@@ -1734,7 +1789,7 @@ class Agent:
 
         config = model_config or self.config
         # nobody corrects a subagent, and nobody taps its buttons
-        left_out = (DELEGATE_TOOL, CLARIFY_TOOL, LEARN_TOOL, SUGGEST_TOOL, JOBS_TOOL)
+        left_out = (DELEGATE_TOOL, CLARIFY_TOOL, LEARN_TOOL, SUGGEST_TOOL)
         tools = ToolRegistry([t for t in self.tools.tools() if t.name not in left_out])
         child = Agent(
             config=replace(config, max_steps=config.delegate.max_steps),
@@ -1751,6 +1806,7 @@ class Agent:
         child.parent_interactive = self.interactive or self.parent_interactive
         child.vault = self.vault
         child.computer = self.computer
+        child.start_job = self.start_job
         # one tracker for the daemon: a subagent's session is shown as compacting like any
         # other, and is never compacted twice at once
         child.compressor.tracker = self.compressor.tracker

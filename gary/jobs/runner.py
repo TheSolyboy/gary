@@ -212,6 +212,10 @@ class JobStore:
         # The owner's time zone (config timezone) for jobs that don't pin their own.
         self.default_zone = default_zone
 
+    def upcoming(self, job: Job | dict[str, Any], now: datetime) -> float | None:
+        """When a job (or checked job fields) would next run after ``now``."""
+        return self._upcoming(job, now)
+
     def _load(self, query: str, values: tuple[Any, ...] = ()) -> list[Job]:
         """Jobs by the end of a SELECT, with ``deliver`` as chosen: "main" is kept beside the
         table (``orchestrator_targets`` says which orchestrator), as "inbox" in it. An older

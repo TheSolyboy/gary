@@ -28,7 +28,6 @@ from gary.store import Store
 from gary.tools import builtin_registry
 from gary.tools.artifact import ARTIFACT
 from gary.tools.base import ToolRegistry
-from gary.tools.jobs import JOBS
 from gary.tools.pc import PC_TOOLS, pc_tools
 from gary.tools.sessions import SESSIONS
 from gary.tools.suggest import SUGGEST
@@ -100,10 +99,8 @@ class Runtime:
         # [suggestions] enabled: the suggest tool (next steps as buttons)
         if config.suggestions.enabled:
             self.tools.register(SUGGEST)
-        # [orchestrator] enabled: shown everywhere, and the jobs tool (which jobs report to it)
+        # [orchestrator] enabled: shown everywhere
         self.store.hide_orchestrator = not config.orchestrator.enabled
-        if config.orchestrator.enabled:
-            self.tools.register(JOBS)
         # The owner's PCs (gary/nodes.py): their tools come and go with them
         self.nodes = Nodes(config.home)
         self.nodes.on_change = self._pcs_changed
@@ -159,6 +156,8 @@ class Runtime:
         self._banks: dict[str, Any] = {}  # memory managers for agents with a bank of their own
         # In the daemon: where a subagent's own events go, so its session can be followed live.
         self.on_child: Any = None
+        # In the daemon: starts a job now through its scheduler (see set_job_starter).
+        self.start_job: Any = None
         # In the daemon: told when a save to memory ends, (session id, what it made)
         self.on_memory_saved: Any = None
         # In the daemon: told when the titles model named a session, (session id, title)
@@ -267,10 +266,7 @@ class Runtime:
 
     def _own_tools(self, agent: AgentConfig, tools: ToolRegistry) -> ToolRegistry:
         """The tools one agent gets: all of them, or only those its ``tools`` list names, plus
-        its own local tools (gary/tools/local.py). Unchanged when it sets neither, but for the
-        jobs tool, which is Gary's alone."""
-        if agent.id != DEFAULT_AGENT and tools.get(JOBS.name) is not None:
-            tools = ToolRegistry([tool for tool in tools.tools() if tool.name != JOBS.name])
+        its own local tools (gary/tools/local.py). Unchanged when it sets neither."""
         if agent.tools is None and not agent.local_tools:
             return tools
         from gary.tools import local
@@ -306,6 +302,7 @@ class Runtime:
             agent.interactive = self.can_ask and id(agent) not in alone
             agent.on_child = self.on_child
             agent.delegations = getattr(self, "delegations", None)
+            agent.start_job = getattr(self, "start_job", None)
             agent.on_title = self._title_named
             agent.compressor.tracker = self.compactions
         if main is not None:
@@ -341,6 +338,12 @@ class Runtime:
 
     def set_child_sink(self, sink: Any) -> None:
         self.on_child = sink
+        self._wire()
+
+    def set_job_starter(self, start: Any) -> None:
+        """The daemon's scheduler: ``start(job)`` runs a job now, False while it runs already.
+        The jobs tool's ``run`` uses it; without one (no daemon), ``run`` says so."""
+        self.start_job = start
         self._wire()
 
     def _bank(self, bank: str) -> Any:
@@ -405,12 +408,8 @@ class Runtime:
             self.tools.register(SUGGEST)
         elif not config.suggestions.enabled and self.tools.get(SUGGEST.name) is not None:
             self.tools.unregister(SUGGEST.name)
-        # [orchestrator] enabled likewise for the jobs tool, and for whether it is in the lists
+        # [orchestrator] enabled likewise for whether it is in the lists
         self.store.hide_orchestrator = not config.orchestrator.enabled
-        if config.orchestrator.enabled and self.tools.get(JOBS.name) is None:
-            self.tools.register(JOBS)
-        elif not config.orchestrator.enabled and self.tools.get(JOBS.name) is not None:
-            self.tools.unregister(JOBS.name)
         for provider in self.providers.reconfigure(config):  # rebuilt on first use
             with contextlib.suppress(RuntimeError):  # no loop running: nothing to close on
                 task = asyncio.get_running_loop().create_task(provider.aclose())

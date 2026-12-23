@@ -169,6 +169,7 @@ EN: dict[str, str] = {
     "approval.system": "can wreck the disk or shut the machine down",
     "approval.pipe_shell": "runs a script straight from the internet",
     "approval.payment": "can trigger a payment",
+    "approval.confirm": "changes something only you can allow",
     "trust.payment": "Payments always need your yes.",
     "trust.checked": "checked",
     "trust.because": "Because you said: {quotes}",
@@ -1016,6 +1017,47 @@ EN: dict[str, str] = {
     "jobs.status_running": "running",
     "jobs.error": "Error: {error}",
     "jobs.needs_serve": "Jobs run on schedule only while `gary serve` is running.",
+    # the jobs tool (gary/tools/jobs_tool.py): its approval cards and what it tells the model
+    "jobs_tool.none": "There are no scheduled jobs.",
+    "jobs_tool.no_store": "The jobs aren't available here.",
+    "jobs_tool.bad_action": "action must be one of: {actions}.",
+    "jobs_tool.needs_id": 'The action "{action}" needs the job\'s id (see action list).',
+    "jobs_tool.needs_run": "show needs run: a run's number (see action runs).",
+    "jobs_tool.not_found": 'No job with id "{id}". Use action list to see the ids.',
+    "jobs_tool.needs_name": "add needs a name.",
+    "jobs_tool.schedule_or_once": "add needs either schedule or once_at, not both.",
+    "jobs_tool.not_for_add": "add doesn't take: {fields}.",
+    "jobs_tool.prompt_too_long": "Keep the prompt to {limit} characters or fewer.",
+    "jobs_tool.bad_once_at": '"{value}" is not an ISO date-time, like 2026-12-24T15:00.',
+    "jobs_tool.once_in_past": 'once_at "{value}" is in the past.',
+    "jobs_tool.bad_skills": "skills must be a list of skill names.",
+    "jobs_tool.not_approved": "Not done: this change needs the user's yes.",
+    "jobs_tool.bad_place": "to must be one of: {known}.",
+    "jobs_tool.needs_to": "deliver needs to: where the job's results go.",
+    "jobs_tool.delivers": '"{name}" now delivers to {to} (before: {before}). Tell the user.',
+    "jobs_tool.added": (
+        "Added job {id}, made by Gary: its prompt is not the user's words, so actions that need "
+        "approval are blocked when it runs. Next run: {next}."
+    ),
+    "jobs_tool.started": "Job {id} started. See its result later with action runs.",
+    "jobs_tool.run_busy": "Job {id} is running already.",
+    "jobs_tool.run_needs_serve": (
+        "A job can only be started now through gary serve, which isn't running this chat. It "
+        "runs at its next time, or the user can run: gary jobs run ID"
+    ),
+    "jobs_tool.card_add": (
+        "Adds a scheduled job; {first}. Gary made it, so its prompt doesn't count as your "
+        "words: when it runs, actions that need your approval are blocked."
+    ),
+    "jobs_tool.card_first": "first run {when}",
+    "jobs_tool.card_paused": "added paused",
+    "jobs_tool.card_by_owner": "made by you",
+    "jobs_tool.card_by_gary": "made by Gary",
+    "jobs_tool.card_pause": 'Pauses the job "{name}" ({plan}, {who}).',
+    "jobs_tool.card_resume": 'Turns the job "{name}" back on ({plan}, {who}).',
+    "jobs_tool.card_remove": 'Removes the job "{name}" ({plan}, {who}) and its runs.',
+    "jobs_tool.card_run": 'Runs the job "{name}" now ({who}).',
+    "jobs_tool.card_generic": "Changes Gary's scheduled jobs.",
     "lessons.header": (
         "Lessons of {agent}: {active} active, {shown} go into a new session's prompt."
     ),

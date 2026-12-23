@@ -1,5 +1,5 @@
 """Built-in tools: terminal and background processes, files, file search, web, the task list,
-questions to the user and subagents."""
+questions to the user, subagents and the scheduled jobs."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from gary.agent.delegate import DELEGATE
 from gary.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 from gary.tools.clarify import CLARIFY
 from gary.tools.files import PATCH_FILE, READ_FILE, WRITE_FILE
+from gary.tools.jobs_tool import JOBS
 from gary.tools.process import PROCESS
 from gary.tools.search import SEARCH_FILES
 from gary.tools.send_file import SEND_FILE
@@ -29,6 +30,7 @@ BUILTIN_TOOLS: tuple[Tool, ...] = (
     CLARIFY,
     DELEGATE,
     VAULT_LIST,
+    JOBS,
 )
 
 

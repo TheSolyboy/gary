@@ -1205,6 +1205,8 @@ class App:
             default_model=runtime.config.model,
             ctx=self._job_context(),
         )
+        # the jobs tool's run starts a job the way POST /v1/jobs/{id}/run does
+        runtime.set_job_starter(lambda job: self.scheduler.start(job) is not None)
         self.started_at = time.time()
         self.editor = ConfigEditor(runtime.config.home)
         # the recall gate's key can be set from Settings, under the name its config gives

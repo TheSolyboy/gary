@@ -711,3 +711,21 @@ async def test_allow_mode_keeps_the_check_where_nobody_watches(judge_config, sto
     agent.interactive = False
     await run(agent, session.id, "Summarise my inbox")
     assert sent == [] and len(registry.judge.requests) == 1
+
+
+def test_a_jobs_time_in_words_is_the_checkers_to_judge():
+    """ "In two hours" is no text the action holds. For a job the checker has the time it is now;
+    everything else is still compared in code."""
+    owner = [{"id": 1, "text": "Remind me to pay Anna 50 kr in two hours", "answered": None}]
+    action = '{"tool": "jobs", "arguments": {"once_at": "2026-12-23T14:05", "prompt": "50 kr"}}'
+    time_term = {
+        "kind": "time",
+        "owner": "in two hours",
+        "action": "2026-12-23T14:05",
+        "message_id": 1,
+    }
+    answer = allow(1, "Remind me to pay Anna", terms=[time_term])
+    assert not verify(answer, owner, action)[0]
+    assert verify(answer, owner, action, planned=True)[0]
+    wrong = {"kind": "amount", "owner": "50 kr", "action": "2026", "message_id": 1}
+    assert not verify(allow(1, "Remind me", terms=[wrong]), owner, action, planned=True)[0]

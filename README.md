@@ -148,7 +148,8 @@ More in [docs/security.md](docs/security.md).
 
 **Jobs** are prompts (or scripts) on a cron schedule. Each run is its own session you can open and
 continue, and the answer lands in your inbox or as a push on your phone. A job can run as another
-agent, with its own skills and model.
+agent, with its own skills and model. Gary can add, pause, remove and run jobs from a chat too
+("remind me at three"), and asks you on a card before each change.
 
 **Orchestrators** are for work that goes on for weeks: one for each project, as many as you like. You
 talk to it about everything in that project. It does no work itself: it starts sessions with your agents,

@@ -18,6 +18,7 @@ import pytest
 import gary.orchestration
 from gary import db
 from gary.store import Store
+from gary.trust.checker import Decision, TrustChecker
 from tests.conftest import text_turn, tool_turn
 from tests.test_compacting import Gate, eventually, fill, summary_turn
 from tests.test_orchestration import client_like, idle, reported, start_call, tool_result, users
@@ -545,19 +546,23 @@ def test_a_job_delivers_to_the_one_it_names(api, provider):
     assert api.get(f"/v1/jobs/{add_job(api, 'Old')}").json()["deliver_to"]["id"] == site
 
 
-def test_the_jobs_tool_names_them(api, provider):
+def test_the_jobs_tool_names_them(api, provider, monkeypatch):
+    async def found(self, **_more):
+        return Decision("allow", "he asked for it")
+
+    monkeypatch.setattr(TrustChecker, "check", found)
     app, site = two(api, provider)
     job = add_job(api, deliver="inbox")
     provider.routes[main_of("App")] += [
-        tool_turn(("j1", "jobs", {"action": "deliver", "job": job, "to": "main"})),
-        tool_turn(("j2", "jobs", {"action": "deliver", "job": job, "to": "site"})),
-        tool_turn(("j3", "jobs", {"action": "deliver", "job": job, "to": "nowhere"})),
+        tool_turn(("j1", "jobs", {"action": "deliver", "id": job, "to": "main"})),
+        tool_turn(("j2", "jobs", {"action": "deliver", "id": job, "to": "site"})),
+        tool_turn(("j3", "jobs", {"action": "deliver", "id": job, "to": "nowhere"})),
         text_turn("Moved."),
     ]
     run_turn(api, app, "put the backup check here, no, in Site")
     assert "now delivers to this orchestrator (App)" in tool_result(provider, "j1")
     assert "now delivers to the orchestrator (Site)" in tool_result(provider, "j2")
-    assert "must be one of main, inbox, silent" in tool_result(provider, "j3")
+    assert "must be one of: main, inbox, silent" in tool_result(provider, "j3")
     assert api.get(f"/v1/jobs/{job}").json()["deliver_to"]["id"] == site
     # in an ordinary chat a job goes to the Inbox unless one is named, and there is no "main"
     add = {"action": "add", "name": "Brief", "schedule": "@daily", "prompt": "x"}
@@ -568,7 +573,7 @@ def test_the_jobs_tool_names_them(api, provider):
     ]
     run_turn(api, new_session(api), "brief me")
     assert "its chat in the Inbox" in tool_result(provider, "j4")
-    assert "must be one of inbox, silent, " in tool_result(provider, "j5")
+    assert "must be one of: inbox, silent, " in tool_result(provider, "j5")
 
 
 # what the settings do -----------------------------------------------------------------------------

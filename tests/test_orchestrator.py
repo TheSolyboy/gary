@@ -18,7 +18,8 @@ from gary.config import ConfigError, load_config, parse_config
 from gary.jobs.runner import JobError, JobStore
 from gary.push import Pusher
 from gary.store import Store
-from gary.tools.jobs import JOBS
+from gary.tools.jobs_tool import JOBS
+from gary.trust.checker import Decision, TrustChecker
 from tests import test_serve as base
 from tests.conftest import text_turn, tool_turn
 from tests.test_compacting import Gate, compacting, eventually, fill, summary_turn
@@ -404,38 +405,47 @@ def test_gary_moves_a_jobs_delivery_with_the_tool(api, provider):
     assert api.get(f"/v1/jobs/{job}").json()["deliver"] == "inbox"
     provider.turns = [
         tool_turn(("j1", "jobs", {"action": "list"})),
-        tool_turn(("j2", "jobs", {"action": "deliver", "job": job, "to": "main"})),
+        tool_turn(("j2", "jobs", {"action": "deliver", "id": job, "to": "main"})),
         text_turn("The backup check reports here from now on."),
-        tool_turn(("j3", "jobs", {"action": "deliver", "job": "nope", "to": "main"})),
+        tool_turn(("j3", "jobs", {"action": "deliver", "id": "nope", "to": "main"})),
         text_turn("There is no such job."),
     ]
     run_turn(api, main, "Put the backup check results in the main thread")
     results = [str(r["messages"][-1]) for r in provider.requests]
-    assert "backup-check: Backup check" in results[1] and "delivers to inbox" in results[1]
+    assert "backup-check" in results[1] and "its chat in the Inbox" in results[1]
     assert "now delivers to this orchestrator (Gary)" in results[2]
     assert api.get(f"/v1/jobs/{job}").json()["deliver"] == "main"
     run_turn(api, main, "and the other one")
-    assert "There is no job with that id" in str(provider.requests[-1]["messages"][-1])
+    assert "No job with id" in str(provider.requests[-1]["messages"][-1])
 
 
-def test_gary_makes_a_reminder_and_a_job_with_the_tool(api, provider, home):
-    """A command Gary runs can't open the database, so `gary jobs add` is not his way."""
+def test_gary_makes_a_reminder_and_a_job_with_the_tool(api, provider, home, monkeypatch):
+    """A command Gary runs can't open the database, so `gary jobs add` is not his way. The owner
+    asked for them, so nothing asks him again."""
+    asked: list[str] = []
+
+    async def found(self, *, action, **_more):
+        asked.append(str(action))
+        return Decision("allow", "he asked for it")
+
+    monkeypatch.setattr(TrustChecker, "check", found)
     main = main_id(api)
     soon = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() + 7200))
     add = {"action": "add", "prompt": "Remind them to call the bank."}
     provider.turns = [
-        tool_turn(("j1", "jobs", add | {"name": "Call the bank", "at": soon})),
+        tool_turn(("j1", "jobs", add | {"name": "Call the bank", "once_at": soon})),
         tool_turn(("j2", "jobs", add | {"name": "Brief", "schedule": "0 7 * * *", "to": "inbox"})),
-        tool_turn(("j3", "jobs", add | {"name": "Late", "at": "2020-01-01 09:00"})),
-        tool_turn(("j4", "jobs", add | {"name": "Both", "at": soon, "schedule": "@daily"})),
+        tool_turn(("j3", "jobs", add | {"name": "Late", "once_at": "2020-01-01 09:00"})),
+        tool_turn(("j4", "jobs", add | {"name": "Both", "once_at": soon, "schedule": "@daily"})),
         tool_turn(("j5", "jobs", add | {"name": "Odd", "schedule": "now and then"})),
         text_turn("I'll remind you."),
     ]
     run_turn(api, main, "Remind me to call the bank in two hours, and brief me at seven")
     said = [str(r["messages"][-1]) for r in provider.requests[1:]]
-    assert f"once, next {soon}" in said[0] and "this orchestrator (Gary)" in said[0]
+    assert soon in said[0] and "this orchestrator (Gary)" in said[0]
     assert "its chat in the Inbox" in said[1]
-    assert "has passed" in said[2] and "not both" in said[3] and "schedule:" in said[4]
+    assert "in the past" in said[2] and "not both" in said[3] and "schedule" in said[4]
+    assert len(asked) == 2  # what can't work is refused before anybody looks
     jobs = {job["name"]: job for job in api.get("/v1/jobs").json()["jobs"]}
     assert {name: job["deliver"] for name, job in jobs.items()} == {
         "Call the bank": "main",
@@ -447,26 +457,6 @@ def test_gary_makes_a_reminder_and_a_job_with_the_tool(api, provider, home):
     # its prompt is Gary's, not the owner's: it gives no permission (docs/design/security.md)
     assert {job.created_by for job in made} == {"agent"}
     assert [job.once for job in made] == [True, False]
-
-
-def test_a_jobs_run_and_a_subagent_cannot_use_the_tool(api, provider):
-    main_id(api)
-    job = add_job(api, deliver="silent")
-    provider.turns = [
-        tool_turn(("j1", "jobs", {"action": "deliver", "job": job, "to": "main"})),
-        text_turn("ok"),
-        tool_turn(("d1", "delegate", {"tasks": [{"goal": "look", "name": "looker"}]})),
-        text_turn("Handed off."),
-        text_turn("Done."),
-    ]
-    provider.child_turns = [text_turn("fine")]
-    run_job(api, job)
-    assert "works only in a chat" in str(provider.requests[1]["messages"][-1])
-    assert api.get(f"/v1/jobs/{job}").json()["deliver"] == "silent"
-    run_turn(api, new_session(api), "look")  # the orchestrator itself cannot delegate
-    _wait_for(lambda: len(provider.requests) == 6)
-    with_tool = [any(t["name"] == "jobs" for t in r["tools"]) for r in provider.requests[2:]]
-    assert sorted(with_tool) == [False, True, True, True]  # the subagent has none
 
 
 # hidden -------------------------------------------------------------------------------------------

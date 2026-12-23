@@ -179,17 +179,12 @@ The orchestrator's `/watch` has the same shape as `sessions` in `hello`, and sen
 ## Jobs
 
 A job delivers to one orchestrator, to its chat in the Inbox, or nowhere. A reminder is a one-time job.
-The owner says it in words: "Put the backup check results here." In the `jobs` tool:
-
-| Action | Does |
-|---|---|
-| `list` | every job with its id, schedule, delivery and last run |
-| `deliver` | sets one job's delivery: `main` (this orchestrator), an orchestrator's name, `inbox`, `silent` |
-| `add` | a prompt job, on a schedule or once (`at`) |
-
-In an ordinary chat there is no `main`, and `add` delivers to the Inbox unless one is named. A job Gary
-makes is an `agent` job: its prompt never counts as the owner's words. The tool is Gary's own, in a
-chat; a job's run, a subagent and the other agents cannot use it. In the terminal: `gary jobs add --to
+The owner says it in words: "Put the backup check results here." Gary's `jobs` tool
+(`gary/tools/jobs_tool.py`, docs/config.md "From a chat") sets it with `deliver` and with `to` in `add`:
+`main` (this orchestrator), an orchestrator's name, `inbox` or `silent`. Not given, `add` delivers to the
+orchestrator the job was made in; in an ordinary chat there is no `main`, and it goes to the Inbox. A job
+Gary makes is an `agent` job: its prompt never counts as the owner's words. He makes, pauses and removes
+jobs without a card when the owner asked for it, and asks when he did not. In the terminal: `gary jobs add --to
 NAME`, or `--main` for the one used last. No routine ships with Gary.
 
 A run that ended waits in `orchestrator_queue` until its turn starts, so a restart loses none. All that
@@ -311,7 +306,7 @@ In the terminal, `gary sessions` lists them after the chats, `gary sessions orch
 or the sessions of one, `gary sessions new-orchestrator NAME` makes one and `gary -r NAME` opens it. In
 the chat it is `/orchestrator [name | new NAME]`. A command Gary runs cannot make one.
 
-Code: `gary/orchestrator.py`, `gary/orchestration.py`, `gary/tools/sessions.py`, `gary/tools/jobs.py`,
+Code: `gary/orchestrator.py`, `gary/orchestration.py`, `gary/tools/sessions.py`, `gary/tools/jobs_tool.py`,
 and in `apps/desktop/src` `screens/Gary.tsx`, `components/Made.tsx`, `lib/made.ts` and `lib/marks.ts`.
 Tests: `tests/test_orchestrators.py`, `tests/test_orchestrator.py`, `tests/test_orchestration.py`,
 `tests/test_unread.py`.
