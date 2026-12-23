@@ -94,7 +94,7 @@ only payments do. A job, with nobody there, is refused what would have been aske
 
 ## The rules
 
-The lists count in every mode: what is on them is never asked about in Auto. Kept in `pc/pc.json` in the app's config folder. Empty at first, so in Ask everything is asked about. What follows is Ask.
+What the lists let through in Ask is not asked about in Auto either. Kept in `pc/pc.json` in the app's config folder. Empty at first, so in Ask everything is asked about. What follows is Ask.
 
 **Folders.** Reading, writing or listing goes through without a question when the file's real path
 (links followed, `..` gone) is in a listed folder, and the folder allows writing when he writes.

@@ -321,10 +321,13 @@ function RulesSection({
     <section data-testid="rules">
       <h2>What he may do without asking</h2>
       {view.mode !== "ask" && (
-        <p>{view.mode === "auto" ? "These also run in Auto, and more does." : "These do not matter while permissions are skipped."}</p>
+        <p>{view.mode === "auto" ? "In Auto, what is on these lists is never asked about." : "These do not matter while permissions are skipped."}</p>
       )}
       <h3>Folders</h3>
-      <p>He reads files in these folders, and writes in them where you allow it. Files that look like keys or passwords are asked about all the same.</p>
+      <p>
+        He reads files in these folders, and writes in them where you allow it.
+        {view.mode !== "skip" && " Files that look like keys or passwords are asked about all the same."}
+      </p>
       <ul>
         {rules.folders.map((folder) => (
           <li key={folder.path}>
