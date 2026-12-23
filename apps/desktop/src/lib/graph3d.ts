@@ -129,7 +129,8 @@ export function nodeSize(share: number): number {
  * the hue from its type, and how much of that colour it keeps from how old it is. */
 export function nodeLook(scene: Constellation, positions: Float32Array, now = Date.now()): NodeLook {
   const count = scene.graph.nodes.length;
-  const density = Math.max(densityOf(count), 0.42);
+  // a handful of memories are drawn larger: there is nothing for them to crowd
+  const density = Math.max(densityOf(count), 0.42) * Math.min(1.6, Math.max(1, Math.pow(200 / Math.max(count, 1), 0.3)));
   const size = new Float32Array(count);
   const colour = new Float32Array(count * 3);
   const bright = new Float32Array(count);
@@ -148,6 +149,101 @@ export function nodeLook(scene: Constellation, positions: Float32Array, now = Da
   }
   void positions;
   return { size, colour, bright, seed, recent };
+}
+
+/** Side of the cells memories are counted in, in the cloud's own measure (its radius is 1). */
+const CROWD_CELL = 0.09;
+/** This many in one place still shine in full. */
+const CROWD_FREE = 8;
+
+/**
+ * How much light each memory gives when the whole cloud is in view, 0..1: less where many lie in
+ * the same place. Their light is added up, and in the middle of a big topic it added up to a white
+ * patch without a trace of the colours that say what is in it.
+ */
+export function crowdLight(positions: Float32Array): Float32Array {
+  const count = Math.floor(positions.length / 3);
+  const cell = (i: number) => {
+    const [x, y, z] = [0, 1, 2].map((axis) => Math.floor(positions[i * 3 + axis] / CROWD_CELL) + 512);
+    return (x * 1024 + y) * 1024 + z;
+  };
+  const cells = new Map<number, number>();
+  for (let i = 0; i < count; i++) cells.set(cell(i), (cells.get(cell(i)) ?? 0) + 1);
+  const out = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const here = cells.get(cell(i)) ?? 1;
+    out[i] = Math.max(0.05, Math.pow(CROWD_FREE / Math.max(CROWD_FREE, here), 0.8));
+  }
+  return out;
+}
+
+// --- how big a memory is drawn --------------------------------------------------------------------
+//
+// Far out a memory is a small light, its size what perspective makes it. Closer in it must not
+// swell into a blurred ball: its dot grows with the square root of the zoom from CORE_KNEE on,
+// and from SOLID_FROM it is drawn as a crisp disc, so what a closer look buys is room between the
+// memories and words beside them, not bigger light.
+
+/** The dot's radius as a share of the sprite's world diameter (`nodeSize`). */
+export const CORE_SHARE = 0.0775;
+/** Radius in CSS pixels where the dot stops growing as fast as the zoom, and the power after. */
+export const CORE_KNEE = 2.6;
+export const CORE_POWER = 0.52;
+export const CORE_MAX = 17;
+/** Radius (CSS pixels) from which a memory begins to be a disc, and where it is one. */
+export const SOLID_FROM = 1.5;
+export const SOLID_AT = 2.5;
+
+/** The dot's radius in CSS pixels for a sprite `raw` CSS pixels wide. */
+export function coreRadius(raw: number): number {
+  const r = raw * CORE_SHARE;
+  return r <= CORE_KNEE ? r : Math.min(CORE_MAX, CORE_KNEE * Math.pow(r / CORE_KNEE, CORE_POWER));
+}
+
+/** The same in GLSL. */
+export const CORE_GLSL = /* glsl */ `
+float coreRadius(float raw) {
+  float r = raw * ${CORE_SHARE.toFixed(4)};
+  return r <= ${CORE_KNEE.toFixed(2)} ? r : min(${CORE_MAX.toFixed(1)}, ${CORE_KNEE.toFixed(2)} * pow(r / ${CORE_KNEE.toFixed(2)}, ${CORE_POWER.toFixed(2)}));
+}
+float solidness(float r) { return smoothstep(${SOLID_FROM.toFixed(2)}, ${SOLID_AT.toFixed(2)}, r); }`;
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
+  return t * t * (3 - 2 * t);
+};
+
+/** What depth does to a memory: `near`..`far` is where it fades into the dark, `floor` what is
+ * left of it there, `lens` how close to the camera it goes away instead of filling the screen. */
+export interface Depth {
+  near: number;
+  far: number;
+  floor: number;
+  lens: number;
+}
+
+/**
+ * The depth of the picture for a camera `centre` away from the cloud's middle and `target` away
+ * from what it looks at (`home`: the distance that shows everything). From outside, the cloud's
+ * far side fades. Close in, the range follows the zoom: only what is about as near as the thing
+ * looked at is bright, and the thousands of memories behind it sink back. With one fixed range
+ * they all shone through at full strength.
+ */
+export function depthOf(centre: number, target: number, home: number): Depth {
+  const out = smooth(0.2, 0.7, target / Math.max(home, 0.01));
+  const mixed = (a: number, b: number) => a + (b - a) * out;
+  return {
+    near: Math.max(0.02, mixed(target * 1.2, centre - 0.55)),
+    far: mixed(target * 2.5 + 0.12, centre + 1.25),
+    floor: mixed(0.05, 0.16),
+    lens: Math.min(0.6, Math.max(0.05, target * 0.45)),
+  };
+}
+
+/** How much of a memory `dist` from the camera is left, 0..1 (as the shaders work it out). */
+export function visibility(depth: Depth, dist: number): number {
+  const fog = 1 - smooth(depth.near, depth.far, dist);
+  return (depth.floor + (1 - depth.floor) * fog) * smooth(depth.lens * 0.3, depth.lens, dist);
 }
 
 // --- what search, filters and deletes do to each memory ------------------------------------------
@@ -277,6 +373,44 @@ export function fitDistance(radius: number, aspect: number, fov = FOV): number {
 }
 
 /**
+ * How far away the camera must be for this cloud to fill the free part of the view, turned any
+ * way round its upright axis (it turns by itself): `tanV` and `tanH` are the tangents of half the
+ * free height and width. A ball around everything left most of a wide window empty, since a bank
+ * is rarely as tall as it is wide.
+ */
+export function homeDistanceOf(positions: Float32Array, tanV: number, tanH: number, tilt = HOME_TILT): number {
+  const count = Math.floor(positions.length / 3);
+  if (!count) return 1.08 / Math.sin(Math.atan(Math.min(tanV, tanH)));
+  const need: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const across = Math.hypot(positions[i * 3], positions[i * 3 + 2]);
+    const up = Math.abs(positions[i * 3 + 1]);
+    // at its nearest to the camera a memory is `across` closer; it is widest a quarter turn later
+    const wide = across / tanH + across * 0.25;
+    const tall = (up * Math.cos(tilt) + across * Math.sin(tilt)) / tanV + across * 0.35;
+    need.push(Math.max(wide, tall));
+  }
+  need.sort((a, b) => a - b);
+  const at = need[Math.min(count - 1, Math.floor(count * 0.985))];
+  return Math.min(Math.max(at * 1.12, 1.1), 1.08 / Math.sin(Math.atan(Math.min(tanV, tanH))) * 1.04);
+}
+/** How far above the cloud's middle the camera looks from, at home (radians). */
+export const HOME_TILT = Math.atan2(0.32, Math.hypot(0.18, 1));
+
+/**
+ * How far from a memory the camera stops so that the memories it is linked to are in the picture
+ * too: `needs` is, for each of them, the distance from which it is just inside the view. Most
+ * (four in five) fit, with room for their words; one at the other end of the cloud does not push
+ * the camera back out.
+ */
+export function neighbourDistance(needs: readonly number[], furthest: number): number {
+  if (!needs.length) return furthest * 0.6;
+  const sorted = [...needs].sort((a, b) => a - b);
+  const reach = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.8))];
+  return Math.min(furthest, Math.max(0.24, reach * 1.45));
+}
+
+/**
  * How close the camera goes to a memory it flies to: near enough to pick out its neighbours,
  * far enough to keep them on the screen; a little nearer in a crowded cloud.
  */
@@ -301,6 +435,8 @@ export function pick3d(
   y: number,
   slack: number,
   skip?: (index: number) => boolean,
+  /** How visible each memory is, 0..1: one that has faded into the dark gives way. */
+  visible?: ArrayLike<number>,
 ): number {
   let best = -1;
   let bestScore = Infinity;
@@ -314,7 +450,8 @@ export function pick3d(
     const d2 = dx * dx + dy * dy;
     if (d2 > reach * reach) continue;
     // distance first; the depth breaks near-ties so the front memory wins
-    const score = Math.sqrt(d2) / reach + projected[i * 4 + 2] * 0.15;
+    const faded = visible ? 1 - Math.min(1, visible[i] * 1.6) : 0;
+    const score = Math.sqrt(d2) / reach + projected[i * 4 + 2] * 0.15 + faded * 1.5;
     if (score < bestScore) {
       bestScore = score;
       best = i;

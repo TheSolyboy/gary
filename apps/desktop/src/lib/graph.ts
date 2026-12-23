@@ -145,10 +145,10 @@ export function freshness(saved: number | null, now = Date.now()): number {
   return Math.max(RECENCY_FLOOR, Math.min(1, 1 - days / RECENCY_WINDOW_DAYS));
 }
 
-// how much colour the oldest memories keep: about a quarter of the saturation and a bit over
-// half the brightness, so they read as dim grey-brown but stay visible on the dark glass
-export const OLD_SATURATION = 0.25;
-export const OLD_BRIGHTNESS = 0.55;
+// how much colour the oldest memories keep: half the saturation and half the brightness, so age
+// makes them dim but an old orange one is still not mistaken for an old sand one
+export const OLD_SATURATION = 0.5;
+export const OLD_BRIGHTNESS = 0.5;
 
 function toHsv([r, g, b]: RGB): [number, number, number] {
   const max = Math.max(r, g, b);

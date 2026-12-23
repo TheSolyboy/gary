@@ -1,45 +1,49 @@
 /**
  * The 3D memory view's engine: three.js, driven from outside React. One draw call per layer,
- * however many memories there are: the memories are one `Points` buffer drawn by a shader
- * (a hot core and a soft additive glow per memory, each floating a little around its place on
- * the GPU, see `drift` in graph3d), the links one `LineSegments` whose ends float with their
- * memories, the light travelling along links one more `Points`, the rings on the selected
- * and hovered memory one more. Depth fog, a warm haze and a little dust give the cloud depth.
- * Rendering pauses while the page or the view is hidden.
+ * however many memories there are. The memories are one `Points` buffer drawn twice: as light
+ * (a small core and a soft glow, added up: what the cloud is made of from afar) and, those near
+ * enough to have a size, as crisp discs with depth, so links end at them and the front one covers
+ * the one behind. The links are one instanced quad (a GL line is one device pixel wide on every
+ * screen, jagged and too thin to follow close in), the light travelling along links one more
+ * `Points`, the rings one more. Every memory floats a little on the GPU (`drift` in graph3d).
+ *
+ * What a memory looks like follows how large it is on the screen, not only perspective: see
+ * `coreRadius` and `depthOf` in graph3d. Close in, the nearest get their words beside them
+ * (labels.ts). Rendering pauses while the page or the view is hidden.
  */
 
 import {
-  AddEquation,
   BufferAttribute,
   BufferGeometry,
-  CanvasTexture,
   Color,
-  CustomBlending,
   Group,
-  LineSegments,
-  OneFactor,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
+  Matrix4,
+  Mesh,
   PerspectiveCamera,
   Points,
   Scene,
   ShaderMaterial,
   Spherical,
-  Sprite,
-  SpriteMaterial,
-  SRGBColorSpace,
+  Vector2,
   Vector3,
   WebGLRenderer,
-  AdditiveBlending,
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { strongest, strength, type Constellation } from "../../lib/graph";
-import { colour as token, hexOf, isDefaultLook } from "../../lib/theme";
+import { colour as token, hexOf } from "../../lib/theme";
 import {
   DIMMED,
   FOV,
+  HIDDEN,
   MATCH,
+  coreRadius,
+  crowdLight,
+  depthOf,
   easeInOut,
-  fitDistance,
-  DRIFT_GLSL,
+  homeDistanceOf,
+  neighbourDistance,
   drift,
   driftAmplitude,
   focusDistance,
@@ -52,288 +56,32 @@ import {
   previewLineGain,
   previewLines,
   sparkBudget,
+  visibility,
   PREVIEW_MIN_PX,
+  type Depth,
 } from "../../lib/graph3d";
-
-// --- shaders ---------------------------------------------------------------------------------
-
-const NODE_VERTEX = /* glsl */ `
-attribute float aSize;
-attribute vec3 aColor;
-attribute float aBright;
-attribute float aSeed;
-attribute float aRecent;
-attribute float aState;
-attribute float aKin;
-uniform float uFocus;
-uniform float uMinPx;
-uniform float uTime;
-uniform float uMotion;
-uniform float uScale;
-uniform float uFogNear;
-uniform float uFogFar;
-uniform float uFade;
-uniform float uNear;
-uniform float uGain;
-varying vec3 vColor;
-varying float vAlpha;
-varying float vHot;
-varying float vPx;
-${DRIFT_GLSL}
-void main() {
-  // each memory floats a little around its place; its size and brightness never change
-  vec4 mv = modelViewMatrix * vec4(position + drift(aSeed), 1.0);
-  float dist = -mv.z;
-  float size = aSize;
-  float alpha = aBright * 0.86 + 0.2 * aRecent;
-  // the newest memories stay a little lighter, in their own hue (their type)
-  vec3 lift = min(aColor * 1.3 + vec3(0.14), vec3(1.0));
-  vec3 col = mix(aColor, lift, clamp(aRecent * 0.35, 0.0, 1.0));
-  if (aState > 2.5) {
-    size = 0.0;
-    alpha = 0.0;
-  } else if (aState > 1.5) {
-    size *= 0.62;
-    alpha *= 0.16;
-    col = mix(col, vec3(0.42, 0.25, 0.14), 0.6);
-  } else if (aState > 0.5) {
-    size *= 1.5;
-    alpha = max(alpha, 1.0);
-    col = mix(col, vec3(1.0, 0.76, 0.42), 0.6);
-  }
-  float fog = 1.0 - smoothstep(uFogNear, uFogFar, dist);
-  // memories that come very close to the camera fade away instead of filling the screen
-  float near = smoothstep(uNear * 0.3, uNear, dist);
-  alpha *= mix(0.16, 1.0, fog) * near * uFade * uGain;
-  // with a memory open, it and its neighbours stay bright and the rest steps back
-  alpha *= mix(1.0, 0.3 + 0.7 * aKin, uFocus);
-  float px = size * uScale / max(dist, 0.03);
-  // a small picture (uMinPx 0 on the Memory page): a memory under uMinPx pixels is drawn that
-  // big with the same light spread over it, as a scaled-down Memory page would show it
-  if (px < uMinPx) {
-    alpha *= px * px / (uMinPx * uMinPx);
-    px = uMinPx;
-  }
-  vPx = px;
-  gl_PointSize = clamp(px, 0.0, 160.0);
-  vColor = col;
-  vAlpha = alpha;
-  vHot = clamp((aBright - 0.4) / 0.6 + aRecent * 0.3 + (aState > 0.5 && aState < 1.5 ? 0.5 : 0.0), 0.0, 1.0);
-  gl_Position = projectionMatrix * mv;
-}`;
-
-const NODE_FRAGMENT = /* glsl */ `
-uniform float uSoft;
-varying vec3 vColor;
-varying float vAlpha;
-varying float vHot;
-varying float vPx;
-void main() {
-  vec2 c = gl_PointCoord * 2.0 - 1.0;
-  float d = length(c);
-  if (d > 1.0) discard;
-  // a small hot core, a tight inner glow and a wide soft one that fades to nothing at the edge
-  float core = 1.0 - smoothstep(0.12, 0.19, d);
-  float inner = exp(-d * d * 34.0);
-  float outer = exp(-d * d * 6.5) * (1.0 - d * d);
-  // the core whitens a little on the most linked, but keeps the type's hue
-  vec3 hot = mix(vColor, vec3(1.0, 0.93, 0.8), 0.06 + 0.28 * vHot);
-  vec3 col = hot * core + vColor * (inner * 0.55 + outer * 0.32);
-  // a few pixels wide, the core falls between pixels and the dot sparkles as it floats: in a
-  // small picture (uSoft 1) it is a soft dot with about the same light instead
-  float soft = uSoft * (1.0 - smoothstep(2.5, 6.0, vPx));
-  col = mix(col, mix(vColor, hot, 0.5) * (1.0 - d * d) * 0.16, soft);
-  gl_FragColor = vec4(col * vAlpha, 1.0);
-}`;
-
-const LINE_VERTEX = /* glsl */ `
-attribute float aAlpha;
-attribute float aT;
-attribute vec3 aEnd;
-attribute float aSeed;
-uniform float uFogNear;
-uniform float uFogFar;
-uniform float uNear;
-uniform float uTime;
-uniform float uMotion;
-uniform float uLineGain;
-varying float vAlpha;
-varying float vT;
-varying vec3 vEnd;
-${DRIFT_GLSL}
-void main() {
-  vEnd = aEnd;
-  // each end floats with its memory (the same seed), so a link never comes loose
-  vec4 mv = modelViewMatrix * vec4(position + drift(aSeed), 1.0);
-  float fog = 1.0 - smoothstep(uFogNear, uFogFar, -mv.z);
-  float near = smoothstep(uNear * 0.2, uNear, -mv.z);
-  vAlpha = aAlpha * uLineGain * mix(0.12, 1.0, fog) * mix(0.25, 1.0, near);
-  vT = aT;
-  gl_Position = projectionMatrix * mv;
-}`;
-
-const LINE_FRAGMENT = /* glsl */ `
-uniform vec3 uColor;
-uniform float uTint;
-uniform float uDim;
-uniform float uTime;
-uniform float uMotion;
-uniform float uFlow;
-varying float vAlpha;
-varying float vT;
-varying vec3 vEnd;
-void main() {
-  // on the selected memory's links, a band of light runs outwards
-  float band = pow(1.0 - fract(vT - uTime * 0.42), 7.0);
-  float a = vAlpha * uDim * (1.0 + uFlow * uMotion * 2.2 * band);
-  // a plain link takes the colours of the memories at its ends; a lit one stays orange
-  gl_FragColor = vec4(mix(uColor, vEnd, uTint) * a, 1.0);
-}`;
-
-const SPARK_VERTEX = /* glsl */ `
-attribute float aLife;
-uniform float uScale;
-uniform float uSize;
-varying float vAlpha;
-void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vAlpha = aLife;
-  gl_PointSize = aLife > 0.0 ? clamp(uSize * uScale / max(-mv.z, 0.03), 1.5, 48.0) : 0.0;
-  gl_Position = projectionMatrix * mv;
-}`;
-
-const SPARK_FRAGMENT = /* glsl */ `
-varying float vAlpha;
-void main() {
-  float d = length(gl_PointCoord * 2.0 - 1.0);
-  if (d > 1.0) discard;
-  float a = (exp(-d * d * 10.0) + (1.0 - smoothstep(0.1, 0.22, d))) * vAlpha;
-  gl_FragColor = vec4(vec3(/*SPARK*/) * a, 1.0);
-}`;
-
-const MARK_VERTEX = /* glsl */ `
-attribute float aSize;
-attribute float aKind;
-attribute float aSeed;
-uniform float uScale;
-uniform float uTime;
-uniform float uMotion;
-varying float vKind;
-${DRIFT_GLSL}
-void main() {
-  // the ring floats with the memory it marks
-  vec4 mv = modelViewMatrix * vec4(position + drift(aSeed), 1.0);
-  vKind = aKind;
-  gl_PointSize = aSize > 0.0 ? clamp(aSize * uScale / max(-mv.z, 0.03), 26.0, 300.0) : 0.0;
-  gl_Position = projectionMatrix * mv;
-}`;
-
-const MARK_FRAGMENT = /* glsl */ `
-uniform float uTime;
-uniform float uMotion;
-varying float vKind;
-void main() {
-  float d = length(gl_PointCoord * 2.0 - 1.0);
-  if (d > 1.0) discard;
-  float ring = 1.0 - smoothstep(0.0, 0.045, abs(d - 0.42));
-  float a;
-  if (vKind < 0.5) {
-    // selected: a steady ring and a slow ripple going out from it
-    float r = fract(uTime * 0.55);
-    float ripple = (1.0 - smoothstep(0.0, 0.05, abs(d - (0.42 + 0.55 * r)))) * (1.0 - r) * uMotion;
-    a = ring * 0.95 + ripple * 0.6;
-  } else {
-    a = ring * 0.4;
-  }
-  gl_FragColor = vec4(vec3(/*MARK*/) * a, 1.0);
-}`;
-
-const DUST_VERTEX = /* glsl */ `
-attribute float aSeed;
-uniform float uTime;
-uniform float uMotion;
-uniform float uPixel;
-varying float vAlpha;
-${DRIFT_GLSL}
-void main() {
-  // dust floats too, a little further than the memories, and keeps its brightness
-  vec4 mv = modelViewMatrix * vec4(position + 3.0 * drift(aSeed), 1.0);
-  vAlpha = (0.16 + 0.2 * aSeed) * 0.85;
-  gl_PointSize = (1.1 + 1.4 * aSeed) * uPixel;
-  gl_Position = projectionMatrix * mv;
-}`;
-
-const DUST_FRAGMENT = /* glsl */ `
-varying float vAlpha;
-void main() {
-  float d = length(gl_PointCoord * 2.0 - 1.0);
-  if (d > 1.0) discard;
-  float a = (1.0 - d * d) * vAlpha;
-  gl_FragColor = vec4(vec3(/*DUST*/) * a, 1.0);
-}`;
-
-const ADD = {
-  transparent: true,
-  depthWrite: false,
-  depthTest: false,
-  blending: CustomBlending,
-  blendEquation: AddEquation,
-  blendSrc: OneFactor,
-  blendDst: OneFactor,
-};
-
-/**
- * The shaders' colours in the active theme: Gary's own numbers exactly in his theme, else the
- * theme's (the sparks and rings in its light accent, the dust in its link colour).
- */
-function shaderColours(source: string): string {
-  const own = isDefaultLook();
-  const of = (name: string, exact: string) =>
-    own ? exact : token(name).map((c) => (c / 255).toFixed(3)).join(", ");
-  return source
-    .replace("/*SPARK*/", of("o-text", "1.0, 0.78, 0.46"))
-    .replace("/*MARK*/", of("o2", "1.0, 0.72, 0.38"))
-    .replace("/*DUST*/", of("o-line", "0.95, 0.62, 0.34"));
-}
-const rgbColour = (name: string) => {
-  const [r, g, b] = token(name);
-  return new Color(r / 255, g / 255, b / 255);
-};
-
-// --- textures ------------------------------------------------------------------------------------
-
-function radial(stops: [number, string][], size = 256): CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d")!;
-  const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  for (const [at, colour] of stops) gradient.addColorStop(at, colour);
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, size, size);
-  const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
-  return texture;
-}
-
-function backdrop(): CanvasTexture {
-  const w = 512;
-  const h = 512;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = hexOf(token("night"));
-  ctx.fillRect(0, 0, w, h);
-  const gradient = ctx.createRadialGradient(w * 0.5, h * 0.46, 0, w * 0.5, h * 0.5, w * 0.62);
-  gradient.addColorStop(0, hexOf(token("haze1")));
-  gradient.addColorStop(0.45, hexOf(token("haze2")));
-  gradient.addColorStop(1, hexOf(token("night")));
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, w, h);
-  const texture = new CanvasTexture(canvas);
-  texture.colorSpace = SRGBColorSpace;
-  return texture;
-}
+import type { Line, Rect } from "../../lib/memoryLabels";
+import { LabelLayer, type Candidate } from "./labels";
+import {
+  ADD,
+  DISC_FRAGMENT,
+  DISC_VERTEX,
+  DUST_FRAGMENT,
+  DUST_VERTEX,
+  GROUND_FRAGMENT,
+  GROUND_VERTEX,
+  LINE_FRAGMENT,
+  LINE_VERTEX,
+  MARK_FRAGMENT,
+  MARK_VERTEX,
+  NODE_FRAGMENT,
+  NODE_VERTEX,
+  OVER,
+  SPARK_FRAGMENT,
+  SPARK_VERTEX,
+  rgbColour,
+  shaderColours,
+} from "./shaders";
 
 // --- the stage -----------------------------------------------------------------------------------
 
@@ -350,14 +98,37 @@ const RESTORE_WAIT_MS = 5000;
 const LOSSES_ALLOWED = 3;
 const LOSS_WINDOW_MS = 60_000;
 
+/** A camera move: what it looks at, the direction it looks from and how far away it is, each on
+ * its own, so a move in or out is even all the way (the distance runs on a log scale). */
 interface Flight {
-  fromPos: Vector3;
   fromTarget: Vector3;
-  toPos: Vector3;
   toTarget: Vector3;
+  fromAway: Vector3;
+  toAway: Vector3;
+  fromDistance: number;
+  toDistance: number;
+  /** How far it backs off on the way, for a move across the cloud. */
+  hop: number;
   started: number;
   duration: number;
 }
+
+/** What lies over the edges of the picture, in CSS pixels: the camera keeps what it shows in
+ * the middle of what is left. */
+export interface Cover {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+const OPEN: Cover = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/** Words are chosen again at most this often while things move. */
+const LABEL_MS = 240;
+/** Words show from this dot radius on (CSS pixels): there is room for them. */
+const LABEL_FROM = 2.5;
+/** How far from the middle an open memory may stand, as a share of half the view. */
+const LEAN = 0.24;
 
 interface Spark {
   a: number;
@@ -395,8 +166,30 @@ export class Stage {
   private sizes: Float32Array = new Float32Array(0);
   /** Each memory's float seed, and how far they float (0 with no data). */
   private seeds: Float32Array = new Float32Array(0);
+  private colours: Float32Array = new Float32Array(0);
   private amplitude = 0;
+  private float = 0;
+  /** The share of the links drawn: all of them, less where there is no GPU to draw them. */
+  private linkShare = 1;
   private readonly offset = [0, 0, 0];
+  private readonly projection = new Matrix4();
+  /** How much depth leaves of each memory, 0..1, as last projected. */
+  private left: Float32Array = new Float32Array(0);
+  /** Each dot's radius as drawn, in CSS pixels, as last projected. */
+  private dots: Float32Array = new Float32Array(0);
+  private kin = new Set<number>();
+  /** The distance that shows the whole cloud, and the closest that still shows a neighbour. */
+  private homeAt = 2.6;
+  private depth: Depth = depthOf(2.6, 2.6, 2.6);
+  private cover: Cover = OPEN;
+  private coverNow: Cover = { ...OPEN };
+  private wheel: { left: number; anchor: Vector3; x: number; y: number; at: number } | null = null;
+  private lastDistance = 0;
+  private labels: LabelLayer | null = null;
+  private labelsAt = 0;
+  private labelsStale = true;
+  /** Elements lying over the picture that words must keep clear of (the page's own controls). */
+  private avoid: () => Rect[] = () => [];
   private states: Float32Array = new Float32Array(0);
   private projected: Float32Array = new Float32Array(0);
   private hover = -1;
@@ -425,9 +218,15 @@ export class Stage {
 
   private nodes: Points;
   private nodeMaterial: ShaderMaterial;
-  private lines: LineSegments;
+  private discs: Points;
+  private discMaterial: ShaderMaterial;
+  private readonly night = rgbColour("night");
+  private readonly haze = rgbColour("haze0");
+  private ground: Mesh;
+  private groundMaterial: ShaderMaterial;
+  private lines: Mesh;
   private lineMaterial: ShaderMaterial;
-  private lit: LineSegments;
+  private lit: Mesh;
   private litMaterial: ShaderMaterial;
   private sparkPoints: Points;
   private sparkMaterial: ShaderMaterial;
@@ -435,8 +234,6 @@ export class Stage {
   private markMaterial: ShaderMaterial;
   private dust: Points;
   private dustMaterial: ShaderMaterial;
-  private haze: Sprite[] = [];
-  private textures: CanvasTexture[] = [];
   private cleanups: (() => void)[] = [];
 
   /** Home's small picture: nothing to drag or hover, slower turning, at most 30 frames a
@@ -463,41 +260,27 @@ export class Stage {
     this.renderer.setClearColor(new Color(hexOf(token("night"))), 1);
     box.prepend(this.canvas);
 
-    const back = backdrop();
-    this.textures.push(back);
-    this.scene.background = back;
+    this.groundMaterial = new ShaderMaterial({
+      vertexShader: GROUND_VERTEX,
+      fragmentShader: GROUND_FRAGMENT,
+      uniforms: {
+        uNight: { value: rgbColour("night") },
+        uHaze: { value: rgbColour("haze0") },
+        uEmber: { value: rgbColour("o-ember") },
+        uMiddle: { value: new Vector2() },
+        uUnit: { value: 300 },
+        uWarm: { value: 1 },
+      },
+      depthTest: false,
+      depthWrite: false,
+    });
+    const groundGeometry = new BufferGeometry();
+    groundGeometry.setAttribute("position", new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    this.ground = new Mesh(groundGeometry, this.groundMaterial);
+    this.ground.frustumCulled = false;
+    this.ground.renderOrder = -10;
+    this.scene.add(this.ground);
     this.scene.add(this.cloud);
-
-    // the haze: big soft warm light behind and inside the cloud
-    const hazeTexture = radial([
-      [0, "rgba(255,255,255,1)"],
-      [0.35, "rgba(255,255,255,0.45)"],
-      [1, "rgba(255,255,255,0)"],
-    ]);
-    this.textures.push(hazeTexture);
-    for (const [colour, opacity, scale, offset] of [
-      [hexOf(token("haze0")), 0.42, 4.6, [0, -0.1, -0.4]],
-      [hexOf(token("o-ember")), 0.17, 2.9, [-0.25, 0.12, -0.1]],
-      [hexOf(token("o-nebula")), 0.045, 1.6, [0.1, 0.05, 0.1]],
-    ] as [string, number, number, [number, number, number]][]) {
-      const sprite = new Sprite(
-        new SpriteMaterial({
-          map: hazeTexture,
-          color: new Color(colour),
-          opacity,
-          transparent: true,
-          depthWrite: false,
-          depthTest: false,
-          blending: AdditiveBlending,
-        }),
-      );
-      sprite.scale.setScalar(scale);
-      sprite.position.set(...offset);
-      sprite.renderOrder = -2;
-      sprite.userData.base = opacity;
-      this.haze.push(sprite);
-      this.cloud.add(sprite);
-    }
 
     // dust far around the cloud: it moves against the cloud as the camera turns, which reads
     // as depth
@@ -520,7 +303,7 @@ export class Stage {
     this.dustMaterial = new ShaderMaterial({
       vertexShader: DUST_VERTEX,
       fragmentShader: shaderColours(DUST_FRAGMENT),
-      uniforms: { uTime: { value: 0 }, uMotion: { value: 1 }, uPixel: { value: 1 }, uDrift: { value: 0.01 } },
+      uniforms: { uTime: { value: 0 }, uMotion: { value: 1 }, uPixel: { value: 1 }, uOut: { value: 1 }, uDrift: { value: 0.01 } },
       ...ADD,
     });
     this.dust = new Points(dustGeometry, this.dustMaterial);
@@ -537,17 +320,26 @@ export class Stage {
         uDim: { value: 1 },
         uFogNear: { value: 1 },
         uFogFar: { value: 4 },
+        uFogFloor: { value: 0.16 },
         uNear: { value: 0.5 },
         uTime: { value: 0 },
         uMotion: { value: 1 },
         uFlow: { value: 0 },
         uDrift: { value: 0 },
         uLineGain: { value: 1 },
+        // CSS pixels wide; how much a long one fades in the middle; the least depth leaves of it
+        uWidth: { value: 1 },
+        uHollow: { value: 0.72 },
+        uKeep: { value: 0 },
+        uPixel: { value: 1 },
+        uView: { value: new Vector2(1, 1) },
       },
       ...ADD,
     });
-    this.lines = new LineSegments(new BufferGeometry(), this.lineMaterial);
+    this.lines = new Mesh(new InstancedBufferGeometry(), this.lineMaterial);
     this.lines.frustumCulled = false;
+    this.lines.visible = false;
+    this.lines.renderOrder = 1;
     this.cloud.add(this.lines);
 
     this.litMaterial = new ShaderMaterial({
@@ -555,64 +347,102 @@ export class Stage {
       fragmentShader: LINE_FRAGMENT,
       uniforms: {
         uColor: { value: rgbColour("o2") },
-        uTint: { value: 0 },
+        uTint: { value: 0.75 },
         uDim: { value: 1 },
         uFogNear: { value: 1 },
         uFogFar: { value: 4 },
+        uFogFloor: { value: 0.16 },
         uNear: { value: 0.5 },
         uTime: { value: 0 },
         uMotion: { value: 1 },
         uFlow: { value: 1 },
         uDrift: { value: 0 },
         uLineGain: { value: 1 },
+        // CSS pixels wide; how much a long one fades in the middle; the least depth leaves of it
+        uWidth: { value: 1.6 },
+        uHollow: { value: 0.6 },
+        uKeep: { value: 0.7 },
+        uPixel: { value: 1 },
+        uView: { value: new Vector2(1, 1) },
       },
       ...ADD,
     });
-    this.lit = new LineSegments(new BufferGeometry(), this.litMaterial);
+    this.lit = new Mesh(new InstancedBufferGeometry(), this.litMaterial);
     this.lit.frustumCulled = false;
+    this.lit.visible = false;
+    this.lit.renderOrder = 2;
     this.cloud.add(this.lit);
 
+    // the two ways a memory is drawn read the same numbers
+    const shared = {
+      uTime: { value: 0 },
+      uMotion: { value: 1 },
+      uScale: { value: 1 },
+      uPixel: { value: 1 },
+      uFogNear: { value: 1 },
+      uFogFar: { value: 4 },
+      uFogFloor: { value: 0.16 },
+      uNear: { value: 0.5 },
+      uFade: { value: 1 },
+      uFocus: { value: 0 },
+      // 1 with the whole cloud in view, 0 in among the memories; 1 for a bank of thousands
+      uOut: { value: 1 },
+      uMany: { value: 0 },
+      // how far memories float (driftAmplitude in graph3d)
+      uDrift: { value: 0 },
+    };
     this.nodeMaterial = new ShaderMaterial({
       vertexShader: NODE_VERTEX,
       fragmentShader: NODE_FRAGMENT,
       uniforms: {
-        uTime: { value: 0 },
-        uMotion: { value: 1 },
-        uScale: { value: 1 },
-        uFogNear: { value: 1 },
-        uFogFar: { value: 4 },
-        uNear: { value: 0.5 },
-        uFade: { value: 1 },
-        uFocus: { value: 0 },
+        ...shared,
         // a crowded cloud adds up to more light: each memory gives a little less
         uGain: { value: 1 },
-        // how far memories float (driftAmplitude in graph3d)
-        uDrift: { value: 0 },
         // the small pictures: the least a memory is drawn, in pixels, and the soft dot
         uMinPx: { value: 0 },
         uSoft: { value: 0 },
+        // how much of the glow is drawn: in a small bank the dots are the picture, in a whole one
+        // the light of thousands together is
+        uGlow: { value: 1 },
       },
       ...ADD,
     });
     this.nodes = new Points(new BufferGeometry(), this.nodeMaterial);
     this.nodes.frustumCulled = false;
+    this.nodes.renderOrder = 3;
     this.cloud.add(this.nodes);
+
+    this.discMaterial = new ShaderMaterial({
+      vertexShader: DISC_VERTEX,
+      fragmentShader: DISC_FRAGMENT,
+      uniforms: { ...shared, uGround: { value: rgbColour("night") } },
+      ...OVER,
+    });
+    this.discs = new Points(this.nodes.geometry, this.discMaterial);
+    this.discs.frustumCulled = false;
+    this.discs.renderOrder = 5;
+    // a small picture never comes close enough for a memory to be a disc
+    this.discs.visible = !this.preview;
+    this.cloud.add(this.discs);
 
     this.sparkMaterial = new ShaderMaterial({
       vertexShader: SPARK_VERTEX,
       fragmentShader: shaderColours(SPARK_FRAGMENT),
-      uniforms: { uScale: { value: 1 }, uSize: { value: 0.03 } },
+      uniforms: { uScale: { value: 1 }, uPixel: { value: 1 }, uSize: { value: 0.03 } },
       ...ADD,
     });
     this.sparkPoints = new Points(new BufferGeometry(), this.sparkMaterial);
     this.sparkPoints.frustumCulled = false;
+    this.sparkPoints.renderOrder = 4;
     this.cloud.add(this.sparkPoints);
 
     this.markMaterial = new ShaderMaterial({
       vertexShader: MARK_VERTEX,
       fragmentShader: shaderColours(MARK_FRAGMENT),
-      uniforms: { uScale: { value: 1 }, uTime: { value: 0 }, uMotion: { value: 1 }, uDrift: { value: 0 } },
-      ...ADD,
+      uniforms: { uScale: { value: 1 }, uPixel: { value: 1 }, uTime: { value: 0 }, uMotion: { value: 1 }, uDrift: { value: 0 } },
+      ...OVER,
+      depthTest: false,
+      depthWrite: false,
     });
     const markGeometry = new BufferGeometry();
     markGeometry.setAttribute("position", new BufferAttribute(new Float32Array(6), 3));
@@ -621,6 +451,7 @@ export class Stage {
     markGeometry.setAttribute("aSeed", new BufferAttribute(new Float32Array(2), 1));
     this.marks = new Points(markGeometry, this.markMaterial);
     this.marks.frustumCulled = false;
+    this.marks.renderOrder = 6;
     this.cloud.add(this.marks);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
@@ -630,6 +461,7 @@ export class Stage {
     this.controls.zoomSpeed = 1.6;
     this.controls.panSpeed = 0.7;
     this.controls.screenSpacePanning = true;
+    this.controls.zoomToCursor = true; // a pinch zooms where the fingers are
     this.controls.minDistance = 0.08;
     this.controls.maxDistance = 9;
     this.controls.autoRotateSpeed = this.preview ? 0.55 : 0.85;
@@ -638,10 +470,12 @@ export class Stage {
       // a hand on the picture: stop turning by itself and cancel any flight
       this.hold();
       this.flight = null;
+      this.wheel = null;
       this.wake();
     });
     this.controls.addEventListener("change", () => this.wake());
 
+    if (!this.preview) this.labels = new LabelLayer(box, "night", (i) => this.hueOf(i));
     this.listen();
     this.resize();
     this.home(false);
@@ -680,6 +514,15 @@ export class Stage {
       if (Math.hypot(x - start.x, y - start.y) > 5 || event.timeStamp - start.at > 700) return;
       if (event.button !== 0 && event.pointerType === "mouse") return;
       this.events.onSelect(this.pick(x, y));
+    };
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation(); // not to OrbitControls: it jumps a step per notch, to the middle
+      const [x, y] = at(event as unknown as PointerEvent);
+      const lines = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 240 : 1;
+      const delta = Math.max(-160, Math.min(160, event.deltaY * lines));
+      // a pinch on a trackpad comes as a wheel with ctrl held, in small steps
+      this.wheelBy(-delta * (event.ctrlKey ? 0.011 : 0.0017), x, y, event.timeStamp);
     };
     const cancel = () => {
       this.pointers = 0;
@@ -723,6 +566,7 @@ export class Stage {
       else this.sleep();
     };
     if (!this.preview) {
+      this.box.addEventListener("wheel", wheel, { capture: true, passive: false });
       canvas.addEventListener("pointerdown", down);
       canvas.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
@@ -741,6 +585,7 @@ export class Stage {
     });
     seen.observe(this.box);
     this.cleanups.push(() => {
+      this.box.removeEventListener("wheel", wheel, { capture: true });
       canvas.removeEventListener("pointerdown", down);
       canvas.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
@@ -781,6 +626,9 @@ export class Stage {
 
   /** The memory under a point of the canvas (CSS pixels), or -1. */
   pick(x: number, y: number): number {
+    // the words beside a memory open it too
+    const read = this.labels?.hit(x, y) ?? -1;
+    if (read >= 0 && !this.hidden.has(read)) return read;
     this.project();
     const slack = 6;
     if (this.matched) {
@@ -789,40 +637,63 @@ export class Stage {
       const found = pick3d(this.projected, x, y, slack * 2.5, (i) => states[i] !== MATCH);
       if (found >= 0) return found;
     }
-    return pick3d(this.projected, x, y, slack);
+    return pick3d(this.projected, x, y, slack, undefined, this.left);
   }
 
-  /** Every memory's place on the canvas: x, y (CSS pixels), depth -1..1, core radius in pixels.
+  /** Every memory's place on the canvas: x, y (CSS pixels), depth -1..1, the dot's radius in pixels.
    * With `only`, just those memories are worked out now (the chat's dots follow a few memories
    * of a whole bank every frame); the rest keep what they had. */
   project(only?: readonly number[]): Float32Array {
     const count = this.positions.length / 3;
     if (this.projected.length !== count * 4) this.projected = new Float32Array(count * 4);
+    if (this.left.length !== count) {
+      this.left = new Float32Array(count);
+      this.dots = new Float32Array(count);
+    }
     this.camera.updateMatrixWorld();
     this.cloud.updateMatrixWorld();
+    // plain sums: a whole bank goes through here several times a second (the words, the pointer).
+    // `m` takes a memory's place to the camera (w is how far away it is, z the depth before the
+    // division), and only those on the screen are worth the sines of their float
+    const m = this.projection
+      .multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+      .multiply(this.cloud.matrixWorld).elements;
+    const p = this.positions;
     const v = new Vector3();
-    const world = this.cloud.matrixWorld;
-    const view = this.camera.matrixWorldInverse;
+    const half = { w: this.width / 2, h: this.height / 2 };
     const scale = this.height / (2 * Math.tan((FOV * Math.PI) / 360));
     const total = only ? only.length : count;
     for (let k = 0; k < total; k++) {
       const i = only ? only[k] : k;
       if (i < 0 || i >= count) continue;
-      this.at(i, v);
-      v.applyMatrix4(world).applyMatrix4(view);
-      const dist = -v.z;
+      let x = p[i * 3];
+      let y = p[i * 3 + 1];
+      let z = p[i * 3 + 2];
+      let dist = m[3] * x + m[7] * y + m[11] * z + m[15];
       const state = this.states[i];
-      if (dist <= 0.02 || state === 3) {
+      if (dist <= 0.02 || state === HIDDEN) {
         this.projected[i * 4 + 3] = 0;
+        this.left[i] = 0;
+        this.dots[i] = 0;
         continue;
       }
-      v.applyMatrix4(this.camera.projectionMatrix);
-      const grow = state === MATCH ? 1.5 : state === DIMMED ? 0.62 : 1;
-      this.projected[i * 4] = ((v.x + 1) / 2) * this.width;
-      this.projected[i * 4 + 1] = ((1 - v.y) / 2) * this.height;
-      this.projected[i * 4 + 2] = v.z;
-      // the hot core is about a fifth of the sprite; pointing near it counts
-      this.projected[i * 4 + 3] = Math.max(3, ((this.sizes[i] * grow * 0.2) * scale) / dist);
+      const wide = dist * 1.15;
+      const inView =
+        Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) < wide && Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) < wide;
+      if (only || inView) {
+        this.at(i, v);
+        ({ x, y, z } = v);
+        dist = Math.max(m[3] * x + m[7] * y + m[11] * z + m[15], 1e-3);
+      }
+      const grow = state === MATCH ? 1.5 : state === DIMMED && !this.kin.has(i) ? 0.62 : 1;
+      this.projected[i * 4] = (1 + (m[0] * x + m[4] * y + m[8] * z + m[12]) / dist) * half.w;
+      this.projected[i * 4 + 1] = (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / dist) * half.h;
+      this.projected[i * 4 + 2] = (m[2] * x + m[6] * y + m[10] * z + m[14]) / dist;
+      this.dots[i] = coreRadius((this.sizes[i] * grow * scale) / dist);
+      // a dot smaller than this is still as easy to point at
+      this.projected[i * 4 + 3] = Math.max(3, this.dots[i]);
+      const seen = visibility(this.depth, dist);
+      this.left[i] = this.kin.has(i) ? Math.max(seen, 0.92) : seen;
     }
     return this.projected;
   }
@@ -833,7 +704,7 @@ export class Stage {
     const p = this.positions;
     const off = this.offset;
     off[0] = off[1] = off[2] = 0;
-    drift(this.seeds[i] ?? 0, this.time, this.motion ? this.amplitude : 0, off);
+    drift(this.seeds[i] ?? 0, this.time, this.motion ? this.float : 0, off);
     return out.set(p[i * 3] + off[0], p[i * 3 + 1] + off[1], p[i * 3 + 2] + off[2]);
   }
 
@@ -851,10 +722,13 @@ export class Stage {
     const look = nodeLook(scene, positions);
     this.sizes = look.size;
     this.seeds = look.seed;
+    this.colours = look.colour;
     this.amplitude = driftAmplitude(positions);
-    for (const material of [this.nodeMaterial, this.lineMaterial, this.litMaterial, this.markMaterial, this.dustMaterial]) {
-      material.uniforms.uDrift.value = this.amplitude;
-    }
+    this.floated();
+    // no closer than where a neighbour or two is still in the picture
+    this.controls.minDistance = Math.min(0.34, Math.max(0.08, this.amplitude * 11));
+    this.labels?.clear();
+    this.labelsStale = true;
     this.states = nodeStates(count, this.matched, this.hidden);
     this.selected = -1;
     this.hover = -1;
@@ -867,13 +741,17 @@ export class Stage {
     geometry.setAttribute("aSeed", new BufferAttribute(look.seed, 1));
     geometry.setAttribute("aRecent", new BufferAttribute(look.recent, 1));
     geometry.setAttribute("aState", new BufferAttribute(this.states, 1));
+    geometry.setAttribute("aCrowd", new BufferAttribute(crowdLight(positions), 1));
     geometry.setAttribute("aKin", new BufferAttribute(new Float32Array(count), 1));
     this.nodes.geometry.dispose();
     this.nodes.geometry = geometry;
+    this.discs.geometry = geometry;
 
     // the links: each memory's strongest few, brighter for stronger links
     const edges = scene.graph.edges;
     this.drawn = strongest(count, edges, linksPerMemory3d(count));
+    // in no order, so that the first part of them is an even share (see adapt)
+    if (!this.preview) this.drawn.sort((a, b) => jitter(a) - jitter(b) || a - b);
     if (this.preview) {
       // a small picture: a share of them, each giving the light of those left out (see previewLines)
       const lines = previewLines(this.drawn, edges, positions);
@@ -883,35 +761,20 @@ export class Stage {
     }
     let top = 0;
     for (const index of this.drawn) top = Math.max(top, strength(edges[index]));
-    const linePos = new Float32Array(this.drawn.length * 6);
-    const lineAlpha = new Float32Array(this.drawn.length * 2);
-    const lineT = new Float32Array(this.drawn.length * 2);
-    const lineEnd = new Float32Array(this.drawn.length * 6);
-    const lineSeed = new Float32Array(this.drawn.length * 2);
     const density = Math.max(scene.density, 0.4);
-    this.drawn.forEach((index, k) => {
+    const lines = this.drawn.map((index) => {
       const [a, b] = edges[index];
-      linePos.set(positions.subarray(a * 3, a * 3 + 3), k * 6);
-      linePos.set(positions.subarray(b * 3, b * 3 + 3), k * 6 + 3);
-      lineEnd.set(look.colour.subarray(a * 3, a * 3 + 3), k * 6);
-      lineEnd.set(look.colour.subarray(b * 3, b * 3 + 3), k * 6 + 3);
-      lineSeed[k * 2] = look.seed[a];
-      lineSeed[k * 2 + 1] = look.seed[b];
-      const alpha = (0.04 + 0.11 * (strength(edges[index]) / (top || 1))) * (0.55 + 0.45 * density);
-      lineAlpha[k * 2] = lineAlpha[k * 2 + 1] = alpha;
-      lineT[k * 2 + 1] = 1;
+      const alpha = (0.05 + 0.13 * (strength(edges[index]) / (top || 1))) * (0.55 + 0.45 * density);
+      return { a, b, from: alpha, to: alpha };
     });
-    const lineGeometry = new BufferGeometry();
-    lineGeometry.setAttribute("position", new BufferAttribute(linePos, 3));
-    lineGeometry.setAttribute("aAlpha", new BufferAttribute(lineAlpha, 1));
-    lineGeometry.setAttribute("aT", new BufferAttribute(lineT, 1));
-    lineGeometry.setAttribute("aEnd", new BufferAttribute(lineEnd, 3));
-    lineGeometry.setAttribute("aSeed", new BufferAttribute(lineSeed, 1));
-    lineGeometry.userData.base = lineAlpha.slice();
     this.lines.geometry.dispose();
-    this.lines.geometry = lineGeometry;
+    this.lines.geometry = this.linkGeometry(lines, look.colour);
+    this.lines.visible = lines.length > 0;
+    this.shareLinks(1);
     this.pickLink = linkPicker(edges, this.drawn);
 
+    this.nodeMaterial.uniforms.uMany.value = Math.min(1, Math.max(0, Math.log(Math.max(count, 1) / 700) / Math.log(8)));
+    this.nodeMaterial.uniforms.uGlow.value = Math.min(1, Math.max(0.4, 0.4 + 0.2 * Math.log(Math.max(count, 1) / 500)));
     this.nodeMaterial.uniforms.uGain.value = 0.55 + 0.45 * scene.density;
     // sizes of sparks and rings follow the crowding
     this.sparkMaterial.uniforms.uSize.value = 0.05 * Math.max(scene.density, 0.45);
@@ -939,10 +802,44 @@ export class Stage {
     this.wake();
   }
 
+  /** One quad per link. */
+  private linkGeometry(links: { a: number; b: number; from: number; to: number }[], colours: Float32Array) {
+    const n = links.length;
+    const from = new Float32Array(n * 3);
+    const to = new Float32Array(n * 3);
+    const fromColour = new Float32Array(n * 3);
+    const toColour = new Float32Array(n * 3);
+    const seeds = new Float32Array(n * 2);
+    const alpha = new Float32Array(n * 2);
+    links.forEach(({ a, b, from: one, to: other }, k) => {
+      from.set(this.positions.subarray(a * 3, a * 3 + 3), k * 3);
+      to.set(this.positions.subarray(b * 3, b * 3 + 3), k * 3);
+      fromColour.set(colours.subarray(a * 3, a * 3 + 3), k * 3);
+      toColour.set(colours.subarray(b * 3, b * 3 + 3), k * 3);
+      seeds[k * 2] = this.seeds[a] ?? 0;
+      seeds[k * 2 + 1] = this.seeds[b] ?? 0;
+      alpha[k * 2] = one;
+      alpha[k * 2 + 1] = other;
+    });
+    const geometry = new InstancedBufferGeometry();
+    geometry.instanceCount = n;
+    geometry.setAttribute("corner", new BufferAttribute(new Float32Array([0, -1, 1, -1, 1, 1, 0, 1]), 2));
+    geometry.setIndex([0, 1, 2, 0, 2, 3]);
+    geometry.setAttribute("aFrom", new InstancedBufferAttribute(from, 3));
+    geometry.setAttribute("aTo", new InstancedBufferAttribute(to, 3));
+    geometry.setAttribute("aFromColor", new InstancedBufferAttribute(fromColour, 3));
+    geometry.setAttribute("aToColor", new InstancedBufferAttribute(toColour, 3));
+    geometry.setAttribute("aSeeds", new InstancedBufferAttribute(seeds, 2));
+    geometry.setAttribute("aAlpha", new InstancedBufferAttribute(alpha, 2));
+    geometry.userData.base = alpha.slice();
+    return geometry;
+  }
+
   setMatched(matched: Set<number> | null) {
     this.matched = matched;
+    this.labelsStale = true;
     this.refreshStates();
-    this.lineMaterial.uniforms.uDim.value = (matched ? 0.35 : 1) * (this.selected >= 0 ? 0.55 : 1);
+    this.lineMaterial.uniforms.uDim.value = (matched ? 0.35 : 1) * (this.selected >= 0 ? 0.4 : 1);
     this.refreshLinkPicker();
     // sparks on links that are now dimmed go out
     if (matched && this.data) {
@@ -969,6 +866,7 @@ export class Stage {
 
   setHidden(hidden: Set<number>) {
     this.hidden = hidden;
+    this.labelsStale = true;
     this.refreshStates();
     this.applyHidden();
   }
@@ -1001,7 +899,7 @@ export class Stage {
   setSelected(index: number) {
     const scene = this.data;
     this.selected = scene && index >= 0 && index < scene.graph.nodes.length ? index : -1;
-    // the selected memory's links light up, strongest first, at most 80
+    // the selected memory's links light up, strongest first, at most 36
     const mine =
       this.selected >= 0 && scene
         ? [...(scene.neighbours[this.selected] ?? [])]
@@ -1020,29 +918,21 @@ export class Stage {
       }
       kin.needsUpdate = true;
     }
+    this.kin = new Set(this.selected >= 0 ? [this.selected, ...this.litLinks] : []);
+    this.labelsStale = true;
     this.nodeMaterial.uniforms.uFocus.value = this.selected >= 0 ? 1 : 0;
-    this.lineMaterial.uniforms.uDim.value = (this.matched ? 0.35 : 1) * (this.selected >= 0 ? 0.55 : 1);
-    const pos = new Float32Array(mine.length * 6);
-    const alpha = new Float32Array(mine.length * 2);
-    const t = new Float32Array(mine.length * 2);
-    const seed = new Float32Array(mine.length * 2);
-    mine.forEach(({ other, weight }, k) => {
-      seed[k * 2] = this.seeds[this.selected] ?? 0;
-      seed[k * 2 + 1] = this.seeds[other] ?? 0;
-      pos.set(this.positions.subarray(this.selected * 3, this.selected * 3 + 3), k * 6);
-      pos.set(this.positions.subarray(other * 3, other * 3 + 3), k * 6 + 3);
-      alpha[k * 2] = 0.3;
-      alpha[k * 2 + 1] = 0.08 + 0.14 * Math.min(weight, 1);
-      t[k * 2 + 1] = 1;
-    });
-    const geometry = new BufferGeometry();
-    geometry.setAttribute("position", new BufferAttribute(pos, 3));
-    geometry.setAttribute("aAlpha", new BufferAttribute(alpha, 1));
-    geometry.setAttribute("aT", new BufferAttribute(t, 1));
-    geometry.setAttribute("aEnd", new BufferAttribute(new Float32Array(mine.length * 6), 3));
-    geometry.setAttribute("aSeed", new BufferAttribute(seed, 1));
+    this.lineMaterial.uniforms.uDim.value = (this.matched ? 0.35 : 1) * (this.selected >= 0 ? 0.4 : 1);
     this.lit.geometry.dispose();
-    this.lit.geometry = geometry;
+    this.lit.geometry = this.linkGeometry(
+      mine.map(({ other, weight }) => ({
+        a: this.selected,
+        b: other,
+        from: 0.44,
+        to: 0.22 + 0.2 * Math.min(weight, 1),
+      })),
+      this.colours,
+    );
+    this.lit.visible = mine.length > 0;
     this.pickLit = (random: number) =>
       this.litLinks.length ? Math.min(Math.floor(random * this.litLinks.length), this.litLinks.length - 1) : -1;
     this.updateMarks();
@@ -1075,6 +965,7 @@ export class Stage {
     this.litMaterial.uniforms.uMotion.value = value;
     this.markMaterial.uniforms.uMotion.value = value;
     this.dustMaterial.uniforms.uMotion.value = value;
+    this.labels?.element.classList.toggle("still", !motion);
     if (!motion) {
       this.controls.autoRotate = false;
       // stop at once: one update without damping uses up what was left of the last turn
@@ -1097,16 +988,58 @@ export class Stage {
 
   // --- the camera -----------------------------------------------------------------------------
 
+  /** The tangents of half the view the camera has left, down and across. */
+  private freeView(): { v: number; h: number } {
+    const half = Math.tan((FOV * Math.PI) / 360);
+    const free = (length: number, a: number, b: number) => Math.max(length - a - b, length * 0.25);
+    return {
+      v: (half * free(this.height, this.cover.top, this.cover.bottom)) / this.height,
+      h: (half * free(this.width, this.cover.left, this.cover.right)) / this.height,
+    };
+  }
+
+  /**
+   * What lies over the picture's edges (a sheet from below, a phone's controls): what the camera
+   * looks at moves to the middle of the part that can be seen.
+   */
+  setCover(cover: Partial<Cover>) {
+    const next = { ...OPEN, ...cover };
+    const same = (Object.keys(next) as (keyof Cover)[]).every((k) => Math.abs(next[k] - this.cover[k]) < 1);
+    if (same) return;
+    this.cover = next;
+    this.homeAt = this.homeDistance();
+    if (!this.motion) this.coverNow = { ...next };
+    this.applyCover();
+    this.labelsStale = true;
+    this.wake();
+  }
+
+  /** Where the page's own controls lie over the picture, for the words to keep clear of. */
+  setAvoid(avoid: () => Rect[]) {
+    this.avoid = avoid;
+  }
+
+  private applyCover() {
+    const { top, right, bottom, left } = this.coverNow;
+    const x = (right - left) / 2;
+    const y = (bottom - top) / 2;
+    if (Math.abs(x) < 0.5 && Math.abs(y) < 0.5) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(this.width, this.height, x, y, this.width, this.height);
+  }
+
   private homeDistance() {
-    return fitDistance(1.08, this.width / Math.max(this.height, 1));
+    const { v, h } = this.freeView();
+    return homeDistanceOf(this.positions, v, h);
   }
 
   /** Back to the whole cloud, turning slowly again. */
   home(animate = true) {
-    const pos = HOME_DIRECTION.clone().multiplyScalar(this.homeDistance());
+    this.homeAt = this.homeDistance();
+    const pos = HOME_DIRECTION.clone().multiplyScalar(this.homeAt);
     const target = new Vector3();
+    this.wheel = null;
     this.controls.autoRotate = this.motion;
-    if (animate) this.fly(pos, target, 900);
+    if (animate) this.fly(pos, target);
     else {
       this.flight = null;
       this.camera.position.copy(pos);
@@ -1118,12 +1051,84 @@ export class Stage {
 
   zoomBy(factor: number) {
     const target = this.flight ? this.flight.toTarget : this.controls.target;
-    const from = this.flight ? this.flight.toPos : this.camera.position;
-    const offset = from.clone().sub(target);
+    const offset = this.flight
+      ? this.flight.toAway.clone().multiplyScalar(this.flight.toDistance)
+      : this.camera.position.clone().sub(target);
     const distance = Math.min(Math.max(offset.length() / factor, this.controls.minDistance), this.controls.maxDistance);
     offset.setLength(distance);
     this.hold();
-    this.fly(target.clone().add(offset), target.clone(), 380);
+    this.wheel = null;
+    const to = target.clone();
+    if (factor > 1 && this.selected >= 0) {
+      // towards the open memory, which may stand a little beside the middle
+      const at = this.at(this.selected, new Vector3()).applyMatrix4(this.cloud.matrixWorld);
+      if (at.distanceTo(to) < distance) to.lerp(at, 1 - 1 / factor);
+    }
+    this.recentre(to, distance, factor < 1 ? 0.6 : 0);
+    this.fly(to.clone().add(offset), to, 380);
+  }
+
+  /**
+   * The wheel: towards what is under the pointer. A memory near it is what the camera comes
+   * closer to; else the depth the camera looks at. The turn of the wheel is spent over a few
+   * frames (`stepWheel`), so a notch is a glide and not a jump.
+   */
+  private wheelBy(amount: number, x: number, y: number, at: number) {
+    this.hold();
+    this.flight = null;
+    const w = this.wheel;
+    if (w && at - w.at < 400 && Math.hypot(x - w.x, y - w.y) < 8) {
+      w.left += amount;
+      w.at = at;
+    } else {
+      this.wheel = { left: (w?.left ?? 0) + amount, anchor: this.anchorAt(x, y), x, y, at };
+    }
+    if (!this.motion) this.stepWheel(1);
+    this.wake();
+  }
+
+  /** The point of the scene under a point of the canvas, at the depth of the memory nearest to it
+   * (within a finger's width), or of what the camera looks at. */
+  private anchorAt(x: number, y: number): Vector3 {
+    this.project();
+    const near = pick3d(this.projected, x, y, 26, undefined, this.left);
+    const forward = this.camera.getWorldDirection(new Vector3());
+    let depth = this.camera.position.distanceTo(this.controls.target);
+    if (near >= 0) {
+      this.cloud.updateMatrixWorld();
+      const at = this.at(near, new Vector3()).applyMatrix4(this.cloud.matrixWorld);
+      depth = Math.max(at.sub(this.camera.position).dot(forward), 0.02);
+    }
+    const ray = new Vector3((x / this.width) * 2 - 1, 1 - (y / this.height) * 2, 0.5)
+      .unproject(this.camera)
+      .sub(this.camera.position)
+      .normalize();
+    return ray.multiplyScalar(depth / Math.max(ray.dot(forward), 0.05)).add(this.camera.position);
+  }
+
+  /** Spend `share` of what is left of the wheel: everything scales about the anchor, so what is
+   * under the pointer stays under it. */
+  private stepWheel(share: number) {
+    const w = this.wheel;
+    if (!w) return;
+    const step = Math.abs(w.left) < 0.002 ? w.left : w.left * share;
+    w.left -= step;
+    const target = this.controls.target;
+    const distance = this.camera.position.distanceTo(target);
+    const wanted = Math.min(Math.max(distance * Math.exp(-step), this.controls.minDistance), this.controls.maxDistance);
+    const scale = wanted / Math.max(distance, 1e-6);
+    if (Math.abs(wanted - distance * Math.exp(-step)) > 1e-6) w.left = 0;
+    this.camera.position.sub(w.anchor).multiplyScalar(scale).add(w.anchor);
+    target.sub(w.anchor).multiplyScalar(scale).add(w.anchor);
+    if (w.left === 0) this.wheel = null;
+  }
+
+  /** On the way out the cloud comes back to the middle, wherever the zoom in went. */
+  private recentre(target: Vector3, distance: number, share: number): Vector3 {
+    const t = Math.min(Math.max((distance / this.homeAt - 0.35) / 0.6, 0), 1);
+    const shift = target.clone().multiplyScalar(-Math.min(1, share) * t);
+    target.add(shift);
+    return shift;
   }
 
   /** Turn the camera around what it looks at, in radians. */
@@ -1138,29 +1143,80 @@ export class Stage {
     this.fly(target.clone().add(offset), target, 260);
   }
 
-  /** Fly to a memory: look at it from where the camera is, coming closer if far away. */
+  /** Fly to a memory: look at it from where the camera is, near enough to read what it is linked
+   * to. A camera that is closer already stays about as close. */
   focus(index: number) {
     if (!this.data || index < 0 || index * 3 >= this.positions.length) return;
     this.cloud.updateMatrixWorld();
     // where it has floated to now; it keeps floating a little in the middle of the view
     const point = this.at(index, new Vector3()).applyMatrix4(this.cloud.matrixWorld);
     const offset = this.camera.position.clone().sub(this.controls.target);
-    const near = focusDistance(this.data.graph.nodes.length);
-    offset.setLength(Math.min(offset.length(), near));
+    // how far back the camera must be for each of the strongest links' other ends, seen from the
+    // side it looks from
+    const { v, h } = this.freeView();
+    const across = new Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
+    const up = new Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
+    const back = offset.clone().normalize();
+    const others = [...(this.data.neighbours[index] ?? [])]
+      .filter((link) => !this.hidden.has(link.other))
+      .sort((a, b) => b.weight - a.weight)
+      .slice(0, 12)
+      .map((link) => {
+        const other = this.at(link.other, new Vector3()).applyMatrix4(this.cloud.matrixWorld).sub(point);
+        return { x: other.dot(across), y: other.dot(up), z: other.dot(back) };
+      });
+    const needs = others.map(({ x, y, z }) => Math.max(Math.abs(x) / h, Math.abs(y) / v) + z);
+    const near = neighbourDistance(needs, focusDistance(this.data.graph.nodes.length));
+    const distance = Math.max(Math.min(offset.length(), near), near * 0.6, this.controls.minDistance);
+    offset.setLength(distance);
+    // a little to the side where its neighbours are: one in a corner of its group would else leave
+    // half the picture empty
+    const lean = (of: (o: { x: number; y: number }) => number, half: number) => {
+      const seen = others.map(of).filter((d) => Math.abs(d) < half * distance);
+      if (!seen.length) return 0;
+      const middle = (Math.min(0, ...seen) + Math.max(0, ...seen)) / 2;
+      return Math.max(-LEAN, Math.min(LEAN, middle / (half * distance))) * half * distance;
+    };
+    const target = point.clone().addScaledVector(across, lean((o) => o.x, h)).addScaledVector(up, lean((o) => o.y, v));
     this.hold();
-    this.fly(point.clone().add(offset), point, 1000);
+    this.wheel = null;
+    this.fly(target.clone().add(offset), target);
   }
 
-  private fly(toPos: Vector3, toTarget: Vector3, duration: number) {
+  /** Move the camera there. Without a `duration` the move takes as long as it is far. */
+  private fly(toPos: Vector3, toTarget: Vector3, duration?: number) {
+    const fromAway = this.camera.position.clone().sub(this.controls.target);
+    const toAway = toPos.clone().sub(toTarget);
+    const fromDistance = Math.max(fromAway.length(), 1e-4);
+    const toDistance = Math.max(toAway.length(), 1e-4);
+    const travel = this.controls.target.distanceTo(toTarget) / Math.max(fromDistance, toDistance);
+    const zoom = Math.abs(Math.log(toDistance / fromDistance));
+    const time = duration ?? Math.min(1150, 420 + 260 * zoom + 300 * Math.min(travel, 2));
     this.flight = {
-      fromPos: this.camera.position.clone(),
       fromTarget: this.controls.target.clone(),
-      toPos,
-      toTarget,
+      toTarget: toTarget.clone(),
+      fromAway: fromAway.divideScalar(fromDistance),
+      toAway: toAway.divideScalar(toDistance),
+      fromDistance,
+      toDistance,
+      hop: Math.min(0.7, Math.max(0, travel - 0.6) * 0.5),
       started: performance.now(),
-      duration: this.motion ? duration : Math.min(duration, 1),
+      duration: this.motion ? time : 1,
     };
     this.wake();
+  }
+
+  private stepFlight(now: number) {
+    const f = this.flight;
+    if (!f) return;
+    const t = Math.min(1, Math.max(0, (now - f.started) / Math.max(f.duration, 1)));
+    const k = easeInOut(t);
+    const away = f.fromAway.clone().lerp(f.toAway, k);
+    if (away.lengthSq() < 1e-6) away.copy(f.toAway);
+    const distance = f.fromDistance * Math.pow(f.toDistance / f.fromDistance, k) * (1 + f.hop * Math.sin(Math.PI * k));
+    this.controls.target.lerpVectors(f.fromTarget, f.toTarget, k);
+    this.camera.position.copy(this.controls.target).addScaledVector(away.normalize(), distance);
+    if (t >= 1) this.flight = null;
   }
 
   // --- size and the loop ---------------------------------------------------------------------
@@ -1176,12 +1232,21 @@ export class Stage {
     this.canvas.style.height = `${height}px`;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.applyCover();
     const ratio = this.renderer.getPixelRatio();
-    const scale = (height * ratio) / (2 * Math.tan((FOV * Math.PI) / 360));
-    this.nodeMaterial.uniforms.uScale.value = scale;
-    this.sparkMaterial.uniforms.uScale.value = scale;
-    this.markMaterial.uniforms.uScale.value = scale;
+    // sizes are worked out in CSS pixels; uPixel makes them the canvas's
+    const scale = height / (2 * Math.tan((FOV * Math.PI) / 360));
+    for (const material of [this.nodeMaterial, this.sparkMaterial, this.markMaterial]) {
+      material.uniforms.uScale.value = scale;
+      material.uniforms.uPixel.value = ratio;
+    }
     this.dustMaterial.uniforms.uPixel.value = ratio;
+    for (const material of [this.lineMaterial, this.litMaterial]) {
+      material.uniforms.uPixel.value = ratio;
+      (material.uniforms.uView.value as Vector2).set(width * ratio, height * ratio);
+    }
+    this.homeAt = this.homeDistance();
+    this.labelsStale = true;
     if (this.preview) this.previewLook();
     this.wake();
   }
@@ -1195,6 +1260,7 @@ export class Stage {
     const ratio = this.renderer.getPixelRatio();
     this.nodeMaterial.uniforms.uMinPx.value = PREVIEW_MIN_PX * ratio;
     this.nodeMaterial.uniforms.uSoft.value = 1;
+    this.lineMaterial.uniforms.uWidth.value = 1 / ratio;
     this.lineMaterial.uniforms.uLineGain.value = previewLineGain(this.height, this.lineBoost);
   }
 
@@ -1227,17 +1293,12 @@ export class Stage {
     this.last = now;
     if (this.motion) this.time += dt;
 
-    if (this.flight) {
-      const f = this.flight;
-      const t = (now - f.started) / Math.max(f.duration, 1);
-      const k = easeInOut(t);
-      this.camera.position.lerpVectors(f.fromPos, f.toPos, k);
-      this.controls.target.lerpVectors(f.fromTarget, f.toTarget, k);
-      if (t >= 1) this.flight = null;
-    }
+    this.stepFlight(now);
+    if (this.wheel) this.stepWheel(1 - Math.exp(-dt * 13));
     // damping by time, not by frame, so a slow machine doesn't glide on for seconds
     this.controls.dampingFactor = 1 - Math.pow(1 - 0.075, Math.max(dt, 1 / 240) * 60);
     this.controls.update(dt);
+    this.stepCover(dt);
 
     if (this.intro !== null) {
       const t = Math.min((now - this.intro) / 1600, 1);
@@ -1247,27 +1308,9 @@ export class Stage {
       if (t >= 1) this.intro = null;
     }
 
-    // fog: the far side of the cloud fades into the dark
-    const centre = new Vector3().setFromMatrixPosition(this.cloud.matrixWorld);
-    const distance = this.camera.position.distanceTo(centre);
-    for (const material of [this.nodeMaterial, this.lineMaterial, this.litMaterial]) {
-      material.uniforms.uFogNear.value = Math.max(distance - 0.55, 0.05);
-      material.uniforms.uFogFar.value = distance + 1.25;
-      // the near fade follows the zoom: close to a memory, only what is right at the lens goes
-      material.uniforms.uNear.value = Math.min(0.6, Math.max(0.12, this.camera.position.distanceTo(this.controls.target) * 0.45));
-    }
-    for (const material of [this.nodeMaterial, this.lineMaterial, this.litMaterial, this.markMaterial, this.dustMaterial]) {
-      material.uniforms.uTime.value = this.time;
-    }
-    // the haze is seen from outside; inside the cloud it would wash the picture out. It never
-    // breathes: nothing in the cloud gets brighter or dimmer by itself
-    const outside = Math.min(Math.max((distance - 0.7) / 1.3, 0), 1);
-    for (const sprite of this.haze) {
-      const base = sprite.userData.base as number;
-      sprite.material.opacity = base * (0.25 + 0.75 * outside * outside);
-    }
-
+    this.stepDepth();
     this.stepSparks(dt);
+    this.stepLabels(now);
     if (this.hover >= 0) this.placeTip();
 
     this.renderer.render(this.scene, this.camera);
@@ -1281,11 +1324,182 @@ export class Stage {
     }
 
     // with motion the cloud is alive and always drawn; without, draw until the camera settles
-    const busy = this.motion || this.flight !== null || this.intro !== null;
+    const busy = this.motion || this.flight !== null || this.intro !== null || this.wheel !== null;
     if (busy) this.quietSince = now;
     if (busy || now - this.quietSince < 700) this.frame = requestAnimationFrame(this.tick);
     else this.running = false;
   };
+
+  /** What the camera's place changes: the depth range, the light behind the cloud, how far
+   * memories float and how wide links are. */
+  private stepDepth() {
+    const target = this.controls.target;
+    let away = this.camera.position.distanceTo(target);
+    if (!this.flight && this.intro === null && away > this.lastDistance * 1.0005 && this.lastDistance > 0) {
+      const shift = this.recentre(target, away, 2.5 * (1 - this.lastDistance / away));
+      this.camera.position.add(shift);
+    }
+    this.lastDistance = away;
+    away = Math.max(away, 1e-3);
+    this.camera.updateMatrixWorld();
+    const centre = new Vector3().setFromMatrixPosition(this.cloud.matrixWorld);
+    const distance = this.camera.position.distanceTo(centre);
+    this.depth = depthOf(distance, away, this.homeAt);
+    // 0 in among a few memories, 1 with the whole cloud in view
+    const out = Math.min(Math.max((away / this.homeAt - 0.2) / 0.55, 0), 1);
+    for (const material of [this.nodeMaterial, this.lineMaterial, this.litMaterial]) {
+      material.uniforms.uFogNear.value = this.depth.near;
+      material.uniforms.uFogFar.value = this.depth.far;
+      material.uniforms.uFogFloor.value = this.depth.floor;
+      material.uniforms.uNear.value = this.depth.lens;
+    }
+    for (const material of [this.nodeMaterial, this.lineMaterial, this.litMaterial, this.markMaterial, this.dustMaterial]) {
+      material.uniforms.uTime.value = this.time;
+    }
+    this.floated(away);
+    if (!this.preview) {
+      this.lineMaterial.uniforms.uWidth.value = 1.25 - 0.45 * out;
+      const crowd = this.data?.density ?? 1;
+      this.lineMaterial.uniforms.uLineGain.value = (0.75 + 0.75 * crowd) * (1 + 0.25 * out);
+    }
+    this.dustMaterial.uniforms.uOut.value = out * out;
+    this.nodeMaterial.uniforms.uOut.value = out;
+    // a whole bank from afar has no discs: nothing to send the GPU
+    this.discs.visible = !this.preview && !(out > 0.8 && (this.nodeMaterial.uniforms.uMany.value as number) >= 1);
+    // the light is where the cloud is, and steps back as the camera goes in: among the memories
+    // it would only wash them out. It never breathes
+    const ratio = this.renderer.getPixelRatio();
+    const middle = centre.clone().project(this.camera);
+    const behind = middle.z > 1;
+    (this.groundMaterial.uniforms.uMiddle.value as Vector2).set(
+      ((behind ? 0 : middle.x) * 0.5 + 0.5) * this.width * ratio,
+      ((behind ? 0 : middle.y) * 0.5 + 0.5) * this.height * ratio,
+    );
+    const unit = this.height / (2 * Math.tan((FOV * Math.PI) / 360) * Math.max(distance, this.homeAt * 0.45));
+    this.groundMaterial.uniforms.uUnit.value = unit * ratio;
+    const warm = 0.55 + 0.45 * out;
+    this.groundMaterial.uniforms.uWarm.value = warm;
+    // what a disc fades towards is the ground behind it, not black
+    (this.discMaterial.uniforms.uGround.value as Color).lerpColors(this.night, this.haze, warm * 0.3);
+  }
+
+  /** How far memories float now: less close in, where the same float would carry a memory and its
+   * words across the screen. */
+  private floated(away = this.homeAt) {
+    this.float = this.amplitude * Math.min(1, 0.12 + away / (this.homeAt * 0.6));
+    for (const material of [this.nodeMaterial, this.lineMaterial, this.litMaterial, this.markMaterial]) {
+      material.uniforms.uDrift.value = this.float;
+    }
+    this.dustMaterial.uniforms.uDrift.value = this.amplitude;
+  }
+
+  /** The free part of the view glides to its new middle (a sheet came up, or went). */
+  private stepCover(dt: number) {
+    const keys = Object.keys(this.cover) as (keyof Cover)[];
+    if (keys.every((k) => this.coverNow[k] === this.cover[k])) return;
+    const share = this.motion ? 1 - Math.exp(-dt * 9) : 1;
+    for (const k of keys) {
+      const left = this.cover[k] - this.coverNow[k];
+      this.coverNow[k] = Math.abs(left) < 0.5 ? this.cover[k] : this.coverNow[k] + left * share;
+    }
+    this.applyCover();
+    this.quietSince = performance.now();
+  }
+
+  /** The words beside the nearest memories: chosen a few times a second, following every frame. */
+  private stepLabels(now: number) {
+    const layer = this.labels;
+    if (!layer || !this.data) return;
+    const place = (i: number) =>
+      this.projected[i * 4 + 3] > 0
+        ? { x: this.projected[i * 4], y: this.projected[i * 4 + 1], r: this.dotOf(i) }
+        : null;
+    const due = this.labelsStale || this.motion || this.flight !== null || now - this.quietSince < 400;
+    if (this.intro !== null || !due || (now - this.labelsAt < LABEL_MS && !this.labelsStale)) {
+      const following = layer.following;
+      if (following.length) {
+        this.project(following);
+        layer.follow(place);
+      }
+      return;
+    }
+    this.labelsAt = now;
+    this.labelsStale = false;
+    // the whole of a large bank is a picture, not a page: a few sentences on it would only be in
+    // the way. They come as soon as the camera goes in
+    const out = this.nodeMaterial.uniforms.uOut.value as number;
+    const searching = this.matched !== null;
+    if (this.left.length > 150 && out > 0.92 && this.selected < 0 && !searching) {
+      layer.fade();
+      return;
+    }
+    this.project();
+    const free: Rect = {
+      left: this.cover.left + 8,
+      top: this.cover.top + 8,
+      right: this.width - this.cover.right - 8,
+      bottom: this.height - this.cover.bottom - 8,
+    };
+    const candidates: Candidate[] = [];
+    const dots: { index: number; x: number; y: number; r: number }[] = [];
+    for (let i = 0; i < this.left.length; i++) {
+      const r = this.dots[i];
+      const visible = this.left[i];
+      if (r <= 0 || visible < 0.25) continue;
+      const main = i === this.selected;
+      const kin = this.kin.has(i);
+      const match = searching && this.states[i] === MATCH;
+      // the small lights far out: nobody reads there, and most of a whole bank ends here
+      if (r <= 2 && !kin && !match && visible < 0.5) continue;
+      const x = this.projected[i * 4];
+      const y = this.projected[i * 4 + 1];
+      if (x < free.left || x > free.right || y < free.top || y > free.bottom) continue;
+      // words may cover what an open memory or a search has dimmed, not what it lights
+      const lights = this.selected >= 0 ? kin : searching ? match : true;
+      if (lights && ((r >= 2 && visible >= 0.35) || kin)) dots.push({ index: i, x, y, r: this.dotOf(i) });
+      // with a memory open the words are its own and its neighbours'; in a search, the matches'
+      if (!lights || (!kin && !match && !(r >= LABEL_FROM && visible >= 0.4))) continue;
+      // on a phone the open memory's sheet, right under the picture, says it in full
+      if (main && free.right - free.left < 520) continue;
+      candidates.push({
+        index: i,
+        x,
+        y,
+        r: this.dotOf(i),
+        visible,
+        main,
+        score: r * (0.35 + 0.65 * visible) + (main ? 1000 : 0) + (kin ? 30 : 0) + (match ? 12 : 0),
+      });
+    }
+    // words stand clear of the open memory's lit links
+    const lines: Line[] = [];
+    if (this.selected >= 0 && this.projected[this.selected * 4 + 3] > 0) {
+      const at = (i: number): [number, number] => [this.projected[i * 4], this.projected[i * 4 + 1]];
+      for (const other of this.litLinks) {
+        if (this.projected[other * 4 + 3] > 0) lines.push([...at(this.selected), ...at(other)]);
+      }
+    }
+    layer.choose(candidates, this.data.graph.nodes, { view: free, taken: this.avoid(), dots, lines });
+  }
+
+  private hueOf(i: number): [number, number, number] {
+    return [0, 1, 2].map((k) => Math.round(this.colours[i * 3 + k] * 255)) as [number, number, number];
+  }
+
+  /** A dot's radius with the ring it may have, in CSS pixels. */
+  private dotOf(i: number): number {
+    return this.projected[i * 4 + 3] + (i === this.selected || i === this.hover ? 6 : 0);
+  }
+
+  /** The memories with words beside them now (the end-to-end tests read it). */
+  get labelled(): number[] {
+    return this.labels?.shown ?? [];
+  }
+
+  /** How far the camera is from what it looks at. */
+  get distance(): number {
+    return this.camera.position.distanceTo(this.controls.target);
+  }
 
   /** Light travelling along links: now and then on any link, often on the selected one's. */
   private stepSparks(dt: number) {
@@ -1350,12 +1564,20 @@ export class Stage {
     const ratio = this.renderer.getPixelRatio();
     const best = this.bestRatio();
     let next = ratio;
+    // at the lowest resolution and still slow (no GPU): a share of the links
+    if (this.fps.value < 20 && ratio <= 0.76) this.shareLinks(this.linkShare * 0.6);
+    else if (this.fps.value > 45 && this.linkShare < 1) this.shareLinks(this.linkShare / 0.7);
     if (this.fps.value < 30 && ratio > 0.75) next = Math.max(0.75, ratio * 0.75);
     else if (this.fps.value > 55 && ratio < best) next = Math.min(best, ratio / 0.8);
     if (Math.abs(next - ratio) < 0.01) return;
     this.renderer.setPixelRatio(next);
     this.width = 0; // make resize() apply the new ratio
     this.resize();
+  }
+
+  private shareLinks(share: number) {
+    this.linkShare = Math.min(1, Math.max(0.2, share));
+    (this.lines.geometry as InstancedBufferGeometry).instanceCount = Math.ceil(this.drawn.length * this.linkShare);
   }
 
   /** The sharpest resolution worth drawing at: the screen's, up to 2x (1.5x for Home's). */
@@ -1408,21 +1630,22 @@ export class Stage {
     cancelAnimationFrame(this.frame);
     for (const cleanup of this.cleanups) cleanup();
     this.controls.dispose();
-    for (const object of [this.nodes, this.lines, this.lit, this.sparkPoints, this.marks, this.dust]) {
+    this.labels?.dispose();
+    for (const object of [this.nodes, this.lines, this.lit, this.sparkPoints, this.marks, this.dust, this.ground]) {
       object.geometry.dispose();
     }
     for (const material of [
       this.nodeMaterial,
+      this.discMaterial,
       this.lineMaterial,
       this.litMaterial,
       this.sparkMaterial,
       this.markMaterial,
       this.dustMaterial,
+      this.groundMaterial,
     ]) {
       material.dispose();
     }
-    for (const sprite of this.haze) sprite.material.dispose();
-    for (const texture of this.textures) texture.dispose();
     this.renderer.dispose();
     this.canvas.remove();
     // Giving the context back waits for the GPU to finish what it was drawing (seconds with

@@ -8,7 +8,7 @@
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { Constellation as Scene } from "../../lib/graph";
-import { fillTip, type ConstellationHandle } from "../Constellation";
+import { controlsOver, fillTip, type ConstellationHandle } from "../Constellation";
 import { Stage } from "./stage";
 
 export interface Memory3DProps {
@@ -21,6 +21,9 @@ export interface Memory3DProps {
   /** A refreshed answer for the same picture (it was shown from the cache first): swap the
    * memories in without unfolding again or moving the camera. */
   calm?: boolean;
+  /** How much of the picture's lower edge something covers, in pixels (the open memory's sheet on
+   * a phone): the picture centres in the rest. */
+  covered?: number;
   /** False when the person asked for less motion: no floating, no sparks, no turning. */
   motion: boolean;
   onSelect: (index: number) => void;
@@ -29,7 +32,7 @@ export interface Memory3DProps {
 }
 
 const Memory3D = forwardRef<ConstellationHandle, Memory3DProps>(function Memory3D(
-  { scene, selected, matched, hidden, resetKey, calm, motion, onSelect, onFail },
+  { scene, selected, matched, hidden, resetKey, calm, covered = 0, motion, onSelect, onFail },
   ref,
 ) {
   const box = useRef<HTMLDivElement>(null);
@@ -72,6 +75,7 @@ const Memory3D = forwardRef<ConstellationHandle, Memory3DProps>(function Memory3
       return;
     }
     stage.current = made;
+    made.setAvoid(() => controlsOver(element));
     // For the end-to-end tests: where each memory is on the screen, how linked it is, and how
     // fast the view draws.
     Object.assign(element, {
@@ -90,6 +94,8 @@ const Memory3D = forwardRef<ConstellationHandle, Memory3DProps>(function Memory3
       garySelected: () => made.selectedIndex,
       garyBrightness: () => made.meanBrightness(),
       garyClock: () => made.clock,
+      garyLabels: () => made.labelled,
+      garyDistance: () => made.distance,
     });
     return () => {
       made.dispose();
@@ -106,6 +112,7 @@ const Memory3D = forwardRef<ConstellationHandle, Memory3DProps>(function Memory3
   }, [scene, resetKey]);
 
   useEffect(() => stage.current?.setMotion(motion), [motion]);
+  useEffect(() => stage.current?.setCover({ bottom: covered }), [covered]);
   useEffect(() => stage.current?.setMatched(matched), [matched, scene]);
   useEffect(() => stage.current?.setHidden(hidden), [hidden, scene]);
   useEffect(() => {

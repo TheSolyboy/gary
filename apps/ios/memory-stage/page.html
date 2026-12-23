@@ -28,6 +28,81 @@ html, body {
   inset: 0;
   display: block;
 }
+/* the words beside the memories: the same rules as apps/desktop/src/styles.css. The font lies in
+   the app's bundle, next to this page or in its folder; a theme's own choice (--sans) goes first */
+@font-face {
+  font-family: "Gary Sans";
+  font-weight: 500;
+  src: url("PlusJakartaSans-Medium.ttf"), url("Fonts/PlusJakartaSans-Medium.ttf");
+}
+@font-face {
+  font-family: "Gary Sans";
+  font-weight: 600;
+  src: url("PlusJakartaSans-SemiBold.ttf"), url("Fonts/PlusJakartaSans-SemiBold.ttf");
+}
+:root {
+  --font-jakarta: "Gary Sans", -apple-system, system-ui, sans-serif;
+  --font-system: -apple-system, system-ui, sans-serif;
+  --font-serif: ui-serif, "New York", Georgia, serif;
+  --mono: ui-monospace, Menlo, monospace;
+}
+.mlabels {
+  font-family: var(--sans, var(--font-jakarta));
+}
+.mlabels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+.mlab {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: max-content;
+  max-width: 196px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--lab-soft);
+  /* an outline of the ground: a link that has to pass behind the words stops short of them */
+  text-shadow:
+    0 0 1px var(--lab-ground),
+    0 0 2px var(--lab-ground),
+    0 0 2px var(--lab-ground),
+    0 0 3px var(--lab-ground),
+    0 0 5px var(--lab-ground),
+    0 0 8px var(--lab-ground);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  transition: opacity 0.22s ease;
+  text-wrap: balance;
+}
+.mlab.on {
+  max-width: 230px;
+  -webkit-line-clamp: 3;
+  font-weight: 600;
+}
+.mlabels.small .mlab {
+  max-width: 142px;
+  font-size: 11.5px;
+}
+.mlabels.small .mlab.on {
+  max-width: 176px;
+}
+.mlab:is([data-side="left"], [data-side="nw"], [data-side="sw"]) {
+  text-align: right;
+}
+.mlab[data-side="above"],
+.mlab[data-side="below"] {
+  text-align: center;
+}
+.mlabels.still .mlab {
+  transition: none;
+}
 </style>
 </head>
 <body>

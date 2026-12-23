@@ -5,6 +5,7 @@
  * hue says the memory's type and it loses colour as the memory gets older (graph.ts
  * memoryColour).
  * Wheel zooms at the pointer, dragging pans, hovering shows a tooltip, a click opens a memory.
+ * Zoomed in, the memories get their words beside them (memory3d/labels.ts, as in the 3D view).
  * On a touch screen one finger pans, two fingers pinch to zoom, and a tap opens a memory.
  */
 
@@ -32,6 +33,8 @@ import {
   type RGB,
 } from "../lib/graph";
 import { savedAt } from "../lib/graph3d";
+import type { Line } from "../lib/memoryLabels";
+import { LabelLayer, type Candidate } from "./memory3d/labels";
 import { kindLabel, memoryDate, oneLine } from "../lib/memory";
 
 export interface ConstellationHandle {
@@ -71,9 +74,14 @@ export const Constellation = forwardRef<
     hidden: Set<number>;
     /** When this changes (other filters, a reload), the view goes back to the whole cloud. */
     resetKey?: string;
+    /** How much of the picture's lower edge something covers, in pixels: a memory it glides to
+     * lands in the middle of the rest. */
+    covered?: number;
+    /** Words beside the memories when there is room (the Memory page; not the small cards). */
+    words?: boolean;
     onSelect: (index: number) => void;
   }
->(function Constellation({ scene, selected, matched, hidden, resetKey, onSelect }, ref) {
+>(function Constellation({ scene, selected, matched, hidden, resetKey, covered = 0, words = false, onSelect }, ref) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const tip = useRef<HTMLDivElement>(null);
@@ -91,8 +99,10 @@ export const Constellation = forwardRef<
     pinch: null as { distance: number; middle: Point; camera: Camera } | null,
     screen: [] as Point[],
   });
-  const props = useRef({ scene, selected, matched, hidden, onSelect });
-  props.current = { scene, selected, matched, hidden, onSelect };
+  const props = useRef({ scene, selected, matched, hidden, covered, onSelect });
+  props.current = { scene, selected, matched, hidden, covered, onSelect };
+  const labels = useRef<LabelLayer | null>(null);
+  const labelled = useRef<{ at: number; timer: number }>({ at: 0, timer: 0 });
 
   // a glow per colour, drawn once; colours are rounded so a bank needs a few dozen at most
   const sprites = useRef(new Map<string, HTMLCanvasElement>());
@@ -154,7 +164,11 @@ export const Constellation = forwardRef<
     let alpha = (16 + 22 * scene.density) / 255;
     if (searching) alpha *= 0.55;
     ctx.globalCompositeOperation = "lighter";
-    ctx.lineWidth = 1;
+    const lit = selected >= 0 ? (scene.neighbours[selected] ?? []) : [];
+    const kin = new Set(selected >= 0 ? [selected, ...lit.map(({ other }) => other)] : []);
+    // with a memory open the rest steps back
+    if (kin.size) alpha *= 0.5;
+    ctx.lineWidth = camera.zoom >= 2 ? 1.25 : 1;
     ctx.strokeStyle = rgba(token("o-line"), alpha);
     ctx.beginPath();
     for (const [a, b] of picked.current.lines) {
@@ -165,10 +179,9 @@ export const Constellation = forwardRef<
     ctx.stroke();
 
     // the selected memory's links light up
-    const lit = selected >= 0 ? (scene.neighbours[selected] ?? []) : [];
     if (lit.length && !hidden.has(selected)) {
-      ctx.strokeStyle = rgba(token("o2"), 0.42);
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = rgba(token("o2"), 0.55);
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (const { other } of lit) {
         if (hidden.has(other)) continue;
@@ -208,7 +221,7 @@ export const Constellation = forwardRef<
       const r = dotRadius(share, scene.density, camera.zoom) * (searching ? 3.4 : 2.9);
       if (!visible(points[i], r)) continue;
       const strength = (0.45 + 0.55 * share) * (0.65 + 0.35 * scene.density);
-      ctx.globalAlpha = Math.min(strength * (searching ? 1.25 : 1), 1);
+      ctx.globalAlpha = Math.min(strength * (searching ? 1.25 : 1), 1) * (kin.size && !kin.has(i) ? 0.3 : 1);
       const sprite = glowOf(colourOf[i]);
       ctx.drawImage(sprite, points[i][0] - r, points[i][1] - r, r * 2, r * 2);
     }
@@ -228,8 +241,16 @@ export const Constellation = forwardRef<
           r *= 0.8;
         }
       }
+      if (kin.size && !kin.has(i)) colour = mix(token("bg"), colour, 0.35);
       if (i === s.hover && i !== selected) r *= 1.35;
-      if (!visible(points[i], r)) continue;
+      if (!visible(points[i], r + 2)) continue;
+      // a hair of the ground round it: links stop short of it and dots that touch stay apart
+      if (r >= 3) {
+        ctx.fillStyle = rgba(token("bg"), 0.9);
+        ctx.beginPath();
+        ctx.arc(points[i][0], points[i][1], r + 1.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.fillStyle = rgba(colour, 1);
       ctx.beginPath();
       ctx.arc(points[i][0], points[i][1], r, 0, Math.PI * 2);
@@ -249,6 +270,8 @@ export const Constellation = forwardRef<
       ctx.arc(points[i][0], points[i][1], r, 0, Math.PI * 2);
       ctx.stroke();
     }
+
+    writeLabels(points, kin);
 
     // the tooltip follows its dot
     const tipElement = tip.current;
@@ -276,6 +299,50 @@ export const Constellation = forwardRef<
       }
     }
   }, []);
+
+  /** The words beside the memories: chosen a few times a second while the picture moves, following
+   * their dots in between. */
+  const writeLabels = (points: Point[], kin: Set<number>) => {
+    const layer = labels.current;
+    const s = state.current;
+    const { scene, selected, matched, hidden, covered } = props.current;
+    if (!layer) return;
+    const { width: w, height: h, camera } = s;
+    const radius = (i: number) =>
+      dotRadius(scene.share[i], scene.density, camera.zoom) * (matched?.has(i) ? 1.3 : 1) + (i === selected ? 8 : 0);
+    layer.follow((i) => (i < points.length && !hidden.has(i) ? { x: points[i][0], y: points[i][1], r: radius(i) } : null));
+    const now = performance.now();
+    window.clearTimeout(labelled.current.timer);
+    if (now - labelled.current.at < 160) {
+      // moving: the last choice stands until the picture has been still for a moment
+      labelled.current.timer = window.setTimeout(() => schedule(), 170);
+      return;
+    }
+    labelled.current.at = now;
+    const view = { left: 8, top: 8, right: w - 8, bottom: h - covered - 8 };
+    const dots: Candidate[] = [];
+    for (let i = 0; i < points.length; i++) {
+      const [x, y] = points[i];
+      if (hidden.has(i) || x < view.left || y < view.top || x > view.right || y > view.bottom) continue;
+      dots.push({
+        index: i,
+        x,
+        y,
+        r: radius(i),
+        visible: 1,
+        main: i === selected,
+        score: scene.share[i] + (i === selected ? 1000 : 0) + (kin.has(i) ? 30 : 0) + (matched?.has(i) ? 12 : 0),
+      });
+    }
+    // only when what is in view has thinned out enough to read
+    const roomy = dots.length <= 160;
+    const wanted = dots.filter((d) => (kin.size ? kin.has(d.index) : matched ? matched.has(d.index) : roomy));
+    const lines: Line[] =
+      selected >= 0 && points[selected]
+        ? [...kin].filter((i) => i !== selected && points[i]).map((i) => [...points[selected], ...points[i]] as Line)
+        : [];
+    layer.choose(wanted, scene.graph.nodes, { view, taken: controlsOver(box.current), dots, lines });
+  };
 
   const schedule = useCallback(() => {
     const s = state.current;
@@ -327,7 +394,8 @@ export const Constellation = forwardRef<
         // zoom in on a big cloud, but not so far that a small one leaves the screen
         const count = props.current.scene.graph.nodes.length;
         const zoom = Math.min(Math.max(Math.sqrt(count) / 7, 1), 2.6);
-        glide(focusCamera(point, Math.max(s.camera.zoom, zoom)), 520);
+        const to = focusCamera(point, Math.max(s.camera.zoom, zoom));
+        glide(pan(to, 0, -props.current.covered / 2, s.width, s.height), 520);
       },
     }),
     [glide],
@@ -347,11 +415,15 @@ export const Constellation = forwardRef<
   const stamp = useThemeStamp();
   useEffect(() => {
     picked.current = null;
+    labelled.current.at = 0;
     schedule();
-  }, [scene, selected, matched, hidden, schedule]);
+  }, [scene, selected, matched, hidden, covered, schedule]);
+  // other memories: the words of the old ones go
+  useEffect(() => labels.current?.clear(), [scene]);
   useEffect(() => {
     colours.current = { scene: null, list: [] };
     sprites.current.clear();
+    labels.current?.colours("bg");
     schedule();
   }, [stamp, schedule]);
 
@@ -359,6 +431,9 @@ export const Constellation = forwardRef<
   useEffect(() => {
     const element = box.current;
     if (!element) return;
+    const layer = words ? new LabelLayer(element, "bg", (i) => colours.current.list[i]) : null;
+    const waiting = labelled.current;
+    labels.current = layer;
     const fit = () => {
       const s = state.current;
       const dpr = window.devicePixelRatio || 1;
@@ -378,8 +453,13 @@ export const Constellation = forwardRef<
     });
     const observer = new ResizeObserver(fit);
     observer.observe(element);
-    return () => observer.disconnect();
-  }, [draw]);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(waiting.timer);
+      layer?.dispose();
+      labels.current = null;
+    };
+  }, [draw, words]);
 
   useEffect(() => () => cancelAnimationFrame(state.current.frame), []);
 
@@ -391,6 +471,9 @@ export const Constellation = forwardRef<
   const hit = (point: Point): number => {
     const s = state.current;
     const { scene, hidden, matched } = props.current;
+    // the words beside a memory open it too
+    const read = labels.current?.hit(...point) ?? -1;
+    if (read >= 0 && !hidden.has(read)) return read;
     const within = Math.max(10, dotRadius(1, scene.density, s.camera.zoom) + 6);
     const index = closest(s.screen, point, within);
     if (index < 0 || hidden.has(index)) return -1;
@@ -549,6 +632,16 @@ function gap(a: Point, b: Point): number {
 
 function midpoint(a: Point, b: Point): Point {
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+}
+
+/** Where the page's controls lie over the picture, in its own coordinates: words keep clear. */
+export function controlsOver(element: HTMLElement | null) {
+  if (!element) return [];
+  const box = element.getBoundingClientRect();
+  return [...(element.parentElement?.querySelectorAll(".mlegend, .mkey, .mzoom, .mflat, .mhint") ?? [])].map((over) => {
+    const r = over.getBoundingClientRect();
+    return { left: r.left - box.left, top: r.top - box.top, right: r.right - box.left, bottom: r.bottom - box.top };
+  });
 }
 
 /** The tooltip's content, written straight into its element: it changes on every hover. */

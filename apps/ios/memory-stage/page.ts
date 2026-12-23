@@ -48,6 +48,15 @@ function fail() {
   post({ type: "fail" });
 }
 
+/** What the phone lays over the picture: the bank, the search and the legend, and with a memory
+ * open its sheet, at half height (MemoryScreen.swift). The picture keeps what it shows between
+ * them. In points, which are this page's pixels. */
+function cover() {
+  const open = (stage?.selectedIndex ?? -1) >= 0;
+  stage?.setCover({ top: 118, bottom: open ? Math.round(window.innerHeight * 0.5) : 118 });
+}
+window.addEventListener("resize", cover);
+
 const wantsMotion = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // the phone's theme, before anything reads a colour (a preview: nothing is kept in the page)
@@ -61,6 +70,7 @@ try {
       onSelect: (index) => {
         const node = index >= 0 && scene ? scene.graph.nodes[index] : null;
         stage?.setSelected(index);
+        cover();
         if (node) stage?.focus(index);
         post({ type: "select", id: node ? node.id : null });
       },
@@ -69,6 +79,7 @@ try {
     },
     wantsMotion,
   );
+  cover();
 } catch {
   fail();
 }
@@ -79,6 +90,7 @@ const api = {
     if (!stage) return;
     scene = constellation(expandGraph(graph));
     stage.setData(scene);
+    cover();
   },
   /** Ids that match a search (lit up, the rest dimmed), or null for no search. */
   setMatched(ids: string[] | null) {
@@ -98,6 +110,7 @@ const api = {
     if (!stage || !scene) return;
     const index = id ? (scene.index.get(id) ?? -1) : -1;
     stage.setSelected(index);
+    cover();
     if (index >= 0) stage.focus(index);
   },
   setMotion(motion: boolean) {
@@ -105,6 +118,7 @@ const api = {
   },
   home() {
     stage?.setSelected(-1);
+    cover();
     stage?.home(true);
   },
   /** For a check from Swift or a test: how many memories are drawn and how fast. */

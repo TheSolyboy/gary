@@ -4,7 +4,7 @@
  * one memory.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ConstellationHandle } from "../components/Constellation";
 import { MemoryView, useMotion, useViewPreference, webglWorks } from "../components/MemoryView";
 import { askGary } from "../components/Guard";
@@ -275,6 +275,27 @@ export function MemoryScreen({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // on a phone an open memory is a sheet over the picture's lower half: the picture is told how
+  // much of it is left, so the memory is in the middle of what can be seen and not behind the sheet
+  const stageBox = useRef<HTMLDivElement>(null);
+  const sideBox = useRef<HTMLElement>(null);
+  const [covered, setCovered] = useState(0);
+  useLayoutEffect(() => {
+    const side = sideBox.current;
+    const box = stageBox.current;
+    if (!side || !box) return;
+    const measure = () => {
+      const over = window.getComputedStyle(side).position === "fixed";
+      const a = box.getBoundingClientRect();
+      setCovered(over ? Math.min(Math.max(0, Math.round(a.bottom - side.getBoundingClientRect().top)), Math.round(a.height * 0.7)) : 0);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(side);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [selectedId, scene === null]);
+
   const shownCount = scene ? scene.graph.nodes.length - hidden.size : 0;
   const linkTotal = scene ? scene.graph.edges.length : 0;
   const memoryOff = status?.memory === false || error?.reason === "503";
@@ -352,7 +373,7 @@ export function MemoryScreen({
             </button>
           </div>
 
-          <div {...part("card")} className="mstage glass">
+          <div {...part("card")} className="mstage glass" ref={stageBox}>
             {scene && scene.graph.nodes.length > 0 && (
               <MemoryView
                 ref={view}
@@ -365,6 +386,7 @@ export function MemoryScreen({
                 hidden={hidden}
                 resetKey={`${kind}|${session}|${version}`}
                 calm={refreshing}
+                covered={covered}
                 onSelect={(index) => open(index >= 0 ? scene.graph.nodes[index] : null)}
               />
             )}
@@ -469,7 +491,7 @@ export function MemoryScreen({
           </div>
         </section>
 
-        <section className="rcol mside">
+        <section className="rcol mside" ref={sideBox}>
           {selected ? (
             <Detail
               key={selected.id}
@@ -916,7 +938,7 @@ function Detail({
                           onClick={() => onOpen(node)}
                           title={node.text}
                         >
-                          <i className="ldot" />
+                          <i className="ldot" style={{ background: memoryCss(node.fact_type) }} />
                           <span>{oneLine(splitFact(node.text).fact)}</span>
                         </button>
                       );

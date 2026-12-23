@@ -2,6 +2,17 @@ import { describe, expect, it } from "vitest";
 import type { GraphEdge, Memory } from "./api";
 import { constellation } from "./graph";
 import {
+  CORE_GLSL,
+  CORE_KNEE,
+  CORE_MAX,
+  CORE_POWER,
+  CORE_SHARE,
+  coreRadius,
+  crowdLight,
+  depthOf,
+  homeDistanceOf,
+  neighbourDistance,
+  visibility,
   DIMMED,
   HIDDEN,
   MATCH,
@@ -272,12 +283,78 @@ describe("camera", () => {
   });
 });
 
+describe("what a closer look does", () => {
+  it("a dot grows with the zoom while small, then slower, and never past the most", () => {
+    expect(coreRadius(10)).toBeCloseTo(0.775, 5);
+    let before = 0;
+    for (let raw = 1; raw < 4000; raw *= 1.3) {
+      const r = coreRadius(raw);
+      expect(r).toBeGreaterThanOrEqual(before);
+      expect(r).toBeLessThanOrEqual(CORE_MAX);
+      before = r;
+    }
+    // eight times nearer is well under eight times as large
+    expect(coreRadius(480) / coreRadius(60)).toBeLessThan(3.2);
+  });
+  it("the GLSL twin uses the same numbers", () => {
+    for (const n of [CORE_SHARE.toFixed(4), CORE_KNEE.toFixed(2), CORE_POWER.toFixed(2), CORE_MAX.toFixed(1)]) {
+      expect(CORE_GLSL).toContain(n);
+    }
+  });
+  it("from outside the far side fades; inside, only what is about as near as what is looked at shines", () => {
+    const outside = depthOf(2.6, 2.6, 2.6);
+    expect(visibility(outside, 1.7)).toBeGreaterThan(0.95);
+    expect(visibility(outside, 3.6)).toBeLessThan(0.35);
+    const inside = depthOf(0.4, 0.4, 2.6);
+    expect(visibility(inside, 0.4)).toBeGreaterThan(0.95);
+    expect(visibility(inside, 1.3)).toBeLessThan(0.08);
+    // right at the lens it goes away instead of filling the picture
+    expect(visibility(inside, 0.03)).toBeLessThan(0.05);
+  });
+  it("the depth changes evenly on the way in", () => {
+    let before = depthOf(2.6, 2.6, 2.6);
+    for (let d = 2.6; d > 0.1; d *= 0.97) {
+      const now = depthOf(d, d, 2.6);
+      expect(Math.abs(now.far - before.far)).toBeLessThan(0.2);
+      before = now;
+    }
+  });
+  it("frames a memory with most of its neighbours, never further out than asked", () => {
+    expect(neighbourDistance([], 1)).toBeCloseTo(0.6);
+    expect(neighbourDistance([0.1, 0.2, 0.3, 0.3, 9], 5)).toBeLessThan(5.01);
+    expect(neighbourDistance([0.1, 0.2, 0.3, 0.3, 0.3, 9], 5)).toBeCloseTo(0.3 * 1.45);
+    expect(neighbourDistance([0.01], 1)).toBe(0.24);
+  });
+  it("a flat, wide cloud is seen from nearer than a ball, and all of it fits", () => {
+    const wide = new Float32Array([1, 0, 0, -1, 0, 0, 0, 0.1, 1, 0, -0.1, -1]);
+    const tan = Math.tan((50 * Math.PI) / 360);
+    const near = homeDistanceOf(wide, tan, tan * 1.6);
+    expect(near).toBeLessThan(fitDistance(1.08, 1.6));
+    expect(1 / near).toBeLessThan(tan * 1.6);
+    expect(homeDistanceOf(new Float32Array(0), tan, tan)).toBeGreaterThan(1);
+  });
+  it("memories piled in one place give less light each, one alone all of it", () => {
+    const pile = new Float32Array(3 * 401);
+    for (let i = 0; i < 400; i++) pile.set([0.01, 0.01, 0.01], i * 3);
+    pile.set([0.8, 0.8, 0], 1200);
+    const light = crowdLight(pile);
+    expect(light[400]).toBe(1);
+    expect(light[0]).toBeLessThan(0.15);
+    expect(light[0]).toBeGreaterThan(0);
+  });
+});
+
 describe("pick3d", () => {
   // x, y, depth (-1 near .. 1 far), radius
   const projected = new Float32Array([100, 100, 0.5, 6, 104, 100, -0.5, 6, 300, 300, 0, 0]);
   it("finds the memory under the pointer, the front one on a tie", () => {
     expect(pick3d(projected, 102, 100, 4)).toBe(1);
     expect(pick3d(projected, 97, 100, 2)).toBe(0);
+  });
+  it("prefers one that can be seen to one lost in the dark in front of it", () => {
+    const two = new Float32Array([10, 10, 0.1, 5, 13, 10, 0.9, 5]);
+    expect(pick3d(two, 10, 10, 6)).toBe(0);
+    expect(pick3d(two, 10, 10, 6, undefined, [0.05, 1])).toBe(1);
   });
   it("misses empty space and hidden memories", () => {
     expect(pick3d(projected, 200, 200, 4)).toBe(-1);

@@ -228,12 +228,12 @@ describe("memory colours: hue by type, colour lost with age", () => {
     expect(o[0]).toBeGreaterThan(o[2]);
   });
 
-  it("an old memory keeps about a quarter of its saturation and half its brightness", () => {
+  it("an old memory keeps half its saturation and half its brightness, so its type still shows", () => {
     for (const type of ["experience", "world", "observation"]) {
       const fresh = hsv(memoryColour(type, 1));
       const old = hsv(memoryColour(type, RECENCY_FLOOR));
-      expect(old.s / fresh.s).toBeCloseTo(0.25, 1);
-      expect(old.v / fresh.v).toBeCloseTo(0.55, 1);
+      expect(old.s / fresh.s).toBeCloseTo(0.5, 1);
+      expect(old.v / fresh.v).toBeCloseTo(0.5, 1);
       // and it stays visible on the dark background
       expect(Math.max(...memoryColour(type, RECENCY_FLOOR))).toBeGreaterThan(80);
     }

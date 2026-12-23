@@ -18,6 +18,7 @@
     "e2e:orchestrator": "playwright test -c playwright.orchestrator.config.ts",
     "e2e:gary": "playwright test -c playwright.gary.config.ts",
     "e2e:orchestrators": "playwright test -c playwright.orchestrators.config.ts",
+    "e2e:memory": "playwright test -c playwright.memory.config.ts",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -3621,7 +3621,7 @@ button.ab:hover:not(:disabled) {
   align-items: center;
   gap: 7px;
   flex: none;
-  max-width: 190px;
+  max-width: 196px;
   font-size: 12px;
   padding: 5px 10px;
   border: 0;
@@ -3660,6 +3660,64 @@ button.ab:hover:not(:disabled) {
   width: 100%;
   height: 100%;
   touch-action: none;
+}
+/* the words beside the memories (memory3d/labels.ts): on the picture's own dark ground in every
+   theme, so their colours are the picture's and not the page's (--lab-*, set by the layer). The
+   iPhone's page (apps/ios/memory-stage/page.html) has the same rules; labels.test.ts holds them
+   together. */
+.mlabels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+.mlab {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: max-content;
+  max-width: 196px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--lab-soft);
+  /* an outline of the ground: a link that has to pass behind the words stops short of them */
+  text-shadow:
+    0 0 1px var(--lab-ground),
+    0 0 2px var(--lab-ground),
+    0 0 2px var(--lab-ground),
+    0 0 3px var(--lab-ground),
+    0 0 5px var(--lab-ground),
+    0 0 8px var(--lab-ground);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  transition: opacity 0.22s ease;
+  text-wrap: balance;
+}
+.mlab.on {
+  max-width: 230px;
+  -webkit-line-clamp: 3;
+  font-weight: 600;
+}
+.mlabels.small .mlab {
+  max-width: 142px;
+  font-size: 11.5px;
+}
+.mlabels.small .mlab.on {
+  max-width: 176px;
+}
+.mlab:is([data-side="left"], [data-side="nw"], [data-side="sw"]) {
+  text-align: right;
+}
+.mlab[data-side="above"],
+.mlab[data-side="below"] {
+  text-align: center;
+}
+.mlabels.still .mlab {
+  transition: none;
 }
 .mtip {
   position: absolute;
@@ -3708,7 +3766,7 @@ button.ab:hover:not(:disabled) {
   font-size: 12px;
   color: var(--mut);
   pointer-events: none;
-  background: rgba(var(--bg-rgb), 0.55);
+  background: rgba(var(--bg-rgb), 0.74);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
@@ -3730,7 +3788,7 @@ button.ab:hover:not(:disabled) {
   border-radius: calc(9px * var(--rk));
   font-size: 11.5px;
   color: var(--mut);
-  background: rgba(var(--bg-rgb), 0.55);
+  background: rgba(var(--bg-rgb), 0.74);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
@@ -3774,7 +3832,7 @@ button.ab:hover:not(:disabled) {
   flex-direction: column;
   border-radius: calc(10px * var(--rk));
   overflow: hidden;
-  background: rgba(var(--glass2-rgb), 0.7);
+  background: rgba(var(--glass2-rgb), 0.86);
   box-shadow:
     inset 0 0 0 1px var(--line2),
     0 8px 20px -10px var(--shade);
@@ -3799,12 +3857,18 @@ button.ab:hover:not(:disabled) {
   position: absolute;
   right: 12px;
   bottom: 12px;
-  text-shadow: 0 1px 6px var(--bg);
+  padding: 4px 9px;
+  border-radius: calc(8px * var(--rk));
+  background: rgba(var(--bg-rgb), 0.6);
   display: flex;
   align-items: center;
   gap: 12px;
   font-size: 11.5px;
   color: var(--dim);
+}
+/* with a memory open the corner is its neighbours' */
+.mgrid:has([data-testid="memory-detail"]) .mhint {
+  display: none;
 }
 .mside {
   padding-bottom: 0;
@@ -3872,7 +3936,7 @@ button.ab:hover:not(:disabled) {
 }
 .kbar {
   display: grid;
-  grid-template-columns: 78px 1fr 40px;
+  grid-template-columns: 78px 1fr minmax(40px, max-content);
   align-items: center;
   gap: 8px;
   font-size: 12px;
@@ -3880,6 +3944,7 @@ button.ab:hover:not(:disabled) {
 }
 .kbar b {
   text-align: right;
+  white-space: nowrap;
   font-weight: 500;
   color: var(--txt);
 }
@@ -4666,6 +4731,10 @@ textarea.ta:focus {
   }
   .win .mlegend {
     font-size: 11px;
+  }
+  /* half the picture is behind the sheet: the rest is for the memory and its neighbours */
+  .win .mgrid:has([data-testid="memory-detail"]) :is(.mkey, .mlegend) {
+    display: none;
   }
 
   .win .settings .scols {

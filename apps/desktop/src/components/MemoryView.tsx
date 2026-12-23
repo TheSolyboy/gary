@@ -70,6 +70,8 @@ export interface MemoryViewProps {
   resetKey?: string;
   /** A refreshed answer for the same picture: the 3D view swaps it in without unfolding. */
   calm?: boolean;
+  /** How much of the picture's lower edge something covers, in pixels. */
+  covered?: number;
   motion: boolean;
   onSelect: (index: number) => void;
   onFail: () => void;
@@ -81,7 +83,7 @@ export const MemoryView = forwardRef<ConstellationHandle, MemoryViewProps>(funct
 ) {
   // the 3D picture is built in the theme's colours: a new theme builds it again
   const stamp = useThemeStamp();
-  if (kind === "flat") return <Constellation ref={ref} {...view} />;
+  if (kind === "flat") return <Constellation ref={ref} {...view} words />;
   return (
     <Boundary onError={onFail}>
       <Suspense
