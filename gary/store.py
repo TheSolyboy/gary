@@ -292,8 +292,12 @@ class Store:
     def create_session(self, *, model: str, cwd: str = "", profile: str = "default") -> Session:
         self.prune_empty_sessions()  # chats that were opened and closed without a word
         now = time.time()
+        # an id is the second and four random digits: two made in one second may draw the same
+        session_id = new_session_id(now)
+        while self.get_session(session_id) is not None:
+            session_id = new_session_id(now)
         session = Session(
-            id=new_session_id(now),
+            id=session_id,
             profile=profile,
             title="",
             model=model,

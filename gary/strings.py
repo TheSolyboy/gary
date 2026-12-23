@@ -384,7 +384,8 @@ EN: dict[str, str] = {
     ),
     "orchestration.models": (
         "## The models you can start sessions with\n{models}\n"
-        "Use provider/model as model in the sessions tool. An agent has a default of its own, "
+        "Use provider/model as model in the sessions tool. The first line is the provider the user "
+        "normally uses: take from it unless they name another. An agent has a default of its own, "
         "used when you give none and the user set none."
     ),
     "orchestration.no_model": (

@@ -108,6 +108,12 @@ the owner asks for another for one task.
 **It can change its instructions** when the owner asks it to remember something for the project. After
 outside content that goes through the trust check (below).
 
+The models it can pick from are the ones the pickers offer, with the provider of Gary's own model first.
+A model two providers have is shown once, at the first: one may be a subscription and the other billed by
+use, and it cannot tell. `find_model` still takes the other when the owner names it.
+`python evals/orchestrator_choices.py` asks a real orchestrator what it would choose for 16 tasks (which
+session, which model) without running any of them.
+
 ## Answers come back
 
 When a turn in one of its sessions ends, a report goes in `orchestrator_reports`: which messages the

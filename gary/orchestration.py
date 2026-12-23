@@ -82,18 +82,28 @@ def agents_section(config: Config) -> str:
 
 def model_choices(config: Config) -> list[ModelGroup]:
     """The models the owner's pickers offer, from what the providers last answered (never asked
-    here), with those his settings name."""
+    here), with those his settings name. The provider of Gary's own model is first: it is the
+    one he uses (a subscription, say, where another bills each request)."""
     named = [config.model, *(str(a.model) for a in config.agents.values() if a.model)]
-    return model_groups(config, named, Catalog(config).known())
+    own = config.model.partition("/")[0]
+    groups = model_groups(config, named, Catalog(config).known())
+    return sorted(groups, key=lambda group: group.provider != own)
 
 
 def models_text(config: Config) -> str:
-    """Those models as lines, cut so that a provider with hundreds does not fill the prompt."""
+    """Those models as lines, cut so that a provider with hundreds does not fill the prompt. A
+    model that two providers have is there once, at the first: the orchestrator cannot know that
+    the other one costs him extra. ``find_model`` still takes it when the owner names it."""
     lines, left = [], MODELS_ALL
+    seen: set[str] = set()
     for group in model_choices(config):
-        shown = group.models[: min(MODELS_EACH, max(left, 1))]
+        models = [m for m in group.models if m.lower() not in seen]
+        seen.update(m.lower() for m in models)
+        if not models:
+            continue
+        shown = models[: min(MODELS_EACH, max(left, 1))]
         left -= len(shown)
-        more = len(group.models) - len(shown)
+        more = len(models) - len(shown)
         lines.append(
             "- "
             + ", ".join(f"{group.provider}/{model}" for model in shown)

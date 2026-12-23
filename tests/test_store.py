@@ -304,3 +304,15 @@ def test_the_context_size_is_the_conversations_own_not_a_trust_checks(store):
     assert store.context_tokens(session.id) == 60_005
     # what the session cost still counts both
     assert store.usage_for_session(session.id).input_tokens == 60_400
+
+
+def test_two_sessions_made_in_one_second_never_share_an_id(tmp_path, monkeypatch):
+    import gary.store as module
+
+    drawn = iter(["20261223-120000-aaaa", "20261223-120000-aaaa", "20261223-120000-bbbb"])
+    monkeypatch.setattr(module, "new_session_id", lambda now=None: next(drawn))
+    store = Store(tmp_path / "gary.db")
+    first = store.create_session(model="fake/one")
+    store.add_message(first.id, "user", [{"type": "text", "text": "hi"}])
+    assert store.create_session(model="fake/one").id == "20261223-120000-bbbb"
+    store.close()

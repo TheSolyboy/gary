@@ -715,6 +715,34 @@ def test_a_fixed_model_is_used_unless_another_is_asked_for(start, provider):
     assert "lamp/small-1, effort high, set by the user" in system_of(provider, main_of("App"))
 
 
+def test_a_model_two_providers_have_is_offered_at_the_owners_own(home, monkeypatch):
+    """The same models through a subscription and through a key that is billed by use: it is shown
+    the ones he uses, first, and cannot pick the dear twin by chance."""
+    from gary.config import parse_config
+    from gary.orchestration import find_model, models_text
+    from gary.providers.catalog import Catalog
+
+    config = parse_config(
+        home,
+        """model = "claude/big-1"
+[providers.anthropic]
+type = "anthropic"
+api_key = "x"
+[providers.claude]
+type = "anthropic"
+subscription = true
+""",
+    )
+    known = {"anthropic": ["big-1", "small-1", "only-here"], "claude": ["big-1", "small-1"]}
+    monkeypatch.setattr(Catalog, "known", lambda self: known)
+    lines = models_text(config).splitlines()
+    assert "claude/big-1" in lines[0] and "claude/small-1" in lines[0]
+    assert "anthropic/big-1" not in str(lines) and "anthropic/small-1" not in str(lines)
+    assert "anthropic/only-here" in str(lines[1:])
+    assert find_model(config, "small-1") == "claude/small-1"  # the name alone: his own
+    assert find_model(config, "anthropic/small-1") == "anthropic/small-1"  # when he names it
+
+
 def test_a_provider_with_hundreds_of_models_does_not_fill_the_prompt(home):
     from gary.config import parse_config
     from gary.orchestration import MODELS_ALL, MODELS_EACH, find_model, models_text
