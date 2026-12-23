@@ -10,8 +10,9 @@ import socket
 import sys
 import time
 from pathlib import Path
-from unittest.mock import ANY
+from unittest.mock import ANY, AsyncMock
 
+import httpx2
 import pytest
 
 from gary.agent.compression import estimate_tokens
@@ -236,6 +237,15 @@ async def test_a_hindsight_that_cannot_start_is_reported_not_fatal(config, tmp_p
     assert time.monotonic() - started < 5
 
 
+async def test_an_unreachable_external_engine_never_starts_the_local_one(config, state):
+    # A local command is still configured. The URL takes precedence even when it is down.
+    settings = dataclasses.replace(config.memory, url=f"http://127.0.0.1:{free_port()}/")
+    service = MemoryService(dataclasses.replace(config, memory=settings))
+    assert service.installed and not await service.ensure_running(1)
+    assert not state.exists()
+    assert service.stop() == 0
+
+
 def test_install_creates_the_environment_and_installs_the_package(config, home, monkeypatch):
     from gary.memory import service as service_module
 
@@ -292,6 +302,42 @@ async def test_recall_for_a_turn(manager: MemoryManager):
     )
     nothing = await manager.recall_for_turn("xyzzy")
     assert nothing.outcome == OK and nothing.block is None
+
+
+async def test_a_resumed_chat_gets_the_long_wait_on_its_first_search(config):
+    seen = []
+
+    async def reply(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        await asyncio.sleep(0.05)  # longer than the wait for a later turn
+        return httpx2.Response(200, json={"results": [{"id": 7, "text": "Blue."}]})
+
+    settings = dataclasses.replace(
+        config.memory,
+        url="http://h.test/",
+        bank="notes",
+        recall_budget="low",
+        recall_max_tokens=321,
+        recall_timeout_ms=10,
+    )
+    memory = MemoryManager(
+        dataclasses.replace(config, memory=settings), transport=httpx2.MockTransport(reply)
+    )
+    try:
+        # A resumed chat has history, but this manager has no earlier search to fall back on.
+        found = await memory.recall_for_turn("colour", session_id="resumed", first=False)
+        assert found.outcome == OK and found.memories[0].id == "7"
+        [request] = seen
+        assert request.method == "POST"
+        assert str(request.url) == "http://h.test/v1/default/banks/notes/memories/recall"
+        assert json.loads(request.content) == {
+            "query": "colour",
+            "budget": "low",
+            "max_tokens": 321,
+        }
+        assert request.extensions["timeout"]["read"] == 90
+    finally:
+        await memory.aclose()
 
 
 async def test_recall_that_is_too_slow_is_dropped_at_the_deadline(config):
@@ -733,6 +779,83 @@ async def test_turns_are_saved_in_the_order_they_happened(config, manager, state
 
     saved = [json.loads(item["content"])[0]["content"] for item in read_state(state)["items"]]
     assert saved == [f"User: spørsmål {index}" for index in range(12)]
+
+
+async def test_only_a_turn_appends_to_the_session_document(config, ctx, state, monkeypatch):
+    memory = MemoryManager(config)
+    ctx.session_id = "s1"
+    retain = next(t for t in memory.gary_tools() if t.name == "memory_retain")
+    close = AsyncMock(wraps=memory.client.aclose)
+    monkeypatch.setattr(memory.client, "aclose", close)
+    try:
+        result = await retain.run({"content": "The cover is blue.", "context": "book"}, ctx)
+        assert not result.is_error
+        memory.retain_turn("s1", "Ready.", "Thanks.", speaker="Editor")
+    finally:
+        await memory.aclose()  # drains the submission, without waiting for extraction
+    close.assert_awaited_once()
+    note, turn = read_state(state)["items"]
+    assert note == {
+        "content": "The cover is blue.",
+        "context": "book",
+        "tags": ["session:s1"],
+        "timestamp": ANY,
+    }
+    assert turn["document_id"] == "s1" and turn["update_mode"] == "append"
+    assert turn["context"] == "conversation between the user and the AI agent Gary"
+    assert json.loads(turn["content"]) == [
+        {"role": "user", "content": "Editor: Ready.", "timestamp": ANY},
+        {"role": "assistant", "content": "Assistant: Thanks.", "timestamp": ANY},
+    ]
+
+
+async def test_save_receipts_and_missing_operations(config):
+    # The engine can accept a save without an operation, or retire the operation before
+    # Gary asks. Both count as saved. Only an explicit failure or cancellation fails it.
+    polls = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            session = json.loads(request.content)["items"][0]["document_id"]
+            return httpx2.Response(200, json={} if session == "now" else {"operation_id": session})
+        if request.url.path.endswith("/memories/list"):
+            return httpx2.Response(200, json={"items": []})
+        operation = request.url.path.rsplit("/", 1)[1]
+        polls.append(operation)
+        return httpx2.Response(404 if operation == "gone" else 200, json={"status": operation})
+
+    memory = MemoryManager(config, transport=httpx2.MockTransport(reply))
+    events = []
+    memory.on_saved = lambda session, event: events.append((session, event))
+    expected = {
+        "now": "saved",
+        "gone": "saved",
+        "not_found": "saved",
+        "failed": "failed",
+        "cancelled": "failed",
+    }
+    try:
+        for session in expected:
+            memory.retain_turn(session, "Question", "Answer")
+        await memory.drain()
+        assert memory.save_state("now")["last"] == "saved"
+
+        async def done():
+            return len(events) == len(expected)
+
+        assert await wait_until(done)
+        assert sorted(polls) == sorted(set(expected) - {"now"})
+        assert sorted(session for session, _ in events) == sorted(expected)
+        for session, event in events:
+            assert memory.save_state(session)["saving"] == 0
+            assert event == {
+                "bank": "gary",
+                "outcome": expected[session],
+                "saves": 1,
+                "memories": [],
+            }
+    finally:
+        await memory.aclose()
 
 
 def test_is_engine_on_port():
