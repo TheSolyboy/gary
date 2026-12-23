@@ -9,6 +9,9 @@
 #   APP_STORE_CONNECT_PRIVATE_KEY      an App Store Connect API key (.p8 contents), its id and
 #   APP_STORE_CONNECT_KEY_IDENTIFIER   issuer: they read the build number and upload the build
 #   APP_STORE_CONNECT_ISSUER_ID
+#   GARY_CARPLAY                       optional: YES builds with CarPlay (apps/ios/carplay.yml). Only
+#                                      once Apple has given the app the entitlement and gary_app_store
+#                                      has it, else the archive cannot be signed
 #
 # Signing uses two App Store provisioning profiles uploaded to the Codemagic team under the
 # reference names below (one for the app, one for the share extension), made for a distribution

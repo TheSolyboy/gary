@@ -57,6 +57,40 @@ svg in a `WKWebView` on the daemon's signed `/raw` link with a non-persistent st
 Safari; markdown and code as text) with the version picker, Copy and Share. The side bar's
 Artifacts page lists them all (search, kind filter, pinned first, swipe to pin or delete).
 
+## CarPlay
+
+Talk with Gary in the car: the phone's own voice mode in an ordinary chat, shown with Apple's voice
+control template (iOS 26.4). It is off unless the project is generated with it:
+
+```sh
+cd apps/ios && GARY_CARPLAY=YES xcodegen generate    # Xcode 26.4 or later
+```
+
+A simulator needs nothing more (Simulator > I/O > External Displays > CarPlay). A device or a
+TestFlight build needs the entitlement `com.apple.developer.carplay-voice-based-conversation`,
+which Apple gives to each app that asks (https://developer.apple.com/carplay), the capability on the
+App ID, and a new provisioning profile. Without `GARY_CARPLAY` nothing of CarPlay is in the app:
+`carplay.yml` adds the scene, the entitlement and the flag that compiles `Car/CarScene.swift`.
+
+- `Car/CarTalk.swift` is the conversation, `Car/CarScene.swift` the car's screen, GaryKit's
+  `CarVoice.swift` the states, words and clocks, and `VoiceManner` how the voice loop differs from a
+  phone's. All but the screen are built and tested in every build.
+- Two rules of Apple's CarPlay Entitlement Addendum decide how it works. Nobody may have to touch
+  the iPhone (3.1): what stops the conversation is said aloud, also without a connection, as
+  something for after the drive, and no permission is asked for from the car. And no text or
+  imagery in answer to a question (3.11): the screen shows a state and never the conversation.
+- **Nothing is approved from the car**, by button or voice. Gary says that it waits until the drive
+  is over, the chat is left waiting, and the conversation goes on in a fork of it from the last
+  answer. `VoiceManner.car.aside` is the one switch for this.
+- An answer that came while the sound was away (a call, Maps on the screen, a subagent's report, a
+  dead spot) is read out when he is back. What he stopped is not.
+- The sound is held only while voice is in use: after 25 seconds without a word it pauses, and
+  while Gary thinks for more than 6 seconds the music has it back.
+- `.github/workflows/carplay.yml` builds it, runs the tests, and opens and taps it on the
+  simulator's CarPlay screen (`ci/carplay.py`); the pictures are in the artifact `carplay-pictures`.
+  `-garyDemo car-tour` shows every state after another. The sound's route in a real car, calls and a
+  locked phone can only be tried in one.
+
 ## Memory picture
 
 Memory is the desktop's own engine, not a Swift copy: `memory-stage/page.ts` imports

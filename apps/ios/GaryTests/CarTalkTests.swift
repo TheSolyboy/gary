@@ -122,7 +122,8 @@ struct CarTalkTests {
         await car.talk.settled()
         // not connected to any Gary, or one that is away, by what this simulator has kept
         #expect([.offline, .notSetUp].contains(car.talk.screen))
-        #expect(car.lines.said == [try #require(car.talk.screen.line)])
+        let line = try #require(car.talk.screen.line)
+        #expect(car.lines.said == [line])
         car.talk.press(.talk)
         await car.talk.settled()
         #expect(car.lines.said.count == 2)
