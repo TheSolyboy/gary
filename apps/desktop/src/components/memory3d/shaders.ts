@@ -5,7 +5,7 @@
 
 import { AddEquation, Color, CustomBlending, OneFactor, OneMinusSrcAlphaFactor } from "three";
 import { CORE_GLSL, DRIFT_GLSL } from "../../lib/graph3d";
-import { colour as token, isDefaultLook } from "../../lib/theme";
+import { colour as token, inkOn, isDefaultLook, mixRgb } from "../../lib/theme";
 
 /** Shared by the two ways a memory is drawn: where it is, how large, how bright. */
 export const NODE_COMMON = /* glsl */ `
@@ -202,6 +202,8 @@ attribute vec2 aSeeds;
 attribute vec3 aFromColor;
 attribute vec3 aToColor;
 attribute vec2 aAlpha;
+attribute float aCrowd;
+uniform float uOut;
 uniform float uFogNear;
 uniform float uFogFar;
 uniform float uFogFloor;
@@ -251,7 +253,8 @@ void main() {
   float fog = 1.0 - smoothstep(uFogNear, uFogFar, dist);
   // a link fades with the memory at its end when that is right at the camera, as the memory does
   float near = smoothstep(uNear * 0.3, uNear, dist);
-  float strength = corner.x < 0.5 ? aAlpha.x : aAlpha.y;
+  // links add up to white in the middle of a big topic too, seen from afar
+  float strength = (corner.x < 0.5 ? aAlpha.x : aAlpha.y) * mix(1.0, aCrowd, uOut);
   vAlpha = strength * uLineGain * max(mix(uFogFloor * 0.15, 1.0, fog * fog), uKeep) * near;
   vLong = smoothstep(140.0, 620.0, len / uPixel);
   vEnd = corner.x < 0.5 ? aFromColor : aToColor;
@@ -443,11 +446,11 @@ void main() {
  */
 export function shaderColours(source: string): string {
   const own = isDefaultLook();
-  const of = (name: string, exact: string) =>
-    own ? exact : token(name).map((c) => (c / 255).toFixed(3)).join(", ");
+  const glsl = (c: readonly number[]) => c.map((v) => (v / 255).toFixed(3)).join(", ");
+  const of = (name: string, exact: string) => (own ? exact : glsl(token(name)));
   return source
-    .replace("/*SPARK*/", of("o-text", "1.0, 0.78, 0.46"))
-    .replace("/*MARK*/", of("o-knob", "1.0, 0.886, 0.761"))
+    .replace("/*SPARK*/", own ? "1.0, 0.78, 0.46" : glsl(mixRgb(token("o"), inkOn("night"), 0.45)))
+    .replace("/*MARK*/", own ? "1.0, 0.886, 0.761" : glsl(mixRgb(token("o"), inkOn("night"), 0.7)))
     .replace("/*DUST*/", of("o-line", "0.95, 0.62, 0.34"));
 }
 export const rgbColour = (name: string) => {

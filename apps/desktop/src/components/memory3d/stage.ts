@@ -160,6 +160,7 @@ function linkMaterial(look: { colour: string; tint: number; flow: number; width:
       uMotion: { value: 1 },
       uDrift: { value: 0 },
       uLineGain: { value: 1 },
+      uOut: { value: 0 },
       uPixel: { value: 1 },
       uView: { value: new Vector2(1, 1) },
     },
@@ -218,6 +219,7 @@ export class Stage {
   private labels: LabelLayer | null = null;
   private labelsAt = 0;
   private labelsStale = true;
+  private settled = false;
   /** Elements lying over the picture that words must keep clear of (the page's own controls). */
   private avoid: () => Rect[] = () => [];
   private states: Float32Array = new Float32Array(0);
@@ -725,7 +727,8 @@ export class Stage {
     geometry.setAttribute("aSeed", new BufferAttribute(look.seed, 1));
     geometry.setAttribute("aRecent", new BufferAttribute(look.recent, 1));
     geometry.setAttribute("aState", new BufferAttribute(this.states, 1));
-    geometry.setAttribute("aCrowd", new BufferAttribute(crowdLight(positions), 1));
+    const crowd = crowdLight(positions);
+    geometry.setAttribute("aCrowd", new BufferAttribute(crowd, 1));
     geometry.setAttribute("aKin", new BufferAttribute(new Float32Array(count), 1));
     this.nodes.geometry.dispose();
     this.nodes.geometry = geometry;
@@ -752,14 +755,14 @@ export class Stage {
       return { a, b, from: alpha, to: alpha };
     });
     this.lines.geometry.dispose();
-    this.lines.geometry = this.linkGeometry(lines, look.colour);
+    this.lines.geometry = this.linkGeometry(lines, look.colour, crowd);
     this.lines.visible = lines.length > 0;
     this.shareLinks(1);
     this.pickLink = linkPicker(edges, this.drawn);
 
     this.nodeMaterial.uniforms.uMany.value = Math.min(1, Math.max(0, Math.log(Math.max(count, 1) / 700) / Math.log(8)));
     this.nodeMaterial.uniforms.uGlow.value = Math.min(1, Math.max(0.4, 0.4 + 0.2 * Math.log(Math.max(count, 1) / 500)));
-    this.nodeMaterial.uniforms.uGain.value = 0.55 + 0.45 * scene.density;
+    this.nodeMaterial.uniforms.uGain.value = 0.7 + 0.3 * scene.density;
     // sizes of sparks and rings follow the crowding
     this.sparkMaterial.uniforms.uSize.value = 0.05 * Math.max(scene.density, 0.45);
     const { slots } = sparkBudget(this.drawn.length, true);
@@ -787,7 +790,7 @@ export class Stage {
   }
 
   /** One quad per link. */
-  private linkGeometry(links: { a: number; b: number; from: number; to: number }[], colours: Float32Array) {
+  private linkGeometry(links: { a: number; b: number; from: number; to: number }[], colours: Float32Array, crowd?: Float32Array) {
     const n = links.length;
     const from = new Float32Array(n * 3);
     const to = new Float32Array(n * 3);
@@ -795,6 +798,7 @@ export class Stage {
     const toColour = new Float32Array(n * 3);
     const seeds = new Float32Array(n * 2);
     const alpha = new Float32Array(n * 2);
+    const thin = new Float32Array(n);
     links.forEach(({ a, b, from: one, to: other }, k) => {
       from.set(this.positions.subarray(a * 3, a * 3 + 3), k * 3);
       to.set(this.positions.subarray(b * 3, b * 3 + 3), k * 3);
@@ -802,6 +806,7 @@ export class Stage {
       toColour.set(colours.subarray(b * 3, b * 3 + 3), k * 3);
       seeds[k * 2] = this.seeds[a] ?? 0;
       seeds[k * 2 + 1] = this.seeds[b] ?? 0;
+      thin[k] = crowd ? Math.sqrt(Math.min(crowd[a], crowd[b])) : 1;
       alpha[k * 2] = one;
       alpha[k * 2 + 1] = other;
     });
@@ -814,6 +819,7 @@ export class Stage {
     geometry.setAttribute("aFromColor", new InstancedBufferAttribute(fromColour, 3));
     geometry.setAttribute("aToColor", new InstancedBufferAttribute(toColour, 3));
     geometry.setAttribute("aSeeds", new InstancedBufferAttribute(seeds, 2));
+    geometry.setAttribute("aCrowd", new InstancedBufferAttribute(thin, 1));
     geometry.setAttribute("aAlpha", new InstancedBufferAttribute(alpha, 2));
     geometry.userData.base = alpha.slice();
     return geometry;
@@ -1251,6 +1257,7 @@ export class Stage {
   /** Start the loop if it may run: on screen, page visible. */
   wake() {
     this.quietSince = performance.now();
+    this.settled = false;
     if (this.disposed || this.contextLost || this.running || !this.visible || !this.onScreen) return;
     this.running = true;
     this.last = performance.now();
@@ -1311,7 +1318,12 @@ export class Stage {
     const busy = this.motion || this.flight !== null || this.intro !== null || this.wheel !== null;
     if (busy) this.quietSince = now;
     if (busy || now - this.quietSince < 700) this.frame = requestAnimationFrame(this.tick);
-    else this.running = false;
+    else if (!this.settled) {
+      // the last picture: choose the words once more, now that nothing moves
+      this.settled = true;
+      this.labelsStale = true;
+      this.frame = requestAnimationFrame(this.tick);
+    } else this.running = false;
   };
 
   /** What the camera's place changes: the depth range, the light behind the cloud, how far
@@ -1348,6 +1360,7 @@ export class Stage {
     }
     this.dustMaterial.uniforms.uOut.value = out * out;
     this.nodeMaterial.uniforms.uOut.value = out;
+    this.lineMaterial.uniforms.uOut.value = out;
     // a whole bank from afar has no discs: nothing to send the GPU
     this.discs.visible = !this.preview && !(out > 0.8 && (this.nodeMaterial.uniforms.uMany.value as number) >= 1);
     // the light is where the cloud is, and steps back as the camera goes in: among the memories

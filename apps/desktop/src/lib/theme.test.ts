@@ -13,6 +13,9 @@ import {
   palette,
   rgbOf,
   type Theme,
+  DEFAULT_ID,
+  applyTheme,
+  inkOn,
 } from "./theme";
 
 const CSS = readFileSync(join(import.meta.dirname, "../styles.css"), "utf8");
@@ -95,5 +98,11 @@ describe("every colour comes from the theme", () => {
     // light text tones become dark ones on a light ground
     expect(contrast(p["txt-soft"], p.bg)).toBeGreaterThan(4);
     expect(contrast(p["err-text"], p.bg)).toBeGreaterThan(3);
+    // the 3D memory picture stays dark: its words and its ring are light there, dark on the page
+    applyTheme("paper", paper, { preview: true, judged: true });
+    expect(contrast(inkOn("night"), p.night)).toBeGreaterThan(7);
+    expect(contrast(inkOn("bg"), p.bg)).toBeGreaterThan(7);
+    applyTheme(DEFAULT_ID, DEFAULT_THEME);
+    expect(contrast(inkOn("night"), rgbOf(DEFAULT_THEME.colors.bg))).toBeGreaterThan(7);
   });
 });

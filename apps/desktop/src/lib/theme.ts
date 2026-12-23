@@ -621,6 +621,13 @@ export function keptColour(token: string): RGB {
   return KEPT[token] ? rgbOf(KEPT[token]) : colour(token);
 }
 
+/** The theme's colour for words and marks on this ground. The 3D memory picture is dark in every
+ * theme (`night`): there it is the theme's text where that is light, else its light ground. */
+export function inkOn(ground: "night" | "bg"): RGB {
+  const text = colour("txt");
+  return Math.abs(luminance(text) - luminance(colour(ground))) > 0.3 ? text : colour("bg");
+}
+
 /** Whether the app wears Gary's own look (shaders keep their exact numbers then). */
 export function isDefaultLook(): boolean {
   return sameAsDefault(currentTheme);

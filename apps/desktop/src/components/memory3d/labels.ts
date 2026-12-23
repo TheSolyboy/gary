@@ -6,7 +6,7 @@
  */
 
 import type { Memory } from "../../lib/api";
-import { colour, hexOf, luminance, mixRgb } from "../../lib/theme";
+import { colour, hexOf, inkOn, mixRgb, type RGB } from "../../lib/theme";
 import {
   LABEL_GAP,
   labelRect,
@@ -54,7 +54,7 @@ export class LabelLayer {
   readonly element: HTMLDivElement;
   private readonly items = new Map<number, Item>();
   private readonly pool: { element: HTMLDivElement; line: HTMLElement }[] = [];
-  private ink: [number, number, number] = [255, 255, 255];
+  private ink: RGB = [255, 255, 255];
 
   /** `ground`: the colour behind the picture (the 3D view's own night, or the page's). */
   constructor(
@@ -71,13 +71,11 @@ export class LabelLayer {
     box.append(this.element);
   }
 
-  /** The theme's colours for words on this ground. The 3D picture is dark in every theme
-   * (`night`): there it is the theme's text where that is light, else its light ground. */
+  /** The theme's colours for words on this ground. */
   colours(groundToken: "night" | "bg") {
     const ground = colour(groundToken);
-    const text = colour("txt");
-    const ink = Math.abs(luminance(text) - luminance(ground)) > 0.3 ? text : colour("bg");
-    this.ink = [ink[0], ink[1], ink[2]];
+    const ink = inkOn(groundToken);
+    this.ink = ink;
     this.element.style.setProperty("--lab-ground", hexOf(ground));
     this.element.style.setProperty("--lab-soft", hexOf(mixRgb(ink, ground, 0.14)));
   }
