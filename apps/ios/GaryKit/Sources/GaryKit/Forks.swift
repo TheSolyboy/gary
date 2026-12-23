@@ -59,6 +59,11 @@ public struct ForkFamily: Sendable, Equatable, Identifiable {
     /// The oldest first, so a row stays where it is while one works in them.
     public var forks: [SessionSummary]
 
+    public init(head: SessionSummary, forks: [SessionSummary]) {
+        self.head = head
+        self.forks = forks
+    }
+
     public var id: String { head.id }
     /// The newest in it: the family stands where that one would.
     public var updatedAt: Double { max(head.updatedAt, forks.map(\.updatedAt).max() ?? 0) }
