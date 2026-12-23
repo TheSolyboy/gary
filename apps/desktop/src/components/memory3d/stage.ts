@@ -1356,7 +1356,11 @@ export class Stage {
     if (!this.preview) {
       this.lineMaterial.uniforms.uWidth.value = 1.25 - 0.45 * out;
       const crowd = this.data?.density ?? 1;
-      this.lineMaterial.uniforms.uLineGain.value = (0.75 + 0.75 * crowd) * (1 + 0.25 * out);
+      // a whole bank from afar has tens of thousands of links, each a hair of light: half of them
+      // give the same light at twice the strength for half the work, and the rest come on the way in
+      const share = 1 - 0.5 * (this.nodeMaterial.uniforms.uMany.value as number) * Math.max(0, out * 2 - 1);
+      (this.lines.geometry as InstancedBufferGeometry).instanceCount = Math.ceil(this.drawn.length * this.linkShare * share);
+      this.lineMaterial.uniforms.uLineGain.value = ((0.75 + 0.75 * crowd) * (1 + 0.25 * out)) / share;
     }
     this.dustMaterial.uniforms.uOut.value = out * out;
     this.nodeMaterial.uniforms.uOut.value = out;
@@ -1577,8 +1581,7 @@ export class Stage {
   }
 
   private shareLinks(share: number) {
-    this.linkShare = Math.min(1, Math.max(0.2, share));
-    (this.lines.geometry as InstancedBufferGeometry).instanceCount = Math.ceil(this.drawn.length * this.linkShare);
+    this.linkShare = Math.min(1, Math.max(0.2, share)); // drawn from the next frame on (stepDepth)
   }
 
   /** The sharpest resolution worth drawing at: the screen's, up to 2x (1.5x for Home's). */
