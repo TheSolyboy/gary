@@ -137,6 +137,36 @@ interface Spark {
   speed: number;
 }
 
+/** Links: `width` in CSS pixels, `hollow` how much a long one fades in the middle, `keep` the least
+ * depth leaves of it, `flow` 1 for light running along it. */
+function linkMaterial(look: { colour: string; tint: number; flow: number; width: number; hollow: number; keep: number }) {
+  return new ShaderMaterial({
+    vertexShader: LINE_VERTEX,
+    fragmentShader: LINE_FRAGMENT,
+    uniforms: {
+      uColor: { value: rgbColour(look.colour) },
+      uTint: { value: look.tint },
+      uFlow: { value: look.flow },
+      uWidth: { value: look.width },
+      uHollow: { value: look.hollow },
+      uKeep: { value: look.keep },
+      uFront: { value: look.flow },
+      uDim: { value: 1 },
+      uFogNear: { value: 1 },
+      uFogFar: { value: 4 },
+      uFogFloor: { value: 0.16 },
+      uNear: { value: 0.5 },
+      uTime: { value: 0 },
+      uMotion: { value: 1 },
+      uDrift: { value: 0 },
+      uLineGain: { value: 1 },
+      uPixel: { value: 1 },
+      uView: { value: new Vector2(1, 1) },
+    },
+    ...ADD,
+  });
+}
+
 const HOME_DIRECTION = new Vector3(0.18, 0.32, 1).normalize();
 /** Home's small picture draws at most 30 frames a second (a little slack for the timer). */
 const PREVIEW_FRAME_MS = 1000 / 30 - 2;
@@ -311,66 +341,20 @@ export class Stage {
     this.dust.frustumCulled = false;
     this.cloud.add(this.dust);
 
-    this.lineMaterial = new ShaderMaterial({
-      vertexShader: LINE_VERTEX,
-      fragmentShader: LINE_FRAGMENT,
-      uniforms: {
-        uColor: { value: rgbColour("o-line") },
-        uTint: { value: 0.92 },
-        uDim: { value: 1 },
-        uFogNear: { value: 1 },
-        uFogFar: { value: 4 },
-        uFogFloor: { value: 0.16 },
-        uNear: { value: 0.5 },
-        uTime: { value: 0 },
-        uMotion: { value: 1 },
-        uFlow: { value: 0 },
-        uDrift: { value: 0 },
-        uLineGain: { value: 1 },
-        // CSS pixels wide; how much a long one fades in the middle; the least depth leaves of it
-        uWidth: { value: 1 },
-        uHollow: { value: 0.72 },
-        uKeep: { value: 0 },
-        uPixel: { value: 1 },
-        uView: { value: new Vector2(1, 1) },
-      },
-      ...ADD,
-    });
+    this.lineMaterial = linkMaterial({ colour: "o-line", tint: 0.92, flow: 0, width: 1, hollow: 0.72, keep: 0 });
     this.lines = new Mesh(new InstancedBufferGeometry(), this.lineMaterial);
     this.lines.frustumCulled = false;
     this.lines.visible = false;
     this.lines.renderOrder = 1;
     this.cloud.add(this.lines);
 
-    this.litMaterial = new ShaderMaterial({
-      vertexShader: LINE_VERTEX,
-      fragmentShader: LINE_FRAGMENT,
-      uniforms: {
-        uColor: { value: rgbColour("o2") },
-        uTint: { value: 0.75 },
-        uDim: { value: 1 },
-        uFogNear: { value: 1 },
-        uFogFar: { value: 4 },
-        uFogFloor: { value: 0.16 },
-        uNear: { value: 0.5 },
-        uTime: { value: 0 },
-        uMotion: { value: 1 },
-        uFlow: { value: 1 },
-        uDrift: { value: 0 },
-        uLineGain: { value: 1 },
-        // CSS pixels wide; how much a long one fades in the middle; the least depth leaves of it
-        uWidth: { value: 1.6 },
-        uHollow: { value: 0.6 },
-        uKeep: { value: 0.7 },
-        uPixel: { value: 1 },
-        uView: { value: new Vector2(1, 1) },
-      },
-      ...ADD,
-    });
+    this.litMaterial = linkMaterial({ colour: "o2", tint: 0.75, flow: 1, width: 1.6, hollow: 0.6, keep: 0.7 });
     this.lit = new Mesh(new InstancedBufferGeometry(), this.litMaterial);
     this.lit.frustumCulled = false;
     this.lit.visible = false;
-    this.lit.renderOrder = 2;
+    // after the discs: over the dimmed ones, under its own ends (see DISC_VERTEX)
+    this.lit.renderOrder = 6;
+    this.litMaterial.depthTest = true;
     this.cloud.add(this.lit);
 
     // the two ways a memory is drawn read the same numbers
@@ -451,7 +435,7 @@ export class Stage {
     markGeometry.setAttribute("aSeed", new BufferAttribute(new Float32Array(2), 1));
     this.marks = new Points(markGeometry, this.markMaterial);
     this.marks.frustumCulled = false;
-    this.marks.renderOrder = 6;
+    this.marks.renderOrder = 7;
     this.cloud.add(this.marks);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
@@ -1346,7 +1330,7 @@ export class Stage {
     const distance = this.camera.position.distanceTo(centre);
     this.depth = depthOf(distance, away, this.homeAt);
     // 0 in among a few memories, 1 with the whole cloud in view
-    const out = Math.min(Math.max((away / this.homeAt - 0.2) / 0.55, 0), 1);
+    const out = Math.min(Math.max((away / this.homeAt - 0.12) / 0.76, 0), 1);
     for (const material of [this.nodeMaterial, this.lineMaterial, this.litMaterial]) {
       material.uniforms.uFogNear.value = this.depth.near;
       material.uniforms.uFogFar.value = this.depth.far;
@@ -1370,10 +1354,12 @@ export class Stage {
     // it would only wash them out. It never breathes
     const ratio = this.renderer.getPixelRatio();
     const middle = centre.clone().project(this.camera);
-    const behind = middle.z > 1;
+    // it slides to the middle of the view on the way in: the cloud's own middle ends up beside or
+    // behind the camera there, and the ground went dark from one step to the next
+    const lean = (v: number) => (middle.z > 1 ? 0 : Math.min(1, Math.max(-1, v)) * out * out);
     (this.groundMaterial.uniforms.uMiddle.value as Vector2).set(
-      ((behind ? 0 : middle.x) * 0.5 + 0.5) * this.width * ratio,
-      ((behind ? 0 : middle.y) * 0.5 + 0.5) * this.height * ratio,
+      (lean(middle.x) * 0.5 + 0.5) * this.width * ratio,
+      (lean(middle.y) * 0.5 + 0.5) * this.height * ratio,
     );
     const unit = this.height / (2 * Math.tan((FOV * Math.PI) / 360) * Math.max(distance, this.homeAt * 0.45));
     this.groundMaterial.uniforms.uUnit.value = unit * ratio;
@@ -1565,8 +1551,10 @@ export class Stage {
     const best = this.bestRatio();
     let next = ratio;
     // at the lowest resolution and still slow (no GPU): a share of the links
-    if (this.fps.value < 20 && ratio <= 0.76) this.shareLinks(this.linkShare * 0.6);
-    else if (this.fps.value > 45 && this.linkShare < 1) this.shareLinks(this.linkShare / 0.7);
+    if (!this.preview) {
+      if (this.fps.value < 20 && ratio <= 0.76) this.shareLinks(this.linkShare * 0.6);
+      else if (this.fps.value > 45 && this.linkShare < 1) this.shareLinks(this.linkShare / 0.7);
+    }
     if (this.fps.value < 30 && ratio > 0.75) next = Math.max(0.75, ratio * 0.75);
     else if (this.fps.value > 55 && ratio < best) next = Math.min(best, ratio / 0.8);
     if (Math.abs(next - ratio) < 0.01) return;

@@ -63,8 +63,10 @@ Memory is the desktop's own engine, not a Swift copy: `memory-stage/page.ts` imp
 `apps/desktop/src/components/memory3d/stage.ts` (with `lib/graph.ts`, `graph3d.ts`, `clusters.ts`)
 and rolldown bundles it into one HTML file that a `WKWebView` loads. Swift fetches
 `/v1/memory/graph?limit=150` with the token and hands the JSON to the page (`window.gary.setGraph`);
-the page posts `ready` (with the legend's colours), `select` and `fail` back. After changing any
-of those sources, rebuild and commit the HTML:
+the page posts `ready` (with the legend's colours), `select` and `fail` back. The page keeps what
+it shows between the bar above and the legend or the open memory's sheet below (`cover()` in
+`page.ts` has their heights: change them with `MemoryScreen.swift`). After changing any of those
+sources, rebuild and commit the HTML:
 
 ```sh
 apps/ios/scripts/build-memory-stage.sh      # needs apps/desktop/node_modules

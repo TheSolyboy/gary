@@ -152,9 +152,9 @@ export function nodeLook(scene: Constellation, positions: Float32Array, now = Da
 }
 
 /** Side of the cells memories are counted in, in the cloud's own measure (its radius is 1). */
-const CROWD_CELL = 0.09;
+const CROWD_CELL = 0.12;
 /** This many in one place still shine in full. */
-const CROWD_FREE = 8;
+const CROWD_FREE = 6;
 
 /**
  * How much light each memory gives when the whole cloud is in view, 0..1: less where many lie in
@@ -230,12 +230,12 @@ export interface Depth {
  * they all shone through at full strength.
  */
 export function depthOf(centre: number, target: number, home: number): Depth {
-  const out = smooth(0.2, 0.7, target / Math.max(home, 0.01));
+  const out = smooth(0.14, 0.85, target / Math.max(home, 0.01));
   const mixed = (a: number, b: number) => a + (b - a) * out;
   return {
     near: Math.max(0.02, mixed(target * 1.2, centre - 0.55)),
     far: mixed(target * 2.5 + 0.12, centre + 1.25),
-    floor: mixed(0.05, 0.16),
+    floor: mixed(0.08, 0.16),
     lens: Math.min(0.6, Math.max(0.05, target * 0.45)),
   };
 }

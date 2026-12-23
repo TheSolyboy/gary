@@ -52,7 +52,7 @@ float lensLeft(float dist) { return smoothstep(uNear * 0.3, uNear, dist); }
 // it is a faint light again)
 float discness(float r, float dist) {
   // a whole bank from afar is light; its discs come as the camera goes in
-  return solidness(r) * (1.0 - uMany * smoothstep(0.35, 0.8, uOut)) * smoothstep(0.1, 0.4, depthLeft(dist)) * smoothstep(0.35, 0.9, lensLeft(dist));
+  return solidness(r) * (1.0 - uMany * smoothstep(0.15, 0.95, uOut)) * smoothstep(0.1, 0.4, depthLeft(dist)) * smoothstep(0.35, 0.9, lensLeft(dist));
 }
 `;
 
@@ -163,6 +163,9 @@ void main() {
   vHalf = vR + 2.0 * uPixel;
   gl_PointSize = a > 0.01 && aState < 2.5 ? vHalf * 2.0 : 0.0;
   gl_Position = a > 0.01 && aState < 2.5 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
+  // the open memory and its neighbours lie over the dimmed ones, and their links in between
+  // (LINE_VERTEX): a dimmed disc on a lit link looked like a stop on the way
+  if (aKin * uFocus > 0.5) gl_Position.z = (0.004 * gl_Position.z / gl_Position.w - 0.99) * gl_Position.w;
 }`;
 
 export const DISC_FRAGMENT = /* glsl */ `
@@ -209,6 +212,7 @@ uniform float uLineGain;
 uniform float uWidth;
 uniform float uPixel;
 uniform float uKeep;
+uniform float uFront;
 uniform vec2 uView;
 varying float vAlpha;
 varying float vT;
@@ -245,11 +249,13 @@ void main() {
   vSide = corner.y * reach;
   at.xy += vec2(-dir.y, dir.x) * vSide / (uView * 0.5) * at.w;
   float fog = 1.0 - smoothstep(uFogNear, uFogFar, dist);
-  float near = smoothstep(uNear * 0.2, uNear, dist);
+  // a link fades with the memory at its end when that is right at the camera, as the memory does
+  float near = smoothstep(uNear * 0.3, uNear, dist);
   float strength = corner.x < 0.5 ? aAlpha.x : aAlpha.y;
-  vAlpha = strength * uLineGain * max(mix(uFogFloor * 0.4, 1.0, fog * fog), uKeep) * mix(0.25, 1.0, near);
+  vAlpha = strength * uLineGain * max(mix(uFogFloor * 0.15, 1.0, fog * fog), uKeep) * near;
   vLong = smoothstep(140.0, 620.0, len / uPixel);
   vEnd = corner.x < 0.5 ? aFromColor : aToColor;
+  if (uFront > 0.5) at.z = -0.98 * at.w;
   gl_Position = at;
 }`;
 

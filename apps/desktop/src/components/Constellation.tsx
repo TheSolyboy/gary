@@ -12,7 +12,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
 import type { Memory } from "../lib/api";
 import { useThemeStamp } from "../lib/hooks";
-import { colour as token } from "../lib/theme";
+import { colour as token, luminance } from "../lib/theme";
 import {
   between,
   closest,
@@ -26,6 +26,7 @@ import {
   pan,
   strongest,
   toScreen,
+  typeColour,
   zoomAt,
   type Camera,
   type Constellation as Scene,
@@ -163,13 +164,15 @@ export const Constellation = forwardRef<
     const searching = matched !== null;
     let alpha = (16 + 22 * scene.density) / 255;
     if (searching) alpha *= 0.55;
-    ctx.globalCompositeOperation = "lighter";
+    // light that adds up on a dark ground; on a light one that would turn everything white
+    const light = luminance(token("bg")) > 0.4;
+    ctx.globalCompositeOperation = light ? "source-over" : "lighter";
     const lit = selected >= 0 ? (scene.neighbours[selected] ?? []) : [];
     const kin = new Set(selected >= 0 ? [selected, ...lit.map(({ other }) => other)] : []);
     // with a memory open the rest steps back
     if (kin.size) alpha *= 0.5;
     ctx.lineWidth = camera.zoom >= 2 ? 1.25 : 1;
-    ctx.strokeStyle = rgba(token("o-line"), alpha);
+    ctx.strokeStyle = light ? rgba(token("mut"), Math.min(1, alpha * 2.2)) : rgba(token("o-line"), alpha);
     ctx.beginPath();
     for (const [a, b] of picked.current.lines) {
       if (hidden.has(a) || hidden.has(b)) continue;
@@ -180,7 +183,7 @@ export const Constellation = forwardRef<
 
     // the selected memory's links light up
     if (lit.length && !hidden.has(selected)) {
-      ctx.strokeStyle = rgba(token("o2"), 0.55);
+      ctx.strokeStyle = rgba(token(light ? "o" : "o2"), 0.55);
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (const { other } of lit) {
@@ -221,7 +224,7 @@ export const Constellation = forwardRef<
       const r = dotRadius(share, scene.density, camera.zoom) * (searching ? 3.4 : 2.9);
       if (!visible(points[i], r)) continue;
       const strength = (0.45 + 0.55 * share) * (0.65 + 0.35 * scene.density);
-      ctx.globalAlpha = Math.min(strength * (searching ? 1.25 : 1), 1) * (kin.size && !kin.has(i) ? 0.3 : 1);
+      ctx.globalAlpha = Math.min(strength * (searching ? 1.25 : 1), 1) * (kin.size && !kin.has(i) ? 0.3 : 1) * (light ? 0.5 : 1);
       const sprite = glowOf(colourOf[i]);
       ctx.drawImage(sprite, points[i][0] - r, points[i][1] - r, r * 2, r * 2);
     }
@@ -241,11 +244,14 @@ export const Constellation = forwardRef<
           r *= 0.8;
         }
       }
-      if (kin.size && !kin.has(i)) colour = mix(token("bg"), colour, 0.35);
+      // what the open memory is linked to shows its type in full, however old it is
+      if (kin.has(i)) colour = mix(colour, typeColour(scene.graph.nodes[i].fact_type), 0.55);
       if (i === s.hover && i !== selected) r *= 1.35;
       if (!visible(points[i], r + 2)) continue;
+      const back = kin.size > 0 && !kin.has(i);
+      ctx.globalAlpha = back ? 0.35 : 1;
       // a hair of the ground round it: links stop short of it and dots that touch stay apart
-      if (r >= 3) {
+      if (r >= 3 && !back) {
         ctx.fillStyle = rgba(token("bg"), 0.9);
         ctx.beginPath();
         ctx.arc(points[i][0], points[i][1], r + 1.25, 0, Math.PI * 2);
@@ -256,6 +262,7 @@ export const Constellation = forwardRef<
       ctx.arc(points[i][0], points[i][1], r, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.globalAlpha = 1;
 
     // rings: the selected memory, and a faint one on the hovered
     for (const [i, ringAlpha, gap] of [

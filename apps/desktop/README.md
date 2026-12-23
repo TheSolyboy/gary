@@ -30,21 +30,23 @@ the window, not by the device.
 - **Skills**: the installed skills grouped by category, with a filter, and each `SKILL.md`
   rendered with its front matter and files. Read only.
 - **Memory**: the bank in 3D (three.js, loaded only when Memory opens): a force layout of the
-  memories and their links as a round nebula on a dark warm background with depth fog, orange
-  lights that grow bigger and brighter with their links, a soft additive glow, and thin warm
-  links. It is alive: the lights breathe in a slow wave out from the middle, sparks of light run
-  along links now and then (more along the open memory's links), the newest memories beat
-  brighter, and the cloud turns slowly until you touch it. Drag (one finger) turns it, the wheel
-  or a pinch zooms, a right-drag or two fingers move it; the arrows turn it, `+`/`-` zoom, `0`
-  or the reset button brings back the whole cloud, and `F` shows how many frames a second it
+  memories and their links as a cloud on a dark warm ground with depth. From afar it is light;
+  closer the memories are crisp dots in their type's colour with links between them, and the
+  nearest have their first words beside them (docs/design/STYLE.md, "The memory picture"). Each
+  memory floats a little, sparks of light run along links now and then (more along the open
+  memory's), and the cloud turns slowly until you touch it. Drag (one finger) turns it, the wheel
+  or a pinch zooms towards what is under it, a right-drag or two fingers move it; the arrows turn
+  it, `+`/`-` zoom, `0` or the reset button brings back the whole cloud, and `F` shows how many
+  frames a second it
   draws. With "reduce motion" set in the system there
-  is no breathing, no sparks and no turning, and nothing is drawn while the picture is still.
+  is no floating, no sparks and no turning, and nothing is drawn while the picture is still.
   Drawing stops while the window or tab is hidden. One draw call per layer (all memories are one
   buffer drawn by a shader), so 2000 memories stay usable, and when it draws under 30 frames a
-  second (a slow GPU, or WebGL on the CPU) it draws fewer pixels until it is smooth again. Where WebGL is missing (some
+  second (a slow GPU, or WebGL on the CPU) it draws fewer pixels, then fewer links, until it is
+  smooth again. `npm run build:demo && npm run e2e:memory` tries it with made-up data. Where WebGL is missing (some
   WebKitGTK setups turn it off) the screen shows the flat map instead (the canvas constellation
   in the look of the terminal's `/memory-view`), with a note; the **2D**/**3D** button switches
-  by choice and is remembered. Hovering shows a tooltip and a click opens the memory, and the
+  by choice and is remembered. Hovering shows a tooltip and a click on a dot or its words opens the memory, and the
   camera flies to it, in a panel with its text, type, date, entities, tags and
   links by type (click a link to go there). Search lights up the matches across the whole bank
   and lists them; filters by type and by session (the chat opened last, or **Show in Memory**

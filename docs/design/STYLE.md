@@ -145,6 +145,27 @@ hold bar, sweeps). They never play while Motion is still. A new animation of tha
 behind the same switch (`bigMotionOn()` in the apps' `lib/motion.ts`, `garyBigMotion` on the
 phone).
 
+## The memory picture
+
+Memory's cloud (`components/memory3d/`, the flat map in `Constellation.tsx`, and the same engine on
+the iPhone) has one rule: **from afar it is light, close in it is something to read.**
+
+- A memory is a small light until it has a size on the screen; then it is a crisp disc in its
+  type's colour. It never swells into a blurred ball: past a few pixels it grows with the square
+  root of the zoom (`coreRadius` in `lib/graph3d.ts`), so what a closer look buys is room.
+- Depth follows the zoom (`depthOf`): only what is about as near as the thing looked at is bright.
+  What steps back goes towards the ground behind it, never to black.
+- Words come beside the nearest memories (`lib/memoryLabels.ts`): the interface font, two lines, a
+  touch of the dot's own colour, an outline of the ground. No box, no overlap, clear of dots, lit
+  links and controls; one that does not fit is left out. The whole of a large bank has none.
+- Links have a width (about a CSS pixel), take the colours of the memories at their ends, and are
+  faint in the middle when long. The open memory's leave it in orange.
+- The open memory has one thin light ring. It and its neighbours stand in the part of the picture
+  no panel or sheet covers.
+- The light behind it is one smooth, faint glow with a fine grain, not dithered pixels: the dots
+  are memories, and a pixel beside them would pass for one.
+- The zoom goes to the memory under the pointer and glides; the way out ends at the whole cloud.
+
 ## Themes
 
 A theme ([docs/themes.md](../themes.md)) is data: twelve colours, fonts from a fixed list, the

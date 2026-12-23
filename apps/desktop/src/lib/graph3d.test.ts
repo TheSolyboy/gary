@@ -307,7 +307,7 @@ describe("what a closer look does", () => {
     expect(visibility(outside, 3.6)).toBeLessThan(0.35);
     const inside = depthOf(0.4, 0.4, 2.6);
     expect(visibility(inside, 0.4)).toBeGreaterThan(0.95);
-    expect(visibility(inside, 1.3)).toBeLessThan(0.08);
+    expect(visibility(inside, 1.3)).toBeLessThan(0.1);
     // right at the lens it goes away instead of filling the picture
     expect(visibility(inside, 0.03)).toBeLessThan(0.05);
   });

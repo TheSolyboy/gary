@@ -8,8 +8,10 @@
 import type { Memory } from "../../lib/api";
 import { colour, hexOf, luminance, mixRgb } from "../../lib/theme";
 import {
+  LABEL_GAP,
   labelRect,
   labelText,
+  leader,
   mostLabels,
   placeLabels,
   type LabelRoom,
@@ -33,10 +35,13 @@ export interface Candidate {
 
 interface Item {
   element: HTMLDivElement;
+  /** The thin line back to the dot, for words that stand further out. */
+  line: HTMLElement;
   index: number;
   width: number;
   height: number;
   side: Side;
+  gap: number;
   main: boolean;
   shown: boolean;
   rect: Rect | null;
@@ -48,7 +53,7 @@ const TRIED = 40;
 export class LabelLayer {
   readonly element: HTMLDivElement;
   private readonly items = new Map<number, Item>();
-  private readonly pool: HTMLDivElement[] = [];
+  private readonly pool: { element: HTMLDivElement; line: HTMLElement }[] = [];
   private ink: [number, number, number] = [255, 255, 255];
 
   /** `ground`: the colour behind the picture (the 3D view's own night, or the page's). */
@@ -99,15 +104,16 @@ export class LabelLayer {
         item.width = item.element.offsetWidth;
         item.height = item.element.offsetHeight;
       }
-      return { ...c, score: this.rank(c), width: item.width, height: item.height, side: item.shown ? item.side : undefined, text: item.element.textContent ?? "" };
+      return { ...c, score: this.rank(c), width: item.width, height: item.height, side: item.shown ? item.side : undefined, gap: item.gap, text: item.element.textContent ?? "" };
     });
-    const placed = new Map(placeLabels(wishes, room, most).map((p) => [p.index, p.side]));
+    const placed = new Map(placeLabels(wishes, room, most).map((p) => [p.index, p]));
     const at = new Map(best.map((c) => [c.index, c]));
     for (const [index, item] of [...this.items]) {
-      const side = placed.get(index);
+      const spot = placed.get(index);
       const c = at.get(index);
-      if (side && c) {
-        item.side = side;
+      if (spot && c) {
+        item.side = spot.side;
+        item.gap = spot.gap;
         item.shown = true;
         item.element.style.opacity = (0.45 + 0.55 * Math.min(1, c.visible)).toFixed(2);
         this.put(item, c.x, c.y, c.r);
@@ -115,8 +121,7 @@ export class LabelLayer {
         // fading out; its element is used again once it is no candidate and has had time to fade
         if (!item.shown && !c) this.drop(index, item);
         item.shown = false;
-        item.rect = null;
-        item.element.style.opacity = "0";
+        this.hide(item);
       }
     }
   }
@@ -126,10 +131,7 @@ export class LabelLayer {
     for (const item of this.items.values()) {
       const at = place(item.index);
       if (at) this.put(item, at.x, at.y, at.r);
-      else {
-        item.element.style.opacity = "0";
-        item.rect = null;
-      }
+      else this.hide(item);
     }
   }
 
@@ -142,8 +144,7 @@ export class LabelLayer {
     for (const [index, item] of [...this.items]) {
       if (!item.shown) this.drop(index, item);
       item.shown = false;
-      item.rect = null;
-      item.element.style.opacity = "0";
+      this.hide(item);
     }
   }
 
@@ -173,11 +174,12 @@ export class LabelLayer {
   private ready(c: Candidate, node: Memory | undefined) {
     let item = this.items.get(c.index);
     if (!item) {
-      const element = this.pool.pop() ?? document.createElement("div");
+      const { element, line } = this.pool.pop() ?? { element: document.createElement("div"), line: document.createElement("i") };
       element.className = "mlab";
-      element.style.opacity = "0";
-      if (!element.isConnected) this.element.append(element);
-      item = { element, index: c.index, width: 0, height: 0, side: "right", main: false, shown: false, rect: null };
+      line.className = "mlab-line";
+      element.style.opacity = line.style.opacity = "0";
+      if (!element.isConnected) this.element.append(line, element);
+      item = { element, line, index: c.index, width: 0, height: 0, side: "right", gap: LABEL_GAP, main: false, shown: false, rect: null };
       element.textContent = node ? labelText(node) : "";
       this.paint(item, c);
       this.items.set(c.index, item);
@@ -190,6 +192,11 @@ export class LabelLayer {
       item.element.textContent = node ? labelText(node, main ? 92 : undefined) : "";
       item.width = item.height = 0;
     }
+  }
+
+  private hide(item: Item) {
+    item.rect = null;
+    item.element.style.opacity = item.line.style.opacity = "0";
   }
 
   private paint(item: Item, c: Candidate) {
@@ -206,18 +213,24 @@ export class LabelLayer {
   }
 
   private put(item: Item, x: number, y: number, r: number) {
-    const rect = labelRect(x, y, r, item.width, item.height, item.side);
+    const rect = labelRect(x, y, r, item.width, item.height, item.side, item.gap);
     item.rect = item.shown ? rect : null;
     item.element.dataset.side = item.side;
     // on whole screen pixels: letters between them are soft and stand unevenly
     const dpr = window.devicePixelRatio || 1;
     const snap = (v: number) => Math.round(v * dpr) / dpr;
     item.element.style.transform = `translate(${snap(rect.left)}px, ${snap(rect.top)}px)`;
+    const line = item.shown ? leader(x, y, r, rect, item.gap) : null;
+    item.line.style.opacity = line ? "0.5" : "0";
+    if (!line) return;
+    const [x1, y1, x2, y2] = line;
+    item.line.style.width = `${Math.hypot(x2 - x1, y2 - y1).toFixed(1)}px`;
+    item.line.style.transform = `translate(${x1.toFixed(2)}px, ${y1.toFixed(2)}px) rotate(${Math.atan2(y2 - y1, x2 - x1).toFixed(4)}rad)`;
   }
 
   private drop(index: number, item: Item) {
     this.items.delete(index);
-    item.element.style.opacity = "0";
-    this.pool.push(item.element);
+    this.hide(item);
+    this.pool.push(item);
   }
 }

@@ -14,7 +14,7 @@ const wish = (index: number, x: number, y: number, more: Partial<LabelWish> = {}
   ...more,
 });
 const room = (more = {}) => ({ view: VIEW, taken: [], dots: [], ...more });
-const boxOf = (w: LabelWish, side: Parameters<typeof labelRect>[5]) => labelRect(w.x, w.y, w.r, w.width, w.height, side);
+const boxOf = (w: LabelWish, side: Parameters<typeof labelRect>[5], gap: number) => labelRect(w.x, w.y, w.r, w.width, w.height, side, gap);
 const apart = (a: Rect, b: Rect) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
 
 describe("labelText", () => {
@@ -33,8 +33,8 @@ describe("labelText", () => {
 
 describe("placeLabels", () => {
   it("puts words to the right, and to the left where the right is full", () => {
-    expect(placeLabels([wish(0, 100, 100)], room(), 9)).toEqual([{ index: 0, side: "right" }]);
-    expect(placeLabels([wish(0, 780, 100)], room(), 9)).toEqual([{ index: 0, side: "left" }]);
+    expect(placeLabels([wish(0, 100, 100)], room(), 9)).toEqual([{ index: 0, side: "right", gap: 7 }]);
+    expect(placeLabels([wish(0, 780, 100)], room(), 9)).toEqual([{ index: 0, side: "left", gap: 7 }]);
   });
   it("never lets words overlap, cover a dot, or lie under what is over the picture", () => {
     const wishes = Array.from({ length: 60 }, (_, i) => wish(i, 60 + (i % 10) * 70, 60 + Math.floor(i / 10) * 80, { score: 60 - i }));
@@ -42,7 +42,7 @@ describe("placeLabels", () => {
     const dots = wishes.map(({ index, x, y, r }) => ({ index, x, y, r }));
     const placed = placeLabels(wishes, room({ taken, dots }), 60);
     expect(placed.length).toBeGreaterThan(3);
-    const boxes = placed.map((p) => ({ index: p.index, box: boxOf(wishes[p.index], p.side) }));
+    const boxes = placed.map((p) => ({ index: p.index, box: boxOf(wishes[p.index], p.side, p.gap) }));
     boxes.forEach(({ index, box }, k) => {
       for (const other of boxes.slice(k + 1)) expect(apart(box, other.box)).toBe(true);
       expect(apart(box, taken[0])).toBe(true);
@@ -51,6 +51,13 @@ describe("placeLabels", () => {
         expect(apart(box, { left: d.x - d.r, right: d.x + d.r, top: d.y - d.r, bottom: d.y + d.r })).toBe(true);
       }
     });
+  });
+  it("stands further out, with room for a line back, when the dot is in the middle of its topic", () => {
+    const ring = Array.from({ length: 8 }, (_, i) => ({
+      index: i + 1, x: 400 + 24 * Math.cos((i * Math.PI) / 4 + Math.PI / 8), y: 300 + 24 * Math.sin((i * Math.PI) / 4 + Math.PI / 8), r: 4,
+    }));
+    const [spot] = placeLabels([wish(0, 400, 300)], room({ dots: ring }), 9);
+    expect(spot.gap).toBeGreaterThan(7);
   });
   it("serves the best first, at most as many as asked, and says nothing twice", () => {
     const wishes = [wish(0, 100, 100), wish(1, 100, 300, { score: 9 }), wish(2, 400, 300, { score: 5 })];

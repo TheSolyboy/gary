@@ -81,6 +81,15 @@ html, body {
   transition: opacity 0.22s ease;
   text-wrap: balance;
 }
+.mlab-line {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 1px;
+  background: var(--lab-soft);
+  transform-origin: 0 50%;
+  transition: opacity 0.22s ease;
+}
 .mlab.on {
   max-width: 230px;
   -webkit-line-clamp: 3;
@@ -100,7 +109,7 @@ html, body {
 .mlab[data-side="below"] {
   text-align: center;
 }
-.mlabels.still .mlab {
+.mlabels.still :is(.mlab, .mlab-line) {
   transition: none;
 }
 </style>
