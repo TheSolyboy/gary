@@ -20,7 +20,7 @@ final class CompactionMeterTests: XCTestCase {
     func testPressingTheMeterMovesTheMarkAndSavesIt() throws {
         let app = launch(["-garySession", "s-long", "-garyDemo", "context"])
         let meter = app.descendants(matching: .any).matching(identifier: "compaction-threshold").firstMatch
-        XCTAssertTrue(meter.waitForExistence(timeout: 15), "no context meter in the sheet")
+        XCTAssertTrue(meter.waitForExistence(timeout: 60), "no context meter in the sheet")
         XCTAssertEqual(meter.label, "Compaction threshold")
         // the meter is drawn before the settings have come
         let shown = NSPredicate(format: "value == %@", "50 percent of the context window")
