@@ -101,6 +101,22 @@ def test_signing_in_from_an_app(grok, api):
     assert not out["signed_in"] and api.get("/v1/usage").json()["grok_plan"] is None
 
 
+def test_gary_without_the_command_is_as_before(grok, api, monkeypatch):
+    (grok.grok / "auth.json").unlink()
+    monkeypatch.setattr(grok_cli, "find", lambda config=None: None)
+    monkeypatch.setattr(grok_cli.GrokProcess, "start", None)  # starting one would fail loudly
+    state = api.get("/v1/grok").json()
+    assert not (state["installed"] or state["signed_in"] or state["enabled"])
+    assert "x.ai/cli/install.sh" in state["install"]
+    assert api.get("/v1/usage").json()["grok_plan"] is None
+    models = api.get("/v1/models").json()["providers"]
+    assert [group["name"] for group in models] == ["claude"]
+    assert "grok" not in (grok.path / "config.toml").read_text()
+    api.post("/v1/grok/login")
+    failed = until(lambda: (s := api.get("/v1/grok").json())["login"]["state"] == "failed" and s)
+    assert "Install it with" in failed["login"]["error"]
+
+
 def test_a_failed_sign_in_says_so_without_the_commands_words(grok, api):
     (grok.grok / "auth.json").unlink()
     grok.play(login="no")

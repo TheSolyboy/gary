@@ -48,6 +48,19 @@ xAI documents for [scripts, bots and other apps](https://docs.x.ai/build/overvie
 the machine Gary runs on (`curl -fsSL https://x.ai/cli/install.sh | bash`), then sign in with a
 code in Settings > Providers or with `gary login grok`. The sign-in is Gary's own, in `grok/` in the
 Gary home (never `~/.grok`), and only the command itself reads it. `gary logout grok` forgets it.
+It is off until you sign in, and Gary needs nothing from xAI while it is off.
+
+Before you use it:
+
+- **Plans:** xAI names SuperGrok and X Premium+ for the `grok` command. Whether plain X Premium is
+  enough is not confirmed. The usage comes from the plan's own weekly pool, shared with Grok's apps.
+- **Terms:** xAI documents the command for use from other programs, but its
+  [terms](https://spacexsi.com/legal/terms-of-service) and
+  [acceptable use policy](https://spacexsi.com/legal/acceptable-use-policy) do not mention Gary, and
+  the policy forbids unauthorized automated access. Read them and decide for yourself: it is your
+  account.
+- **Not tried with a real account yet:** it is tested with the real command (1.0.116) against a
+  stand-in for xAI's servers. It leans on parts of the command that xAI may change.
 
 ```toml
 [providers.grok]

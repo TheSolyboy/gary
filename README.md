@@ -14,9 +14,10 @@
 
 > [!WARNING]
 > **Gary is in beta.** It is used every day, but by few people so far, so expect rough edges and
-> the odd bug. Not yet tried outside our own setup: the ChatGPT sign-in, the Windows and macOS
-> builds, and the Telegram and Discord channels. Please [open an issue](https://github.com/TheSolyboy/gary/issues)
-> when something breaks.
+> the odd bug. The Grok sign-in has not been tried with a real account yet
+> ([what it needs](docs/config.md#setup)). Not yet tried outside our own setup: the ChatGPT
+> sign-in, the Windows and macOS builds, and the Telegram and Discord channels. Please
+> [open an issue](https://github.com/TheSolyboy/gary/issues) when something breaks.
 
 Gary is a personal AI agent. It runs as one small process on your own machine, keeps its own
 long-term memory, runs jobs while you sleep, and asks before it does anything it can't take back.
