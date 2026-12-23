@@ -644,6 +644,7 @@ async def test_reading_the_bank_never_writes_or_starts_anything(config, state): 
 
     memory = MemoryManager(config)
     try:
+        assert memory.service is not None and memory.client is not None
         assert await memory.service.ensure_running(30)
         await memory.client.retain("Atlas runs Ubuntu.", tags=["session:s1"])
         before = read_state(state)

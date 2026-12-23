@@ -81,6 +81,7 @@ async def wait_until(check, seconds: float = 15.0) -> bool:
 @pytest.fixture
 async def manager(config: Config):
     memory = MemoryManager(config)
+    assert memory.service is not None
     assert await memory.service.ensure_running(30)
     yield memory
     await memory.aclose()
@@ -292,6 +293,7 @@ def test_install_creates_the_environment_and_installs_the_package(config, home, 
 
 
 async def test_recall_for_a_turn(manager: MemoryManager):
+    assert manager.client is not None
     await manager.client.retain("Alex foretrekker korte svar på norsk.")
     await manager.client.retain("Backup av serveren går klokka tre om natta.")
 
@@ -349,6 +351,7 @@ async def test_recall_that_is_too_slow_is_dropped_at_the_deadline(config):
     )
     memory = MemoryManager(quick)
     try:
+        assert memory.service is not None
         assert await memory.service.ensure_running(30)
         started = time.monotonic()
         late = await memory.recall_for_turn("en treg forespørsel")  # the stand-in sleeps 2 s
@@ -370,6 +373,7 @@ async def test_the_first_message_waits_longer_than_later_ones(config):
     )
     memory = MemoryManager(patient)
     try:
+        assert memory.service is not None and memory.client is not None
         assert await memory.service.ensure_running(30)
         await memory.client.retain("En treg forespørsel om backup av serveren.")
         first = await memory.recall_for_turn("en treg forespørsel", session_id="s1", first=True)
@@ -390,6 +394,7 @@ async def test_a_late_search_falls_back_to_the_previous_one_and_serves_the_next_
     )
     memory = MemoryManager(quick)
     try:
+        assert memory.service is not None and memory.client is not None
         assert await memory.service.ensure_running(30)
         await memory.client.retain("Backup av serveren går klokka tre om natta.")
         await memory.client.retain("Treg disk på NAS-en er byttet.")
@@ -415,6 +420,7 @@ async def test_a_late_search_falls_back_to_the_previous_one_and_serves_the_next_
 
 
 async def test_memories_already_in_the_session_are_not_added_again(manager: MemoryManager):
+    assert manager.client is not None
     await manager.client.retain("Backup av serveren går klokka tre om natta.")
     once = await manager.recall_for_turn("backup av serveren", session_id="s9", first=True)
     again = await manager.recall_for_turn("backup av serveren", session_id="s9", first=False)
@@ -430,6 +436,7 @@ async def test_recall_while_hindsight_is_down_answers_at_once_and_starts_it(conf
         # Linux refuses the connection at once; Windows takes so long that the deadline wins.
         assert down.outcome in (DOWN, TIMEOUT) and time.monotonic() - started < 2.5
         assert down.block is None
+        assert memory.service is not None
         assert await wait_until(memory.service.healthy), "it should be starting in the background"
     finally:
         await memory.aclose()
@@ -476,6 +483,7 @@ async def test_a_turn_never_waits_longer_than_the_deadline_for_memory(config, st
     )
     memory = MemoryManager(quick)
     try:
+        assert memory.service is not None
         assert await memory.service.ensure_running(30)
         provider = FakeProvider([text_turn("Svar uten minne.")])
         agent = make_agent(quick, store, provider)
@@ -616,6 +624,7 @@ async def test_runtime_registers_memory_when_it_is_installed(config):
         assert (
             runtime.agent.memory is runtime.memory and runtime.unattended.memory is runtime.memory
         )
+        assert runtime.memory is not None and runtime.memory.service is not None
         assert await wait_until(runtime.memory.service.healthy)  # warmed up in the background
     finally:
         await runtime.aclose()
@@ -785,6 +794,7 @@ async def test_only_a_turn_appends_to_the_session_document(config, ctx, state, m
     memory = MemoryManager(config)
     ctx.session_id = "s1"
     retain = next(t for t in memory.gary_tools() if t.name == "memory_retain")
+    assert memory.client is not None
     close = AsyncMock(wraps=memory.client.aclose)
     monkeypatch.setattr(memory.client, "aclose", close)
     try:
