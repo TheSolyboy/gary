@@ -10,9 +10,21 @@ name: CarPlay
 on:
   push:
     branches: [main, dec/carplay]
-    paths: ["apps/ios/Gary/Car/**", "apps/ios/carplay.yml", "apps/ios/ci/carplay.py", ".github/workflows/carplay.yml"]
+    paths:
+      - "apps/ios/Gary/Car/**"
+      - "apps/ios/GaryKit/Sources/GaryKit/*Voice*"
+      - "apps/ios/GaryTests/Car*"
+      - "apps/ios/*.yml"
+      - "apps/ios/ci/carplay.py"
+      - ".github/workflows/carplay.yml"
   pull_request:
-    paths: ["apps/ios/Gary/Car/**", "apps/ios/carplay.yml", "apps/ios/ci/carplay.py", ".github/workflows/carplay.yml"]
+    paths:
+      - "apps/ios/Gary/Car/**"
+      - "apps/ios/GaryKit/Sources/GaryKit/*Voice*"
+      - "apps/ios/GaryTests/Car*"
+      - "apps/ios/*.yml"
+      - "apps/ios/ci/carplay.py"
+      - ".github/workflows/carplay.yml"
   workflow_dispatch:
 
 permissions:
