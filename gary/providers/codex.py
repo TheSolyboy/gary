@@ -34,6 +34,7 @@ from gary.providers.base import (
     Usage,
     parse_retry_after,
 )
+from gary.providers.callids import with_call_ids
 from gary.strings import t
 
 # Gary's effort levels as the Responses API names them.
@@ -43,7 +44,7 @@ EFFORT = {"low": "low", "medium": "medium", "high": "high", "xhigh": "high", "ma
 def to_input(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The neutral conversation as Responses input items."""
     items: list[dict[str, Any]] = []
-    for message in messages:
+    for message in with_call_ids(messages):
         blocks = message["content"]
         if message["role"] == "assistant":
             text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")

@@ -26,6 +26,7 @@ from gary.providers.base import (
     Usage,
     parse_retry_after,
 )
+from gary.providers.callids import with_call_ids
 from gary.strings import t
 
 _FINISH = {
@@ -180,6 +181,9 @@ class OpenAICompatProvider:
         max_tokens: int,
         effort: str | None = None,
     ) -> AsyncIterator[StreamEvent]:
+        if "api.openai.com" in (self._config.base_url or ""):
+            # OpenAI's own limit. Others get their ids back as they wrote them: Kimi asks for that.
+            messages = with_call_ids(messages, 40)
         body: dict[str, Any] = {
             "model": model,
             "messages": to_openai_messages(

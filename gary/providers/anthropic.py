@@ -25,6 +25,7 @@ from gary.providers.base import (
     Usage,
     parse_retry_after,
 )
+from gary.providers.callids import with_call_ids
 from gary.strings import t
 from gary.subscription import (
     OAUTH_BETAS,
@@ -150,7 +151,7 @@ class AnthropicProvider:
         import anthropic
 
         client = await self._client_for_request()
-        messages = _without_reasoning(messages)
+        messages = with_call_ids(_without_reasoning(messages))
 
         wire_tools = [{**tool, "eager_input_streaming": True} for tool in tools] if tools else []
         wire_system: Any = system
