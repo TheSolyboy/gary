@@ -809,7 +809,7 @@ async def test_only_a_turn_appends_to_the_session_document(config, ctx, state, m
     ]
 
 
-async def test_save_receipts_and_missing_operations(config):
+async def test_save_receipts_and_missing_operations(config, monkeypatch):
     # The engine can accept a save without an operation, or retire the operation before
     # Gary asks. Both count as saved. Only an explicit failure or cancellation fails it.
     polls = []
@@ -825,6 +825,7 @@ async def test_save_receipts_and_missing_operations(config):
         return httpx2.Response(404 if operation == "gone" else 200, json={"status": operation})
 
     memory = MemoryManager(config, transport=httpx2.MockTransport(reply))
+    monkeypatch.setattr(memory.service, "ensure_running", AsyncMock(return_value=True))
     events = []
     memory.on_saved = lambda session, event: events.append((session, event))
     expected = {
@@ -856,6 +857,41 @@ async def test_save_receipts_and_missing_operations(config):
             }
     finally:
         await memory.aclose()
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+async def test_closing_preserves_a_confirmed_save_even_if_its_preview_is_late(
+    config, monkeypatch, confirmed
+):
+    monkeypatch.setattr("gary.memory.hindsight.POLL_SECONDS", 0)
+    waiting = asyncio.Event()
+    submitted = False
+
+    async def reply(request: httpx2.Request) -> httpx2.Response:
+        nonlocal submitted
+        if request.method == "POST":
+            submitted = True
+            return httpx2.Response(200, json={"operation_id": "one"})
+        if not submitted:
+            return httpx2.Response(200, json={"items": []})
+        if confirmed and request.url.path.endswith("/operations/one"):
+            return httpx2.Response(200, json={"status": "completed"})
+        # Still waiting for the operation, or already fetching the preview.
+        waiting.set()
+        return await asyncio.Future()
+
+    memory = MemoryManager(config, transport=httpx2.MockTransport(reply))
+    monkeypatch.setattr(memory.service, "ensure_running", AsyncMock(return_value=True))
+    events = []
+    memory.on_saved = lambda session, event: events.append(event)
+    try:
+        memory.retain_turn("s1", "Question", "Answer")
+        await asyncio.wait_for(waiting.wait(), 10)
+    finally:
+        await memory.aclose()
+    assert memory.save_state("s1")["saving"] == 0
+    saved = {"bank": "gary", "outcome": "saved", "saves": 1, "memories": []}
+    assert events == ([saved] if confirmed else [])
 
 
 def test_is_engine_on_port():

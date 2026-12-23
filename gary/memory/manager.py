@@ -214,22 +214,28 @@ class MemoryManager:
             raise
         self._follow(session_id, receipt)
 
-    def _follow(self, session_id: str, receipt: SaveReceipt | PendingSave) -> None:
-        if isinstance(receipt, SaveReceipt):
-            self._finish_save(session_id, receipt)
+    def _follow(self, session_id: str, accepted: SaveReceipt | PendingSave) -> None:
+        if isinstance(accepted, SaveReceipt):
+            self._finish_save(session_id, accepted)
             return
-        watch = asyncio.create_task(self._watch_save(session_id, receipt))
-        self._watching.add(watch)
-        watch.add_done_callback(self._watching.discard)
-
-    async def _watch_save(self, session_id: str, wait: PendingSave) -> None:
         receipt = SaveReceipt("unknown")
-        try:
-            receipt = await wait()
-        except (MemoryProviderError, TimeoutError):
-            pass  # losing touch after submission does not mean the save failed
-        finally:
+
+        async def watch() -> None:
+            nonlocal receipt
+            # Losing touch after submission does not mean the save failed.
+            with contextlib.suppress(MemoryProviderError, TimeoutError):
+                receipt = await accepted.wait()
+                if receipt.outcome == SAVED and accepted.preview is not None:
+                    receipt = SaveReceipt("saved", tuple(await accepted.preview()))
+
+        def finished(task: asyncio.Task[None]) -> None:
+            # Runs even when shutdown cancels the task before it starts.
+            self._watching.discard(task)
             self._finish_save(session_id, receipt)
+
+        task = asyncio.create_task(watch())
+        self._watching.add(task)
+        task.add_done_callback(finished)
 
     async def drain(self, seconds: float = DRAIN_SECONDS) -> None:
         """Give turns that are being saved a moment to get through, for example at exit."""

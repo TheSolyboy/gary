@@ -79,9 +79,16 @@ class SaveReceipt:
     memories: tuple[Memory, ...] = ()
 
 
-# A provider that accepts work in the background returns a way to wait for the receipt.
-# Gary follows it separately so another turn can be submitted in the meantime.
-type PendingSave = Callable[[], Awaitable[SaveReceipt]]
+@dataclass(frozen=True)
+class PendingSave:
+    """Gary waits separately so the next turn can be submitted in the meantime.
+
+    Some engines need another request for the new facts. Losing that preview must
+    never undo a confirmed receipt.
+    """
+
+    wait: Callable[[], Awaitable[SaveReceipt]]
+    preview: Callable[[], Awaitable[list[Memory]]] | None = None
 
 
 @dataclass(frozen=True)

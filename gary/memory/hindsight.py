@@ -85,11 +85,12 @@ class HindsightProvider:
         operation = accepted.get("operation_id") if isinstance(accepted, dict) else None
         if not operation:
             return SaveReceipt("saved")
-        return partial(self._watch_save, session_id, str(operation), before)
+        return PendingSave(
+            partial(self._watch_save, str(operation)),
+            partial(self._new_memories, session_id, before) if session_id else None,
+        )
 
-    async def _watch_save(
-        self, session_id: str | None, operation: str, before: dict[str, str] | None
-    ) -> SaveReceipt:
+    async def _watch_save(self, operation: str) -> SaveReceipt:
         deadline = time.monotonic() + WATCH_SECONDS
         while time.monotonic() < deadline:
             await asyncio.sleep(POLL_SECONDS)
@@ -103,8 +104,7 @@ class HindsightProvider:
             if status in OPERATION_DONE:
                 if status in ("failed", "cancelled"):
                     return SaveReceipt("failed")
-                found = await self._new_memories(session_id, before) if session_id else []
-                return SaveReceipt("saved", tuple(found))
+                return SaveReceipt("saved")
         return SaveReceipt("unknown")
 
     async def _session_ids(self, session_id: str) -> dict[str, str] | None:
