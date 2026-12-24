@@ -48,11 +48,13 @@ float depthLeft(float dist) {
 }
 // memories that come very close to the camera fade away instead of filling the screen
 float lensLeft(float dist) { return smoothstep(uNear * 0.3, uNear, dist); }
+// how far its size has left perspective behind. A whole bank from afar is light; its discs come as
+// the camera goes in
+float sized(float r) { return solidness(r) * (1.0 - uMany * smoothstep(0.15, 0.95, uOut)); }
 // how much of a disc it is: large enough, and not so far back that it would be a dark spot (there
 // it is a faint light again)
 float discness(float r, float dist) {
-  // a whole bank from afar is light; its discs come as the camera goes in
-  return solidness(r) * (1.0 - uMany * smoothstep(0.15, 0.95, uOut)) * smoothstep(0.1, 0.4, depthLeft(dist)) * smoothstep(0.35, 0.9, lensLeft(dist));
+  return sized(r) * smoothstep(0.1, 0.4, depthLeft(dist)) * smoothstep(0.35, 0.9, lensLeft(dist));
 }
 `;
 
@@ -90,7 +92,9 @@ void main() {
   float raw = aSize * grown() * uScale / max(dist, 0.03);
   float core = coreRadius(raw);
   float solid = uMinPx > 0.0 ? 0.0 : discness(core, dist);
-  float px = mix(raw, core * 6.4, solid) * uPixel;
+  // also on its way out past the lens, where it would else swell into a blur as large as perspective
+  // makes it
+  float px = mix(raw, core * 6.4, uMinPx > 0.0 ? 0.0 : sized(core)) * uPixel;
   alpha *= mix(1.0, 0.7, solid);
   alpha *= mix(1.0, aCrowd, uOut);
   // a small picture (uMinPx 0 on the Memory page): a memory under uMinPx pixels is drawn that
