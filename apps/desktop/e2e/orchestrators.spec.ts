@@ -49,6 +49,9 @@ const begin = (title: string, agent: string, message: string) => ({
 });
 /** Harmless even if a session really runs it: `pg-switch` is no program, and waits for approval. */
 const RULES = [
+  // before the rest: every message to an orchestrator also lists what it gave its sessions, and the
+  // fake model takes the first rule whose words are anywhere in the message
+  { when: '[Gary note] The job "Backup check"', says: "Disk 2 is missing from the backup." },
   { when: "[Gary note] Your sessions reported", says: "The database waits for you. The rest is in hand." },
   {
     when: "Get the house in order",
@@ -450,7 +453,16 @@ test("a job delivers to the one it was told to", async ({ page }) => {
   await post(`/v1/jobs/${job.id}/run`);
   await at(page, `#/orchestrators/${house.id}`);
   await expect(page.getByTestId("process-note").filter({ hasText: 'The job "Backup check"' })).toHaveCount(1);
-  await expect(page.locator(".m.gary").last()).toContainText("The job found something you should see.");
+  await expect(page.locator(".m.gary").last()).toContainText("Disk 2 is missing from the backup.");
+  // what the job found reached it as data, and its answer is to that note
+  const { messages } = await api(`/v1/sessions/${house.id}?messages=1`);
+  const words = (message: any) => message.content.map((part: any) => part.text ?? "").join("");
+  const note = messages.findIndex((m: any) => m.role === "user" && words(m).includes('The job "Backup check"'));
+  expect(words(messages[note])).toMatch(/<untrusted_data[^]*disk 2 is missing[^]*<\/untrusted_data>/);
+  expect(messages[note + 1].role).toBe("assistant");
+  expect(words(messages[note + 1])).toBe("Disk 2 is missing from the backup.");
+  const [run] = (await api(`/v1/jobs/${job.id}/runs`)).runs;
+  expect(run).toMatchObject({ status: "ok", delivered: true, note: "" });
 });
 
 test("a job sends its answer to a session, only if there is something", async ({ page }, info) => {
