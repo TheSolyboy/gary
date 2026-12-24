@@ -150,6 +150,8 @@ final class ChatModel: FileTray {
     /// Goes up each time the session's messages were read in full (opened, read again), so the
     /// transcript shows the newest after each.
     var loads = 0
+    /// Goes up with each message sent from here: the chat goes to it wherever he had scrolled.
+    private(set) var sends = 0
     /// The microphone is on and words go into `text`.
     var listening = false
     /// Said in place of the wave while the speech language is fetched (the first time only).
@@ -541,6 +543,7 @@ final class ChatModel: FileTray {
         turnStartedAt = Date()
         joinedTurn = false
         transcript.startTurn(text: shown, attachments: attachments)
+        sends += 1
         tellVoice()
     }
 
