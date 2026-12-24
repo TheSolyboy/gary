@@ -86,6 +86,10 @@ App ID, and a new provisioning profile. Without `GARY_CARPLAY` nothing of CarPla
   dead spot) is read out when he is back. What he stopped is not.
 - The sound is held only while voice is in use: after 25 seconds without a word it pauses, and
   while Gary thinks for more than 6 seconds the music has it back.
+- The sound is taken with a new engine each time, and tried again by itself up to three times when
+  the car's sound changes hands. The voice trace (Settings > Voice, `GET /v1/voice/traces`) tells
+  what happened on a drive: `car` (the screen), `audio`, `route`, `engine_changed`, `interruption`,
+  `rest` and `sound_lost`, with port types and never names or words.
 - `.github/workflows/carplay.yml` builds it, runs the tests, and opens and taps it on the
   simulator's CarPlay screen (`ci/carplay.py`); the pictures are in the artifact `carplay-pictures`.
   `-garyDemo car-tour` shows every state after another. The sound's route in a real car, calls and a
