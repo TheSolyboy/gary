@@ -92,20 +92,24 @@ final class CarScreenController {
     private func follow() {
         guard !changing, let wanted = CarScreen.talking.contains(talk.screen) ? talking : stopped else { return }
         if root !== wanted {
+            // CarPlay says when it shows; another before that leaves the car's screen empty, and a
+            // state is taken only by a template that shows. It answers on a queue of its own.
             changing = true
-            root = wanted
-            interface.setRootTemplate(wanted, animated: false, completion: nil)
-            // a state is taken only once the template shows
-            Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(400))
-                self?.changing = false
-                self?.follow()
+            interface.setRootTemplate(wanted, animated: false) { @Sendable [weak self] shows, _ in
+                Task { @MainActor in self?.changed(shows ? wanted : nil) }
             }
             return
         }
         if wanted.activeStateIdentifier != talk.screen.rawValue {
             wanted.activateVoiceControlState(withIdentifier: talk.screen.rawValue)
         }
+    }
+
+    /// The template shows; nil: CarPlay did not take it, and `follow` asks again.
+    private func changed(_ template: CPVoiceControlTemplate?) {
+        changing = false
+        root = template
+        if template != nil { follow() }
     }
 
     private func button(_ kind: CarButton) -> CPButton {
