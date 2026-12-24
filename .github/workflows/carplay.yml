@@ -38,9 +38,70 @@ env:
   GARY_CARPLAY: "YES"
 
 jobs:
-  carplay:
+  tests:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          which xcodegen || brew install xcodegen
+          xcodebuild -version
+
+      - name: Generate the Xcode project with CarPlay
+        working-directory: apps/ios
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          # it is on: the entitlement and the car's scene
+          grep -q carplay-voice-based-conversation Gary/Resources/Gary.entitlements
+          grep -q CarSceneDelegate Gary/Resources/Info.plist
+
+      - name: Pick a simulator
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          found = [
+              ([int(n) for n in runtime.split("iOS-")[1].split("-")], d["udid"])
+              for runtime, items in json.load(sys.stdin)["devices"].items() if "iOS-26-" in runtime
+              for d in items if d["name"] == "iPhone 17 Pro"
+          ]
+          print(max(found)[1])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+
+      - name: Build, and run the unit tests
+        run: |
+          python3 apps/ios/ci/fake_daemon.py --port 7517 > "$RUNNER_TEMP/fake_daemon.log" 2>&1 &
+          sleep 1
+          set +e
+          xcodebuild test \
+            -project apps/ios/Gary.xcodeproj -scheme Gary -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:GaryTests \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          grep -E "error:|warning: .*(Sendable|actor|concurrency)|✘|\*\* |Test run" "$RUNNER_TEMP/xcodebuild.log" | sort -u | tail -200
+          exit $status
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: carplay-tests-logs
+          path: |
+            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/fake_daemon.log
+            ~/Library/Logs/DiagnosticReports/Gary*
+          retention-days: 7
+
+  # on a simulator of its own: one that has just run the tests did not bring the car's screen up
+  screen:
+    runs-on: macos-26
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -73,15 +134,14 @@ jobs:
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID"
 
-      - name: Build, and test the car's part
+      - name: Build
         run: |
           python3 apps/ios/ci/fake_daemon.py --port 7517 > "$RUNNER_TEMP/fake_daemon.log" 2>&1 &
           sleep 1
           set +e
-          xcodebuild test \
+          xcodebuild build \
             -project apps/ios/Gary.xcodeproj -scheme Gary -destination "id=$UDID" \
             -derivedDataPath "$RUNNER_TEMP/dd" \
-            -only-testing:GaryTests \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             COMPILER_INDEX_STORE_ENABLE=NO \
             > "$RUNNER_TEMP/xcodebuild.log" 2>&1
@@ -112,7 +172,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: carplay-logs
+          name: carplay-screen-logs
           path: |
             ${{ runner.temp }}/xcodebuild.log
             ${{ runner.temp }}/fake_daemon.log

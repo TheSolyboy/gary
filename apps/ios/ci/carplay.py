@@ -61,7 +61,7 @@ def numbers(line):
 
 def shot(name):
     path = f"{OUT}/{name}.png"
-    simctl("io", UDID, "screenshot", "--display=external", path)
+    simctl("io", UDID, "screenshot", "--display=external", path, limit=30)
     return path
 
 
@@ -91,22 +91,25 @@ def tap(path, x, y):
 
 def connect():
     """Simulator > I/O > External Displays > CarPlay, and its Run button."""
-    script('tell application "Simulator" to activate')
-    script(
-        SIMULATOR
-        + 'click menu item "CarPlay…" of menu 1 of menu item "External Displays" of menu 1'
-        ' of menu bar item "I/O" of menu bar 1'
-    )
-    time.sleep(3)
-    script(SIMULATOR + 'click button "Run" of window "TV Out Extended Setup"')
-    for _ in range(20):
-        time.sleep(6)
-        if any(w[0] == "Settings" for w in words(shot("car-home"))):
-            break
-    else:
-        sys.exit("the simulator's CarPlay screen did not come up")
-    script(SIMULATOR + f"set position of {CAR} to {{480, 60}}")
-    script(SIMULATOR + f'perform action "AXRaise" of {CAR}')
+    for attempt in range(3):
+        script('tell application "Simulator" to activate')
+        menu = script(
+            SIMULATOR + 'click menu item "CarPlay…" of menu 1 of menu item "External Displays"'
+            ' of menu 1 of menu bar item "I/O" of menu bar 1'
+        )
+        time.sleep(4)
+        go = script(SIMULATOR + 'click button "Run" of window "TV Out Extended Setup"')
+        print(f"CarPlay, attempt {attempt + 1}: {menu} / {go}")
+        for _ in range(12):
+            time.sleep(6)
+            text = said(shot("car-home"))
+            if "Settings" in text or "Gary" in text:
+                script(SIMULATOR + f"set position of {CAR} to {{480, 60}}")
+                script(SIMULATOR + f'perform action "AXRaise" of {CAR}')
+                return
+        print("windows:", script(SIMULATOR + "get name of every window"), "/ screen:", text)
+        run("screencapture", "-x", f"{OUT}/mac-{attempt + 1}.png")
+    sys.exit("the simulator's CarPlay screen did not come up")
 
 
 def open_gary():
@@ -152,6 +155,7 @@ def fake(**body):
 def main():
     with open("/tmp/click.swift", "w") as f:
         f.write(CLICK)
+    sys.stdout.reconfigure(line_buffering=True)
     print(run("swiftc", "/tmp/click.swift", "-o", "/tmp/click", limit=180))
     simctl("install", UDID, APP)
     simctl("privacy", UDID, "grant", "microphone", BUNDLE)
