@@ -1,0 +1,254 @@
+import XCTest
+
+/// The chat that went black: in a long chat (an orchestrator's, with pictures and long answers) a
+/// message was sent, and the whole transcript was gone, somewhere further up. The app measures
+/// itself (`ScrollProbe`, `-garyDemo scroll-probe`): how much of the readable part is covered by
+/// messages, twenty times a second, whatever a loaded simulator needs for one look at the screen.
+///
+/// Against the fake gary serve (apps/ios/ci/fake_daemon.py on 127.0.0.1:7517; without it the tests
+/// skip), whose `_fake {"long": true}` makes such a chat.
+final class ScrollTests: XCTestCase {
+    /// The longest a full chat may show (almost) nothing, in ms: a frame or two while it moves.
+    private let moment = 400
+
+    override func setUpWithError() throws {
+        continueAfterFailure = true
+        try XCTSkipUnless(
+            request("GET", "/v1/health").contains("\"ok\""), "the fake gary serve is not running on 127.0.0.1:7517")
+        _ = request("POST", "/v1/_fake", #"{"long": true}"#)
+    }
+
+    override func tearDownWithError() throws {
+        _ = request("POST", "/v1/_fake", #"{"long": false}"#)
+    }
+
+    @MainActor
+    func testSendingInALongChatShowsTheMessageAndTheAnswer() throws {
+        try sends(in: "s-main")
+    }
+
+    @MainActor
+    func testSendingInAnOrdinaryLongChat() throws {
+        try sends(in: "s-long")
+    }
+
+    @MainActor
+    private func sends(in session: String) throws {
+        let app = launch(session)
+        settled(app, "opened")
+        let composer = field(app)
+        composer.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        settled(app, "keyboard up")
+        for n in 1...4 {
+            composer.typeText("Number \(n)")
+            app.buttons["send"].firstMatch.tap()
+            let during = wait(app, "send \(n)", for: 3) { $0["sent"] == 1 && $0["covered", default: 0] >= 20 }
+            XCTAssertEqual(during["sent"], 1, "his message cannot be seen after send \(n)")
+            waitUntilDone(app)
+            settled(app, "answer \(n)")
+            if n % 2 == 0, session == "s-main" {
+                // his sessions report: the chat is read again
+                _ = request("POST", "/v1/_fake", #"{"told": true}"#)
+                Thread.sleep(forTimeInterval: 1.5)
+                settled(app, "reported after \(n)")
+            }
+        }
+        keep(app, "scroll-after-sends")
+    }
+
+    /// He scrolls up to read while an answer comes: what he reads stays where it is. The arrow, and
+    /// a message of his own, bring him down to real messages.
+    @MainActor
+    func testReadingIsLeftAloneAndTheArrowLandsOnTheNewest() throws {
+        let app = launch("s-long")
+        settled(app, "opened")
+        let composer = field(app)
+        focus(app, composer)
+        composer.typeText("Take your time")
+        app.buttons["send"].firstMatch.tap()
+        app.swipeDown(velocity: .fast)
+        let before = wait(app, "reading", for: 0.4) { _ in false }
+        XCTAssertEqual(before["bottom"], 0, "he could not scroll up: \(before)")
+        waitUntilDone(app)
+        let after = wait(app, "still reading", for: 1) { _ in false }
+        XCTAssertGreaterThan(after["size", default: 0], before["size", default: 0], "no answer came meanwhile")
+        XCTAssertLessThanOrEqual(abs(after["off", default: 0] - before["off", default: 0]), 4, "he was moved")
+        app.buttons["scroll-to-bottom"].firstMatch.tap()
+        settled(app, "the arrow")
+        app.swipeDown(velocity: .fast)
+        focus(app, composer)
+        composer.typeText("And from up here")
+        app.buttons["send"].firstMatch.tap()
+        let sent = wait(app, "sent from above", for: 3) { $0["sent"] == 1 }
+        XCTAssertEqual(sent["sent"], 1, "his message cannot be seen")
+        waitUntilDone(app)
+        settled(app, "answered")
+    }
+
+    /// Up through the whole chat: never black, no jumps when older messages come in, and its
+    /// first message is there.
+    @MainActor
+    func testTheWholeChatCanBeReadUpToItsStart() throws {
+        let app = launch("s-mid")
+        settled(app, "opened")
+        let first = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Message 1: ")).firstMatch
+        var start = wait(app, "from here", for: 0) { _ in true }
+        for n in 1...45 {
+            app.swipeDown(velocity: .fast)
+            let seen = wait(app, "up \(n)", for: 0) { _ in true }
+            XCTAssertGreaterThanOrEqual(seen["covered", default: 0], 40, "black on the way up: \(seen)")
+            XCTAssertEqual(seen["jumps"], start["jumps"], "it jumped: \(seen)")
+            start = seen
+            if seen["off", default: 1] <= 4 - seen["top", default: 0] { break }
+        }
+        XCTAssertTrue(first.exists, "the first message was not reached")
+        keep(app, "scroll-first-message")
+        app.buttons["scroll-to-bottom"].firstMatch.tap()
+        settled(app, "down again")
+    }
+
+    /// A short chat, the keyboard up and down, another chat and back, and the app away and back.
+    @MainActor
+    func testAShortChatAndComingBack() throws {
+        let app = launch("s-tools")
+        let short = wait(app, "short", for: 5) { $0["covered", default: 0] > 10 && $0["bottom"] == 1 }
+        XCTAssertGreaterThan(short["covered", default: 0], 10, "\(short)")
+        XCTAssertFalse(app.buttons["scroll-to-bottom"].exists, "an arrow with nowhere to go")
+        app.terminate()
+
+        let long = launch("s-long")
+        settled(long, "opened")
+        field(long).tap()
+        XCTAssertTrue(long.keyboards.firstMatch.waitForExistence(timeout: 10))
+        settled(long, "keyboard up")
+        long.swipeDown(velocity: .slow)
+        Thread.sleep(forTimeInterval: 1)
+        if long.buttons["scroll-to-bottom"].firstMatch.exists { long.buttons["scroll-to-bottom"].firstMatch.tap() }
+        settled(long, "keyboard down")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 3)
+        long.activate()
+        settled(long, "back from away")
+        // away while he reads: he is still there
+        long.swipeDown(velocity: .slow)
+        let reading = wait(long, "reading", for: 1.5) { _ in false }
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 3)
+        long.activate()
+        let still = wait(long, "still there", for: 4) { _ in false }
+        XCTAssertLessThanOrEqual(abs(still["off", default: 0] - reading["off", default: 0]), 4, "he was moved")
+        long.buttons["sidebar"].tap()
+        let other = long.staticTexts["Why is the backup job slow?"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 15))
+        other.tap()
+        let switched = wait(long, "another chat", for: 6) { $0["bottom"] == 1 && $0["covered", default: 0] > 10 }
+        XCTAssertGreaterThan(switched["covered", default: 0], 10, "\(switched)")
+    }
+
+    // --- helpers -----------------------------------------------------------------------------------
+
+    @MainActor
+    private func launch(_ session: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        try? FileManager.default.removeItem(atPath: "/tmp/gary-scroll-probe.log")
+        app.launchArguments = [
+            "-garyURL", "http://127.0.0.1:7517", "-garyToken", "ci-fake-token", "-garySession", session, "-garyDemo",
+            "scroll-probe",
+        ]
+        app.launch()
+        XCTAssertTrue(field(app).waitForExistence(timeout: 60), "no composer")
+        return app
+    }
+
+    @MainActor
+    private func field(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "composer").firstMatch
+    }
+
+    /// A tap while the chat still moves only stops it: until the keyboard is there.
+    @MainActor
+    private func focus(_ app: XCUIApplication, _ composer: XCUIElement) {
+        for _ in 0..<4 {
+            composer.tap()
+            if app.keyboards.firstMatch.waitForExistence(timeout: 4) { return }
+        }
+        XCTFail("no keyboard")
+    }
+
+    /// The probe's numbers now: the last line of the app's own account.
+    @MainActor
+    private func probe(_ app: XCUIApplication) -> [String: Int] {
+        guard let all = try? String(contentsOfFile: "/tmp/gary-scroll-probe.log", encoding: .utf8),
+            let line = all.split(separator: "\n").last
+        else { return [:] }
+        var out: [String: Int] = [:]
+        for part in line.split(separator: " ") {
+            let pair = part.split(separator: "=")
+            if pair.count == 2, let value = Int(pair[1]) { out[String(pair[0])] = value }
+        }
+        return out
+    }
+
+    /// Look for `seconds`, or until `good`; the last look, and each one in the log.
+    @MainActor
+    private func wait(
+        _ app: XCUIApplication, _ what: String, for seconds: Double, until good: ([String: Int]) -> Bool
+    ) -> [String: Int] {
+        let end = Date().addingTimeInterval(seconds)
+        var seen = probe(app)
+        while !good(seen), Date() < end {
+            usleep(150_000)
+            seen = probe(app)
+        }
+        print("Test scroll \(what): \(seen.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))")
+        return seen
+    }
+
+    /// At rest at the bottom: messages show, the last one right over the composer, and it was
+    /// never black for more than a moment since his last message.
+    @MainActor
+    private func settled(_ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let seen = wait(app, what, for: 6) {
+            $0["covered", default: 0] >= 50 && $0["bottom"] == 1 && abs($0["gap", default: 999]) <= 80
+        }
+        let all = "\(what): \(seen)"
+        XCTAssertGreaterThanOrEqual(seen["covered", default: 0], 50, "the chat is (almost) empty, \(all)", file: file, line: line)
+        XCTAssertEqual(seen["bottom"], 1, "not at the bottom, \(all)", file: file, line: line)
+        XCTAssertLessThanOrEqual(abs(seen["gap", default: 999]), 80, "the last message is not over the composer, \(all)", file: file, line: line)
+        XCTAssertLessThanOrEqual(seen["worst", default: 9999], moment, "it was black for a while, \(all)", file: file, line: line)
+        if seen["covered", default: 0] < 50 { keep(app, "scroll-black-" + what.replacingOccurrences(of: " ", with: "-")) }
+    }
+
+    @MainActor
+    private func waitUntilDone(_ app: XCUIApplication) {
+        Thread.sleep(forTimeInterval: 4)
+        let stop = app.buttons["stop"].firstMatch
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: stop)
+        _ = XCTWaiter().wait(for: [gone], timeout: 30)
+    }
+
+    @MainActor
+    private func keep(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func request(_ method: String, _ path: String, _ body: String? = nil) -> String {
+        var ask = URLRequest(url: URL(string: "http://127.0.0.1:7517" + path)!)
+        ask.httpMethod = method
+        ask.timeoutInterval = 5
+        ask.setValue("Bearer ci-fake-token", forHTTPHeaderField: "Authorization")
+        ask.httpBody = body.map { Data($0.utf8) }
+        nonisolated(unsafe) var answer = ""
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: ask) { data, _, _ in
+            answer = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            done.signal()
+        }.resume()
+        done.wait()
+        return answer
+    }
+}

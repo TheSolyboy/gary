@@ -9,7 +9,7 @@ name: CarPlay
 
 on:
   push:
-    branches: [main]
+    branches: [main, dec/carplay]
     paths:
       - "apps/ios/Gary/Car/**"
       - "apps/ios/Gary/App/**"
@@ -52,7 +52,7 @@ jobs:
           - { runner: macos-26, ios: "26" }
           - { runner: xcode-27, ios: "27" }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       IOS: ${{ matrix.ios }}
     steps:
@@ -92,14 +92,14 @@ jobs:
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID"
 
-      - name: Build, and run the unit tests
+      - name: Build, and run the unit tests and the chat's scrolling
         run: |
           python3 apps/ios/ci/fake_daemon.py --port 7517 > "$RUNNER_TEMP/fake_daemon.log" 2>&1 &
           sleep 1
           set +e
           xcodebuild test \
             -project apps/ios/Gary.xcodeproj -scheme Gary -destination "id=$UDID" \
-            -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:GaryTests \
+            -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:GaryTests -only-testing:GaryUITests/ScrollTests \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             COMPILER_INDEX_STORE_ENABLE=NO \
             > "$RUNNER_TEMP/xcodebuild.log" 2>&1

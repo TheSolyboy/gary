@@ -57,6 +57,18 @@ svg in a `WKWebView` on the daemon's signed `/raw` link with a non-persistent st
 Safari; markdown and code as text) with the version picker, Copy and Share. The side bar's
 Artifacts page lists them all (search, kind filter, pinned first, swipe to pin or delete).
 
+## The transcript's scrolling
+
+The chat is not a lazy list. A `LazyVStack` guesses the height of the rows it has not drawn, and in
+a long chat with short messages, long answers and pictures the guess was off by a hundred thousand
+points: "to the bottom" went far below the last message, and the chat was black. So the newest 20
+blocks are laid out with their real heights (GaryKit `TranscriptWindow`), and 20 more come in as he
+scrolls up, over what he reads and without moving it (`Components/ScrollHold.swift`). `follow` in
+`ChatScreen` is the one state for "keep the newest in view": only his finger ends it; the arrow,
+his own message or coming back to the bottom starts it. `GaryUITests/ScrollTests.swift` measures
+it with `-garyDemo scroll-probe` (`App/ScrollProbe.swift`): how much of the chat is covered by
+messages, twenty times a second.
+
 ## CarPlay
 
 Talk with Gary in the car: the phone's own voice mode in an ordinary chat, shown with Apple's voice
@@ -135,7 +147,7 @@ ignores every one, so nothing handed to the process can point the app at a serve
 | `-garyPage memory` | open over the chat: `sidebar`, `orchestrators`, `gary` (the page of the one named Gary, else the first), `home`, `jobs`, `skills`, `learning`, `memory`, `memory-list`, `settings`, `artifacts`, `artifact-<id>`, `themes`, `settings-<page>` (`settings-features`, `settings-voice`, `settings-appearance`, ...) |
 | `-garySpeech nb-NO` | start with this speech language for voice input |
 | `-garySession s-live` | open this session instead of a new chat |
-| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `crew-sheet` and `crew-sheet-resolved` (on an orchestrator's page: the sheet of its sessions, and with Resolved open), `orchestrator-settings` (there: its settings), `orchestrator-new` (on Orchestrators: the form), `hold` (the approval's hold bar part filled), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not), `voice-handover` (a subagent works for the voice model), `draft` and `home-draft` (a draft typed in the composer, to show Talk over it), and the chat's sheet scrolled to its Context part: `context` (at rest), `context-drag` (a finger on the meter at 35 %, not let go) and `context-save` (the mark moved to 30 % and saved through the daemon) |
+| `-garyDemo tools-open` | a state for a screenshot: `tools-open`, `attachments`, `voice` (the mic's dictation wave), `picker`, `artifact-sheet` (the chat's first artifact opens), `crew-sheet` and `crew-sheet-resolved` (on an orchestrator's page: the sheet of its sessions, and with Resolved open), `orchestrator-settings` (there: its settings), `orchestrator-new` (on Orchestrators: the form), `hold` (the approval's hold bar part filled), `scroll-probe` (ScrollTests: what of the chat shows, written to a file), on Themes `theme-preview` (the first marketplace theme not installed is previewed), `theme-remove` (Remove asked on the first removable theme), `theme-install` (the first one not installed is installed; the fake's Low Ink fails the checks), `theme-preview-package` (the first installed theme with a background picture is previewed: Blueprint in the fake), and voice mode still with a pretend voice: `voice-listening`, `voice-hearing`, `voice-thinking`, `voice-speaking`, `voice-waiting`, `voice-failed`, or `voice-open` (Talk tapped: voice mode, or the line saying why not), `voice-handover` (a subagent works for the voice model), `draft` and `home-draft` (a draft typed in the composer, to show Talk over it), and the chat's sheet scrolled to its Context part: `context` (at rest), `context-drag` (a finger on the meter at 35 %, not let go) and `context-save` (the mark moved to 30 % and saved through the daemon) |
 | `-gary.voice.visualizer columns` | voice mode's visualizer: `ember`, `columns`, `trace` |
 | `-garyMotion reduced` | full, system, reduced |
 | `-garyOpen 'gary://connect?url=...&token=...'` | hand the app a link at start, as if the system had opened it (`AppModel.handle`): what a stranger's link does, in every state |

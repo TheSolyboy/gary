@@ -2344,6 +2344,91 @@ CREW_TALK = [
 ]
 
 
+def long_talk(rounds=60):
+    """A long orchestrator chat, as one is after weeks: short messages, answers from one line to
+    several screens, pictures that come late, cards, and notes that show nothing."""
+    out = []
+    for n in range(rounds):
+        out.append({"role": "user", "content": [text(f"Message {n + 1}: how does it go?")]})
+        parts = [f"Answer {n + 1}. Short this time."]
+        if n % 3 == 1:
+            parts = [f"## Answer {n + 1}"] + [
+                f"- **Point {i + 1}** says that something was found in the logs of the last run, "
+                "what it means, and what is done about it before the next one."
+                for i in range(6 + n % 9)
+            ]
+        if n % 3 == 2:
+            parts = [
+                f"Answer {n + 1}, a long one. "
+                + "The job reads every folder, compares it with the one before, and copies what is "
+                "new. " * (4 + n % 7)
+            ] * (2 + n % 5) + ["```sh\n" + "rsync -a /data /mnt/backup\n" * (3 + n % 12) + "```"]
+        if n % 7 == 3:
+            call = f"long-{n}"
+            out.append(
+                {"role": "assistant", "content": [tool_use(call, "send_file", f"shot-{n}.png")]}
+            )
+            picture = {
+                "type": "attachment",
+                "id": f"tall-{n}",
+                "name": f"shot-{n}.png",
+                "media_type": "image/png",
+                "size": 482113,
+                "kind": "image",
+            }
+            sent = {**tool_result(call, ""), "content": [text("Sent."), picture]}
+            out.append({"role": "user", "content": [sent]})
+        out.append({"role": "assistant", "content": [text("\n\n".join(parts))]})
+        if n % 5 == 4:
+            out += json.loads(json.dumps(CREW_TALK[-2:]))
+        if n % 6 == 5:  # a turn of his own in which he said nothing
+            out.append({"role": "user", "content": [text("[Gary note] Nothing to say.")]})
+            out.append({"role": "assistant", "content": [text("...")], "meta": {"silent": True}})
+    return out
+
+
+# `_fake {"long": true}`: a long chat in s-main, whose turns answer at length (LONG_TURN)
+LONG = {"on": False, "told": 0}
+LONG_TURN = [
+    (0.0, {"type": "step_started", "model": "claude/claude-opus-5-5"}),
+    (1.5, {"type": "text_delta", "text": "Here is where it stands. "}),
+    *[
+        (
+            0.4,
+            {
+                "type": "text_delta",
+                "text": f"\n\n**Part {i + 1}.** The job reads each folder, compares it with the "
+                "one before, and copies what is new to the other machine.",
+            },
+        )
+        for i in range(14)
+    ],
+    (0.1, {"type": "turn_done", "stop_reason": "end_turn"}),
+    (0.1, {"type": "stream_end"}),
+]
+
+
+def tall_picture(name):
+    """A picture of its own size, taller than the space kept for it."""
+    import zlib
+
+    n = sum(name.encode())
+    wide, high = 300, 200 + n % 5 * 160
+    rows = b"".join(b"\0" + bytes((n % 200, y * 255 // high, 90)) * wide for y in range(high))
+
+    def chunk(kind, data):
+        crc = zlib.crc32(kind + data).to_bytes(4, "big")
+        return len(data).to_bytes(4, "big") + kind + data + crc
+
+    head = wide.to_bytes(4, "big") + high.to_bytes(4, "big") + b"\x08\x02\0\0\0"
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", head)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
 def show_crew(on):
     """`_fake {"crew": "on" | "off"}`: the sessions the orchestrator made, and its talk of them."""
     ids = {s["id"] for s in CREW}
@@ -2844,7 +2929,14 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"id: 1\nevent: hello\ndata: {json.dumps(hello)}\n\n".encode())
             self.wfile.flush()
             idle = 0
+            told = LONG["told"]
             while True:
+                if sid == "s-main" and told != LONG["told"]:
+                    told = LONG["told"]
+                    seq += 1
+                    event = json.dumps({"type": "turn_started", "source": "sessions"})
+                    self.wfile.write(f"id: {seq}\nevent: turn_started\ndata: {event}\n\n".encode())
+                    self.wfile.flush()
                 now = sid in COMPACTING
                 if now != was and SHOWN_API["level"] >= 32:
                     was = now
@@ -3264,6 +3356,20 @@ class Handler(BaseHTTPRequestHandler):
                 show_crew(ask["crew"] == "on")
             if "orchestrators" in ask:
                 reset_orchestrators(ask["orchestrators"])
+            if "long" in ask:
+                LONG["on"] = ask["long"] is True
+                show_crew(LONG["on"])
+                SESSIONS[:] = [s for s in SESSIONS if s["id"] not in ("s-long", "s-mid")]
+                if LONG["on"]:
+                    MESSAGES["s-main"] = long_talk()
+                    SESSIONS.append(session("s-long", "A long one", ago=300))
+                    MESSAGES["s-long"] = long_talk()
+                    # long enough that older messages come in twice on the way up
+                    SESSIONS.append(session("s-mid", "Not as long", ago=400))
+                    MESSAGES["s-mid"] = long_talk(24)
+            if "told" in ask:  # his sessions report, and he answers in a turn of his own
+                MESSAGES["s-main"] += json.loads(json.dumps(CREW_TALK[-2:]))
+                LONG["told"] += 1
             if "ended" in ask:  # a turn ended there while nobody looked
                 for s in SESSIONS:
                     if s["id"] == ask["ended"]:
@@ -3509,6 +3615,11 @@ class Handler(BaseHTTPRequestHandler):
                         }
                     )
                     return self.sse(script)
+                if LONG["on"] and found["id"] in ("s-main", "s-long"):
+                    said = "".join(e.get("text", "") for _, e in LONG_TURN)
+                    self.sse(LONG_TURN)
+                    MESSAGES[found["id"]].append({"role": "assistant", "content": [text(said)]})
+                    return None
                 if data.get("voice") is True and "delete" in words.lower():
                     return self.sse(DELETING)
                 if "coupon" in words.lower():
@@ -3670,6 +3781,15 @@ class Handler(BaseHTTPRequestHandler):
                 found["title"] = " ".join(title.split())
                 return self.send_json(detail(found))
             if action[0] == "attachments":
+                if action[1].startswith("tall-"):
+                    time.sleep(1.2)
+                    picture = tall_picture(action[1])
+                    self.send_response(200)
+                    self.send_header("content-type", "image/png")
+                    self.send_header("content-length", str(len(picture)))
+                    self.end_headers()
+                    self.wfile.write(picture)
+                    return None
                 self.send_response(200)
                 self.send_header("content-type", "image/png")
                 self.send_header("content-length", str(len(PNG)))
