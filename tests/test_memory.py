@@ -820,14 +820,19 @@ async def test_only_a_turn_appends_to_the_session_document(config, ctx, state, m
 
 
 async def test_save_receipts_and_missing_operations(config, monkeypatch):
-    # The engine can accept a save without an operation, or retire the operation before
-    # Gary asks. Both count as saved. Only an explicit failure or cancellation fails it.
+    # Missing operations and incomplete async replies cannot confirm a save.
+    replies = {
+        "now": {"success": True, "async": False},
+        "empty": {},
+        "untracked": {"success": True, "async": True},
+        "rejected": {"success": False},
+    }
     polls = []
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         if request.method == "POST":
             session = json.loads(request.content)["items"][0]["document_id"]
-            return httpx2.Response(200, json={} if session == "now" else {"operation_id": session})
+            return httpx2.Response(200, json=replies.get(session, {"operation_id": session}))
         if request.url.path.endswith("/memories/list"):
             return httpx2.Response(200, json={"items": []})
         operation = request.url.path.rsplit("/", 1)[1]
@@ -836,12 +841,16 @@ async def test_save_receipts_and_missing_operations(config, monkeypatch):
 
     memory = MemoryManager(config, transport=httpx2.MockTransport(reply))
     monkeypatch.setattr(memory.service, "ensure_running", AsyncMock(return_value=True))
-    events = []
-    memory.on_saved = lambda session, event: events.append((session, event))
+    events = {}
+    memory.on_saved = lambda session, event: events.update({session: event})
     expected = {
         "now": "saved",
-        "gone": "saved",
-        "not_found": "saved",
+        "completed": "saved",
+        "gone": "",
+        "not_found": "",
+        "empty": "",
+        "untracked": "",
+        "rejected": "failed",
         "failed": "failed",
         "cancelled": "failed",
     }
@@ -849,22 +858,24 @@ async def test_save_receipts_and_missing_operations(config, monkeypatch):
         for session in expected:
             memory.retain_turn(session, "Question", "Answer")
         await memory.drain()
-        assert memory.save_state("now")["last"] == "saved"
 
         async def done():
-            return len(events) == len(expected)
+            return all(memory.save_state(session)["saving"] == 0 for session in expected)
 
         assert await wait_until(done)
-        assert sorted(polls) == sorted(set(expected) - {"now"})
-        assert sorted(session for session, _ in events) == sorted(expected)
-        for session, event in events:
-            assert memory.save_state(session)["saving"] == 0
-            assert event == {
-                "bank": "gary",
-                "outcome": expected[session],
-                "saves": 1,
-                "memories": [],
-            }
+        assert sorted(polls) == sorted(set(expected) - replies.keys())
+        assert set(events) == {session for session, result in expected.items() if result}
+        for session, result in expected.items():
+            state = memory.save_state(session)
+            assert state["last"] == result
+            assert state["saves"] == int(bool(result))
+            if result:
+                assert events[session] == {
+                    "bank": "gary",
+                    "outcome": result,
+                    "saves": 1,
+                    "memories": [],
+                }
     finally:
         await memory.aclose()
 

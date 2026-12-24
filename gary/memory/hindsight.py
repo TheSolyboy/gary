@@ -24,7 +24,7 @@ from gary.memory.service import MemoryService
 
 WATCH_SECONDS = 900.0  # how long a save is followed while Hindsight extracts its facts
 POLL_SECONDS = 1.5
-OPERATION_DONE = ("completed", "failed", "cancelled", "not_found")
+OPERATION_DONE = ("completed", "failed", "cancelled")
 SNAPSHOT = 100  # a session's newest memories read before a save, to tell the new ones after
 TURN_CONTEXT = "conversation between the user and the AI agent Gary"
 
@@ -82,9 +82,17 @@ class HindsightProvider:
                 document_id=request.session_id,
                 update_mode="append",
             )
-        operation = accepted.get("operation_id") if isinstance(accepted, dict) else None
-        if not operation:
-            return SaveReceipt("saved")
+        if not isinstance(accepted, dict):
+            return SaveReceipt("unknown")
+        if accepted.get("success") is False:
+            return SaveReceipt("failed")
+        operation = accepted.get("operation_id")
+        if not isinstance(operation, str) or not operation:
+            # A server can finish the request synchronously. An empty reply or
+            # an async acknowledgement without an operation cannot confirm a save.
+            if accepted.get("success") is True and accepted.get("async") is False:
+                return SaveReceipt("saved")
+            return SaveReceipt("unknown")
         return PendingSave(
             partial(self._watch_save, str(operation)),
             partial(self._new_memories, session_id, before) if session_id else None,
@@ -101,6 +109,8 @@ class HindsightProvider:
                     status = "not_found"
                 else:
                     continue  # a moment without an answer is not a failed save
+            if status == "not_found":
+                return SaveReceipt("unknown")
             if status in OPERATION_DONE:
                 if status in ("failed", "cancelled"):
                     return SaveReceipt("failed")
