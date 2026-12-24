@@ -46,6 +46,11 @@ public struct JobTargets: Decodable, Sendable, Equatable {
 public struct JobPlaceChoice: Sendable, Equatable {
     public var value: String
     public var label: String
+
+    public init(value: String, label: String) {
+        self.value = value
+        self.label = label
+    }
 }
 
 /// What the picker holds for this job now.
