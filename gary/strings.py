@@ -988,6 +988,14 @@ EN: dict[str, str] = {
     "memory.status_stopped": "Memory is installed but not running. Gary starts it when needed "
     "({url}).",
     "memory.stopped": "Stopped {count} memory engine process(es).",
+    "memory.auth_url": "External memory authentication requires HTTPS or a loopback IP address "
+    "and a URL without credentials, a query or a fragment.",
+    "memory.auth_missing": "External memory authentication is set, but {name} is missing or empty.",
+    "memory.auth_invalid": "{name} is not a valid external memory bearer token.",
+    "memory.auth_origin": "External memory authentication cannot be sent to a different origin.",
+    "memory.auth_rejected": "External memory rejected authentication (HTTP {status}).",
+    "memory.auth_reflected": "External memory returned its bearer credential in the response.",
+    "memory.invalid_response": "External memory returned invalid JSON.",
     "memory.no_answer": "The memory engine did not answer. See the log: {log}",
     "memory.failed": "Memory failed: {error}",
     "memory.no_hits": "No memories match.",

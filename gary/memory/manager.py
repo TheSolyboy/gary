@@ -26,7 +26,7 @@ from typing import Any
 
 from gary.agent.compression import estimate_tokens
 from gary.config import Config
-from gary.memory.client import Memory, MemoryClient, MemoryEngineError, session_tag
+from gary.memory.client import Memory, MemoryEngineError, session_tag
 from gary.memory.gate import GateResult, RecallGate, gated
 from gary.memory.service import MemoryService
 from gary.tools.base import Tool, ToolContext, ToolResult
@@ -90,7 +90,7 @@ class MemoryManager:
     ) -> None:
         self.settings = config.memory
         self.service = MemoryService(config)
-        self.client = MemoryClient(self.service.base_url, self.settings.bank, transport=transport)
+        self.client = self.service.client(transport=transport)
         # shared by every bank's manager in a runtime, which also keeps its settings current
         self.gate = gate if gate is not None else RecallGate(self.settings.gate)
         self._retaining: set[asyncio.Task[None]] = set()
@@ -437,7 +437,9 @@ class MemoryManager:
     async def _ready(self) -> str | None:
         if await self.service.ensure_running(TOOL_START_SECONDS):
             return None
-        return "The memory service is not running and could not be started. Go on without it."
+        return self.service.auth_error or (
+            "The memory service is not running and could not be started. Go on without it."
+        )
 
     async def _retain(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         problem = await self._ready()

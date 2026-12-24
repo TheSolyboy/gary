@@ -244,9 +244,7 @@ class MemoryBrowser:
             service = MemoryService(self.config)
             if not service.installed:
                 raise unavailable(self.config, NOT_INSTALLED)
-            self._client = MemoryClient(
-                service.base_url, self.config.memory.bank, transport=self._transport
-            )
+            self._client = service.client(transport=self._transport)
             self._owned = True
         return self._client
 

@@ -102,7 +102,7 @@ GROK_PROVIDER = "grok"  # and the one for the Grok subscription
 
 
 class ConfigEditor:
-    def __init__(self, home: Path) -> None:
+    def __init__(self, home: Path, *, memory_key_env: str | None = None) -> None:
         self.home = Path(home)
         self.path = self.home / "config.toml"
         self.env_path = self.home / ".env"
@@ -112,6 +112,8 @@ class ConfigEditor:
         self._pending_files: dict[Path, str] = {}
         # more secret names the apps may set, from the config itself (the recall gate's key)
         self.extra_secrets: Callable[[], tuple[str, ...]] = lambda: ()
+        # Memory clients can keep their startup settings across app edits.
+        self._memory_keys = {memory_key_env.upper()} if memory_key_env else set()
 
     # config.toml ------------------------------------------------------------------------------
 
@@ -207,6 +209,10 @@ class ConfigEditor:
         text = tomlkit.dumps(doc)
         try:
             config = parse_config(self.home, text, where="the changed config")
+            if config.memory.gate.api_key_env.upper() in self._memory_keys:
+                raise ConfigError(
+                    "External memory and the recall gate must use separate credentials."
+                )
         except ConfigError as exc:
             self._pending_files.clear()
             raise ChangeError(str(exc)) from exc
@@ -215,6 +221,8 @@ class ConfigEditor:
             write_atomic(path, content)
         self._pending_files.clear()
         write_atomic(self.path, text)
+        if config.memory.api_key_env:
+            self._memory_keys.add(config.memory.api_key_env.upper())
         return config, restart
 
     @staticmethod
@@ -689,7 +697,11 @@ class ConfigEditor:
         return {name: name in present or bool(os.environ.get(name)) for name in self._settable()}
 
     def _settable(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys([*SECRET_NAMES, *self.extra_secrets()]))
+        return tuple(
+            name
+            for name in dict.fromkeys([*SECRET_NAMES, *self.extra_secrets()])
+            if name.upper() not in self._memory_keys
+        )
 
     def set_secret(self, name: str, value: str | None) -> None:
         """Set (or with None, remove) one secret in .env, mode 600. The value is never logged
