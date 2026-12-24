@@ -9,7 +9,7 @@ name: CarPlay
 
 on:
   push:
-    branches: [main, dec/carplay]
+    branches: [main]
     paths:
       - "apps/ios/Gary/Car/**"
       - "apps/ios/Gary/App/**"
