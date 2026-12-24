@@ -12,6 +12,8 @@ on:
     branches: [main, dec/carplay]
     paths:
       - "apps/ios/Gary/Car/**"
+      - "apps/ios/Gary/App/**"
+      - "apps/ios/Gary/Components/Voice*"
       - "apps/ios/GaryKit/Sources/GaryKit/*Voice*"
       - "apps/ios/GaryTests/Car*"
       - "apps/ios/*.yml"
@@ -20,6 +22,8 @@ on:
   pull_request:
     paths:
       - "apps/ios/Gary/Car/**"
+      - "apps/ios/Gary/App/**"
+      - "apps/ios/Gary/Components/Voice*"
       - "apps/ios/GaryKit/Sources/GaryKit/*Voice*"
       - "apps/ios/GaryTests/Car*"
       - "apps/ios/*.yml"
