@@ -193,7 +193,7 @@ struct JobRow: View {
                 }
             }
             if job.deliver != nil {
-                Label(deliveryShort(job.deliver, to: job.deliverTo), systemImage: "arrow.turn.down.right")
+                Text("to \(deliveryShort(job.deliver, to: job.deliverTo))")
                     .font(Typeface.chip)
                     .foregroundStyle(Palette.dim)
                     .lineLimit(1)

@@ -22,7 +22,7 @@ final class JobPlacesUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-garyURL", "http://127.0.0.1:7517", "-garyToken", "ci-fake-token", "-garyPage", "jobs"]
         app.launch()
-        let gone = app.staticTexts["Clean up the disk (deleted)"].firstMatch
+        let gone = app.staticTexts["to Clean up the disk (deleted)"].firstMatch
         let labelled = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", "since the session")).firstMatch
         XCTAssertTrue(gone.waitForExistence(timeout: 60) || labelled.exists, "the list does not say where a job goes")
