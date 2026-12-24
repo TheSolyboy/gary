@@ -7929,6 +7929,11 @@ a.rg-row:hover {
   font-size: 10.5px;
   color: var(--dim);
 }
+.jto {
+  margin-right: 6px;
+  font-style: normal;
+  color: var(--txt-low);
+}
 .jkinds {
   display: flex;
   flex-wrap: wrap;

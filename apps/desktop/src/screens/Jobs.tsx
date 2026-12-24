@@ -11,14 +11,24 @@ import { Icon, Spinner } from "../components/Icons";
 import { Markdown } from "../components/Markdown";
 import { ModelPicker } from "../components/Pickers";
 import { TopBar } from "../components/Shell";
-import { ORCHESTRATORS_API, ORCHESTRATOR_API, type Job, type JobFields, type JobKind, type JobRun, type JobsAnswer } from "../lib/api";
+import {
+  JOB_SESSIONS_API,
+  ORCHESTRATORS_API,
+  ORCHESTRATOR_API,
+  type Delivery,
+  type Job,
+  type JobFields,
+  type JobKind,
+  type JobRun,
+  type JobsAnswer,
+} from "../lib/api";
 import { agentOf, useAgents } from "../lib/agents";
 import { useGary, type Route } from "../lib/context";
 import { describeCron, looksLikeCron } from "../lib/cron";
 import { useCached, useTicker } from "../lib/hooks";
 import { cacheKey, invalidate } from "../lib/cache";
 import { useOrchestrators } from "../lib/orchestrators";
-import { ago, deliveryText, duration, homePath, modelLabel, until } from "../lib/strings";
+import { ago, deliveryShort, deliveryText, duration, homePath, modelLabel, until } from "../lib/strings";
 import { part } from "../lib/parts";
 import { runsScript, runsUnboxed } from "../lib/jobkind";
 
@@ -107,6 +117,9 @@ export function Jobs({ go }: { go: (r: Route) => void }) {
                     <i className="jkind" data-testid="job-kind">
                       {job.kind ?? "agent"}
                     </i>
+                    <i className="jto" title={`Results go to ${deliveryText(job.deliver, job.deliver_to)}`} data-testid="job-to">
+                      to {deliveryShort(job.deliver, job.deliver_to)}
+                    </i>
                     {job.agent && job.agent !== "gary" ? `${agentOf(agents, job.agent).name} · ` : ""}
                     {((job.kind === "script" ? job.script : job.prompt || job.script) ?? "").replace(/\s+/g, " ")}
                   </em>
@@ -145,7 +158,7 @@ export function Jobs({ go }: { go: (r: Route) => void }) {
                   <RunRow
                     key={run.id}
                     run={run}
-                    main={selected?.deliver === "main"}
+                    main={selected?.deliver === "main" || selected?.deliver === "session"}
                     open={openRun === run.id}
                     onToggle={() => setOpenRun(openRun === run.id ? null : run.id)}
                     onSession={(id) => go({ name: "chat", id })}
@@ -274,7 +287,7 @@ function RunRow({
   onSession,
 }: {
   run: JobRun;
-  /** The job delivers to the orchestrator: what it said is not in the Inbox. */
+  /** The job delivers to an orchestrator or a session: what it said is not in the Inbox. */
   main: boolean;
   open: boolean;
   onToggle: () => void;
@@ -326,6 +339,11 @@ function RunRow({
               <Icon name="x" small />
               {run.error}
             </div>
+          )}
+          {run.delivered && run.note && (
+            <p className="fine" data-testid="run-note">
+              It was {run.note}.
+            </p>
           )}
           {run.output ? (
             <Markdown source={run.output} />
@@ -458,6 +476,12 @@ function JobCard({
           {job.continue ? ", one chat" : ""}
         </b>
       </div>
+      {job.only_if && (
+        <div className="kv">
+          <span>Tells only if</span>
+          <b data-testid="job-only-if">{job.only_if}</b>
+        </div>
+      )}
       <div className="kv" data-testid="job-push">
         <span>Push to iPhone</span>
         <b className={`jpush${pushText === "on" || pushText.startsWith("on (") ? "" : " off"}`} title={push?.reason || undefined}>
@@ -600,6 +624,13 @@ const PRESETS: [string, string][] = [
   ["Sundays", "0 8 * * 0"],
 ];
 
+const DELIVERY_HINT: Record<Delivery, string> = {
+  inbox: "Its own chat, in the Jobs group beside Chat.",
+  main: "The orchestrator gets it as a note and decides whether to tell you.",
+  session: "The agent there gets it and can act on it, after what it is doing now.",
+  silent: "Only a run that fails goes to the Inbox.",
+};
+
 const KINDS: JobKind[] = ["agent", "script", "gate", "watch"];
 
 /** A unix time as the value of a datetime-local input (local time), and back. */
@@ -626,10 +657,22 @@ function JobEditor({
   const { client, status, health } = useGary();
   const several = (health.api ?? 1) >= ORCHESTRATORS_API;
   const hasMain = !several && (health.api ?? 1) >= ORCHESTRATOR_API;
+  const toSessions = (health.api ?? 1) >= JOB_SESSIONS_API;
   const { list: inUse } = useOrchestrators(client, health.api ?? 1, 0);
-  // the one it delivers to now stays a choice when it was archived
+  const targets = useCached(
+    toSessions ? cacheKey(client, "job-targets") : null,
+    () => (toSessions ? client.jobTargets() : Promise.resolve(null)),
+    [client, toSessions],
+  );
+  // where it delivers now stays a choice when that was archived, resolved or deleted
   const kept = job?.deliver_to;
-  const orchestrators = kept && !inUse.some((one) => one.id === kept.id) ? [...inUse, kept] : inUse;
+  const keep = <T extends { id: string }>(list: T[], one: T | null | undefined) =>
+    one && !list.some((other) => other.id === one.id) ? [...list, one] : list;
+  const orchestrators = keep<{ id: string; name: string }>(inUse, job?.deliver === "main" ? kept : null);
+  const sessions = keep<{ id: string; name: string; gone?: boolean; orchestrator?: { name: string } | null }>(
+    targets.data?.sessions ?? [],
+    job?.deliver === "session" ? kept : null,
+  );
   const [fields, setFields] = useState<JobFields>({
     name: job?.name ?? "",
     schedule: job && job.schedule !== "once" ? job.schedule : "0 7 * * *",
@@ -642,9 +685,10 @@ function JobEditor({
     agent: job?.agent ?? null,
     push: job?.push ?? true,
     deliver: job?.deliver ?? "inbox",
-    ...(job?.deliver === "main" && job.deliver_to ? { deliver_to: job.deliver_to.id } : {}),
+    ...((job?.deliver === "main" || job?.deliver === "session") && job.deliver_to ? { deliver_to: job.deliver_to.id } : {}),
     continue: job?.continue ?? false,
     once_at: job?.once_at ?? null,
+    ...(toSessions ? { only_if: job?.only_if ?? "" } : {}),
   });
   const [once, setOnce] = useState(job?.schedule === "once");
   const [busy, setBusy] = useState(false);
@@ -669,7 +713,7 @@ function JobEditor({
         once_at: once ? fields.once_at : null,
         cwd: fields.cwd.trim(),
       };
-      if (body.deliver !== "main") delete body.deliver_to;
+      if (body.deliver !== "main" && body.deliver !== "session") delete body.deliver_to;
       // a script that will now run outside the sandbox (a new one, or another script): Gary asks
       // in his own card first while a theme's stylesheet is worn (Guard.tsx)
       const unboxed = runsUnboxed(fields);
@@ -858,43 +902,58 @@ function JobEditor({
           </div>
         </div>
       )}
-      <div className="field">
-        <label>Delivery</label>
-        <div className="jchecks">
-          <label>
+      {toSessions && kind !== "script" && (
+        <div className="field">
+          <label htmlFor="job-only-if">Tell only if</label>
+          <div className="inp sans">
             <input
-              type="checkbox"
-              checked={fields.deliver === "inbox"}
-              onChange={(e) => setFields({ ...fields, deliver: e.target.checked ? "inbox" : "silent" })}
-              data-testid="job-to-inbox"
+              id="job-only-if"
+              value={fields.only_if ?? ""}
+              maxLength={500}
+              placeholder="the pull request has new comments"
+              onChange={(e) => setFields({ ...fields, only_if: e.target.value })}
             />
-            To the Inbox
-          </label>
-          {several &&
-            orchestrators.map((one) => (
-              <label key={one.id} title={`${one.name} gets the result in its conversation and decides whether to write to you`}>
-                <input
-                  type="checkbox"
-                  checked={fields.deliver === "main" && fields.deliver_to === one.id}
-                  onChange={(e) =>
-                    setFields({ ...fields, deliver: e.target.checked ? "main" : "inbox", deliver_to: e.target.checked ? one.id : undefined })
-                  }
-                  data-testid="job-to-orchestrator"
-                />
-                To {one.name}
-              </label>
-            ))}
-          {!several && (hasMain || fields.deliver === "main") && (
-            <label title="Gary gets the result in his main thread and decides whether to write to you">
-              <input
-                type="checkbox"
-                checked={fields.deliver === "main"}
-                onChange={(e) => setFields({ ...fields, deliver: e.target.checked ? "main" : "inbox" })}
-                data-testid="job-to-main"
-              />
-              To the orchestrator
-            </label>
+          </div>
+          <span className="hint">Empty: every time. A run that fails is always told.</span>
+        </div>
+      )}
+      <div className="field">
+        <label htmlFor="job-to">Send the answer to</label>
+        <select
+          id="job-to"
+          className="finput"
+          value={fields.deliver_to ? `${fields.deliver}:${fields.deliver_to}` : (fields.deliver ?? "inbox")}
+          onChange={(e) => {
+            const [deliver, id] = e.target.value.split(/:(.*)/s);
+            setFields({ ...fields, deliver: deliver as Delivery, deliver_to: id || undefined });
+          }}
+          data-testid="job-to-select"
+        >
+          <option value="inbox">The Inbox</option>
+          {!several && (hasMain || fields.deliver === "main") && <option value="main">The orchestrator</option>}
+          {several && orchestrators.length > 0 && (
+            <optgroup label="Orchestrators">
+              {orchestrators.map((one) => (
+                <option key={one.id} value={`main:${one.id}`}>
+                  {one.name}
+                </option>
+              ))}
+            </optgroup>
           )}
+          {sessions.length > 0 && (
+            <optgroup label="Sessions">
+              {sessions.map((one) => (
+                <option key={one.id} value={`session:${one.id}`}>
+                  {one.name}
+                  {one.gone ? " (deleted)" : one.orchestrator ? ` (${one.orchestrator.name})` : ""}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          <option value="silent">Nowhere (kept on the job)</option>
+        </select>
+        <span className="hint">{DELIVERY_HINT[fields.deliver ?? "inbox"]}</span>
+        <div className="jchecks">
           <label title={answer?.push?.reason || undefined}>
             <input
               type="checkbox"

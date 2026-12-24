@@ -438,9 +438,8 @@ test("a job delivers to the one it was told to", async ({ page }) => {
   await page.getByTestId("new-job").click();
   await page.locator("#job-name").fill("Backup check");
   await page.locator("#job-prompt").fill("job says: disk 2 is missing");
-  await expect(page.getByTestId("job-to-orchestrator")).toHaveCount(2);
-  await page.getByLabel("To House").check();
-  await expect(page.getByTestId("job-to-inbox")).not.toBeChecked();
+  await expect(page.getByTestId("job-to-select").locator('option[value^="main:"]')).toHaveCount(2);
+  await page.getByTestId("job-to-select").selectOption({ label: "House" });
   await page.getByTestId("save-job").click();
   await expect(page.getByTestId("job-card")).toContainText("House");
   const [job] = (await api("/v1/jobs")).jobs;
