@@ -16,7 +16,8 @@ from gary.net import tls_options
 class MemoryEngineError(MemoryProviderError):
     """Hindsight did not answer, or answered with an error."""
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, *, invalid_reply: bool = False) -> None:
+        self._invalid_reply = invalid_reply
         # Keep treating a ConnectTimeout as an engine that may need starting.
         if "Connect" in message:
             super().__init__(message, outcome="down")
@@ -29,7 +30,7 @@ class MemoryEngineError(MemoryProviderError):
     def may_have_saved(self) -> bool:
         # A connect or pool timeout is before submission. Failures while sending the
         # request or receiving the response leave the outcome of a write unknown.
-        return isinstance(
+        return self._invalid_reply or isinstance(
             self.__cause__,
             (
                 httpx2.WriteTimeout,
@@ -81,7 +82,11 @@ class MemoryClient:
             raise MemoryEngineError(f"{type(exc).__name__}: {exc}") from exc
         if response.status_code >= 400:
             raise MemoryEngineError(f"HTTP {response.status_code}: {response.text.strip()[:300]}")
-        return response.json() if response.content else {}
+        try:
+            return response.json() if response.content else {}
+        except (ValueError, RecursionError):
+            # A reverse proxy can reply with HTML even after the write landed.
+            raise MemoryEngineError("Invalid memory response", invalid_reply=True) from None
 
     async def retain(
         self,
@@ -124,6 +129,9 @@ class MemoryClient:
         body = {"query": query, "budget": budget, "max_tokens": max_tokens}
         extra = {"timeout": wait} if wait is not None else {}
         data = await self._request("POST", f"{self._bank_path}/memories/recall", json=body, **extra)
+        results = (data.get("results") or []) if isinstance(data, dict) else None
+        if not isinstance(results, list) or any(not isinstance(row, dict) for row in results):
+            raise MemoryEngineError("Invalid memory recall response")
         return [
             Memory(
                 text=str(result.get("text", "")),
@@ -131,7 +139,7 @@ class MemoryClient:
                 when=result.get("occurred_start") or result.get("mentioned_at"),
                 id=str(result["id"]) if result.get("id") is not None else None,
             )
-            for result in data.get("results") or []
+            for result in results
             if result.get("text")
         ]
 

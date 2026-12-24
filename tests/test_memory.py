@@ -915,6 +915,31 @@ async def test_a_lost_reply_is_not_a_rejected_save(config, monkeypatch, error, l
         await memory.aclose()
 
 
+@pytest.mark.parametrize("body", [b"<html>Proxy error</html>", b"[]", b'{"results":[null]}'])
+async def test_invalid_memory_reply_does_not_interrupt_the_turn(config, store, monkeypatch, body):
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET":
+            return httpx2.Response(200, json={"items": []})
+        return httpx2.Response(200, content=body)
+
+    memory = MemoryManager(config, transport=httpx2.MockTransport(reply))
+    monkeypatch.setattr(memory.service, "ensure_running", AsyncMock(return_value=True))
+    agent = make_agent(config, store, FakeProvider([text_turn("Here.")]), [])
+    agent.memory = memory
+    session = store.create_session(model=FAKE_MODEL).id
+    try:
+        events = await collect(agent, session, "Where?")
+        assert isinstance(events[-1], TurnDone)
+        assert any(
+            isinstance(event, MemoryRecalled) and event.outcome == "error" for event in events
+        )
+        await memory.drain()
+        state = memory.save_state(session)
+        assert state["saving"] == state["saves"] == 0
+    finally:
+        await memory.aclose()
+
+
 @pytest.mark.parametrize("confirmed", [False, True])
 async def test_closing_preserves_a_confirmed_save_even_if_its_preview_is_late(
     config, monkeypatch, confirmed
