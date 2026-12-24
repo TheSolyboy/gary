@@ -469,7 +469,7 @@ function JobCard({
         <span>Agent</span>
         <b>{agentName}</b>
       </div>
-      <div className="kv">
+      <div className="kv jwhole">
         <span>Delivers to</span>
         <b>
           {deliveryText(job.deliver, job.deliver_to)}
@@ -477,7 +477,7 @@ function JobCard({
         </b>
       </div>
       {job.only_if && (
-        <div className="kv">
+        <div className="kv jwhole">
           <span>Tells only if</span>
           <b data-testid="job-only-if">{job.only_if}</b>
         </div>

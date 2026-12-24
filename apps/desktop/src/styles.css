@@ -7929,6 +7929,17 @@ a.rg-row:hover {
   font-size: 10.5px;
   color: var(--dim);
 }
+/* a job's place and its condition are read whole */
+.kv.jwhole > b {
+  overflow: visible;
+  white-space: normal;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.jedit select.finput {
+  width: 100%;
+  height: 38px;
+}
 .jto {
   margin-right: 6px;
   font-style: normal;
