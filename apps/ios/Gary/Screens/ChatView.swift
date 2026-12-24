@@ -105,9 +105,15 @@ struct ChatScreen: View {
     @Environment(\.garyMotion) private var motion
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var atBottom = true
-    /// The user has not scrolled up to read (set when a scroll comes to rest): a picture that
-    /// loads, and so grows, keeps the newest in view.
-    @State private var stick = true
+    /// The newest is kept in view. Only his own finger ends it (a scroll up to read), and it is on
+    /// again when he is back at the bottom, taps the arrow or sends a message.
+    @State private var follow = true
+    /// The part of the chat that is laid out, with real heights (see TranscriptWindow).
+    @State private var window = TranscriptWindow()
+    @State private var hold = ScrollHold()
+    /// Where he is in what is laid out: older messages come in when he nears its top.
+    @State private var top = Top.far
+    @State private var phase = ScrollPhase.idle
     @State private var appeared = false
     /// The app went to the background: coming back reads the chat again.
     @State private var wasAway = false
@@ -124,46 +130,51 @@ struct ChatScreen: View {
         // next-step buttons under the last answer only, and not while a turn runs
         let stepsIn = chat.transcript.running ? nil : blocks.last?.id
         let newest = blocks.last(where: { $0.user != nil })?.id
+        let start = window.start(of: blocks.count)
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: CGFloat(spaced(22, .messages, Look.shared.paint.theme))) {
+            // not lazy: a lazy stack guesses the heights it has not seen, and the bottom with them
+            VStack(alignment: .leading, spacing: CGFloat(spaced(22, .messages, Look.shared.paint.theme))) {
                 if chat.isNew && chat.transcript.items.isEmpty {
                     NewChatHeader(chat: chat)
                 }
-                if let origin = chat.session?.forkedFrom {
+                if start == 0, let origin = chat.session?.forkedFrom {
                     ForkedFromRow(origin: origin) { id in app.open(session: id) }
                 }
-                if chat.isMade {
+                if start == 0, chat.isMade {
                     MadeNote(
                         maker: app.makerName(chat.session?.summary), agent: chat.agent,
                         page: chat.session?.summary.orchestratorRef?.id)
                 }
-                ForEach(blocks) { block in
-                    if case .fromMain(_, let text)? = block.user {
-                        FromMainBubble(text: text, maker: app.makerName(chat.session?.summary))
-                    } else if case .user(_, let text, let files)? = block.user {
-                        // what was typed lands on the newest message as pixels
-                        UserBubble(
-                            text: text, attachments: files, session: chat.session?.id,
-                            landing: block.id == newest ? chat : nil, named: chat.isMade)
-                    } else {
-                        // the newest answer has the live Quiff under it instead of a portrait
-                        let who = chat.transcript.answerModels(of: block.items)
-                        AgentBlock(
-                            agent: chat.agent, items: block.items,
-                            // the model that wrote it: the voice model's for a spoken answer,
-                            // the chat's own for an old chat or a daemon that does not say
-                            label: modelLabel(who.model ?? chat.currentModel), answeredBy: who.by,
-                            openTools: app.launch.demo == "tools-open",
-                            portrait: chat.quiffInComposer || block.id != blocks.last?.id,
-                            onAnswer: { row, approved in Task { await chat.answer(row, approved: approved) } },
-                            onReply: { row, answer in Task { await chat.reply(row, answer: answer) } },
-                            onOpenArtifact: { ref in openArtifact(ref) },
-                            session: chat.session?.id,
-                            onStep: block.id == stepsIn ? { step in chat.sendStep(step) } : nil,
-                            onStopChild: stopChild,
-                            headed: !chat.isMain,
-                            onOpenSession: { id in app.open(session: id, from: chat.isMain ? chat.id : nil) })
+                ForEach(blocks[start...]) { block in
+                    Group {
+                        if case .fromMain(_, let text)? = block.user {
+                            FromMainBubble(text: text, maker: app.makerName(chat.session?.summary))
+                        } else if case .user(_, let text, let files)? = block.user {
+                            // what was typed lands on the newest message as pixels
+                            UserBubble(
+                                text: text, attachments: files, session: chat.session?.id,
+                                landing: block.id == newest ? chat : nil, named: chat.isMade)
+                        } else {
+                            // the newest answer has the live Quiff under it instead of a portrait
+                            let who = chat.transcript.answerModels(of: block.items)
+                            AgentBlock(
+                                agent: chat.agent, items: block.items,
+                                // the model that wrote it: the voice model's for a spoken answer,
+                                // the chat's own for an old chat or a daemon that does not say
+                                label: modelLabel(who.model ?? chat.currentModel), answeredBy: who.by,
+                                openTools: app.launch.demo == "tools-open",
+                                portrait: chat.quiffInComposer || block.id != blocks.last?.id,
+                                onAnswer: { row, approved in Task { await chat.answer(row, approved: approved) } },
+                                onReply: { row, answer in Task { await chat.reply(row, answer: answer) } },
+                                onOpenArtifact: { ref in openArtifact(ref) },
+                                session: chat.session?.id,
+                                onStep: block.id == stepsIn ? { step in chat.sendStep(step) } : nil,
+                                onStopChild: stopChild,
+                                headed: !chat.isMain,
+                                onOpenSession: { id in app.open(session: id, from: chat.isMain ? chat.id : nil) })
+                        }
                     }
+                    .modifier(ProbedRow(probe: app.scrollProbe, id: block.id))
                 }
                 if chat.loading {
                     HStack {
@@ -181,27 +192,64 @@ struct ChatScreen: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 8)
+            .background { ScrollFinder(hold: hold) }
         }
         .scrollDismissesKeyboard(.interactively)
         // a picture's Save says why it failed in the problem line above the composer
         .environment(\.pictureProblem, { words in chat.problem = words })
+        .environment(\.pictureGrows, { y in if !follow, hold.isAbove(y) { hold.holdForAbove() } })
         // a tap on the transcript (not on a button in it) puts the keyboard away
         .onTapGesture { app.dismissKeyboard() }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
-        } action: { _, bottom in
+        // what grows pushes up while the newest is followed; else what he reads stays where it is
+        .defaultScrollAnchor(follow ? .bottom : .top, for: .sizeChanges)
+        .onScrollGeometryChange(for: Bool.self) { below($0) <= 80 } action: { _, bottom in
             atBottom = bottom
         }
-        .onScrollPhaseChange { _, phase, context in
-            guard phase == .idle else { return }
-            let geometry = context.geometry
-            stick = geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
+        .onScrollGeometryChange(for: Top.self) { geometry in
+            let shown = geometry.containerSize.height
+            if geometry.contentSize.height < shown * 2 { return .short }
+            return geometry.contentOffset.y + geometry.contentInsets.top < shown * 1.5 ? .near : .far
+        } action: { _, next in
+            top = next
+        }
+        .onChange(of: Reach(top: top, phase: phase, start: start, follow: follow)) { _, reach in
+            // after this layout, not in it: a page that comes in may ask for the next one
+            if reach.wantsOlder { Task { older() } }
+        }
+        // followed, at rest, and yet not at the bottom (it grew by itself): there it goes; and what
+        // he had scrolled up through is let go of
+        .onChange(of: Rest(follow: follow && phase == .idle, bottom: atBottom), initial: true) { _, rest in
+            guard rest.follow else { return }
+            if !rest.bottom {
+                toBottom()
+            } else if blocks.count - start > TranscriptWindow.page * 3 {
+                window.follow()
+            }
+        }
+        .onScrollPhaseChange { _, next, context in
+            phase = next
+            switch next {
+            case .interacting:
+                // his finger moves it: nothing pulls him down meanwhile
+                follow = false
+                window.hold(count: blocks.count)
+            case .idle:
+                if !follow, below(context.geometry) <= 80 { follow = true }
+            default:
+                break
+            }
+        }
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, g in
+            app.scrollProbe?.scrolled(g)
+        }
+        .onChange(of: "\(blocks.last?.id ?? "") \(newest ?? "") \(atBottom)", initial: true) { _, _ in
+            app.scrollProbe?.chat(last: blocks.last?.id, newest: newest, filled: blocks.count > 6, bottom: atBottom)
         }
         .onChange(of: chat.transcript) { _, transcript in
             // keep the newest text in view, unless the user scrolled up to read
-            if atBottom { position.scrollTo(edge: .bottom) }
+            if follow { position.scrollTo(edge: .bottom) }
             // (voice mode follows the transcript from ChatModel, never from here: an onChange
             // runs once a frame and would miss the end of a short turn)
         }
@@ -210,10 +258,14 @@ struct ChatScreen: View {
         }
         // the messages were read (opened, or again after the app was away): show the newest;
         // a chat sometimes opened empty until it was scrolled
-        .onChange(of: chat.loads) { _, _ in toBottom() }
-        .onChange(of: app.picturesLoaded) { _, _ in
-            if stick { toBottom() }
+        .onChange(of: chat.loads) { _, _ in
+            if follow { toBottom() }
         }
+        .onChange(of: app.picturesLoaded) { _, _ in
+            if follow { toBottom() }
+        }
+        // his own message is always seen, also when he had scrolled up
+        .onChange(of: chat.sends) { _, _ in toBottom() }
         // the screen's glow keeps out of the transcript, and holds its frame under a sheet
         .garyCalm()
         .garyCalmCovered(artifact != nil || choosing)
@@ -241,16 +293,14 @@ struct ChatScreen: View {
         .overlay(alignment: .bottomTrailing) {
             if !atBottom && !chat.transcript.items.isEmpty {
                 Button {
-                    if motion {
-                        withAnimation(.easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
-                    } else {
-                        position.scrollTo(edge: .bottom)
-                    }
+                    toBottom(animated: motion)
                 } label: {
                     Image(systemName: "arrow.down")
                         .font(.system(size: 15, weight: .semibold))
                         .frame(width: 40, height: 40)
                         .garyGlass(20)
+                        // all of it, not the arrow's own lines: a tap beside them went to the chat
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 16)
@@ -450,14 +500,48 @@ struct ChatScreen: View {
         app.voice.showDemo(phase, in: chat)
     }
 
-    /// Scroll to the newest: now, and once more when the lazy rows have their real heights.
-    private func toBottom() {
-        stick = true
+    /// To the newest, and stay there.
+    private func toBottom(animated: Bool = false) {
+        follow = true
+        if animated, hold.toEnd(animated: true) { return }
         position.scrollTo(edge: .bottom)
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(300))
-            if stick { position.scrollTo(edge: .bottom) }
+    }
+
+    /// Older messages over what he reads, which stays where it is.
+    private func older() {
+        let count = chatBlocks(chat.transcript.items).count
+        // the list may have grown since this was asked for (a chat just read is short for a moment)
+        guard window.start(of: count) > 0, hold.short || (!follow && hold.nearTop) else { return }
+        if !follow { hold.holdForAbove() }
+        _ = window.older(count: count)
+    }
+
+    private enum Top { case far, near, short }
+
+    private struct Reach: Equatable {
+        let top: Top
+        let phase: ScrollPhase
+        let start: Int
+        let follow: Bool
+
+        /// Not under his finger: what it holds would move.
+        var wantsOlder: Bool {
+            start > 0 && phase != .interacting && phase != .tracking && (top == .short || (top == .near && !follow))
         }
+    }
+
+    private struct Rest: Equatable {
+        let follow: Bool
+        let bottom: Bool
+    }
+
+    /// How much of the chat is under what can be read. The scroll view runs under its bars: what
+    /// can be read starts its top inset below its offset. (Without the inset the chat never thought
+    /// it was at the bottom under a tall bar, an orchestrator's: the arrow always showed, and a
+    /// message sent was not scrolled to.)
+    private func below(_ geometry: ScrollGeometry) -> CGFloat {
+        geometry.contentSize.height
+            - (geometry.contentOffset.y + geometry.contentInsets.top + geometry.containerSize.height)
     }
 
     /// Open an artifact over the chat; the keyboard goes down first.

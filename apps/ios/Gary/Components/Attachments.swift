@@ -477,6 +477,8 @@ struct SentImage: View {
     let session: String?
     @Environment(AppModel.self) private var app
     @Environment(\.garyMotion) private var motion
+    @Environment(\.pictureGrows) private var grows
+    @State private var y: CGFloat = 0
     @State private var image: UIImage?
     @State private var animated: UIImage?
 
@@ -496,18 +498,22 @@ struct SentImage: View {
         .frame(maxWidth: .infinity, maxHeight: 420, alignment: .leading)
         .clipShape(RoundedRectangle(cornerRadius: Corners.of(14)))
         .overlay(RoundedRectangle(cornerRadius: Corners.of(14)).strokeBorder(Palette.line, lineWidth: 1))
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y = $0 }
         .task(id: file.id) { await load() }
     }
 
     private func load() async {
         guard let data = await app.pictureData(file, session: session) else { return }
         if motion, let moving = await AnimatedPicture.load(data, budget: 40 * 1024 * 1024) {
+            grows(y)
             animated = moving
             app.pictureLoaded()
             return
         }
         guard let full = UIImage(data: data) else { return }
-        image = ImagePrep.thumbnail(full, side: 1600)
+        let ready = ImagePrep.thumbnail(full, side: 1600)
+        grows(y)
+        image = ready
         app.pictureLoaded()
     }
 }

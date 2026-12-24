@@ -95,6 +95,8 @@ final class AppModel {
     let launch = LaunchOptions()
     /// The keyboard's own clock, for KeyboardTests (`-garyDemo keyboard-probe`, a debug build only).
     @ObservationIgnored private(set) var keyboardProbe: KeyboardProbe? = nil
+    /// How much of the transcript shows, for ScrollTests (`-garyDemo scroll-probe`, a debug build only).
+    @ObservationIgnored private(set) var scrollProbe: ScrollProbe? = nil
     let store: ConnectionStore
     /// Push for this phone; set by the app delegate.
     @ObservationIgnored var push: PushCenter? = nil
@@ -121,6 +123,10 @@ final class AppModel {
         if let forced = launch.speech { speechLanguage = forced }
         if let forced = launch.motion { motion = forced }
         homeComposer.app = self
+        if launch.demo == "scroll-probe" {
+            scrollProbe = ScrollProbe()
+            scrollProbe?.watch()
+        }
         if launch.demo == "keyboard-probe" {
             keyboardProbe = KeyboardProbe()
             keyboardProbe?.watch()
