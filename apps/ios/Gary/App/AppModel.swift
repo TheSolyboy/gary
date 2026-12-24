@@ -106,8 +106,11 @@ final class AppModel {
     init(voice: VoiceModeModel? = nil) {
         #if DEBUG
         // the car's screen in CI, on a Mac without a microphone: one that hears nothing
-        let silent = launch.demo == "car-silent"
-        self.voice = voice ?? VoiceModeModel(mic: silent ? { SilentMic() } : nil)
+        if launch.demo == "car-silent" {
+            self.voice = voice ?? VoiceModeModel(mic: { SilentMic() })
+        } else {
+            self.voice = voice ?? VoiceModeModel()
+        }
         #else
         self.voice = voice ?? VoiceModeModel()
         #endif
