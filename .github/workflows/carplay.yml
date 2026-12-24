@@ -98,7 +98,6 @@ jobs:
             ~/Library/Logs/DiagnosticReports/Gary*
           retention-days: 7
 
-  # on a simulator of its own: one that has just run the tests did not bring the car's screen up
   screen:
     runs-on: macos-26
     timeout-minutes: 40
@@ -153,6 +152,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/car"
+          defaults write com.apple.iphonesimulator CarPlayExtraOptions -bool YES
           open -a Simulator --args -CurrentDeviceUDID "$UDID"
           xcrun simctl bootstatus "$UDID"
           sleep 10

@@ -90,7 +90,8 @@ def tap(path, x, y):
 
 
 def connect():
-    """Simulator > I/O > External Displays > CarPlay, and its Run button."""
+    """Simulator > I/O > External Displays > CarPlay, and its Run button. The item is "CarPlay…",
+    with a window that asks first, once Simulator starts with CarPlayExtraOptions (the workflow)."""
     for attempt in range(3):
         script('tell application "Simulator" to activate')
         menu = script(
