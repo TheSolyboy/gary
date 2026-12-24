@@ -159,6 +159,7 @@ class Runtime:
         self.on_child: Any = None
         # In the daemon: starts a job now through its scheduler (see set_job_starter).
         self.start_job: Any = None
+        self.job_telling: Any = None  # (see set_job_telling)
         # In the daemon: told when a save to memory ends, (session id, what it made)
         self.on_memory_saved: Any = None
         # In the daemon: told when the titles model named a session, (session id, title)
@@ -324,6 +325,7 @@ class Runtime:
             agent.on_child = self.on_child
             agent.delegations = getattr(self, "delegations", None)
             agent.start_job = getattr(self, "start_job", None)
+            agent.job_telling = getattr(self, "job_telling", None)
             agent.on_title = self._title_named
             agent.compressor.tracker = self.compactions
         if main is not None:
@@ -359,6 +361,12 @@ class Runtime:
 
     def set_child_sink(self, sink: Any) -> None:
         self.on_child = sink
+        self._wire()
+
+    def set_job_telling(self, telling: Any) -> None:
+        """The daemon's word on whether a chat's turn was started by a job's result: such a turn
+        can't run a job that delivers to the same chat (the jobs tool)."""
+        self.job_telling = telling
         self._wire()
 
     def set_job_starter(self, start: Any) -> None:

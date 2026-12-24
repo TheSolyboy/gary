@@ -566,6 +566,12 @@ class Store:
         with self.conn:
             self.conn.execute("BEGIN")
             for sid in ids:
+                # a job that delivers there says which session it was
+                self.conn.execute(
+                    "UPDATE job_sessions SET title = COALESCE((SELECT title FROM sessions"
+                    " WHERE id = job_sessions.session_id), title) WHERE session_id = ?",
+                    (sid,),
+                )
                 self.conn.execute("DELETE FROM messages_fts WHERE session_id = ?", (sid,))
                 self.conn.execute("UPDATE usage SET session_id = NULL WHERE session_id = ?", (sid,))
                 self.conn.execute(
@@ -808,6 +814,40 @@ class Store:
 
     def orchestrator_waits(self, session_id: str | None) -> bool:
         return bool(self._queued_runs(session_id))
+
+    # job runs that wait for a session (``job_deliveries``) --------------------------------------
+
+    def queue_delivery(self, run_id: int, session_id: str) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO job_deliveries (run_id, session_id) VALUES (?, ?)",
+            (run_id, session_id),
+        )
+
+    def deliveries_wait(self, session_id: str) -> bool:
+        return (
+            self.conn.execute(
+                "SELECT 1 FROM job_deliveries WHERE session_id = ? LIMIT 1", (session_id,)
+            ).fetchone()
+            is not None
+        )
+
+    def delivery_chats(self) -> list[str]:
+        """The chats a job's result waits for, also those that are deleted."""
+        rows = self.conn.execute("SELECT DISTINCT session_id FROM job_deliveries")
+        return [str(r[0]) for r in rows.fetchall()]
+
+    def take_deliveries(self, session_id: str) -> list[int]:
+        """The runs that wait for this chat, oldest first, taken, so each is told once."""
+        rows = self.conn.execute(
+            "SELECT run_id FROM job_deliveries WHERE session_id = ? ORDER BY run_id", (session_id,)
+        ).fetchall()
+        self.conn.execute("DELETE FROM job_deliveries WHERE session_id = ?", (session_id,))
+        return [int(r[0]) for r in rows]
+
+    def can_take_jobs(self, session: Session) -> bool:
+        """Whether a job may deliver into it: a chat of the owner's or an orchestrator's, never
+        a subagent's, a dream's or a job's own."""
+        return session.parent_id is None and session.kind is None
 
     # the sessions the orchestrators made (gary/orchestration.py) -------------------------------
 
