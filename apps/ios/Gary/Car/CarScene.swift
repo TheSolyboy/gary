@@ -34,13 +34,19 @@ final class CarSceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     func sceneDidEnterBackground(_ scene: UIScene) { screen?.talk.disappear() }
 }
 
-/// One voice control template with a state for each `CarScreen`: its name, its picture and its
-/// buttons. Nothing of the conversation is shown.
+/// A voice control template with a state for each `CarScreen`: its name, its picture and its
+/// buttons. Nothing of the conversation is shown. A template holds five states, so there are two:
+/// the conversation's, and that of what stopped it.
 @MainActor
 final class CarScreenController {
     let talk: CarTalk
     private let interface: CPInterfaceController
-    private var template: CPVoiceControlTemplate?
+    /// The template on the car's screen, and those it can be.
+    private var root: CPVoiceControlTemplate?
+    private var talking: CPVoiceControlTemplate?
+    private var stopped: CPVoiceControlTemplate?
+    /// A template is on its way to the screen.
+    private var changing = false
     private var watching: Task<Void, Never>?
 
     init(interface: CPInterfaceController, app: AppModel) {
@@ -50,24 +56,16 @@ final class CarScreenController {
 
     func start() {
         guard #available(iOS 26.4, *) else { return }
-        let scale = max(2, interface.carTraitCollection.displayScale)
-        let pictures = CarPictures(scale: scale, moving: talk.moves)
-        let states = CarScreen.allCases.map { screen in
-            let state = CPVoiceControlState(
-                identifier: screen.rawValue, titleVariants: [screen.title],
-                image: pictures.image(for: screen), repeats: true)
-            state.actionButtons = screen.buttons.prefix(CPVoiceControlState.maximumActionButtonCount).map(button)
-            return state
-        }
-        let made = CPVoiceControlTemplate(voiceControlStates: states)
-        template = made
-        interface.setRootTemplate(made, animated: false, completion: nil)
+        let pictures = CarPictures(scale: max(2, interface.carTraitCollection.displayScale), moving: talk.moves)
+        talking = template(CarScreen.talking, pictures)
+        stopped = template(CarScreen.stopped, pictures)
+        follow()
         // CarPlay ignores a change that comes too soon after another, so the state is held to what
         // it should be, not only told once
         watching = Task { [weak self] in
             while !Task.isCancelled {
-                self?.follow()
                 try? await Task.sleep(for: .milliseconds(200))
+                self?.follow()
             }
         }
     }
@@ -78,9 +76,36 @@ final class CarScreenController {
         talk.leave()
     }
 
+    @available(iOS 26.4, *)
+    private func template(_ screens: [CarScreen], _ pictures: CarPictures) -> CPVoiceControlTemplate {
+        CPVoiceControlTemplate(
+            voiceControlStates: screens.map { screen in
+                let state = CPVoiceControlState(
+                    identifier: screen.rawValue, titleVariants: [screen.title],
+                    image: pictures.image(for: screen), repeats: true)
+                state.actionButtons = screen.buttons.prefix(CPVoiceControlState.maximumActionButtonCount)
+                    .map(button)
+                return state
+            })
+    }
+
     private func follow() {
-        guard let template, template.activeStateIdentifier != talk.screen.rawValue else { return }
-        template.activateVoiceControlState(withIdentifier: talk.screen.rawValue)
+        guard !changing, let wanted = CarScreen.talking.contains(talk.screen) ? talking : stopped else { return }
+        if root !== wanted {
+            changing = true
+            root = wanted
+            interface.setRootTemplate(wanted, animated: false, completion: nil)
+            // a state is taken only once the template shows
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                self?.changing = false
+                self?.follow()
+            }
+            return
+        }
+        if wanted.activeStateIdentifier != talk.screen.rawValue {
+            wanted.activateVoiceControlState(withIdentifier: talk.screen.rawValue)
+        }
     }
 
     private func button(_ kind: CarButton) -> CPButton {

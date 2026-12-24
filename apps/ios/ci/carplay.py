@@ -89,6 +89,13 @@ def tap(path, x, y):
     run("/tmp/click", str(left + x * wide / size[0]), str(top + y * high / size[1]))
 
 
+def press(name, which):
+    """Tap one of the state's buttons, from the left. They have no words to find, so by their place
+    on the simulator's 800 x 480 screen: Talk alone, or a wide one and End to the right of it."""
+    alone = name in ("car-9-ended", "car-12-away")
+    tap(f"{OUT}/{name}.png", *((432, 405) if alone else [(330, 400), (552, 400)][which]))
+
+
 def connect():
     """Simulator > I/O > External Displays > CarPlay, and its Run button. The item is "CarPlay…",
     with a window that asks first, once Simulator starts with CarPlayExtraOptions (the workflow)."""
@@ -183,27 +190,29 @@ def main():
         expect(name, word, wait=60)
     leave()
 
-    # 3. the real thing against the fake Gary: it opens in a conversation (a runner without a
-    # microphone pauses), End ends it and Talk starts it again
+    # 3. the real thing against the fake Gary, with a microphone that hears nothing: it opens
+    # listening, End ends it, Talk starts it again, and a quiet car pauses it
     fake(voice="on")
-    simctl("launch", UDID, BUNDLE, "-garyURL", FAKE, "-garyToken", "ci-fake-token")
+    here = ("-garyURL", FAKE, "-garyToken", "ci-fake-token")
+    simctl("launch", UDID, BUNDLE, *here, "-garyDemo", "car-silent")
     time.sleep(6)
     open_gary()
-    if expect("car-8-open", "Listening", "Thinking", "Paused", wait=40) and "Listening" in said(
-        shot("car-8-open")
-    ):
-        path = shot("car-8-open")
-        end = [w for w in words(path) if w[0] == "End"]
-        if end:
-            tap(path, end[0][1], end[0][2])
-        else:
-            problems.append("no End button could be read")
-        if expect("car-9-ended", "Paused"):
-            path = shot("car-9-ended")
-            talk = [w for w in words(path) if w[0] == "Talk"]
-            if talk:
-                tap(path, talk[0][1], talk[0][2])
-                expect("car-10-again", "Listening", wait=30)
+    if expect("car-8-open", "Listening", wait=40):
+        press("car-8-open", 1)
+        expect("car-9-ended", "Paused", wait=12)
+        press("car-9-ended", 0)
+        if expect("car-10-again", "Listening", wait=15):
+            expect("car-11-quiet", "Paused", wait=60)
+    leave()
+
+    # 4. a Gary that does not answer
+    simctl("launch", UDID, BUNDLE, "-garyURL", "http://127.0.0.1:1", "-garyToken", "x")
+    time.sleep(6)
+    open_gary()
+    if expect("car-12-away", "connection", wait=40):
+        press("car-12-away", 0)
+        time.sleep(1)
+        expect("car-13-still-away", "connection", wait=40)
     running = simctl("spawn", UDID, "launchctl", "list")
     if BUNDLE not in running:
         problems.append("Gary is not running any more")

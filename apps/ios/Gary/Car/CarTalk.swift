@@ -450,3 +450,17 @@ final class PhoneCarVoice: NSObject, CarVoice, AVSpeechSynthesizerDelegate {
         Task { @MainActor in if !self.synthesizer.isSpeaking { self.giveBack() } }
     }
 }
+
+#if DEBUG
+/// A microphone in a quiet room (`-garyDemo car-silent`).
+@MainActor
+final class SilentMic: VoiceMicrophone {
+    let recording = false
+    func db() -> Double { -70 }
+    func read() -> VoiceSound { .silence }
+    func record() {}
+    func finish() -> VoiceRecording? { nil }
+    func drop() {}
+    func close() {}
+}
+#endif

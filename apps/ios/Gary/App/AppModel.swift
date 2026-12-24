@@ -104,7 +104,13 @@ final class AppModel {
     static let shared = AppModel()
 
     init(voice: VoiceModeModel? = nil) {
+        #if DEBUG
+        // the car's screen in CI, on a Mac without a microphone: one that hears nothing
+        let silent = launch.demo == "car-silent"
+        self.voice = voice ?? VoiceModeModel(mic: silent ? { SilentMic() } : nil)
+        #else
         self.voice = voice ?? VoiceModeModel()
+        #endif
         store = ConnectionStore(accessGroup: Bundle.main.object(forInfoDictionaryKey: "GaryKeychainGroup") as? String)
         motion = MotionSetting(rawValue: UserDefaults.standard.string(forKey: "gary.motion") ?? "") ?? .full
         bigMotion = UserDefaults.standard.string(forKey: AppModel.bigMotionKey) != "off"

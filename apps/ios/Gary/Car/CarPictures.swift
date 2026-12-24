@@ -9,7 +9,10 @@ import UIKit
 struct CarPictures {
     /// The largest picture the template takes, in points.
     static let side = 150.0
-    static let cells = 37
+    /// Few and large dots: on a small car screen the whole picture is some 40 points wide.
+    static let cells = 21
+    /// The visualizer is drawn in a larger field and its middle is shown, so it fills the tile.
+    static let field = 30
     static let count = 24
     static let seconds = 3.0
 
@@ -27,7 +30,7 @@ struct CarPictures {
             var still = VisualizerFrames(kind: kind)
             let phase = screen.picture ?? .listening
             still.frame(
-                w: Self.cells, h: Self.cells, dt: 0, sound: screen.picture == nil ? .silence : voiceDemoSound(at: 1),
+                w: Self.field, h: Self.field, dt: 0, sound: screen.picture == nil ? .silence : voiceDemoSound(at: 1),
                 phase: phase, moving: false, ramps: ramps, strength: screen.picture == nil ? strength * 0.6 : strength)
             return draw(still.pixels, ground: ground)
         }
@@ -38,7 +41,7 @@ struct CarPictures {
         for i in 0..<(Self.count + blend) {
             let sound = phase == .thinking ? VoiceSound.silence : voiceDemoSound(at: Double(i) * step)
             frames.frame(
-                w: Self.cells, h: Self.cells, dt: i == 0 ? 0 : step, sound: sound, phase: phase, moving: true,
+                w: Self.field, h: Self.field, dt: i == 0 ? 0 : step, sound: sound, phase: phase, moving: true,
                 ramps: ramps, strength: strength)
             drawn.append(frames.pixels)
         }
@@ -48,7 +51,12 @@ struct CarPictures {
 
     /// One frame as the visualizer's dots on the tile.
     private func draw(_ pixels: [UInt8], ground: UIColor) -> UIImage? {
-        guard let picture = voicePicture(pixels, w: Self.cells, h: Self.cells) else { return nil }
+        let left = (Self.field - Self.cells) / 2
+        // the visualizers stand a little above the middle (0.44)
+        let top = max(0, Int((Double(Self.field) * 0.44 - Double(Self.cells) / 2).rounded()))
+        guard let whole = voicePicture(pixels, w: Self.field, h: Self.field),
+            let picture = whole.cropping(to: CGRect(x: left, y: top, width: Self.cells, height: Self.cells))
+        else { return nil }
         let size = CGSize(width: Self.side, height: Self.side)
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale

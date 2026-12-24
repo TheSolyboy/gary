@@ -44,6 +44,13 @@ struct CarScreenTests {
         for screen in [CarScreen.paused, .offline, .noMicrophone, .notSetUp] { #expect(screen.buttons == [.talk]) }
     }
 
+    @Test func eachTemplateHoldsNoMoreStatesThanCarPlayShows() {
+        #expect(CarScreen.talking.count <= 5 && CarScreen.stopped.count <= 5)
+        #expect(CarScreen.talking + CarScreen.stopped == CarScreen.allCases)
+        // the first state of a template is what it shows until another is chosen
+        #expect(CarScreen.talking.first == .starting)
+    }
+
     @Test func noButtonApproves() {
         #expect(Set(CarScreen.allCases.flatMap(\.buttons)) == [.talk, .send, .stop, .end])
         #expect(Set(CarButton.allCases.map(\.title)) == ["Talk", "Send", "Stop", "End"])

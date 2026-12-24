@@ -78,6 +78,11 @@ public enum CarScreen: String, Sendable, CaseIterable {
         }
     }
 
+    /// The states of one template: it shows no more than five and ignores the rest. So the
+    /// conversation has one, and what keeps it from going on another.
+    public static let talking: [CarScreen] = [.starting, .listening, .thinking, .speaking, .paused]
+    public static let stopped: [CarScreen] = [.offline, .noMicrophone, .notSetUp]
+
     /// At most two, which is what the template holds.
     public var buttons: [CarButton] {
         switch self {
