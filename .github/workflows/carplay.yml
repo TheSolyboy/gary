@@ -57,6 +57,11 @@ jobs:
         working-directory: apps/ios
         run: |
           set -euo pipefail
+          # as everybody else builds it: nothing of CarPlay, so it is signed without Apple's grant
+          env -u GARY_CARPLAY xcodegen generate
+          if grep -riq carplay Gary/Resources/Gary.entitlements Gary/Resources/Info.plist Gary.xcodeproj/project.pbxproj; then
+            grep -ri carplay Gary/Resources/Gary.entitlements Gary/Resources/Info.plist Gary.xcodeproj/project.pbxproj; exit 1
+          fi
           xcodegen generate
           # it is on: the entitlement and the car's scene
           grep -q carplay-voice-based-conversation Gary/Resources/Gary.entitlements
