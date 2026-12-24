@@ -43,7 +43,7 @@ public enum CarWords {
     public static let notHeard = "I did not get that. Say it again."
     public static let notSent = "I could not send that. Say it again in a moment."
     public static let weak = "The connection is weak. I am still trying."
-    public static let offline = "I have no connection right now. Choose Talk on the car's screen to try again."
+    public static let offline = "I have no connection right now. The button on the car's screen tries again."
     public static let noMicrophone =
         "I may not use the microphone yet, so we cannot talk on this drive. It can be allowed after the drive."
     public static let notSetUp = "Talking is not ready on this Gary. It can be looked at after the drive."

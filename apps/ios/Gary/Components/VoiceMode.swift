@@ -214,6 +214,14 @@ final class VoiceEngine {
     private(set) var processing: Bool?
     /// The sound is given back for a while (`rest`), the microphone's tap and the player kept.
     private(set) var resting = false
+    /// The microphone's place in the engine, for `wake`, and who must know its new format.
+    private var tapped: (ring: SampleRing, recorder: VoiceRecorder)?
+    var onFormat: ((AVAudioFormat) -> Void)?
+    /// The sound could not be had back when there was something to say.
+    var onLost: (() -> Void)?
+    /// The car: every start is with a new engine. One that ran before keeps the microphone's format
+    /// from then, and a tap in another format than the car's microphone stops the app.
+    var afresh = false
     /// How far behind the player Gary is heard, in samples of playFormat (the output's latency),
     /// read each time a clip is given, so a headset that comes or goes counts at once.
     var lag: Double {
@@ -224,6 +232,7 @@ final class VoiceEngine {
     /// Start the session and the engine with the microphone's tap. Answers the microphone's format.
     /// `call`: the call path, for "Interrupt by talking" (echo cancellation, call quality).
     func start(ring: SampleRing, recorder: VoiceRecorder, call: Bool) throws -> AVAudioFormat {
+        tapped = (ring, recorder)
         let session = AVAudioSession.sharedInstance()
         if call {
             try session.setCategory(
@@ -235,7 +244,7 @@ final class VoiceEngine {
         try session.setActive(true)
         // voice processing is not switched off and on again on one engine (that can leave the
         // output unpatched): a change makes a new engine
-        if let processing, processing != call { remake() }
+        if afresh || (processing.map { $0 != call } ?? false) { remake() }
         let input = engine.inputNode
         if call {
             // echo cancellation: Gary's voice from the speaker is taken out of what the microphone hears
@@ -269,17 +278,15 @@ final class VoiceEngine {
         guard running, !resting else { return }
         resting = true
         player.stop()
-        engine.pause()
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     /// Take the sound again after `rest`. Throws when another has it (a call).
     func wake() throws {
-        guard running, resting else { return }
-        try AVAudioSession.sharedInstance().setActive(true)
-        try engine.start()
-        player.play()
-        resting = false
+        guard running, resting, let tapped else { return }
+        onFormat?(try start(ring: tapped.ring, recorder: tapped.recorder, call: processing ?? false))
     }
 
     /// Where the sound goes and comes from now, for the trace (port types, no names).
@@ -364,15 +371,22 @@ final class PhoneMic: VoiceMicrophone {
         let mic = PhoneMic(engine: engine)
         do {
             let format = try engine.start(ring: mic.ring, recorder: mic.recorder, call: call)
-            mic.recorder.prepare(format: format)
-            mic.format = format
-            mic.window = voiceWindow(format.sampleRate)
-            mic.reader = SoundReader(sampleRate: format.sampleRate, size: mic.window)
+            mic.took(format)
+            engine.onFormat = { [weak mic] in mic?.took($0) }
         } catch {
             engine.stop()
+            // it may have been taken before it failed: the music goes on
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             throw (error as? VoiceMicError) ?? VoiceMicError(.noMic)
         }
         return mic
+    }
+
+    private func took(_ format: AVAudioFormat) {
+        recorder.prepare(format: format)
+        self.format = format
+        window = voiceWindow(format.sampleRate)
+        reader = SoundReader(sampleRate: format.sampleRate, size: window)
     }
 
     func db() -> Double { SoundReader.db(ring.newest(window)) }
@@ -447,7 +461,13 @@ final class PhoneSpeaker: VoiceSpeaker {
                 do {
                     let data = try await clip.fetch()
                     guard mine == self.round else { return }
-                    try self.engine.wake()
+                    do {
+                        try self.engine.wake()
+                    } catch {
+                        self.hush()
+                        self.engine.onLost?()
+                        return
+                    }
                     let decoded = try decodeClip(data, to: self.engine.playFormat)
                     // the engine stopped meanwhile: the clip is skipped (it counts as played)
                     guard self.engine.running else { continue }
@@ -612,6 +632,7 @@ final class VoiceModeModel {
             })
         driver.onChange = { [weak self] in self?.changed() }
         driver.bargeIn = { [weak self] in self.map { $0.bargeIn && $0.car == nil } ?? false }
+        engine.onLost = { [weak self] in self?.soundLost() }
         watchTheSession()
     }
 
@@ -721,6 +742,7 @@ final class VoiceModeModel {
         self.chat = chat
         demo = false
         cut = false
+        engine.afresh = true
         driver.manner = .car
         driver.onAside = { [weak self, weak car] in
             // what still happens in the chat that waits is not told
@@ -748,13 +770,20 @@ final class VoiceModeModel {
     func say(line: String) { driver.say(line: line) }
 
     /// Nobody talks in the car, or its screen is away: the microphone and the sound are let go.
-    func pause() { driver.pause(VoiceWords.paused) }
+    func pause() {
+        driver.pause(VoiceWords.paused)
+        // another app may have the car's screen, and iOS may suspend this one
+        driver.trace.flush()
+    }
 
     /// After a failure in the car: the sound goes, the state stays.
     func letGo() { driver.letGo() }
 
     /// A long think in the car: the music has the sound until there is something to say.
-    func rest() { engine.rest() }
+    func rest() {
+        engine.rest()
+        note("rest")
+    }
 
     /// Take the sound back for a line of the car's own. False when another has it.
     func wake() -> Bool { (try? engine.wake()) != nil }
@@ -764,6 +793,14 @@ final class VoiceModeModel {
         car = nil
         driver.onAside = nil
         driver.manner = .phone
+    }
+
+    /// There was something to say and the sound could not be had (the car): it is tried again, and
+    /// the answer read from its start.
+    private func soundLost() {
+        note("sound_lost")
+        driver.pause(VoiceWords.paused)
+        car?.again()
     }
 
     func interrupt() { driver.interrupt() }
@@ -798,6 +835,7 @@ final class VoiceModeModel {
         // he is listened to again after a rest: a call may have taken the sound meanwhile
         if voiceHears(state.phase), engine.resting, (try? engine.wake()) == nil {
             driver.pause(VoiceWords.paused)
+            car?.again()
             return
         }
         // the sound's route once the microphone is open, for the trace (port types only)
@@ -850,7 +888,7 @@ final class VoiceModeModel {
                 let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
                 let gone = reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
                 // the headphones came out: Gary stops rather than go on out loud
-                if gone { MainActor.assumeIsolated { _ = self?.driver.interrupt() } }
+                MainActor.assumeIsolated { self?.routeMoved(reason: reason, gone: gone) }
             })
         observers.append(
             center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) {
@@ -869,14 +907,32 @@ final class VoiceModeModel {
             })
     }
 
+    private func routeMoved(reason: UInt?, gone: Bool) {
+        guard driver.on, !demo else { return }
+        if car != nil {
+            // the car's sound comes and goes as its apps take turns; when CarPlay itself goes, its
+            // screen goes (CarTalk.leave)
+            note("route", ["reason": .number(Double(reason ?? 0))].merging(engine.route()) { old, _ in old })
+        } else if gone {
+            driver.interrupt()
+        }
+    }
+
+    /// A line in the trace about the car's sound: what happened on a drive can be read on Gary after.
+    func note(_ kind: String, _ fields: [String: JSONValue] = [:]) {
+        driver.trace.add(kind, fields)
+    }
+
     private func engineChanged() {
         guard driver.on, !demo, engine.running, !engine.resting, !engine.engine.isRunning else { return }
+        note("engine_changed", engine.route())
         driver.pause(VoiceWords.paused)
-        car?.routeChanged()
+        car?.again()
     }
 
     private func interrupted(began: Bool, resume: Bool) {
         guard driver.on, !demo else { return }
+        note("interruption", ["began": .bool(began), "resume": .bool(resume)])
         if began {
             // in the car a pause of its own is not ended by a call that ends
             cut = state.failure == nil

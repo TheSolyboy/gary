@@ -9,7 +9,7 @@ name: CarPlay
 
 on:
   push:
-    branches: [main]
+    branches: [main, dec/carplay]
     paths:
       - "apps/ios/Gary/Car/**"
       - "apps/ios/Gary/App/**"
@@ -43,8 +43,18 @@ env:
 
 jobs:
   tests:
-    runs-on: macos-26
-    timeout-minutes: 30
+    # Xcode 26, the oldest that has CarPlay's voice template with buttons, and Xcode 27, which
+    # TestFlight builds are made with
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-26, ios: "26" }
+          - { runner: xcode-27, ios: "27" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      IOS: ${{ matrix.ios }}
     steps:
       - uses: actions/checkout@v4
 
@@ -71,11 +81,12 @@ jobs:
         run: |
           set -euo pipefail
           UDID=$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
+          import json, os, sys
           found = [
               ([int(n) for n in runtime.split("iOS-")[1].split("-")], d["udid"])
-              for runtime, items in json.load(sys.stdin)["devices"].items() if "iOS-26-" in runtime
-              for d in items if d["name"] == "iPhone 17 Pro"
+              for runtime, items in json.load(sys.stdin)["devices"].items()
+              if "iOS-" + os.environ["IOS"] + "-" in runtime
+              for d in items if d["name"] in ("iPhone 17 Pro", "iPhone 18 Pro")
           ]
           print(max(found)[1])')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
@@ -96,11 +107,24 @@ jobs:
           grep -E "error:|warning: .*(Sendable|actor|concurrency)|✘|\*\* |Test run" "$RUNNER_TEMP/xcodebuild.log" | sort -u | tail -200
           exit $status
 
+      # what is only in a build that ships (no DEBUG), for a real iPhone, unsigned
+      - name: Compile as for TestFlight
+        run: |
+          set +e
+          xcodebuild build \
+            -project apps/ios/Gary.xcodeproj -scheme Gary -configuration Release \
+            -destination generic/platform=iOS -derivedDataPath "$RUNNER_TEMP/release" \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO > "$RUNNER_TEMP/release.log" 2>&1
+          status=$?
+          grep -E "error:|\*\* " "$RUNNER_TEMP/release.log" | sort -u | tail -40
+          [ $status -eq 0 ] || exit $status
+          plutil -p "$RUNNER_TEMP/release/Build/Products/Release-iphoneos/Gary.app/Info.plist" | grep CarSceneDelegate
+
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: carplay-tests-logs
+          name: carplay-tests-logs-${{ matrix.ios }}
           path: |
             ${{ runner.temp }}/xcodebuild.log
             ${{ runner.temp }}/fake_daemon.log

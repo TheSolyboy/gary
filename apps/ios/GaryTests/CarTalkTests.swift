@@ -39,10 +39,12 @@ private final class Car {
     private(set) var mics: [FakeMic] = []
     private(set) var speakers: [FakeSpeaker] = []
 
-    init(mayHear: Bool = true) {
+    /// `refusals`: how many times the microphone cannot be had before it can.
+    init(mayHear: Bool = true, refusals: Int = 0) {
         let box = Box()
+        box.refusals = refusals
         let voice = VoiceModeModel(
-            mic: { box.mic() }, speaker: { box.speaker($0) })
+            mic: { try box.mic() }, speaker: { box.speaker($0) })
         app = AppModel(voice: voice)
         talk = CarTalk(app: app, local: lines, mayHear: { mayHear })
         box.car = self
@@ -50,7 +52,12 @@ private final class Car {
 
     @MainActor private final class Box {
         weak var car: Car?
-        func mic() -> any VoiceMicrophone {
+        var refusals = 0
+        func mic() throws -> any VoiceMicrophone {
+            if refusals > 0 {
+                refusals -= 1
+                throw VoiceMicError(.noMic)
+            }
             let mic = FakeMic()
             car?.mics.append(mic)
             return mic
@@ -209,6 +216,31 @@ struct CarTalkTests {
         await talk.settled()
         #expect(talk.screen == .paused)
         #expect(car.lines.said.isEmpty)
+    }
+
+    @Test(.enabled("the fake gary serve is running", { await fakeIsUp() }), .timeLimit(.minutes(2)))
+    func soundThatIsNotThereYetIsTriedAgainByItselfAndNotForever() async throws {
+        try await tellFake(["voice": "on", "orchestrators": "none"])
+        do {
+            // CarPlay has just started: the sound comes a moment later, and nobody touches anything
+            let soon = Car(refusals: 2)
+            try await soon.app.connect(Connection(url: fake, token: "ci-fake-token"), save: false)
+            soon.talk.appear()
+            try await soon.until("listening by itself") { soon.talk.screen == .listening }
+            #expect(soon.mics.count == 1)
+            soon.talk.leave()
+            // a call that lasts: it stops trying, and Talk is there
+            let never = Car(refusals: 100)
+            try await never.app.connect(Connection(url: fake, token: "ci-fake-token"), save: false)
+            never.talk.appear()
+            try await Task.sleep(for: .seconds(12))
+            #expect(never.talk.screen == .paused && never.talk.screen.buttons == [.talk])
+            #expect(never.mics.isEmpty && never.lines.said.isEmpty)
+            never.talk.leave()
+        } catch {
+            Issue.record(error)
+        }
+        try await tellFake(["voice": "off", "orchestrators": "reset"])
     }
 
     @Test func aDroppedConnectionIsTriedAgainAndARefusalIsNot() async throws {

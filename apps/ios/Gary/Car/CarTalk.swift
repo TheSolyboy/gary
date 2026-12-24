@@ -49,7 +49,8 @@ final class CarTalk {
     @ObservationIgnored private var ended = false
     /// Nobody said anything for a while: an answer that comes still speaks.
     @ObservationIgnored private var quiet = false
-    @ObservationIgnored private var restarted = Date.distantPast
+    /// When it started again by itself lately.
+    @ObservationIgnored private var tries: [Date] = []
 
     private var voice: VoiceModeModel { app.voice }
     /// Whether the pictures on the car's screen move (Settings > Appearance > Motion).
@@ -222,6 +223,7 @@ final class CarTalk {
         if state.phase == .failed, before != .failed {
             voice.letGo()
             stop(next)
+            if state.failure?.kind == .noMic { again() }
         } else if let note = state.note, state.phase == .listening, before != .listening {
             // what a phone would show in passing
             switch note.kind {
@@ -242,13 +244,19 @@ final class CarTalk {
     /// About how long a line takes to say, in seconds.
     static func length(of line: String) -> Double { 0.8 + Double(line.count) / 14 }
 
-    /// The sound's route changed under it (the car's own, a headset): it starts again by itself,
-    /// but not over and over.
-    func routeChanged() {
-        guard shown, !ended, Date().timeIntervalSince(restarted) > 5 else { return }
-        restarted = Date()
-        talk(after: 0.6)
+    /// The sound went, or could not be had (the car's sound changes hands as CarPlay starts, a
+    /// call): it starts again by itself, a little later each time, and three times in half a minute
+    /// at most. Then Talk does.
+    func again() {
+        guard shown, !ended else { return }
+        tries = tries.filter { Date().timeIntervalSince($0) < 30 }
+        guard tries.count < CarTalk.waits.count else { return }
+        let wait = CarTalk.waits[tries.count]
+        tries.append(Date())
+        talk(after: wait)
     }
+
+    static let waits = [0.6, 1.5, 4.0]
 
     /// Voice mode is told of each change in the chat first; then this, for what came while paused.
     func heardNews() {
@@ -287,7 +295,9 @@ final class CarTalk {
     }
 
     private func show(_ next: CarScreen) {
-        if screen != next { screen = next }
+        guard screen != next else { return }
+        screen = next
+        if voice.car === self { voice.note("car", ["screen": .string(next.rawValue), "shown": .bool(shown)]) }
     }
 
     // --- an approval that waits --------------------------------------------------------------------
