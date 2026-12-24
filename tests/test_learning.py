@@ -464,6 +464,7 @@ async def test_memory_tidy_merges_deletes_and_undo_restores(memory_home, home):
     from gary.memory.manager import MemoryManager
 
     manager = MemoryManager(config)
+    assert manager.service is not None and manager.client is not None
     assert await manager.service.ensure_running(30)
     client: MemoryClient = manager.client
     try:

@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from gary.agent.approval import ApprovalPolicy
 from gary.agent.events import StepUsage, TextDelta, TurnDone, TurnError
@@ -30,7 +30,11 @@ from gary.learning.store import (
     Lesson,
 )
 from gary.store import Session, Store
+from gary.strings import t
 from gary.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
+
+if TYPE_CHECKING:
+    from gary.memory.client import MemoryClient
 
 try:
     import fcntl
@@ -232,6 +236,7 @@ def digest(
     until: float,
     *,
     memory: bool,
+    can_tidy: bool = True,
 ) -> str:
     lessons = learning.lessons(agent)
     active = [lesson for lesson in lessons if lesson.status != RETIRED]
@@ -241,14 +246,13 @@ def digest(
     if turned_down:
         parts.append("## Retired by the user (never add these again)")
         parts += [f"#{lesson.id}: {lesson.text}" for lesson in turned_down]
-    parts.append(
-        "## Memory\n"
-        + (
-            "Memory tools are given: memory_list, memory_merge, memory_delete."
-            if memory
-            else "The memory engine is off: leave memory alone."
-        )
-    )
+    if not memory:
+        note = "The memory engine is off: leave memory alone."
+    elif can_tidy:
+        note = "Memory tools are given: memory_list, memory_merge, memory_delete."
+    else:
+        note = t("memory.tidy_unsupported")
+    parts.append("## Memory\n" + note)
     parts.append(f"## Sessions since the last dream ({len(sessions)})")
     used = sum(len(part) for part in parts)
     for session in sessions:
@@ -272,7 +276,9 @@ class MemoryTidy:
     """Merging and deleting facts in one agent's bank, through its own MemoryClient. Only
     world and experience facts: observations are the engine's own."""
 
-    def __init__(self, client: Any, learning: LearningStore, agent: str, dream_id: int) -> None:
+    def __init__(
+        self, client: MemoryClient, learning: LearningStore, agent: str, dream_id: int
+    ) -> None:
         self.client = client
         self.bank = str(client.bank)
         self.learning = learning
@@ -677,7 +683,7 @@ async def _run(
     model = settings.dream_model or str(agent_config.model)
     memory = None
     owner = runtime.agent_for(agent)
-    if owner.memory is not None:
+    if owner.memory is not None and owner.memory.client is not None:
         memory = MemoryTidy(owner.memory.client, learning, agent, row.id)
     skill_tools = [
         tool for tool in runtime.tools.tools() if tool.name in ("skill_view", "skill_manage")
@@ -714,7 +720,16 @@ async def _run(
     dreamer.interactive = False
     dreamer.learning_source = DREAMING
     dreamer.dream_id = row.id
-    text = digest(store, learning, agent, sessions, since, until, memory=memory is not None)
+    text = digest(
+        store,
+        learning,
+        agent,
+        sessions,
+        since,
+        until,
+        memory=owner.memory is not None,
+        can_tidy=memory is not None,
+    )
     requests = tokens = 0
     status, error, answer, said = DONE, None, [], ""
     turn = dreamer.run_turn(session.id, text, cwd=config.home)

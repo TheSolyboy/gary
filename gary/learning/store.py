@@ -17,7 +17,12 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from gary.memory.client import MemoryClient
+
+type MemoryLookup = Callable[[str], MemoryClient | None | Awaitable[MemoryClient | None]]
 
 MAX_TEXT = 300
 LIVE, DREAMING, YOU = "live", "dreaming", "you"
@@ -556,7 +561,7 @@ class LearningStore:
         agent: str | None = None,
         home: Path,
         skills_root: Path,
-        memory: Callable[[str], Awaitable[Any] | Any] | None = None,
+        memory: MemoryLookup | None = None,
     ) -> Entry:
         """Undo one entry. ``memory(bank)`` gives a MemoryClient for a bank, or None when the
         memory engine is off. Returns the new ``undo`` entry."""
@@ -650,12 +655,12 @@ class LearningStore:
         else:
             path.write_text(old, encoding="utf-8")
 
-    async def _undo_memory(self, entry: Entry, memory: Any) -> None:
+    async def _undo_memory(self, entry: Entry, memory: MemoryLookup | None) -> None:
         before = entry.before or {}
         after = entry.after or {}
         bank = str(before.get("bank") or after.get("bank") or "")
         client = memory(bank) if memory is not None else None
-        if client is not None and hasattr(client, "__await__"):
+        if isinstance(client, Awaitable):
             client = await client
         if client is None:
             raise LearningError("the memory engine is off; turn memory on to undo this")

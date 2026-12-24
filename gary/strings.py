@@ -846,6 +846,7 @@ EN: dict[str, str] = {
     "status.memory_failed": "could not save to memory",
     # /memory-view
     "memview.off": "Memory is off. Turn it on with enabled = true under [memory] in {path}.",
+    "memview.unsupported": "This memory provider does not support browsing.",
     "memview.not_installed": (
         "Memory is not installed. Run gary memory install, then turn it on under [memory]."
     ),
@@ -990,6 +991,15 @@ EN: dict[str, str] = {
     "memory.stopped": "Stopped {count} memory engine process(es).",
     "memory.no_answer": "The memory engine did not answer. See the log: {log}",
     "memory.failed": "Memory failed: {error}",
+    "memory.cannot_start": (
+        "The memory service is not running and could not be started. Go on without it."
+    ),
+    "memory.saved": "Saved.",
+    "memory.extracting": "Saved. The facts in it are extracted in the background.",
+    "memory.pending": "Submitted for saving. The result is still pending.",
+    "memory.unconfirmed": "Could not confirm that the memory was saved.",
+    "memory.undo_unsupported": "This memory provider cannot undo changes to Gary Memory.",
+    "memory.tidy_unsupported": "The memory provider does not support tidying. Leave memory alone.",
     "memory.no_hits": "No memories match.",
     "memory.no_file": "File not found: {path}",
     "memory.import_before": "Memories before import: {count}",

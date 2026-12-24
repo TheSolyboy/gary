@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -10,11 +9,39 @@ from urllib.parse import quote
 
 import httpx2
 
+from gary.memory.provider import Memory, MemoryProviderError
 from gary.net import tls_options
 
 
-class MemoryEngineError(Exception):
+class MemoryEngineError(MemoryProviderError):
     """Hindsight did not answer, or answered with an error."""
+
+    def __init__(self, message: str, *, invalid_reply: bool = False) -> None:
+        self._invalid_reply = invalid_reply
+        # Keep treating a ConnectTimeout as an engine that may need starting.
+        if "Connect" in message:
+            super().__init__(message, outcome="down")
+        elif "Timeout" in message:
+            super().__init__(message, outcome="timeout")
+        else:
+            super().__init__(message)
+
+    @property
+    def may_have_saved(self) -> bool:
+        # A connect or pool timeout is before submission. Failures while sending the
+        # request or receiving the response leave the outcome of a write unknown.
+        return self._invalid_reply or isinstance(
+            self.__cause__,
+            (
+                httpx2.WriteTimeout,
+                httpx2.WriteError,
+                httpx2.ReadTimeout,
+                httpx2.ReadError,
+                httpx2.RemoteProtocolError,
+                httpx2.CloseError,
+                httpx2.DecodingError,
+            ),
+        )
 
 
 # How a list of memories is narrowed to one tag. Measured against Hindsight 1.2.3 on a bank of
@@ -35,27 +62,10 @@ def session_tag(session_id: str) -> str:
     return f"session:{session_id}"
 
 
-@dataclass(frozen=True)
-class Memory:
-    text: str
-    kind: str | None = None
-    when: str | None = None
-    id: str | None = None  # the engine's id, so a client can point at the memory itself
-
-    def wire(self, limit: int = 400) -> dict[str, str | None]:
-        """What a client gets to show it: id, text (cut at ``limit``), kind and date."""
-        text = self.text.strip()
-        if len(text) > limit:
-            text = text[: limit - 1].rstrip() + "\u2026"
-        return {"id": self.id, "text": text, "kind": self.kind, "when": self.when}
-
-    def line(self) -> str:
-        date = f" ({self.when[:10]})" if self.when else ""
-        return f"- {self.text.strip()}{date}"
-
-
 class MemoryClient:
-    def __init__(self, base_url: str, bank: str, *, transport: Any = None) -> None:
+    def __init__(
+        self, base_url: str, bank: str, *, transport: httpx2.AsyncBaseTransport | None = None
+    ) -> None:
         self.bank = bank
         self._client = httpx2.AsyncClient(
             base_url=base_url.rstrip("/"),
@@ -72,7 +82,11 @@ class MemoryClient:
             raise MemoryEngineError(f"{type(exc).__name__}: {exc}") from exc
         if response.status_code >= 400:
             raise MemoryEngineError(f"HTTP {response.status_code}: {response.text.strip()[:300]}")
-        return response.json() if response.content else {}
+        try:
+            return response.json() if response.content else {}
+        except (ValueError, RecursionError):
+            # A reverse proxy can reply with HTML even after the write landed.
+            raise MemoryEngineError("Invalid memory response", invalid_reply=True) from None
 
     async def retain(
         self,
@@ -115,6 +129,9 @@ class MemoryClient:
         body = {"query": query, "budget": budget, "max_tokens": max_tokens}
         extra = {"timeout": wait} if wait is not None else {}
         data = await self._request("POST", f"{self._bank_path}/memories/recall", json=body, **extra)
+        results = (data.get("results") or []) if isinstance(data, dict) else None
+        if not isinstance(results, list) or any(not isinstance(row, dict) for row in results):
+            raise MemoryEngineError("Invalid memory recall response")
         return [
             Memory(
                 text=str(result.get("text", "")),
@@ -122,7 +139,7 @@ class MemoryClient:
                 when=result.get("occurred_start") or result.get("mentioned_at"),
                 id=str(result["id"]) if result.get("id") is not None else None,
             )
-            for result in data.get("results") or []
+            for result in results
             if result.get("text")
         ]
 
