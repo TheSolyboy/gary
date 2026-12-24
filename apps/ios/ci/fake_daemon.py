@@ -46,7 +46,7 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`,
 below 36 no background delegation, below 37 no orchestrator, below 38 no `made_by` or panel of
 the orchestrator's sessions, below 39 no `unread` on ordinary chats, below 40 one orchestrator);
-`{"api": 43}` puts it back (36: delegation in the background, see `s-deleg`, whose two subagents
+`{"api": 44}` puts it back (36: delegation in the background, see `s-deleg`, whose two subagents
 of a delegate call work on after its turn). The screenshot script uses it for "needs a newer Gary".
 
 The orchestrator (API 37): `s-main`, first in the list, with a job's delivery and Gary's own
@@ -90,7 +90,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 43
+API = 44
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -108,6 +108,8 @@ API = 43
 # API 41 (the owner's PCs, /v1/nodes) is not in the phone app, so not here.
 # API 43: the Grok subscription: /v1/grok (signed out until the second look after a sign-in began)
 # and `grok_plan` in /v1/usage while signed in.
+# API 44: a job's `deliver` may be "session" (`deliver_to` {id, name, gone, orchestrator}),
+# `only_if` on a job, and ?targets=1 on GET /v1/jobs.
 SHOWN_API = {"level": API}
 
 GROK = {"signed_in": False, "enabled": False, "looks": 0}  # looks: left before xAI says yes
@@ -571,6 +573,14 @@ JOBS = [
         "name": "Tidy Downloads",
         "schedule": "30 22 * * *",
         "prompt": "Tidy.",
+        "deliver": "session",
+        "deliver_to": {
+            "id": "s-gone",
+            "name": "Clean up the disk",
+            "gone": True,
+            "orchestrator": {"id": "s-main", "name": "Gary"},
+        },
+        "only_if": "there are more than 5 GB to delete",
         "model": None,
         "cwd": "/home/alex",
         "enabled": False,
@@ -580,6 +590,38 @@ JOBS = [
         "last_run": None,
     },
 ]
+
+
+def job_targets():
+    """GET /v1/jobs?targets=1 (API 44): the orchestrators, the chats and the sessions they made."""
+    mains = [
+        {"id": s["id"], "name": s["title"]}
+        for s in SESSIONS
+        if s["orchestrator"] and not ORCHESTRATORS[s["id"]]["archived"]
+    ]
+    sessions = [
+        {"id": s["id"], "name": s["title"], "orchestrator": s.get("orchestrator_ref")}
+        for s in SESSIONS
+        if not s["orchestrator"]
+    ]
+    return {"orchestrators": mains, "sessions": sessions}
+
+
+def job_place(data):
+    """`deliver` and `deliver_to` of a job as the daemon answers them."""
+    deliver, to = data.get("deliver") or "inbox", data.get("deliver_to")
+    targets = job_targets()
+    if deliver == "main":
+        mains = targets["orchestrators"]
+        return {
+            "deliver": deliver,
+            "deliver_to": next((o for o in mains if o["id"] == to), mains[0]),
+        }
+    if deliver == "session":
+        place = next(s for s in targets["sessions"] if s["id"] == to)
+        return {"deliver": deliver, "deliver_to": {**place, "gone": False}}
+    return {"deliver": deliver, "deliver_to": None}
+
 
 MEMORIES = [
     {
@@ -3687,16 +3729,18 @@ class Handler(BaseHTTPRequestHandler):
                 "next_run_at": time.time() + 3600,
                 "last_run_at": None,
                 "last_run": None,
-                "deliver": data.get("deliver") or "inbox",
-                "deliver_to": None,
+                **job_place(data),
+                "only_if": data.get("only_if") or "",
             }
             JOBS.append(job)
             return self.send_json(job, 201)
         if rest == ["jobs"]:
             hidden = {"deliver_to"} if SHOWN_API["level"] < 40 else set()
-            return self.send_json(
-                {"jobs": [{k: v for k, v in j.items() if k not in hidden} for j in JOBS]}
-            )
+            hidden |= {"only_if"} if SHOWN_API["level"] < 44 else set()
+            answer = {"jobs": [{k: v for k, v in j.items() if k not in hidden} for j in JOBS]}
+            if query.get("targets") and SHOWN_API["level"] >= 44:
+                answer["targets"] = job_targets()
+            return self.send_json(answer)
         if len(rest) >= 2 and rest[0] == "jobs":
             job = next((j for j in JOBS if j["id"] == rest[1]), None)
             if job is None:
@@ -3706,8 +3750,12 @@ class Handler(BaseHTTPRequestHandler):
             if rest[2:] == ["run"]:
                 return self.send_json({"started": job["id"]})
             if method == "PATCH":
-                allowed = {"name", "schedule", "prompt", "model", "cwd", "enabled", "deliver"}
-                job.update({k: v for k, v in json.loads(body or b"{}").items() if k in allowed})
+                allowed = {"name", "schedule", "prompt", "model", "cwd", "enabled", "only_if"}
+                data = json.loads(body or b"{}")
+                job.update({k: v for k, v in data.items() if k in allowed})
+                now = (job.get("deliver_to") or {}).get("id")
+                if "deliver" in data and (now is None or data.get("deliver_to") != now):
+                    job.update(job_place(data))
                 return self.send_json(job)
             if method == "DELETE":
                 JOBS.remove(job)

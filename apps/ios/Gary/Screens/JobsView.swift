@@ -192,6 +192,13 @@ struct JobRow: View {
                     Text(ago(run.startedAt)).font(Typeface.chip).foregroundStyle(Palette.dim)
                 }
             }
+            if job.deliver != nil {
+                Label(deliveryShort(job.deliver, to: job.deliverTo), systemImage: "arrow.turn.down.right")
+                    .font(Typeface.chip)
+                    .foregroundStyle(Palette.dim)
+                    .lineLimit(1)
+                    .accessibilityLabel("Results go to \(deliveryText(job.deliver, to: job.deliverTo))")
+            }
             if let line = job.lastRun?.firstLine, !line.isEmpty {
                 Text(line)
                     .font(Typeface.small)
@@ -251,6 +258,10 @@ struct JobDetail: View {
                             Text("Results go to \(deliveryText(deliver, to: job.deliverTo))").font(Typeface.chip).foregroundStyle(Palette.dim)
                                 .accessibilityIdentifier("job-delivery")
                         }
+                        if !job.onlyIf.isEmpty {
+                            Text("Tells only if \(job.onlyIf)").font(Typeface.chip).foregroundStyle(Palette.dim)
+                                .accessibilityIdentifier("job-only-if")
+                        }
                         Text(job.prompt).font(Typeface.callout).textSelection(.enabled)
                     }
                     .padding(16)
@@ -307,6 +318,9 @@ struct JobDetail: View {
                                 }
                                 if !run.firstLine.isEmpty {
                                     Text(run.firstLine).font(Typeface.small).foregroundStyle(Palette.muted).lineLimit(3)
+                                }
+                                if run.delivered, !run.note.isEmpty {
+                                    Text("It was \(run.note).").font(Typeface.chip).foregroundStyle(Palette.dim)
                                 }
                             }
                             .padding(12)
@@ -408,7 +422,8 @@ struct JobDetail: View {
 }
 
 /// Add or edit a job: name, schedule (cron, with a few to start from), what Gary should do, the
-/// model (or the default) and where its shell starts. gary serve checks the schedule.
+/// model (or the default), where its shell starts and where it sends its answer (API 44). gary serve
+/// checks the schedule.
 struct JobForm: View {
     let job: Job?
     let done: (Job) -> Void
@@ -419,8 +434,19 @@ struct JobForm: View {
     @State private var prompt = ""
     @State private var model: String?
     @State private var cwd = ""
+    @State private var place = "inbox"
+    @State private var onlyIf = ""
+    @State private var targets = JobTargets()
     @State private var saving = false
     @State private var problem: String?
+
+    private var choosesPlace: Bool { (app.health?.api ?? 1) >= jobSessionsAPI }
+
+    private var placeHint: String {
+        if place.hasPrefix("main:") { return "The orchestrator gets it as a note and decides whether to tell you." }
+        if place.hasPrefix("session:") { return "The agent there gets it and can act on it, after what it is doing now." }
+        return place == "silent" ? "Only a run that fails goes to the Inbox." : "Its own chat, in the Inbox."
+    }
 
     private var valid: Bool {
         !name.trimmingCharacters(in: .whitespaces).isEmpty && !prompt.trimmingCharacters(in: .whitespaces).isEmpty
@@ -473,6 +499,32 @@ struct JobForm: View {
                         .accessibilityIdentifier("job-prompt")
                 }
                 .listRowBackground(Palette.hi.opacity(0.05))
+                if choosesPlace {
+                    Section {
+                        ChoiceLink(
+                            title: "Send the answer to",
+                            choices: jobPlaceChoices(targets, now: job?.deliver, to: job?.deliverTo)
+                                .map { Choice(value: $0.value, label: $0.label) },
+                            selection: place
+                        ) { place = $0 }
+                        .accessibilityIdentifier("job-place")
+                    } footer: {
+                        Text(placeHint)
+                    }
+                    .listRowBackground(Palette.hi.opacity(0.05))
+                    if job?.kind != "script" {
+                        Section {
+                            TextField("the pull request has new comments", text: $onlyIf, axis: .vertical)
+                                .font(Typeface.callout)
+                                .accessibilityIdentifier("job-only-if-field")
+                        } header: {
+                            Text("Tell only if")
+                        } footer: {
+                            Text("Empty: every time. A run that fails is always told.")
+                        }
+                        .listRowBackground(Palette.hi.opacity(0.05))
+                    }
+                }
                 Section {
                     ModelChoice(title: "Model", selection: model, allowDefault: "The default") { model = $0 }
                     TextField("Gary's home", text: $cwd)
@@ -501,8 +553,14 @@ struct JobForm: View {
             }
         }
         .task { await app.loadModels() }
+        .task {
+            guard choosesPlace, let client = app.client else { return }
+            targets = (try? await client.jobTargets()) ?? targets
+        }
         .onAppear {
-            guard let job else { return }
+            guard let job, name.isEmpty else { return }  // not again when the list of places closes
+            place = jobPlaceValue(job.deliver, to: job.deliverTo)
+            onlyIf = job.onlyIf
             name = job.name
             schedule = job.schedule
             prompt = job.prompt
@@ -518,14 +576,17 @@ struct JobForm: View {
         let fields = (
             name: name.trimmingCharacters(in: .whitespaces), schedule: schedule.trimmingCharacters(in: .whitespaces),
             prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines), cwd: cwd.trimmingCharacters(in: .whitespaces))
+        let to = choosesPlace ? jobPlaceFields(place, onlyIf: onlyIf) : [:]
         do {
             let saved: Job
             if let job {
                 saved = try await client.updateJob(
-                    job.id, name: fields.name, schedule: fields.schedule, prompt: fields.prompt, model: model, cwd: fields.cwd)
+                    job.id, name: fields.name, schedule: fields.schedule, prompt: fields.prompt, model: model, cwd: fields.cwd,
+                    place: to)
             } else {
                 saved = try await client.createJob(
-                    name: fields.name, schedule: fields.schedule, prompt: fields.prompt, model: model, cwd: fields.cwd)
+                    name: fields.name, schedule: fields.schedule, prompt: fields.prompt, model: model, cwd: fields.cwd,
+                    place: to)
             }
             done(saved)
             dismiss()

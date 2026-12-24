@@ -461,19 +461,28 @@ public final class GaryClient: Sendable {
         try await call("PATCH", "/v1/jobs/\(percentEncode(id))", ["enabled": .bool(enabled)])
     }
 
-    /// A new job (API: POST /v1/jobs). `model` nil runs it on the default model.
-    public func createJob(name: String, schedule: String, prompt: String, model: String?, cwd: String)
-        async throws -> Job
-    {
-        try await call("POST", "/v1/jobs", jobBody(name: name, schedule: schedule, prompt: prompt, model: model, cwd: cwd))
+    /// The orchestrators and sessions a job can deliver to (API 44).
+    public func jobTargets() async throws -> JobTargets {
+        struct Answer: Decodable { var targets: JobTargets }
+        return try await get("/v1/jobs?targets=1", as: Answer.self).targets
+    }
+
+    /// A new job (API: POST /v1/jobs). `model` nil runs it on the default model. `place`: where it
+    /// sends its answer (`jobPlaceFields`).
+    public func createJob(
+        name: String, schedule: String, prompt: String, model: String?, cwd: String, place: [String: JSONValue] = [:]
+    ) async throws -> Job {
+        let body = jobBody(name: name, schedule: schedule, prompt: prompt, model: model, cwd: cwd)
+        return try await call("POST", "/v1/jobs", body.merging(place) { $1 })
     }
 
     public func updateJob(
-        _ id: String, name: String, schedule: String, prompt: String, model: String?, cwd: String
+        _ id: String, name: String, schedule: String, prompt: String, model: String?, cwd: String,
+        place: [String: JSONValue] = [:]
     ) async throws -> Job {
         try await call(
             "PATCH", "/v1/jobs/\(percentEncode(id))",
-            jobBody(name: name, schedule: schedule, prompt: prompt, model: model, cwd: cwd))
+            jobBody(name: name, schedule: schedule, prompt: prompt, model: model, cwd: cwd).merging(place) { $1 })
     }
 
     public func deleteJob(_ id: String) async throws {
