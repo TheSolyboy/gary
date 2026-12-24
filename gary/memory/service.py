@@ -11,6 +11,7 @@ memory is needed, and lets it exit by itself after it has been idle (``--daemon
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import shutil
 import signal
@@ -19,9 +20,12 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from gary.config import Config, MemoryConfig
-from gary.net import tls_options
+from gary.memory.client import MemoryAuthenticationError, MemoryClient, MemoryEngineError
+
+logger = logging.getLogger(__name__)
 
 STARTUP_SECONDS = 180.0  # loading the embedding models on a cold start takes a while
 HEALTH_SECONDS = 0.5
@@ -84,6 +88,7 @@ class MemoryService:
         self.log = self.home / "daemon.log"
         self._starting: asyncio.Task[bool] | None = None
         self._claimed = False
+        self.auth_error: str | None = None
 
     # where things are ------------------------------------------------------------------------
 
@@ -95,6 +100,16 @@ class MemoryService:
     @property
     def base_url(self) -> str:
         return (self.settings.url or f"http://127.0.0.1:{self.settings.port}").rstrip("/")
+
+    def client(self, *, bank: str | None = None, transport: Any = None) -> MemoryClient:
+        return MemoryClient(
+            self.base_url,
+            bank if bank is not None else self.settings.bank,
+            api_key_env=self.settings.api_key_env
+            if self.external and self.settings.enabled
+            else None,
+            transport=transport,
+        )
 
     @property
     def executable(self) -> Path:
@@ -178,15 +193,21 @@ class MemoryService:
     # run -------------------------------------------------------------------------------------
 
     async def healthy(self, wait: float = HEALTH_SECONDS) -> bool:
-        import httpx2
-
+        client = self.client()
         try:
-            options = tls_options(self.base_url)
-            async with httpx2.AsyncClient(timeout=wait, **options) as client:
-                response = await client.get(f"{self.base_url}/health")
-        except httpx2.HTTPError:
+            ready = await client.healthy(wait)
+        except MemoryAuthenticationError as exc:
+            if self.auth_error != str(exc):
+                logger.warning("%s", exc)
+            self.auth_error = str(exc)
             return False
-        return response.status_code == 200
+        except MemoryEngineError:
+            self.auth_error = None
+            return False
+        finally:
+            await client.aclose()
+        self.auth_error = None
+        return ready
 
     def _spawn(self) -> None:
         self.home.mkdir(parents=True, exist_ok=True)

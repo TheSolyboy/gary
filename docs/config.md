@@ -965,6 +965,23 @@ llm_model = "claude-haiku-5-5"
 # GARY_MEMORY_LOG_LEVEL = "warning"   # HINDSIGHT_API_* names are translated
 ```
 
+An external memory service that requires a bearer token can be configured on the Gary server:
+
+```toml
+[memory]
+url = "https://memory.example.com"
+api_key_env = "GARY_MEMORY_API_KEY"
+```
+
+Set that variable in the server's environment or in Gary's `.env` (mode 600), then restart
+`gary serve`. Use a dedicated, high-entropy credential. This is separate from `serve.token`, which the
+apps use to connect to Gary. The external memory URL and key name can only be set in
+`config.toml`. Existing local and external memory configurations can leave the option unset.
+
+With authentication, use HTTPS except for a literal loopback IP in a local test or tunnel.
+Gary won't follow redirects with a bearer token. If the variable is missing or empty, Gary
+reports the problem without making an anonymous request. Chat can still run without memory.
+
 Before every answer Gary asks the memory for what is relevant. That request starts when the turn
 starts and runs beside everything else. The first message of a session (or the first since the
 daemon started) waits for it up to `first_recall_timeout_ms`. Later messages wait at most

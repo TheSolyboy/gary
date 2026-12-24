@@ -94,14 +94,16 @@ def memory_command(argv: list[str]) -> int:
 
 
 async def _run(args: argparse.Namespace, config: Config) -> int:
-    from gary.memory.client import MemoryClient, MemoryEngineError
+    from gary.memory.client import MemoryEngineError
     from gary.memory.service import MemoryService
 
     service = MemoryService(config)
-    client = MemoryClient(service.base_url, config.memory.bank)
+    client = service.client()
     try:
         if args.action in (None, "status"):
             if not await service.healthy(2.0):
+                if service.auth_error:
+                    raise MemoryEngineError(service.auth_error)
                 print(t("memory.status_stopped", url=service.base_url))
                 return 0
             count = await client.memory_count()
@@ -117,6 +119,8 @@ async def _run(args: argparse.Namespace, config: Config) -> int:
 
         print(t("memory.starting"), file=sys.stderr)
         if not await service.ensure_running():
+            if service.auth_error:
+                raise MemoryEngineError(service.auth_error)
             print(t("memory.failed", error=t("memory.no_answer", log=service.log)), file=sys.stderr)
             return 1
         if args.action == "start":
