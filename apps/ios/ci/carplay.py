@@ -153,25 +153,33 @@ def disconnect():
     time.sleep(5)
 
 
-def started_too_soon(since):
-    """CarPlay's own log of an app's death on its screen: did it start the app again before it had
-    ended the screen that was to show it? Then the new app's connection is refused, no template of
-    any app shows, and nothing tells the app (README, CarPlay)."""
-    about = (
-        'process == "CarPlayTemplateUIHost" AND (eventMessage CONTAINS "Asked to bootstrap a new"'
+def carplay_lost_it(since):
+    """CarPlay's own log of an app's death on its screen: it started the app again while it had no
+    screen for it (the next is made at the driver's tap), and refused the new app's connection.
+    Then no template of any app shows, and nothing tells the app (README, CarPlay)."""
+    marks = {
+        "Asked to bootstrap a new process": "start",
+        "didConnectScene": "screen",
+        "rejected by the listener": "refused",
+    }
+    about = " OR ".join(f'eventMessage CONTAINS "{mark}"' for mark in marks)
+    about = f'process == "CarPlayTemplateUIHost" AND ({about})'
+    told = simctl(
+        *("spawn", UDID, "log", "show", "--start", since, "--style", "compact"),
+        *("--predicate", about),
+        limit=300,
     )
-    about += ' OR eventMessage CONTAINS "Invalidating app view controller")'
-    told = simctl("spawn", UDID, "log", "show", "--start", since, "--predicate", about)
-    lines = [
-        line for line in told.splitlines() if BUNDLE in line or "Invalidating app view" in line
-    ]
-    return bool(lines) and "bootstrap" in lines[0]
+    lines = [line for line in told.splitlines() if "CarPlayTemplateUIHost[" in line]
+    order = [name for line in lines for mark, name in marks.items() if mark in line]
+    print("     CarPlay's log:", " > ".join(order) or told[:300])
+    return order[:1] == ["start"] and "refused" in order
 
 
 def killed(times):
     """Gary dies while the car shows him, as in a crash. He is there again when he is opened, or
-    CarPlay lost him by its own fault, shown by its log, and then he must be there when the car
-    connects again. An empty screen for any other reason is a problem of ours."""
+    CarPlay lost him by its own fault, shown by its log. Then he must be there again when the car
+    connects again, and when he is closed from the car's home screen: one of the two each time. An
+    empty screen for any other reason is a problem of ours."""
     lost = 0
     for n in range(1, times + 1):
         open_gary()
@@ -186,18 +194,22 @@ def killed(times):
             time.sleep(1)
         if "ready" in text:
             print(f"ok   killed on the screen, {n}: opened again")
-        elif not started_too_soon(since):
+        elif not carplay_lost_it(since):
             problems.append(
                 f"killed on the screen, {n}: empty, and not by CarPlay's known fault: {text}"
             )
             return
         else:
             lost += 1
-            print(f"LOST killed on the screen, {n}: CarPlay's own fault, the car connects again")
-            disconnect()
-            connect()
+            how = "the car connects again" if lost % 2 else "closed from the home screen"
+            print(f"LOST killed on the screen, {n}: CarPlay's own fault, {how}")
+            if lost % 2:
+                disconnect()
+                connect()
+            else:
+                leave()
             open_gary()
-            if not expect("car-16-connected-again", "ready", wait=40):
+            if not expect("car-16-back", "ready", wait=40):
                 return
         leave()
     if lost:
@@ -291,7 +303,7 @@ def main():
     leave()
 
     # 5. he dies while the car shows him
-    killed(6)
+    killed(8)
     fake(voice="off")
     run("screencapture", "-x", f"{OUT}/mac.png")
     print("\n".join(problems) or "all of it as it should be")
