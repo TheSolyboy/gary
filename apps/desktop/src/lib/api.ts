@@ -59,6 +59,8 @@ export const GARY_PAGE_API = 38;
 /** Orchestrators: as many as the owner wants, each with its settings and sessions (`/v1/orchestrators`);
  * their sessions are in no list of chats (`orchestrator_ref` says whose they are). */
 export const ORCHESTRATORS_API = 40;
+/** A job may deliver to a session, and tell only if something is true (`only_if`). */
+export const JOB_SESSIONS_API = 44;
 
 /** GET /v1/voice and `voice` in /v1/config (API 25). */
 export interface VoiceSettings {
@@ -992,8 +994,10 @@ export interface Job {
   skills?: string[];
   effort?: string | null;
   deliver?: Delivery;
-  /** API 40: with "main", which orchestrator. */
-  deliver_to?: { id: string; name: string } | null;
+  /** API 40: with "main", which orchestrator; API 44: with "session", which session. */
+  deliver_to?: JobPlace | null;
+  /** API 44: it tells only when this is true. */
+  only_if?: string;
   push?: boolean;
   continue?: boolean;
   session_id?: string | null;
@@ -1002,8 +1006,22 @@ export interface Job {
 }
 
 /** Where a job's results go: its chat in the Inbox, nowhere (kept on the job), or an orchestrator
- * (API 37; from API 40 `deliver_to` says which). */
-export type Delivery = "inbox" | "silent" | "main";
+ * (API 37; from API 40 `deliver_to` says which), or a session (API 44). */
+export type Delivery = "inbox" | "silent" | "main" | "session";
+
+export interface JobPlace {
+  id: string;
+  name: string;
+  /** A session that was deleted: results go to `orchestrator`, or the Inbox when that is null. */
+  gone?: boolean;
+  orchestrator?: { id: string; name: string } | null;
+}
+
+/** GET /v1/jobs?targets=1 (API 44): what a job can deliver to besides the Inbox. */
+export interface JobTargets {
+  orchestrators: { id: string; name: string }[];
+  sessions: { id: string; name: string; orchestrator: { id: string; name: string } | null }[];
+}
 
 export interface JobsAnswer {
   jobs: Job[];
@@ -1033,8 +1051,9 @@ export interface JobFields {
   agent?: string | null;
   push?: boolean;
   deliver?: Delivery;
-  /** With "main" (API 40): the orchestrator's id. */
+  /** With "main" (API 40) or "session" (API 44): its id. */
   deliver_to?: string;
+  only_if?: string;
   continue?: boolean;
   once_at?: number | null;
   timezone?: string;
@@ -1477,6 +1496,11 @@ export class GaryClient {
       `/v1/memory/documents?limit=${limit}${bankQuery(bank, "&")}`,
     );
   }
+  async jobTargets(): Promise<JobTargets> {
+    const answer = await this.get<JobsAnswer & { targets: JobTargets }>("/v1/jobs?targets=1");
+    return answer.targets;
+  }
+
   jobs() {
     return this.get<JobsAnswer>("/v1/jobs");
   }

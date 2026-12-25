@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from gary.agent.events import JobsReported
 from gary.config import EFFORTS
-from gary.jobs.runner import ERROR, Job, JobRun, JobStore
+from gary.jobs.runner import ERROR, SESSION, Job, JobRun, JobStore
 from gary.jobs.scripts import is_silent
 from gary.processes import NOTE_PREFIX
 from gary.store import OrchestratorRow
@@ -40,7 +40,7 @@ MAX_RESULT = 8000  # characters of one job's result in the note; the rest is on 
 MAX_NAME = 80
 MAX_INSTRUCTIONS = 16_000
 # what `to` in the jobs tool means already
-TAKEN_NAMES = ("main", "inbox", "silent")
+TAKEN_NAMES = ("main", "inbox", "silent", "here")
 
 
 class SettingsError(ValueError):
@@ -153,13 +153,18 @@ def job_line(job: Job, run: JobRun) -> str:
     return t(key, name=" ".join(job.name.split()), id=job.id)
 
 
-def job_note(job: Job, run: JobRun) -> str:
+def job_note(job: Job, run: JobRun, chat: str = "") -> str:
+    """``chat``: where it is told, when that may not be where the job delivers."""
     text = run.output or run.error or ""
     if run.status == ERROR and run.error and run.error not in text:
         text = f"{run.error}\n\n{text}".strip()
     if len(text) > MAX_RESULT:
         text = text[:MAX_RESULT] + "\n" + t("orchestrator.cut")
-    return f"{NOTE_PREFIX}{job_line(job, run)}\n\n{untrusted.wrap(f'job {job.name}', text)}"
+    moved = ""
+    if chat and job.deliver == SESSION and job.deliver_to != chat:
+        moved = "\n" + t("orchestrator.job_moved", title=job.deliver_name)
+    data = untrusted.wrap(f"job {job.name}", text)
+    return f"{NOTE_PREFIX}{job_line(job, run)}{moved}\n\n{data}"
 
 
 class Orchestrators:
@@ -285,26 +290,85 @@ class Orchestrators:
         waited to be sent there is dropped, and its jobs deliver to the Inbox."""
         self.store.change_orchestrator(session_id, archived_at=time.time())
         await self.crew.halt(session_id)
-        for member in self.crew.ids_of(session_id):
+        members = self.crew.ids_of(session_id)
+        for member in members:
             await self.crew.halt(member)
-        self._inbox(self._runs(session_id))
+        for chat in (session_id, *members):
+            self._inbox(self._runs(chat), t("jobs.went_archived"))
 
     # jobs that deliver here -------------------------------------------------------------------
 
     def take(self, job: Job, run: JobRun) -> bool:
-        """A run of a job that delivers to an orchestrator has ended. False when they are hidden,
-        or it is archived or gone: the run is then for the Inbox. Kept in the database until its
-        turn starts, so a restart before that loses nothing."""
+        """A run of a job that delivers to an orchestrator or a session has ended. False when they
+        are hidden, or it is archived or gone: the run is then for the Inbox. Kept in the database
+        until its turn starts, so a restart before that loses nothing."""
+        if job.deliver == SESSION:
+            return self._take_for_session(job, run)
         if not job.deliver_to or not self.awake(job.deliver_to):
             return False
         self.store.queue_for_orchestrator(run.id)
         self.hub._soon(self.hub.after_turn(job.deliver_to))
         return True
 
+    def _take_for_session(self, job: Job, run: JobRun) -> bool:
+        """The session, resolved or not (it is open again when the turn starts); a deleted one's
+        orchestrator instead, else the Inbox. The run's note says when it is not the session."""
+        chat = job.deliver_to or ""
+        main = self.crew.main_of(chat)
+        if self.store.get_session(chat) is not None:
+            if main is not None and not self.awake(main):
+                archived = self.archived(chat)
+                self._went(job, run, t("jobs.went_archived" if archived else "jobs.went_hidden"))
+                return False
+        elif job.deliver_main and self.awake(job.deliver_main):
+            chat = job.deliver_main
+            name = self.crew.name(chat)
+            self.jobs.set_note(run.id, t("jobs.went_main", title=job.deliver_name, name=name))
+        else:
+            self._went(job, run, t("jobs.went_deleted"))
+            return False
+        self.store.queue_delivery(run.id, chat)
+        self.hub._soon(self.hub.after_turn(chat))
+        return True
+
+    def _went(self, job: Job, run: JobRun, why: str) -> None:
+        """A run for a session is in the Inbox instead: the run and its chat there say why."""
+        if job.deliver != SESSION:
+            return
+        self.jobs.set_note(run.id, t("jobs.went", title=job.deliver_name, why=why))
+        if run.session_id and self.store.get_session(run.session_id) is not None:
+            self.store.add_message(
+                run.session_id,
+                "assistant",
+                [{"type": "text", "text": t("jobs.went_inbox", why=why, title=job.deliver_name)}],
+            )
+
+    def waits(self, session_id: str) -> bool:
+        """Whether a job's result waits to be told in this chat."""
+        return self.store.deliveries_wait(session_id) or (
+            self.owns(session_id) and self.store.orchestrator_waits(session_id)
+        )
+
+    def rehome(self) -> None:
+        """A chat was deleted, or Gary starts: what waited for one that is gone goes where its
+        job's results go now."""
+        for chat in self.store.delivery_chats():
+            if self.store.get_session(chat) is None:
+                for job, run in self._runs(chat):
+                    if not self.take(job, run):
+                        self._inbox([(job, run)])
+
+    def telling(self, session_id: str) -> bool:
+        """Whether the turn that runs in this chat is one a job's result started."""
+        return session_id in self._telling
+
     def _runs(self, session_id: str | None) -> list[tuple[Job, JobRun]]:
         """The runs that wait to be told there (None: that no orchestrator is told), taken."""
         runs = []
-        for run_id in self.store.take_for_orchestrator(session_id):
+        waiting = self.store.take_for_orchestrator(session_id)
+        if session_id is not None:
+            waiting += self.store.take_deliveries(session_id)
+        for run_id in waiting:
             run = self.jobs.get_run(run_id)
             job = self.jobs.get(run.job_id) if run else None
             if run is not None and job is not None:
@@ -315,33 +379,47 @@ class Orchestrators:
         """At start, or when they were hidden or shown meanwhile: what still waits is told or put
         in the Inbox."""
         self._inbox(self._runs(None))
+        self.rehome()
         for row in self.store.orchestrators():
             self.crew.resume(row.id)
-            if self.store.orchestrator_waits(row.id):
+        chats = [row.id for row in self.store.orchestrators()] + self.store.delivery_chats()
+        for chat in dict.fromkeys(chats):
+            if self.waits(chat):
                 with contextlib.suppress(RuntimeError):  # no loop (a test): the next turn does
                     asyncio.get_running_loop()
-                    self.hub._soon(self.hub.after_turn(row.id))
+                    self.hub._soon(self.hub.after_turn(chat))
 
     def start_jobs(self, session_id: str) -> bool:
         """Start the turn that tells what jobs delivered, all that wait in one. False when none
         waits, or when they went to the Inbox: hidden, or too many turns of its own this hour."""
-        if not self.owns(session_id) or not self.store.orchestrator_waits(session_id):
+        if not self.waits(session_id):
             return False
+        mine = self.owns(session_id)
+        if not mine and self.runtime.compactions.active(session_id):
+            return False  # its end starts what waits (TurnHub.compaction)
         runs = self._runs(session_id)
         if not runs:
             return False
-        if not self.awake(session_id) or not self.runtime.processes.may_notify(session_id):
-            self._inbox(runs)
+        main = session_id if mine else self.crew.main_of(session_id)
+        if main is not None and not self.awake(main):
+            self._inbox(runs, t("jobs.went_hidden"))
+            return False
+        if not self.runtime.processes.may_notify(session_id):
+            self._inbox(runs, t("jobs.went_too_many"))
             return False
         self._telling[session_id] = runs
-        text = "\n\n".join(job_note(job, run) for job, run in runs)
+        text = "\n\n".join(job_note(job, run, session_id) for job, run in runs)
+        ask = "orchestrator.job_ask"
+        if not mine:
+            failed = any(run.status == ERROR for _, run in runs)
+            ask = "jobs.session_ask_failed" if failed else "jobs.session_ask"
         told = [
             {"job": job.id, "run": run.id, "status": run.status, "text": job_line(job, run)}
             for job, run in runs
         ]
         self.hub.start(
             session_id,
-            f"{text}\n\n{t('orchestrator.job_ask')}",
+            f"{text}\n\n{t(ask)}",
             None,
             source=JOB_SOURCE,
             first=[JobsReported(told)],
@@ -349,8 +427,10 @@ class Orchestrators:
         )
         return True
 
-    def _inbox(self, runs: list[tuple[Job, JobRun]]) -> None:
+    def _inbox(self, runs: list[tuple[Job, JobRun]], why: str = "") -> None:
         for job, run in runs:
+            if why:
+                self._went(job, run, why)
             if self.to_inbox is not None and run.session_id:
                 with contextlib.suppress(Exception):
                     self.to_inbox(job, run)
@@ -371,30 +451,44 @@ class Orchestrators:
         answer makes the chat unread. A job turn that failed puts its runs in the Inbox."""
         from gary.orchestration import REPORT_SOURCE
 
-        if not self.owns(turn.session_id):
+        mine = self.owns(turn.session_id)
+        if not mine and turn.source != JOB_SOURCE:
             return None
         runs = self._telling.pop(turn.session_id, [])
-        self.crew.told(turn.session_id)
+        if mine:
+            self.crew.told(turn.session_id)
         if turn.source == "user":
             self.store.orchestrator_used(turn.session_id)
             return None
         failed = turn.failed
         answer = self.store.last_answer(turn.session_id, turn.after)
         if runs and (failed or (stopped and not answer)):
-            self._inbox(runs)
+            self._inbox(runs, t("jobs.went_failed"))
         if failed and turn.source == REPORT_SOURCE:
             # a session has news, and he was not told
             self.store.mark_delivered(turn.session_id, error=True)
         if stopped or failed:
             return None
         if is_silent(answer):
+            # a job that failed is never kept quiet: with a condition, or for a session, it is
+            # told in the Inbox when it is not told here
+            self._inbox(
+                [
+                    (job, run)
+                    for job, run in runs
+                    if run.status == ERROR and (job.only_if or job.deliver == SESSION)
+                ]
+            )
             self.store.hide_since(turn.session_id, turn.after)
             turn.silent = True
             return {"type": "turn_silent"}
         if answer:
-            self.store.mark_delivered(turn.session_id)
-            # a job with push off stays off here too; the answer waits unread
-            turn.push = not runs or any(job.push for job, _ in runs)
+            if mine:
+                self.store.mark_delivered(turn.session_id)
+            # a job with push off stays off here too; the answer waits unread. What a session of
+            # an orchestrator answers goes to that one, which decides
+            made = self.crew.made(turn.session_id)
+            turn.push = not made and (not runs or any(job.push for job, _ in runs))
         return None
 
     # compaction while idle --------------------------------------------------------------------

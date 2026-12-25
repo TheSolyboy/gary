@@ -555,6 +555,8 @@ class Crew:
         if not self.made(session_id) or turn.source == "subagent":
             return
         self.changed(session_id)
+        if turn.silent:
+            return  # a job's result there was nothing to tell of
         if session_id in self._stopping:
             self._stopping.discard(session_id)
             return

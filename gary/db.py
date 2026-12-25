@@ -529,6 +529,28 @@ MIGRATIONS: list[str] = [
         WHERE session_id NOT IN (SELECT session_id FROM orchestrator_members);
     DELETE FROM orchestrator_jobs WHERE job_id NOT IN (SELECT job_id FROM orchestrator_targets);
     """,
+    # 27: a job may deliver to a session, and may have a condition for telling at all
+    # (docs/design/orchestrator.md, "Jobs"). Tables of their own, so to an older Gary such a job
+    # delivers to the Inbox. A deleted session keeps its row in job_sessions (no foreign key): a
+    # run then goes to the orchestrator the session belonged to, else the Inbox, and says why.
+    # job_deliveries: the runs that wait for a chat (that session, or the orchestrator instead of
+    # it) to be idle.
+    """
+    CREATE TABLE job_sessions (
+        job_id           TEXT PRIMARY KEY REFERENCES jobs (id) ON DELETE CASCADE,
+        session_id       TEXT NOT NULL,
+        title            TEXT NOT NULL DEFAULT '',
+        orchestrator_id  TEXT
+    );
+    CREATE TABLE job_conditions (
+        job_id   TEXT PRIMARY KEY REFERENCES jobs (id) ON DELETE CASCADE,
+        only_if  TEXT NOT NULL
+    );
+    CREATE TABLE job_deliveries (
+        run_id      INTEGER PRIMARY KEY REFERENCES job_runs (id) ON DELETE CASCADE,
+        session_id  TEXT NOT NULL
+    );
+    """,
 ]
 
 

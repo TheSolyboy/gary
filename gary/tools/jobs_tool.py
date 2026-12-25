@@ -11,9 +11,9 @@ so it is the one proper way in for the model:
   check finds it in what he wrote), or he says yes on an approval card. It is blocked when nobody
   is there (a job, a dream, ``gary -p``, a subagent of one). The tool itself refuses to change
   anything without that (``ToolContext.approved``).
-- ``deliver`` says where a job's results go: an orchestrator (docs/design/orchestrator.md), the
-  job's chat in the Inbox, or nowhere. It never asks, but after outside content it goes to the
-  trust check like any call that isn't read-only.
+- ``deliver`` says where a job's results go: an orchestrator (docs/design/orchestrator.md), a
+  session, the job's chat in the Inbox, or nowhere. It never asks, but after outside content it
+  goes to the trust check like any call that isn't read-only.
 - A job made here is always ``created_by = "agent"``: its prompt never counts as the owner's
   words, so when it runs, every action that needs approval is blocked. Gary wrote those words,
   and a card the owner approved once is not a standing permission (docs/design/security.md §3).
@@ -39,6 +39,8 @@ READS = ("list", "runs", "show")
 CHANGES = ("add", "pause", "resume", "remove", "run")
 DELIVER = "deliver"
 MAIN = "main"
+HERE = "here"
+SESSION = "session"
 PLACES = {
     "inbox": "its chat in the Inbox",
     "silent": "nowhere (kept on the job; a failure goes to the Inbox)",
@@ -48,6 +50,7 @@ KINDS = ("agent", "script", "gate", "watch")
 # (Telegram: 4,096 characters) has to hold it.
 MAX_PROMPT_CHARS = 3000
 MAX_RUNS = 50
+MIN_ID = 6  # letters of a session's id that name one
 MAX_OUTPUT_CHARS = 8000
 # The fields ``add`` takes, beyond name, schedule and once_at (the same as ``gary jobs add``,
 # without --trusted and --env-file).
@@ -67,6 +70,7 @@ _ADD_FIELDS = (
     "cwd",
     "silent",
     "to",
+    "only_if",
     "push",
     "continue",
     "paused",
@@ -125,26 +129,60 @@ def _job(ctx: ToolContext, args: dict[str, Any]) -> Any:
 
 
 def _place(to: Any, ctx: ToolContext) -> tuple[str, str | None]:
-    """(deliver, the orchestrator's id) of ``to``: main (this orchestrator), inbox, silent or an
-    orchestrator's name; not given, this orchestrator, or the Inbox in any other chat."""
+    """(deliver, the orchestrator's or session's id) of ``to``: main (this orchestrator), here
+    (this chat), inbox, silent, an orchestrator's name or a session's id; not given, this
+    orchestrator, or the Inbox in any other chat."""
     store = ctx.store
     here = bool(ctx.session_id) and store.is_orchestrator(ctx.session_id)
     to = " ".join(str(to or (MAIN if here else "inbox")).split())
     if to in PLACES:
         return to, None
-    if to == MAIN and here:
+    if to in (MAIN, HERE) and here:
         return MAIN, ctx.session_id
+    if to == HERE and ctx.session_id:
+        # a subagent's work is its chat's
+        return _session_place(store.get_session(_chat(ctx)), ctx)
     hidden = store.hide_orchestrator
     found = None if hidden else store.orchestrator_named(to)
     if found is not None and not found.archived:
         return MAIN, found.id
+    session = store.resolve_session(to) if len(to) >= MIN_ID else None
+    if session is not None:
+        return _session_place(session, ctx)
     names = [] if hidden else [row.name for row in store.orchestrators()]
-    known = ", ".join([*([MAIN] if here else []), *PLACES, *names])
+    known = ", ".join([*([MAIN] if here else []), *PLACES, HERE, *names])
     raise _Refused(t("jobs_tool.bad_place", known=known))
+
+
+def _chat(ctx: ToolContext) -> str:
+    """The chat this call belongs to: a subagent's is the one it works for."""
+    session = ctx.store.get_session(ctx.session_id)
+    return str((session.parent_id if session else None) or ctx.session_id)
+
+
+def _session_place(session: Any, ctx: ToolContext) -> tuple[str, str]:
+    """A session as a job's place. One an orchestrator made only from itself or from that
+    orchestrator: nobody else writes there but the owner."""
+    store = ctx.store
+    if session is None or not store.can_take_jobs(session):
+        raise _Refused(t("jobs_tool.bad_session", why="a job can't deliver to that session"))
+    if store.is_orchestrator(session.id):
+        if store.hide_orchestrator or store.orchestrator(session.id).archived:
+            raise _Refused(t("jobs_tool.bad_session", why="that orchestrator is archived or off"))
+        return MAIN, session.id
+    member = store.member(session.id)
+    if member is not None and _chat(ctx) not in (session.id, member.main):
+        why = "another orchestrator made that session; the user can choose it under Jobs"
+        raise _Refused(t("jobs_tool.bad_session", why=why))
+    return SESSION, session.id
 
 
 def _told(job: Any, ctx: ToolContext) -> str:
     """Where a job delivers, in words."""
+    if job.deliver == SESSION:
+        here = "this session" if job.deliver_to == ctx.session_id else "the session"
+        gone = ", which was deleted" if job.deliver_gone else ""
+        return f'{here} "{job.deliver_name}" ({job.deliver_to}{gone})'
     if job.deliver != MAIN:
         return PLACES[job.deliver]
     here = "this orchestrator" if job.deliver_to == ctx.session_id else "the orchestrator"
@@ -172,7 +210,7 @@ def job_fields(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     """The keyword arguments for ``JobStore.add`` from an ``add`` call, checked the way the
     store checks them. Raises _Refused. Never sets ``trusted`` or ``env_file``, and the job is
     always the agent's."""
-    from gary.jobs.runner import ONCE_GRACE, JobError, check
+    from gary.jobs.runner import MAX_ONLY_IF, ONCE_GRACE, JobError, check
 
     stray = sorted(k for k in args if k not in (*_ADD_FIELDS, "action"))
     if stray:
@@ -208,6 +246,11 @@ def job_fields(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     if not isinstance(skills, list) or not all(isinstance(s, str) for s in skills):
         raise _Refused(t("jobs_tool.bad_skills"))
     deliver, main = _place("silent" if args.get("silent") else args.get("to"), ctx)
+    only_if = " ".join(str(args.get("only_if") or "").split())
+    if only_if and args.get("kind") == "script":
+        raise _Refused(t("jobs_tool.no_condition"))
+    if len(only_if) > MAX_ONLY_IF:
+        raise _Refused(f"only_if is longer than {MAX_ONLY_IF} characters.")
     fields: dict[str, Any] = {
         "name": name,
         "schedule": "" if once_at is not None else schedule,
@@ -228,7 +271,7 @@ def job_fields(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     }
     try:
         # the schedule comes back normalized ("once" for a one-time job)
-        return {**check(fields), "deliver_to": main}
+        return {**check(fields), "deliver_to": main, "only_if": only_if}
     except JobError as exc:
         raise _Refused(t("jobs.bad_job", error=exc)) from exc
 
@@ -267,6 +310,8 @@ def _job_json(job: Any, zone_name: str, ctx: ToolContext) -> dict[str, Any]:
         "created_by": job.created_by,
         "prompt": job.prompt,
     }
+    if job.only_if:
+        data["only_if"] = job.only_if
     if job.kind != "agent":
         data["script"] = job.script
         data["trusted"] = job.trusted
@@ -387,6 +432,9 @@ def _run_now(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     start = _starter(ctx)
     if start is None:
         raise _Refused(t("jobs_tool.run_needs_serve"))
+    telling = getattr(ctx.agent, "job_telling", None)
+    if telling is not None and job.deliver_to == _chat(ctx) and telling(_chat(ctx)):
+        raise _Refused(t("jobs_tool.run_loop"))
     if not start(job):
         raise _Refused(t("jobs_tool.run_busy", id=job.id))
     return ToolResult(t("jobs_tool.started", id=job.id))
@@ -443,7 +491,11 @@ def _confirm(args: dict[str, Any], ctx: ToolContext) -> str | None:
                 upcoming = _store(ctx).upcoming(fields, datetime.now())
                 zone = fields["timezone"] or _zone_name(ctx)
                 first = t("jobs_tool.card_first", when=_when(upcoming, zone))
-            return t("jobs_tool.card_add", first=first)
+            text = t("jobs_tool.card_add", first=first)
+            if fields["deliver"] == SESSION:
+                session = ctx.store.get_session(fields["deliver_to"])
+                text += t("jobs_tool.card_to", to=f'the session "{session.title or "untitled"}"')
+            return text
         job = _job(ctx, args)
         if action == "run" and _starter(ctx) is None:
             return None  # it can't start here: the tool says so and nothing changes
@@ -462,9 +514,12 @@ def _flag(args: dict[str, Any], key: str, text: str) -> list[str]:
 
 
 def _words(to: Any) -> str:
-    return {"": "the inbox", "inbox": "the inbox", MAIN: "this orchestrator"}.get(
-        str(to or ""), str(to)
-    )
+    return {
+        "": "the inbox",
+        "inbox": "the inbox",
+        MAIN: "this orchestrator",
+        HERE: "this chat",
+    }.get(str(to or ""), str(to))
 
 
 def _summary(args: dict[str, Any]) -> str:
@@ -504,6 +559,8 @@ def _summary(args: dict[str, Any]) -> str:
     lines = [f'add "{args.get("name") or ""}": {kind} job, {when}', ", ".join(details)]
     if kind != "agent":
         lines.append(f"script {args.get('script') or '?'} (in the sandbox)")
+    if args.get("only_if"):
+        lines.append(f"tells only if: {args.get('only_if')}")
     if args.get("prompt"):
         lines.append(f"prompt: {args.get('prompt')}")
     return "\n".join(lines)
@@ -548,8 +605,14 @@ JOBS = Tool(
             "silent": {"type": "boolean", "description": "Keep answers on the job only."},
             "to": {
                 "type": "string",
-                "description": "deliver, add: main (this orchestrator), an orchestrator's name, "
-                "inbox or silent. add: main in an orchestrator, else inbox.",
+                "description": "deliver, add: main (this orchestrator), here (this chat), an "
+                "orchestrator's name, a session's id (its agent gets the result and can act on "
+                "it), inbox or silent. add: main in an orchestrator, else inbox.",
+            },
+            "only_if": {
+                "type": "string",
+                "description": "add: the job tells only when this is true, else nothing is seen "
+                "of the run. Say exactly what must be true. A failure is always told.",
             },
             "push": {"type": "boolean", "description": "Push to the phone (default true)."},
             "continue": {"type": "boolean", "description": "Each run continues one chat."},

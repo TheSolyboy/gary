@@ -19,12 +19,28 @@ public func splitMain(_ sessions: [SessionSummary]) -> (main: SessionSummary?, r
     return (main, rest)
 }
 
-/// Where a job's results go, said on its page. `to`: which orchestrator (API 40).
-public func deliveryText(_ deliver: String?, to: OrchestratorRef? = nil) -> String {
+/// Where a job's results go, said on its page. `to`: which orchestrator (API 40) or session (44).
+public func deliveryText(_ deliver: String?, to: JobPlace? = nil) -> String {
     switch deliver {
+    case "session":
+        if let to, to.gone {
+            "\(to.orchestrator?.name ?? "the Inbox"), since the session \u{201C}\(to.name)\u{201D} was deleted"
+        } else {
+            to?.name ?? "a session"
+        }
     case "main": to.map { $0.name.isEmpty ? "an orchestrator" : $0.name } ?? "the orchestrator"
     case "silent": "kept on the job (failures to the Inbox)"
     default: "the Inbox"
+    }
+}
+
+/// The same in a word or two, for the list of jobs.
+public func deliveryShort(_ deliver: String?, to: JobPlace? = nil) -> String {
+    switch deliver {
+    case "session": (to?.name ?? "a session") + (to?.gone == true ? " (deleted)" : "")
+    case "main": to?.name ?? "the orchestrator"
+    case "silent": "nowhere"
+    default: "Inbox"
     }
 }
 

@@ -853,7 +853,13 @@ skipped, not caught up. Nobody is there to approve anything during a job, so act
 approval are refused.
 
 A job's answer goes to its own chat in the Inbox, to an [orchestrator](#orchestrators) (`gary jobs add
---to NAME`, or `--main` for the one used last; or tell Gary), or stays on the job (`--silent`).
+--to NAME`, or `--main` for the one used last; or tell Gary), to a session (`--session ID`), whose agent
+can act on it, or stays on the job (`--silent`). Choose it in the apps under **Send the answer to**; the
+list of jobs says where each one goes. If the session is deleted, the answer goes to the orchestrator
+that made it, or the Inbox, and says so.
+
+To follow something without noise, fill in **Tell only if** (`--only-if "the page has changed"`): the job
+runs every time, and you hear of it only when that is true. A run that fails is always told.
 
 ### From a chat: the `jobs` tool
 
@@ -868,7 +874,8 @@ Gary can see and change the jobs himself with the `jobs` tool ("remove all the c
   does everything when `[trust]` is off. The card for `add` shows the whole job: name, schedule or time,
   kind, agent, the other fields and the whole prompt. A request that can't work (an unknown id, a bad
   schedule) is refused before any card.
-- `deliver` changes where a job's results go: an [orchestrator](#orchestrators), the Inbox or nowhere.
+- `deliver` changes where a job's results go: an [orchestrator](#orchestrators), a session, the Inbox or
+  nowhere. `add` takes the same (`to`), and `only_if`.
 - In a job, a dream, `gary -p` or a subagent of one, nobody can answer, so changes are blocked.
 - `add` takes the fields of `gary jobs add` except `--trusted` and `--env-file`: a job Gary adds
   never runs its script outside the sandbox and never gets an env file. A prompt is at most 3,000

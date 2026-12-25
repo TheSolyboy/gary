@@ -605,9 +605,12 @@ public struct JobRun: Decodable, Sendable, Equatable, Identifiable {
     public var status: String
     public var output: String
     public var error: String?
+    public var delivered: Bool
+    /// Why nothing was delivered; with `delivered`, why it went elsewhere (API 44).
+    public var note: String
 
     enum CodingKeys: String, CodingKey {
-        case id, status, output, error
+        case id, status, output, error, delivered, note
         case jobID = "job_id"
         case sessionID = "session_id"
         case startedAt = "started_at"
@@ -624,6 +627,8 @@ public struct JobRun: Decodable, Sendable, Equatable, Identifiable {
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? ""
         output = try c.decodeIfPresent(String.self, forKey: .output) ?? ""
         error = try c.decodeIfPresent(String.self, forKey: .error)
+        delivered = (try? c.decodeIfPresent(Bool.self, forKey: .delivered)) ?? false
+        note = (try? c.decodeIfPresent(String.self, forKey: .note)) ?? ""
     }
 
     /// The first line of what the run said, for a list.
@@ -649,14 +654,17 @@ public struct Job: Decodable, Sendable, Equatable, Identifiable {
     public var kind: String
     /// A script job that runs outside the sandbox.
     public var trusted: Bool
-    /// Where its results go: inbox, silent or main (the orchestrator, API 37).
+    /// Where its results go: inbox, silent, main (an orchestrator, API 37) or session (API 44).
     public var deliver: String?
-    /// Which orchestrator `main` is (API 40).
-    public var deliverTo: OrchestratorRef?
+    /// Which orchestrator (API 40) or session.
+    public var deliverTo: JobPlace?
+    /// It tells only when this is true (API 44); empty is every time.
+    public var onlyIf: String
 
     enum CodingKeys: String, CodingKey {
         case id, name, schedule, prompt, model, enabled, cwd, kind, trusted, deliver
         case deliverTo = "deliver_to"
+        case onlyIf = "only_if"
         case nextRunAt = "next_run_at"
         case lastRunAt = "last_run_at"
         case lastRun = "last_run"
@@ -677,7 +685,8 @@ public struct Job: Decodable, Sendable, Equatable, Identifiable {
         kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "agent"
         trusted = (try? c.decodeIfPresent(Bool.self, forKey: .trusted)) ?? false
         deliver = try? c.decodeIfPresent(String.self, forKey: .deliver)
-        deliverTo = try? c.decodeIfPresent(OrchestratorRef.self, forKey: .deliverTo)
+        deliverTo = try? c.decodeIfPresent(JobPlace.self, forKey: .deliverTo)
+        onlyIf = (try? c.decodeIfPresent(String.self, forKey: .onlyIf)) ?? ""
     }
 
     /// It runs a script outside the sandbox when it runs.
