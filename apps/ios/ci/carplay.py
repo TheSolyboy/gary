@@ -82,8 +82,23 @@ def said(path):
     return " ".join(w[0] for w in words(path))
 
 
+def mac(name):
+    """What the Mac's own screen shows: whether a click could reach the car's window at all."""
+    run("screencapture", "-x", f"{OUT}/mac-{name}.png")
+    front = 'tell application "System Events" to get name of first process whose frontmost is true'
+    print(
+        f"     {name}: in front:",
+        script(front),
+        "/",
+        script(SIMULATOR + "get name of every window"),
+    )
+
+
 def tap(path, x, y):
-    """Tap the car's screen at a pixel of its picture."""
+    """Tap the car's screen at a pixel of its picture. Its window is brought to the front first: a
+    click on one that is not only does that."""
+    script('tell application "Simulator" to activate')
+    script(SIMULATOR + f'perform action "AXRaise" of {CAR}')
     left, top, wide, high = numbers(
         script(SIMULATOR + f"get {{position, size}} of group 1 of {CAR}")
     )
@@ -132,6 +147,7 @@ def open_gary():
             return True
         tap(path, icon[0][1], icon[0][2] - 95)
         time.sleep(5)
+    mac("not-open")
     return False
 
 
@@ -148,6 +164,7 @@ def leave():
             home = "Settings" in said(shot("car-leave"))
         if home:
             break
+        mac("not-home")
     if not home:
         problems.append("the car's home button did not leave Gary")
     simctl("terminate", UDID, BUNDLE)
