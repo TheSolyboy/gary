@@ -30,6 +30,13 @@ The PC connects to Gary, never the other way, so no port is opened on it.
 2. The PC then uses its own key, which opens its own stream and its own calls and nothing else in
    Gary. The daemon keeps only the key's hash (`nodes.json`). The app sends the key to the address
    it was paired with and follows no redirect.
+   **Its name** is the computer's own. The app sends it when it pairs and each time it connects
+   (`X-Gary-PC-Name`), and the daemon takes it unless the owner typed another name when he paired. A PC
+   that was paired as "Windows PC" by an older app so gets its real name by itself; its id, its key, the
+   default and everything on the PC stay as they were. Two with the same name get a number. A former
+   name is kept (`node-names.json`): it still means that PC in an old chat or job, and no other PC can
+   have it while that one is paired. The name is what a PC says about itself and the model reads it, so
+   only letters, digits, spaces and `-_.'` are kept, 32 at most, and it stands in quotes as a name.
 3. **A call** comes down the stream (`GET /v1/nodes/{id}/calls`). The PC says `taken` within ten
    seconds or the call is dropped. If it has to ask: `asking`. Right before anything is done:
    `running`, and only a 200 lets it go on. So a yes given after the chat was stopped does nothing,

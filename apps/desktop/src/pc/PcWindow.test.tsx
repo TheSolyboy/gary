@@ -32,6 +32,7 @@ const VIEW: View = {
   log: [],
   gary: "http://gary.test",
   system: "linux",
+  computer: null,
   tray: true,
 };
 const QUESTION: Question = {
@@ -171,6 +172,10 @@ describe("the window of PC control", () => {
     expect(screen.getAllByText("http://gary.test")).toHaveLength(1);
     fireEvent.click(screen.getByText("Pair this PC"));
     expect(shell.pair).toHaveBeenCalledWith("Linux PC");
+    cleanup();
+    const named = await open({ link: { state: "unpaired" }, on: false, computer: "DESKTOP-1" });
+    fireEvent.click(screen.getByText("Pair this PC"));
+    expect(named.pair).toHaveBeenCalledWith("DESKTOP-1");
     cleanup();
     await open({ link: { state: "pairing", code: "012345" } });
     expect(screen.getByTestId("code").textContent).toBe("012 345");

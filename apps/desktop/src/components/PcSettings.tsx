@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useGary } from "../lib/context";
 import { part } from "../lib/parts";
-import { confirmPc, listPcs, makeDefault, openPcWindow, pcLine, removePc, thisPcMode, PC_MODES, type PcMode, type PcState } from "../lib/pcs";
+import { confirmPc, listPcs, makeDefault, openPcWindow, pcLine, removePc, thisPc, thisPcMode, PC_MODES, type PcMode, type PcState } from "../lib/pcs";
 import { isTauri } from "../lib/settings";
 import { Icon } from "./Icons";
 
@@ -14,12 +14,14 @@ export function PcSettings() {
   const { client } = useGary();
   const [state, setState] = useState<PcState | null>(null);
   const [mode, setMode] = useState<PcMode | null>(null);
+  const [here, setHere] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
 
   useEffect(() => {
     let over = false;
     // a PC that asks to be paired, or comes online, shows up while the page is open
     const read = () => {
+      void thisPc().then((next) => !over && setHere(next));
       void thisPcMode().then((next) => !over && setMode(next));
       return listPcs(client).then(
         (next) => !over && setState(next),
@@ -60,7 +62,7 @@ export function PcSettings() {
                 <i className={pc.online ? "okd" : "errd"} /> <b>{pc.name}</b>
                 <br />
                 <span className="fine">
-                  {pcLine(pc)}
+                  {pcLine(pc, here)}
                   {pc.default && ", used when it is not clear which PC you mean"}
                 </span>
               </span>

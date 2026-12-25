@@ -194,15 +194,17 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
     GET  /v1/nodes                                the owner's PCs (docs/design/pc.md): {nodes:
                                                   [{id, name, os, online, default, paired_at}],
                                                   pairing: [{id, name, os, expires_in}]}
-    POST /v1/nodes                                {name, os, key_hash, code_hash}: a PC asks to
-                                                  be paired -> 201 {id, expires_in}
+    POST /v1/nodes                                {name, own_name, os, key_hash, code_hash}: a PC
+                                                  asks to be paired -> 201 {id, expires_in};
+                                                  own_name is what the computer is called
     POST /v1/nodes/{id}/confirm                   {code}: the code that PC shows
     PATCH  /v1/nodes/{id}                         {default: true | false}
     DELETE /v1/nodes/{id}                         unpair it (also with the PC's own key)
     GET  /v1/nodes/{id}/calls                     the PC's stream, with its own key as the bearer
-                                                  token: waiting, hello, call {id, tool, args,
-                                                  chat, ask}, answer {id, approved}, cancel {id},
-                                                  removed
+                                                  token (X-Gary-PC-Name: the computer's name,
+                                                  percent-encoded): waiting, hello, call {id,
+                                                  tool, args, chat, ask}, answer {id,
+                                                  approved}, cancel {id}, removed
     POST /v1/nodes/{id}/calls/{call}              {state: taken | asking {why, remote} | running
                                                   | done {output, is_error}}, with the PC's key;
                                                   409: nobody waits for it, drop it; 410: this
@@ -3501,7 +3503,8 @@ class App:
             if node is None:
                 raise HttpError(410, t("pc.unknown"))
             if method == "GET" and len(route) == 1:
-                return EventStream(nodes.stream(node_id))
+                own = unquote(request.headers.get("x-gary-pc-name", ""))
+                return EventStream(nodes.stream(node_id, own))
             if method == "POST" and len(route) == 2:
                 try:
                     nodes.report(node_id, route[1], request.json())

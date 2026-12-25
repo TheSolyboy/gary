@@ -8,6 +8,7 @@
 pub mod auto;
 pub mod client;
 pub mod command;
+pub mod computer;
 pub mod files;
 pub mod paths;
 pub mod rules;

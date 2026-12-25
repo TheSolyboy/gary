@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { PcState } from "../lib/pcs";
+import { pcLine, type PcState } from "../lib/pcs";
 
 const request = vi.fn();
 const client = { request };
@@ -35,4 +35,9 @@ it("pairs with the code, and lists, picks and removes", async () => {
   await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("not the code"));
   // a browser cannot open the PC's own window
   expect(screen.queryByTestId("pcs-this")).toBeNull();
+});
+
+it("says which PC this is only when it knows", () => {
+  expect(STATE.nodes.map((pc) => pcLine(pc, "b"))).toEqual(["Windows, online", "This PC, macOS, offline"]);
+  expect(pcLine(STATE.nodes[0])).toBe("Windows, online");
 });

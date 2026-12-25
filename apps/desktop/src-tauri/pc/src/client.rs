@@ -7,7 +7,7 @@
 
 use crate::command::visible;
 use crate::rules::{decide, Act, Mode, Op, Place, Remember, Rules, Verdict};
-use crate::{files, run, Outcome};
+use crate::{computer, files, run, Outcome};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -281,6 +281,7 @@ impl Pc {
         let key_hash = sha(&key);
         let body = json!({
             "name": name,
+            "own_name": computer::name(),
             "os": system(),
             "key_hash": key_hash,
             "code_hash": sha(&format!("{key_hash}:{code}")),
@@ -514,6 +515,7 @@ impl Pc {
             .get(format!("{server}/v1/nodes/{node}/calls"))
             .bearer_auth(&key)
             .header("accept", "text/event-stream")
+            .header("x-gary-pc-name", computer::encoded(computer::name().unwrap_or("")))
             .send();
         let mut answer = match tokio::time::timeout(SILENCE, asked).await {
             Ok(Ok(answer)) => answer,
@@ -1074,6 +1076,7 @@ mod tests {
         let Link::Pairing { code } = pc.view().link else { panic!("no code") };
         let key = std::fs::read_to_string(root.join("own/pc.key")).unwrap();
         assert_eq!(asked["key_hash"], sha(&key));
+        assert_eq!(asked["own_name"].as_str(), computer::name());
         assert_eq!(asked["code_hash"], sha(&format!("{}:{code}", sha(&key))));
         assert!(!asked.to_string().contains(&code) && !asked.to_string().contains(&key));
         assert_eq!(pc.node(), None);

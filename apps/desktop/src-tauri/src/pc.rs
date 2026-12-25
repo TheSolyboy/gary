@@ -312,6 +312,8 @@ pub struct Shown {
     /// The Gary the app is connected to, which pairing would pair with.
     gary: Option<String>,
     system: &'static str,
+    /// What this computer is called.
+    computer: Option<&'static str>,
     /// Without a tray icon the app has to stay open.
     tray: bool,
 }
@@ -323,6 +325,7 @@ pub fn pc_view(app: AppHandle, window: WebviewWindow, control: State<'_, Control
         view: control.pc()?.view(),
         gary: connection(&app).map(|(url, _)| url),
         system: gary_pc::client::system(),
+        computer: gary_pc::computer::name(),
         tray: tray_works(),
     })
 }
@@ -333,7 +336,7 @@ pub async fn pc_pair(app: AppHandle, window: WebviewWindow, name: String) -> Res
     let (url, token) = connection(&app).ok_or("Connect the app to Gary first.")?;
     let pc = control(&app).ok_or("The app cannot write to its own folder.")?;
     let name = name.trim();
-    pc.pair(&url, &token, if name.is_empty() { "PC" } else { name }).await
+    pc.pair(&url, &token, if name.is_empty() { gary_pc::computer::name().unwrap_or("PC") } else { name }).await
 }
 
 #[tauri::command]
