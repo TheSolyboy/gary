@@ -269,6 +269,19 @@ def test_skills_learning_and_jobs(fake):
     assert changed["schedule"] == "0 8 * * *"
     status, _ = call(fake, "DELETE", f"/v1/jobs/{made['id']}")
     assert status == 200
+    # API 44: where it sends its answer, and when it tells
+    _, listed = call(fake, "GET", "/v1/jobs?targets=1")
+    place = next(s for s in listed["targets"]["sessions"] if s["id"] == "s-tools")
+    assert {"id", "name", "orchestrator"} == set(place)
+    assert listed["targets"]["orchestrators"][0] == {"id": "s-main", "name": "Gary"}
+    body = {"name": "N", "schedule": "0 7 * * *", "prompt": "p", "only_if": "x"}
+    _, made = call(
+        fake, "POST", "/v1/jobs", {**body, "deliver": "session", "deliver_to": place["id"]}
+    )
+    assert made["deliver_to"] == {**place, "gone": False} and made["only_if"] == "x"
+    _, made = call(fake, "PATCH", f"/v1/jobs/{made['id']}", {"deliver": "inbox", "only_if": ""})
+    assert (made["deliver"], made["deliver_to"], made["only_if"]) == ("inbox", None, "")
+    call(fake, "DELETE", f"/v1/jobs/{made['id']}")
     _, usage = call(fake, "GET", "/v1/usage?days=31")
     assert usage["month_daily"] and usage["month"]["total_tokens"] > 0
 
@@ -1006,7 +1019,7 @@ def test_voice_is_the_real_daemons(fake, voice_api):
 def test_the_model_that_wrote_an_answer_is_told_and_stored_like_the_daemon(fake, api, provider):
     """API 30: each turn starts with `step_started {model}`, the model of a spoken turn is the
     voice model and not the chat's, and a stored answer carries `meta.model`."""
-    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 43
+    assert api.get("/v1/health").json()["api"] == call(fake, "GET", "/v1/health")[1]["api"] == 44
     # a chat on one model and a voice model of its own, on the real daemon and on the fake
     assert api.patch("/v1/config", json={"voice": {"model": "fake/small-1"}}).status_code == 200
     assert (
@@ -1147,7 +1160,7 @@ def test_the_fake_can_say_a_chat_is_compacting_for_a_screenshot(fake):
     call(fake, "POST", "/v1/_fake", {"api": 31})
     assert "compression" not in call(fake, "GET", "/v1/config")[1]
     assert "compacting" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 43})
+    call(fake, "POST", "/v1/_fake", {"api": 44})
 
 
 def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
@@ -1177,7 +1190,7 @@ def test_a_fork_is_made_like_the_daemon_makes_it(fake, api, provider):
     call(fake, "POST", "/v1/_fake", {"api": 33})
     assert call(fake, "POST", "/v1/sessions/s-tools/fork", {"message": 3})[0] != 201
     assert "forked_from" not in call(fake, "GET", f"/v1/sessions/{fake_fork['id']}")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 43})
+    call(fake, "POST", "/v1/_fake", {"api": 44})
     call(fake, "DELETE", f"/v1/sessions/{fake_fork['id']}")
 
 
@@ -1222,7 +1235,7 @@ def test_the_fake_says_answered_and_refuses_a_fork_while_a_turn_runs_like_the_da
     call(fake, "POST", "/v1/_fake", {"api": 34})
     assert all("answered" not in s for s in call(fake, "GET", "/v1/sessions")[1]["sessions"])
     assert "answered" not in call(fake, "GET", "/v1/sessions/s-tools")[1]
-    call(fake, "POST", "/v1/_fake", {"api": 43})
+    call(fake, "POST", "/v1/_fake", {"api": 44})
 
 
 def test_the_live_turn_streams_and_waits_for_its_approval(fake):
@@ -1297,7 +1310,7 @@ def test_below_api_40_the_fake_has_the_one_orchestrator_it_had(fake):
         assert "orchestrator" not in ask("GET", "/v1/config")[1]
     finally:
         ask("PATCH", "/v1/config", {"orchestrator": {"enabled": True}})
-        call(fake, "POST", "/v1/_fake", {"api": 43})
+        call(fake, "POST", "/v1/_fake", {"api": 44})
 
 
 # --- orchestrators, as many as the owner wants (API 40) -------------------------------------------
@@ -1496,6 +1509,6 @@ def test_each_orchestrator_has_its_own_sessions_and_they_are_in_no_list(fake, ap
         panel = call(fake, "GET", "/v1/orchestrator/sessions")[1]
         assert all("unread" not in row for part in panel.values() for row in part)
     finally:
-        call(fake, "POST", "/v1/_fake", {"api": 43})
+        call(fake, "POST", "/v1/_fake", {"api": 44})
         call(fake, "POST", "/v1/_fake", {"crew": "off"})
     assert not any(call(fake, "GET", "/v1/orchestrators/s-main/sessions")[1].values())

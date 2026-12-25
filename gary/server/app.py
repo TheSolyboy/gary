@@ -317,11 +317,26 @@ from gary.artifacts import excerpt as artifact_excerpt
 from gary.config import DEFAULT_AGENT, EFFORTS, THRESHOLD_MAX, THRESHOLD_MIN, ConfigError
 from gary.configedit import ChangeError, ConfigEditor
 from gary.jobs.runner import ERROR as JOB_FAILED
-from gary.jobs.runner import MAIN, Job, JobContext, JobError, JobRun, JobStore, Scheduler
+from gary.jobs.runner import (
+    MAIN,
+    SESSION,
+    Job,
+    JobContext,
+    JobError,
+    JobRun,
+    JobStore,
+    Scheduler,
+)
 from gary.learning.dream import DreamScheduler, agent_ids
 from gary.learning.store import YOU, LearningError, LearningStore
 from gary.nodes import NodeError
-from gary.orchestrator import OrchestratorRow, Orchestrators, SettingsError, check_settings
+from gary.orchestrator import (
+    JOB_SOURCE,
+    OrchestratorRow,
+    Orchestrators,
+    SettingsError,
+    check_settings,
+)
 from gary.orchestrator import create as create_orchestrator
 from gary.providers.registry import parse_model
 from gary.push import (
@@ -593,7 +608,15 @@ USAGE_DAYS_MAX = 366
 #     adds the forks of the listed chats, and the originals of the listed forks, beyond `limit`.
 # 43: the Grok subscription: /v1/grok (sign in with a link and a code, sign out), and `grok_plan`
 #     in /v1/usage. `subscription` under `providers` in /v1/config is Claude's only.
-API_LEVEL = 43
+# 44: a job may deliver to a session: `deliver` "session", with `deliver_to` {id, name, gone,
+#     orchestrator: {id, name} or null} (send the id): its result starts a turn there with source
+#     "job" and `jobs_reported`, as in an orchestrator (37), and `turn_silent` may end it. Gone:
+#     the session was deleted, and results go to that orchestrator, or the Inbox when null; the
+#     run's `note` then says so though `delivered` is true. `only_if` on a job: tell only when
+#     that is true. GET /v1/jobs?targets=1 adds `targets` {orchestrators, sessions}, what can be
+#     chosen. To an older app such a job reads as one that delivers to the Inbox.
+API_LEVEL = 44
+TARGET_CHATS = 30  # chats, and sessions of each orchestrator, a job's picker offers
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
 PROCESS_TAIL_MAX = 64 * 1024
@@ -654,7 +677,7 @@ class ActiveTurn:
     ``source`` is user (a client sent a message), notify (a background process ended),
     subagent (a delegate call runs this session as a child) or delegate (the subagents of a
     delegate call that ran in the background report, or one of them waits for an approval while
-    the chat is idle: see ``TurnHub.hold``) or job (jobs delivered to the orchestrator)."""
+    the chat is idle: see ``TurnHub.hold``) or job (jobs delivered to this chat)."""
 
     def __init__(self, session_id: str, source: str = "user") -> None:
         self.session_id = session_id
@@ -802,10 +825,14 @@ class TurnHub:
                 "result": asdict(result) if result is not None else None,
             }
         self.tell(session_id, event)
-        if self.main is not None and self.main.crew.made(session_id):
+        if self.main is None:
+            return
+        made = self.main.crew.made(session_id)
+        if made:
             self.panel_changed(session_id)
-            if not started:  # what the orchestrator sent meanwhile goes now
-                self._soon(self.after_turn(session_id))
+        # what the orchestrator or a job sent meanwhile goes now
+        if not started and (made or self.main.waits(session_id)):
+            self._soon(self.after_turn(session_id))
 
     def _register(self, turn: ActiveTurn) -> None:
         self.turns[turn.session_id] = turn
@@ -861,7 +888,7 @@ class TurnHub:
             text += self.main.hint(session_id, source)
             # which of its sessions can take new work (for the model; _shown leaves it out)
             preface = [*(preface or []), self.main.crew.crew_note(session_id)]
-        elif self.main is not None and self.main.crew.made(session_id):
+        elif self.main is not None and (self.main.crew.made(session_id) or source == JOB_SOURCE):
             turn.after = self.runtime.store.last_message_id(session_id)
         ours = self.main is not None and (
             self.main.owns(session_id) or self.main.crew.made(session_id)
@@ -1013,8 +1040,8 @@ class TurnHub:
     async def after_turn(self, session_id: str) -> None:
         """The chat is idle (a turn ended, or something came for it): the next thing that
         waited for that starts. Reports of background subagents first, one delegate call per
-        turn; then an approval a subagent waits for; then, in the orchestrator, what jobs
-        delivered; then a background process's note."""
+        turn; then an approval a subagent waits for; then what jobs delivered here; then a
+        background process's note."""
         await asyncio.sleep(0)  # let the turn that just ended finish closing
         if self.running(session_id) or session_id in self.runtime.processes.busy:
             return
@@ -1223,6 +1250,7 @@ class App:
         )
         # the jobs tool's run starts a job the way POST /v1/jobs/{id}/run does
         runtime.set_job_starter(lambda job: self.scheduler.start(job) is not None)
+        runtime.set_job_telling(self.main.telling)
         self.started_at = time.time()
         self.editor = ConfigEditor(runtime.config.home)
         # the recall gate's key can be set from Settings, under the name its config gives
@@ -2560,6 +2588,7 @@ class App:
             self.hub.panel_changed(sid)
             self.main.crew.forget(sid)
         self.store.forget_orchestrator()
+        self.main.rehome()  # a job's result that waited there
         return {"deleted": deleted}
 
     async def _watch(self, session_id: str):
@@ -3271,7 +3300,14 @@ class App:
         data.pop("watch_output", None)
         # the orchestrator a `deliver: "main"` job delivers to
         to, name = data.pop("deliver_to"), data.pop("deliver_name")
+        gone, main = data.pop("deliver_gone"), data.pop("deliver_main")
         data["deliver_to"] = {"id": to, "name": name} if to else None
+        if job.deliver == SESSION:
+            row = self.store.orchestrator(main) if main and self.main.awake(main) else None
+            data["deliver_to"] |= {
+                "gone": gone,
+                "orchestrator": {"id": row.id, "name": row.name} if row else None,
+            }
         data["continue"] = data.pop("continue_session")
         data["running"] = self.scheduler.running(job.id)
         return {**data, "last_run": asdict(last) if last else None}
@@ -3332,8 +3368,12 @@ class App:
             to = body["deliver_to"]
             to = to.get("id") if isinstance(to, dict) else to  # as it is sent back, or the id
             if not isinstance(to, str) or not to:
-                raise HttpError(400, "deliver_to must be the id of an orchestrator")
+                raise HttpError(400, "deliver_to must be the id of an orchestrator or a session")
             fields["deliver_to"] = to
+        if "only_if" in body:
+            if not isinstance(body["only_if"], str | None):
+                raise HttpError(400, "only_if must be text")
+            fields["only_if"] = body["only_if"] or ""
         if "cwd" in body:
             fields["cwd"] = str(body.get("cwd") or "")
         return fields
@@ -3349,6 +3389,28 @@ class App:
         except OSError:
             return []
 
+    def _job_targets(self) -> dict[str, Any]:
+        """What a job can deliver to besides the Inbox, for the apps' pickers: the orchestrators,
+        and the sessions, the last active first (an orchestrator's that are not resolved)."""
+        mains = self.store.orchestrators() if self.main.enabled else []
+        sessions = [
+            {"id": s.id, "name": s.title or "untitled", "orchestrator": None}
+            for s in self.store.list_sessions(TARGET_CHATS)
+            if self.store.can_take_jobs(s)
+        ]
+        for row in mains:
+            states = self.main.crew.states(row.id)
+            for sid in [i for i, state in states.items() if state != "resolved"][:TARGET_CHATS]:
+                session = self.store.get_session(sid)
+                if session is not None:
+                    ref = {"id": row.id, "name": row.name}
+                    name = session.title or "untitled"
+                    sessions.append({"id": sid, "name": name, "orchestrator": ref})
+        return {
+            "orchestrators": [{"id": m.id, "name": m.name} for m in mains],
+            "sessions": sessions,
+        }
+
     def _jobs(self, method: str, route: list[str], request: Request) -> Response:
         if method == "GET" and not route:
             last = self.jobs.last_runs()
@@ -3359,6 +3421,7 @@ class App:
                     "push": self._push_state(),
                     "scripts": self._scripts(),
                     "sandbox": sandbox_settings(self.runtime.config)[0],
+                    **({"targets": self._job_targets()} if request.query.get("targets") else {}),
                 },
             )
         if method == "POST" and not route:
@@ -3509,6 +3572,12 @@ class App:
             if turn.push:  # Gary wrote by himself: every phone, whoever watches
                 answer = self.store.last_answer(turn.session_id, turn.after)
                 self.pusher.spawn(orchestrator_message(agent, turn.session_id, answer))
+            return
+        if turn.source == JOB_SOURCE and turn.push:
+            # a job's result came into this session and its agent has something to say
+            answer = self.store.last_answer(turn.session_id, turn.after)
+            name = (session.title if session else "") or agent
+            self.pusher.spawn(orchestrator_message(name, turn.session_id, answer))
             return
         watching = {d.token for d in self.pusher.devices.all() if d.watch == turn.session_id}
         if not watching:

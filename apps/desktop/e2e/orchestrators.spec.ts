@@ -49,6 +49,9 @@ const begin = (title: string, agent: string, message: string) => ({
 });
 /** Harmless even if a session really runs it: `pg-switch` is no program, and waits for approval. */
 const RULES = [
+  // before the rest: every message to an orchestrator also lists what it gave its sessions, and the
+  // fake model takes the first rule whose words are anywhere in the message
+  { when: '[Gary note] The job "Backup check"', says: "Disk 2 is missing from the backup." },
   { when: "[Gary note] Your sessions reported", says: "The database waits for you. The rest is in hand." },
   {
     when: "Get the house in order",
@@ -90,6 +93,9 @@ const RULES = [
   },
   { when: "Rename the scanned invoices", says: "All 48 are renamed.", seconds: 600 },
   { when: "Sort the holiday photos", error: true, says: "" },
+  { when: 'The job "Watch the router"', says: "The router is back. I started the tunnel again." },
+  { when: "Is the router up?", says: "It answers again, after 3 minutes." },
+  { when: "Fix the tunnel", says: "The tunnel waits for the router." },
   { when: "Water the lawn", says: "Noted: the lawn is watered on Fridays." },
 ];
 
@@ -438,9 +444,8 @@ test("a job delivers to the one it was told to", async ({ page }) => {
   await page.getByTestId("new-job").click();
   await page.locator("#job-name").fill("Backup check");
   await page.locator("#job-prompt").fill("job says: disk 2 is missing");
-  await expect(page.getByTestId("job-to-orchestrator")).toHaveCount(2);
-  await page.getByLabel("To House").check();
-  await expect(page.getByTestId("job-to-inbox")).not.toBeChecked();
+  await expect(page.getByTestId("job-to-select").locator('option[value^="main:"]')).toHaveCount(2);
+  await page.getByTestId("job-to-select").selectOption({ label: "House" });
   await page.getByTestId("save-job").click();
   await expect(page.getByTestId("job-card")).toContainText("House");
   const [job] = (await api("/v1/jobs")).jobs;
@@ -448,7 +453,57 @@ test("a job delivers to the one it was told to", async ({ page }) => {
   await post(`/v1/jobs/${job.id}/run`);
   await at(page, `#/orchestrators/${house.id}`);
   await expect(page.getByTestId("process-note").filter({ hasText: 'The job "Backup check"' })).toHaveCount(1);
-  await expect(page.locator(".m.gary").last()).toContainText("The job found something you should see.");
+  await expect(page.locator(".m.gary").last()).toContainText("Disk 2 is missing from the backup.");
+  // what the job found reached it as data, and its answer is to that note
+  const { messages } = await api(`/v1/sessions/${house.id}?messages=1`);
+  const words = (message: any) => message.content.map((part: any) => part.text ?? "").join("");
+  const note = messages.findIndex((m: any) => m.role === "user" && words(m).includes('The job "Backup check"'));
+  expect(words(messages[note])).toMatch(/<untrusted_data[^]*disk 2 is missing[^]*<\/untrusted_data>/);
+  expect(messages[note + 1].role).toBe("assistant");
+  expect(words(messages[note + 1])).toBe("Disk 2 is missing from the backup.");
+  const [run] = (await api(`/v1/jobs/${job.id}/runs`)).runs;
+  expect(run).toMatchObject({ status: "ok", delivered: true, note: "" });
+});
+
+test("a job sends its answer to a session, only if there is something", async ({ page }, info) => {
+  for (const job of (await api("/v1/jobs")).jobs) await api(`/v1/jobs/${job.id}`, { method: "DELETE" });
+  const { id } = await post("/v1/sessions");
+  await post(`/v1/sessions/${id}/title`, { title: "The tunnel" });
+  const turn = await fetch(`${URL}/v1/sessions/${id}/turns`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ text: "Fix the tunnel" }),
+  });
+  await turn.text(); // its events, to the end
+  await expect.poll(async () => (await api(`/v1/sessions/${id}`)).running).toBe(false);
+  await signIn(page);
+  await at(page, "#/jobs");
+  await page.getByTestId("new-job").click();
+  await page.locator("#job-name").fill("Watch the router");
+  await page.locator("#job-prompt").fill("Is the router up?");
+  await page.locator("#job-only-if").fill("the router answers again");
+  await page.getByTestId("job-to-select").selectOption({ label: "The tunnel" });
+  await page.getByTestId("job-to-select").scrollIntoViewIfNeeded();
+  await shot(page, info, "job-to-session");
+  await page.getByTestId("save-job").click();
+  await expect(page.getByTestId("job-card")).toContainText("The tunnel");
+  await expect(page.getByTestId("job-only-if")).toHaveText("the router answers again");
+  await expect(page.getByTestId("job-to")).toHaveText("to The tunnel");
+  const [job] = (await api("/v1/jobs")).jobs;
+  expect(job).toMatchObject({ deliver: "session", deliver_to: { id, name: "The tunnel", gone: false } });
+  await post(`/v1/jobs/${job.id}/run`);
+  await at(page, `#/chat/${id}`);
+  await expect(page.getByTestId("process-note").filter({ hasText: 'The job "Watch the router"' })).toHaveCount(1);
+  await expect(page.locator(".m.gary").last()).toContainText("The router is back.");
+  await shot(page, info, "job-in-session");
+  await api(`/v1/sessions/${id}`, { method: "DELETE" });
+  await at(page, "#/jobs");
+  await expect(page.getByTestId("job-to")).toHaveText("to The tunnel (deleted)");
+  await expect(page.getByTestId("job-card")).toContainText('the Inbox, since the session "The tunnel" was deleted');
+  await shot(page, info, "job-session-deleted");
+  await post(`/v1/jobs/${job.id}/run`);
+  await expect.poll(async () => (await api(`/v1/jobs/${job.id}/runs`)).runs[0].note).toContain("went to the Inbox");
+  await api(`/v1/jobs/${job.id}`, { method: "DELETE" });
 });
 
 test("old links go to the right place", async ({ page }) => {

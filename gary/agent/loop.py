@@ -387,6 +387,8 @@ class Agent:
         # In the daemon: start a job now through its scheduler (the jobs tool's run). Returns
         # False while that job is running already. None where no scheduler runs.
         self.start_job: Callable[[Any], bool] | None = None
+        # In the daemon: whether the turn that runs in a chat was started by a job's result.
+        self.job_telling: Callable[[str], bool] | None = None
         self.on_child: Callable[[str], Callable[[Event | None], None]] | None = None
         # In the daemon: where a chat's delegate calls run their subagents after the call has
         # returned (gary/agent/delegations.py). None: the call waits for them.
@@ -1816,6 +1818,7 @@ class Agent:
         child.vault = self.vault
         child.computer = self.computer
         child.start_job = self.start_job
+        child.job_telling = self.job_telling
         # one tracker for the daemon: a subagent's session is shown as compacting like any
         # other, and is never compacted twice at once
         child.compressor.tracker = self.compressor.tracker

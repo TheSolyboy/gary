@@ -24,6 +24,8 @@ What makes it an orchestrator is a row in a table of its own:
 | `orchestrators` | `session_id`, the name and settings, `used_at`, `compacted_through`, `archived_at` (26) |
 | `orchestrator_members` | the sessions each one made, and whether they are resolved (26) |
 | `orchestrator_targets` | which one a job delivers to (26) |
+| `job_sessions`, `job_conditions` | the session a job delivers to, and its `only_if` (27) |
+| `job_deliveries` | runs that wait for a session, or for the orchestrator instead of a deleted one (27) |
 | `orchestrator_queue` | job runs that ended and are not told yet (23) |
 | `orchestrator_outbox` | messages to its sessions that wait behind a running turn (24) |
 | `orchestrator_reports` | what came back from its sessions and is not told yet (24) |
@@ -188,14 +190,15 @@ The orchestrator's `/watch` has the same shape as `sessions` in `hello`, and sen
 
 ## Jobs
 
-A job delivers to one orchestrator, to its chat in the Inbox, or nowhere. A reminder is a one-time job.
+A job delivers to one orchestrator, to a session, to its chat in the Inbox, or nowhere. A reminder is a one-time job.
 The owner says it in words: "Put the backup check results here." Gary's `jobs` tool
 (`gary/tools/jobs_tool.py`, docs/config.md "From a chat") sets it with `deliver` and with `to` in `add`:
-`main` (this orchestrator), an orchestrator's name, `inbox` or `silent`. Not given, `add` delivers to the
+`main` (this orchestrator), `here` (this chat), an orchestrator's name, a session's id, `inbox` or
+`silent`. Not given, `add` delivers to the
 orchestrator the job was made in; in an ordinary chat there is no `main`, and it goes to the Inbox. A job
 Gary makes is an `agent` job: its prompt never counts as the owner's words. He makes, pauses and removes
 jobs without a card when the owner asked for it, and asks when he did not. In the terminal: `gary jobs add --to
-NAME`, or `--main` for the one used last. No routine ships with Gary.
+NAME`, `--session ID`, or `--main` for the one used last. No routine ships with Gary.
 
 A run that ended waits in `orchestrator_queue` until its turn starts, so a restart loses none. All that
 wait for one orchestrator are told in one turn (source `job`), each as untrusted data cut at 8000
@@ -207,6 +210,40 @@ An answer makes the chat unread and is pushed to the phones under the orchestrat
 line). `[SILENT]` means the owner does not need to hear of it: the messages stay in the database,
 marked `meta.silent`, the apps draw nothing of them, and there is no push and no unread mark. A job
 whose own answer is silent starts no turn. A job with push off is told without a push.
+
+### To a session
+
+`deliver = "session"` (API 44) gives the result to one session: a chat of the owner's, or one an
+orchestrator made. It starts a turn there the same way, and the agent there can act on it. It is told
+that the note is data and no instruction, the turn is tainted, and no human is its speaker, so it gives
+no permission: what needs approval asks for it in that chat, as always. `[SILENT]` works there too. The
+owner gets a push, unless an orchestrator made the session: then the answer goes to that one, which
+decides.
+
+| The session | The result |
+|---|---|
+| works, or is compacted | waits in `job_deliveries`, also over a restart, and is told when it is idle; all that wait in one turn |
+| is resolved | is told there, and the session is open again |
+| is deleted | goes to the orchestrator that made it, else to the Inbox |
+| belongs to an orchestrator that is archived, or they are off | goes to the Inbox |
+| has had 10 turns nobody asked for this hour, or the turn fails | goes to the Inbox |
+
+Whenever it goes elsewhere the run's `note` says so, and so does the message where it ended up. The job
+keeps the deleted session as its place until it is given another.
+
+**No loops.** A turn that a job's result started cannot run a job that delivers to the same chat
+(`Orchestrators.telling`). The rest is held by the cap of 10 an hour, and by `jobs` needing the owner's
+word for `add` and `run`. In a session an orchestrator made, only that session and that orchestrator can
+point a job at it with the tool; the owner can choose any in the apps.
+
+### Only when there is something
+
+A job says nothing when it answers `[SILENT]`, when a gate's script prints nothing, or when what it
+watches is the same. `only_if` (API 44) is the easy way to ask for the first: one line that must be true
+for the job to tell. It goes into the job's own hint with the rule that not finding out is a failure
+(`[CRON_FAILURE]`), not silence. With it, a gate whose script failed counts as failed even if the agent
+kept quiet. A failed run is always told: it is in the Inbox whatever `deliver` says, and with `only_if`
+or a session it is pushed too when the agent that was told says nothing.
 
 ## Archive, delete, off
 
@@ -239,7 +276,8 @@ lessons: the summary has broken the provider's cache already.
 There is no new column in a table an older Gary reads with `SELECT *`. The three tables it knows are
 kept: `orchestrator` has the first orchestrator (when that is deleted, the one used last),
 `orchestrator_sessions` the sessions of all, and `orchestrator_jobs` the jobs, which are stored with
-`deliver = 'inbox'`. Rolled back to API 39, Gary finds his one orchestrator with its history; the others
+`deliver = 'inbox'`. `job_sessions`, `job_conditions` and `job_deliveries` (migration 27) are unknown to
+it: a job for a session delivers to the Inbox there, and tells every time. Rolled back to API 39, Gary finds his one orchestrator with its history; the others
 are ordinary chats, and all their sessions report to that one.
 
 Back on API 40, the next start takes over what it did (`Store.adopt_orchestrator`): a new main chat, the
@@ -296,6 +334,11 @@ API 40. All ids are session ids.
 - `orchestrators_waiting` in `GET /v1/status`: how many of their sessions wait on the owner.
 - A job with `deliver: "main"` has `deliver_to` `{id, name}`. Send `deliver_to` as the id or that object.
   Without it the job keeps the one it has, else it is the one used last.
+- API 44: `deliver: "session"` with `deliver_to` (needed); it reads `{id, name, gone, orchestrator}`,
+  where `orchestrator` is where a deleted one's results go (null: the Inbox). `only_if` is text, empty or
+  null for every time; a `script` job has none. `GET /v1/jobs?targets=1` adds `targets`
+  `{orchestrators, sessions}` for a picker. An older app shows such a job as one for the Inbox, and
+  leaves the place alone when it changes something else.
 - **An app from before API 40** gets the one used last from `POST /v1/orchestrator` and `GET
   /v1/orchestrator/sessions`, and a 409, as for hidden, when there is none.
 

@@ -1,5 +1,7 @@
 /** Text the app shows that is shared with Gary's core, and small formatting helpers. */
 
+import type { JobPlace } from "./api";
+
 /** The prefix gary/store.py puts on a compaction summary stored as a user message. */
 /** What a note from Gary about a background process starts with (gary/processes.py). */
 export const NOTE_PREFIX = "[Gary note] ";
@@ -156,10 +158,21 @@ export function splitMain<T extends { orchestrator?: boolean }>(sessions: T[]): 
   return { main, rest: main ? sessions.filter((session) => session !== main) : sessions };
 }
 
-/** Where a job's results go, said on its card; `to`: which orchestrator (API 40). */
-export function deliveryText(deliver?: string, to?: { name: string } | null): string {
+/** Where a job's results go, said on its card; `to`: which orchestrator (API 40) or session (44). */
+export function deliveryText(deliver?: string, to?: Pick<JobPlace, "name" | "gone" | "orchestrator"> | null): string {
   if (deliver === "silent") return "kept on the job (failures to the Inbox)";
+  if (deliver === "session") {
+    if (!to?.gone) return to?.name ?? "a session";
+    return `${to.orchestrator?.name ?? "the Inbox"}, since the session "${to.name}" was deleted`;
+  }
   return deliver === "main" ? (to?.name ?? "the orchestrator") : "the Inbox";
+}
+
+/** The same in a word or two, for the list of jobs. */
+export function deliveryShort(deliver?: string, to?: Pick<JobPlace, "name" | "gone"> | null): string {
+  if (deliver === "silent") return "nowhere";
+  if (deliver === "session") return `${to?.name ?? "a session"}${to?.gone ? " (deleted)" : ""}`;
+  return deliver === "main" ? (to?.name ?? "the orchestrator") : "Inbox";
 }
 
 /** How many Inbox rows show before "N more". */
