@@ -3412,7 +3412,8 @@ function ConnectionSections({
         <div className="kv">
           <span>Server</span>
           <b className="mono">
-            <i className={online ? "okd" : "errd"} /> {connection.url}
+            <i className={online ? "okd" : "errd"} />
+            {connection.url}
           </b>
         </div>
         <div className="kv">

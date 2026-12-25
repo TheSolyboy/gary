@@ -3142,6 +3142,11 @@ button.ab:hover:not(:disabled) {
   min-width: 0;
   text-align: right;
 }
+.kv b > .okd,
+.kv b > .errd {
+  margin-right: 7px;
+  vertical-align: middle;
+}
 .tu {
   display: flex;
   align-items: center;
@@ -6352,6 +6357,21 @@ select.finput {
 .pcs-list li > span {
   flex: 1 1 180px;
   min-width: 0;
+}
+/* the dot on the middle of the name's first line, and what is under the name in line with it */
+.pcs-list .pcs-who {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 7px;
+}
+.pcs-who > i {
+  margin-top: calc((1lh - 6px) / 2);
+}
+.pcs-who > b {
+  overflow-wrap: anywhere;
+}
+.pcs-who > .fine {
+  grid-column: 2;
 }
 .pcs-code {
   display: flex;

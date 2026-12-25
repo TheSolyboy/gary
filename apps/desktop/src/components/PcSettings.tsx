@@ -58,9 +58,9 @@ export function PcSettings() {
         <ul className="pcs-list">
           {state.nodes.map((pc) => (
             <li key={pc.id} data-testid="pc-row">
-              <span>
-                <i className={pc.online ? "okd" : "errd"} /> <b>{pc.name}</b>
-                <br />
+              <span className="pcs-who">
+                <i className={pc.online ? "okd" : "errd"} />
+                <b>{pc.name}</b>
                 <span className="fine">
                   {pcLine(pc, here)}
                   {pc.default && ", used when it is not clear which PC you mean"}
