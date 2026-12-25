@@ -14,6 +14,7 @@ Exits 1 when Gary does not open in the car, a state is missing, or a button does
 import csv
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -22,6 +23,7 @@ import urllib.request
 
 UDID, APP, OUT = sys.argv[1:4]
 BUNDLE = "com.example.gary"
+ASK = "/tmp/gary-car-screen"
 FAKE = "http://127.0.0.1:7517"
 SIMULATOR = 'tell application "System Events" to tell process "Simulator" to '
 CAR = '(first window whose name contains "CarPlay")'
@@ -136,12 +138,17 @@ def open_gary():
 def leave():
     """Close Gary as a driver's phone does it: from the car's home screen, not while it shows him.
     CarPlay starts an app again that dies on its screen, and sometimes loses it (`killed`)."""
+    home = False
     for _ in range(4):
         tap(shot("car-leave"), 45, 440)
-        time.sleep(3)
-        if "Settings" in said(shot("car-leave")):
+        # looked for a while: a second tap on the home button goes on to another page
+        until = time.time() + 12
+        while not home and time.time() < until:
+            time.sleep(1)
+            home = "Settings" in said(shot("car-leave"))
+        if home:
             break
-    else:
+    if not home:
         problems.append("the car's home button did not leave Gary")
     simctl("terminate", UDID, BUNDLE)
     time.sleep(5)
@@ -236,6 +243,13 @@ def expect(name, *any_of, wait=20):
         time.sleep(1)
 
 
+def ask(screen):
+    """The state that `car-tour` shows, until another is asked for."""
+    with open(ASK + ".new", "w") as f:
+        f.write(screen)
+    os.replace(ASK + ".new", ASK)
+
+
 def fake(**body):
     request = urllib.request.Request(FAKE + "/v1/_fake", json.dumps(body).encode(), method="POST")
     request.add_header("Authorization", "Bearer ci-fake-token")
@@ -260,18 +274,21 @@ def main():
         leave()
 
     # 2. every state after another
+    ask("starting")
     simctl("launch", UDID, BUNDLE, "-garyDemo", "car-tour")
     time.sleep(4)
     open_gary()
-    for name, word in [
-        ("car-2-listening", "Listening"),
-        ("car-3-thinking", "Thinking"),
-        ("car-4-speaking", "Speaking"),
-        ("car-5-paused", "Paused"),
-        ("car-6-no-connection", "connection"),
-        ("car-7-microphone-off", "Microphone"),
+    for name, screen, word in [
+        ("car-2-listening", "listening", "Listening"),
+        ("car-3-thinking", "thinking", "Thinking"),
+        ("car-4-speaking", "speaking", "Speaking"),
+        ("car-5-paused", "paused", "Paused"),
+        ("car-6-no-connection", "offline", "connection"),
+        ("car-7-microphone-off", "noMicrophone", "Microphone"),
     ]:
-        expect(name, word, wait=60)
+        ask(screen)
+        expect(name, word, wait=40)
+    os.remove(ASK)
     leave()
 
     # 3. the real thing against the fake Gary, with a microphone that hears nothing: it opens

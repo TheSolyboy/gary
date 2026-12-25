@@ -92,10 +92,16 @@ final class CarTalk {
         if !ended { talk() }
     }
 
-    /// Every screen after another with no microphone and no Gary, for pictures (`-garyDemo car-tour`).
+    /// Every screen after another with no microphone and no Gary, for pictures (`-garyDemo car-tour`),
+    /// or the one the simulator's test asks for, for as long as it asks (`ci/carplay.py`).
     private func tour() {
         opening = Task { [weak self] in
             while !Task.isCancelled {
+                if let asked = try? String(contentsOfFile: "/tmp/gary-car-screen", encoding: .utf8) {
+                    if let screen = CarScreen(rawValue: asked) { self?.show(screen) }
+                    try? await Task.sleep(for: .milliseconds(300))
+                    continue
+                }
                 for screen in CarScreen.allCases {
                     self?.show(screen)
                     try? await Task.sleep(for: .seconds(6))
