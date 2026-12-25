@@ -43,6 +43,11 @@ final class ScrollProbe {
         }
     }
 
+    /// Something that decides where the chat goes, in its place in the account.
+    func note(_ what: String) {
+        out?.write(Data("# \(Int(Date().timeIntervalSince(started) * 1000)) \(what)\n".utf8))
+    }
+
     func row(_ id: String, _ rect: CGRect?) { rows[id] = rect }
     /// The scroll view fills the screen, under its bars, the composer and the keyboard: what can be
     /// read is what its insets leave.

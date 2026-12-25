@@ -230,6 +230,7 @@ struct ChatScreen: View {
         }
         .onScrollPhaseChange { _, next, context in
             phase = next
+            app.scrollProbe?.note("phase \(next) below=\(Int(below(context.geometry)))")
             switch next {
             case .interacting:
                 // his finger moves it: nothing pulls him down meanwhile
@@ -502,6 +503,7 @@ struct ChatScreen: View {
 
     /// To the newest, and stay there.
     private func toBottom(animated: Bool = false) {
+        app.scrollProbe?.note("to the bottom")
         follow = true
         if animated, hold.toEnd(animated: true) { return }
         position.scrollTo(edge: .bottom)

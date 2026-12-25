@@ -19,6 +19,13 @@ final class ScrollTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        // what the app saw, for a test that failed
+        if (testRun?.failureCount ?? 0) > 0, let all = try? String(contentsOfFile: "/tmp/gary-scroll-probe.log", encoding: .utf8) {
+            let log = XCTAttachment(string: all)
+            log.name = "scroll-probe"
+            log.lifetime = .keepAlways
+            add(log)
+        }
         _ = request("POST", "/v1/_fake", #"{"long": false}"#)
     }
 
@@ -188,7 +195,7 @@ final class ScrollTests: XCTestCase {
     @MainActor
     private func probe(_ app: XCUIApplication) -> [String: Int] {
         guard let all = try? String(contentsOfFile: "/tmp/gary-scroll-probe.log", encoding: .utf8),
-            let line = all.split(separator: "\n").last
+            let line = all.split(separator: "\n").last(where: { !$0.hasPrefix("#") })
         else { return [:] }
         var out: [String: Int] = [:]
         for part in line.split(separator: " ") {
