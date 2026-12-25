@@ -101,13 +101,27 @@ jobs:
           python3 apps/ios/ci/fake_daemon.py --port 7517 > "$RUNNER_TEMP/fake_daemon.log" 2>&1 &
           sleep 1
           set +e
-          xcodebuild test \
-            -project apps/ios/Gary.xcodeproj -scheme Gary -destination "id=$UDID" \
-            -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:GaryTests -only-testing:GaryUITests/ScrollTests \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          tests() {
+            xcodebuild "$1" \
+              -project apps/ios/Gary.xcodeproj -scheme Gary -destination "id=$UDID" \
+              -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:GaryTests -only-testing:GaryUITests/ScrollTests \
+              CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+              COMPILER_INDEX_STORE_ENABLE=NO \
+              >> "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          }
+          tests build-for-testing
           status=$?
+          if [ $status -eq 0 ]; then
+            # the app's first start on a new simulator takes minutes on a busy machine, and a test
+            # gives up on it ("does not have a process ID"): it is started once before them
+            xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl install "$UDID" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Gary.app"
+            xcrun simctl launch "$UDID" com.example.gary
+            sleep 20
+            xcrun simctl terminate "$UDID" com.example.gary
+            tests test-without-building
+            status=$?
+          fi
           grep -E "error:|warning: .*(Sendable|actor|concurrency)|✘|\*\* |Test run" "$RUNNER_TEMP/xcodebuild.log" | sort -u | tail -200
           exit $status
 
