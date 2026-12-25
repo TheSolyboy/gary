@@ -45,8 +45,8 @@ final class CarScreenController {
     private var root: CPVoiceControlTemplate?
     private var talking: CPVoiceControlTemplate?
     private var stopped: CPVoiceControlTemplate?
-    /// A template is on its way to the screen, since then.
-    private var changing: Date?
+    /// A template is on its way to the screen.
+    private var changing = false
     private var watching: Task<Void, Never>?
 
     init(interface: CPInterfaceController, app: AppModel) {
@@ -90,13 +90,11 @@ final class CarScreenController {
     }
 
     private func follow() {
-        // no answer in three seconds: it is asked for again, rather than an empty screen for good
-        if let since = changing, Date().timeIntervalSince(since) > 3 { changing = nil }
-        guard changing == nil, let wanted = CarScreen.talking.contains(talk.screen) ? talking : stopped else { return }
+        guard !changing, let wanted = CarScreen.talking.contains(talk.screen) ? talking : stopped else { return }
         if root !== wanted {
             // CarPlay says when it shows; another before that leaves the car's screen empty, and a
             // state is taken only by a template that shows. It answers on a queue of its own.
-            changing = Date()
+            changing = true
             interface.setRootTemplate(wanted, animated: false) { @Sendable [weak self] shows, _ in
                 Task { @MainActor in self?.changed(shows ? wanted : nil) }
             }
@@ -109,7 +107,7 @@ final class CarScreenController {
 
     /// The template shows; nil: CarPlay did not take it, and `follow` asks again.
     private func changed(_ template: CPVoiceControlTemplate?) {
-        changing = nil
+        changing = false
         root = template
         if template != nil { follow() }
     }
