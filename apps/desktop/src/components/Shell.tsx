@@ -11,7 +11,7 @@ import { GARY_PAGE_API, ORCHESTRATORS_API, THEMES_API, VOICE_API, type SessionSu
 import { lastChat, parseRoute, routeOf, useGary, type Route } from "../lib/context";
 import { markOf } from "../lib/marks";
 import { useMade, type MadeState } from "../lib/made";
-import { ofOrchestrator, orchestratorMark, useOrchestrators, waitingIn } from "../lib/orchestrators";
+import { homeDestination, ofOrchestrator, orchestratorMark, useOrchestrators, waitingIn } from "../lib/orchestrators";
 import { requestVoice } from "../lib/voice";
 import { useCached } from "../lib/hooks";
 import { useInFront } from "../lib/front";
@@ -316,7 +316,10 @@ function Palette({
   const api = health.api ?? 1;
   const several = api >= ORCHESTRATORS_API;
   const alone = useMade(client, api, 0, version).hidden;
-  const { list: orchestrators, off } = useOrchestrators(client, api, 0, version);
+  const known = useOrchestrators(client, api, 0, version);
+  const { list: orchestrators, off } = known;
+  const [homeTo] = usePref("homeTo");
+  const toId = several ? homeDestination(known, homeTo)?.id : undefined;
   const hidden = several ? off : alone;
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<SessionSummary[] | null>(null);
@@ -356,14 +359,15 @@ function Palette({
       route: { name: "chat", id: null },
     });
     if ((health.api ?? 1) >= VOICE_API) {
-      // in the open chat, or a new one
+      // in the open chat; from elsewhere, where Home sends
+      const there: Route = toId ? { name: "orchestrators", id: toId } : { name: "chat", id: null };
       const here = parseRoute(window.location.hash);
       screens.splice(after + 1, 0, {
         key: "voice",
         icon: "mic",
         label: "Talk with Gary",
         hint: "voice mode",
-        route: here.name === "chat" || here.name === "gary" || (here.name === "orchestrators" && here.id) ? here : { name: "chat", id: null },
+        route: here.name === "chat" || here.name === "gary" || (here.name === "orchestrators" && here.id) ? here : there,
         act: () => requestVoice(client),
       });
     }
@@ -393,7 +397,7 @@ function Palette({
       ),
       ...sessions,
     ];
-  }, [query, found, health.api, client, hidden, several, orchestrators]);
+  }, [query, found, health.api, client, hidden, several, orchestrators, toId]);
 
   useEffect(() => setAt(0), [query]);
 
