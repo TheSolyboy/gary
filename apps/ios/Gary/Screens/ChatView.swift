@@ -114,6 +114,8 @@ struct ChatScreen: View {
     /// Where he is in what is laid out: older messages come in when he nears its top.
     @State private var top = Top.far
     @State private var phase = ScrollPhase.idle
+    /// Older messages are on their way in.
+    @State private var asking: Task<Void, Never>?
     @State private var appeared = false
     /// The app went to the background: coming back reads the chat again.
     @State private var wasAway = false
@@ -215,8 +217,7 @@ struct ChatScreen: View {
             top = next
         }
         .onChange(of: Reach(top: top, phase: phase, start: start, follow: follow)) { _, reach in
-            // after this layout, not in it: a page that comes in may ask for the next one
-            if reach.wantsOlder { Task { older() } }
+            if reach.wantsOlder { older() }
         }
         // followed, at rest, and yet not at the bottom (it grew by itself): there it goes; and what
         // he had scrolled up through is let go of
@@ -510,12 +511,30 @@ struct ChatScreen: View {
     }
 
     /// Older messages over what he reads, which stays where it is.
-    private func older() {
+    private func page() {
         let count = chatBlocks(chat.transcript.items).count
-        // the list may have grown since this was asked for (a chat just read is short for a moment)
-        guard window.start(of: count) > 0, hold.short || (!follow && hold.nearTop) else { return }
         if !follow { hold.holdForAbove() }
         _ = window.older(count: count)
+    }
+
+    /// A page of older messages when this layout is done, and the next when that page is laid out
+    /// and he is still near the top: two at once would be held as one.
+    private func older() {
+        guard asking == nil else { return }
+        asking = Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            while wantsOlder {
+                page()
+                try? await Task.sleep(for: .milliseconds(350))
+            }
+            asking = nil
+        }
+    }
+
+    private var wantsOlder: Bool {
+        let start = window.start(of: chatBlocks(chat.transcript.items).count)
+        return Reach(top: top, phase: phase, start: start, follow: follow).wantsOlder
+            && (hold.short || (!follow && hold.nearTop))
     }
 
     private enum Top { case far, near, short }
