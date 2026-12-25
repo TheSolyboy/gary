@@ -140,6 +140,28 @@ struct CarTalkTests {
         #expect(car.talk.screen == .paused)
     }
 
+    @Test(.enabled("the fake gary serve is running", { await fakeIsUp() }), .timeLimit(.minutes(2)))
+    func aNewScreenEndsTheConversationOfTheOldOne() async throws {
+        try await tellFake(["voice": "on", "keep": true])
+        let car = Car()
+        let seat = CarSeat()
+        seat.take(car.talk)
+        try await car.app.connect(Connection(url: fake, token: "ci-fake-token"), save: false)
+        car.talk.appear()
+        try await car.until("listening") { car.talk.screen == .listening && !car.mics.isEmpty }
+        let next = CarTalk(app: car.app, local: car.lines, mayHear: { true })
+        seat.take(next)
+        #expect(car.talk.chat == nil && car.talk.screen == .paused)
+        #expect(car.microphonesClosed && !car.app.voice.on)
+        next.appear()
+        try await car.until("listening again") { next.screen == .listening }
+        seat.leave(car.talk)
+        #expect(seat.talk === next && next.screen == .listening)
+        seat.leave(next)
+        #expect(seat.talk == nil && car.microphonesClosed)
+        try await tellFake(["voice": "off", "keep": false])
+    }
+
     @Test(.enabled("the fake gary serve is running", { await fakeIsUp() }), .timeLimit(.minutes(3)))
     func aDriveWithAnApprovalThatWaits() async throws {
         try await tellFake(["voice": "on", "keep": true, "orchestrators": "none"])

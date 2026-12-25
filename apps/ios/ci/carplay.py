@@ -134,9 +134,74 @@ def open_gary():
 
 
 def leave():
-    """Close Gary: the car goes back to its home screen."""
+    """Close Gary as a driver's phone does it: from the car's home screen, not while it shows him.
+    CarPlay starts an app again that dies on its screen, and sometimes loses it (`killed`)."""
+    for _ in range(4):
+        tap(shot("car-leave"), 45, 440)
+        time.sleep(3)
+        if "Settings" in said(shot("car-leave")):
+            break
+    else:
+        problems.append("the car's home button did not leave Gary")
     simctl("terminate", UDID, BUNDLE)
     time.sleep(5)
+
+
+def disconnect():
+    items = 'of menu 1 of menu item "External Displays" of menu 1 of menu bar item "I/O"'
+    script(SIMULATOR + f'click menu item "Disabled" {items} of menu bar 1')
+    time.sleep(5)
+
+
+def started_too_soon(since):
+    """CarPlay's own log of an app's death on its screen: did it start the app again before it had
+    ended the screen that was to show it? Then the new app's connection is refused, no template of
+    any app shows, and nothing tells the app (README, CarPlay)."""
+    about = (
+        'process == "CarPlayTemplateUIHost" AND (eventMessage CONTAINS "Asked to bootstrap a new"'
+    )
+    about += ' OR eventMessage CONTAINS "Invalidating app view controller")'
+    told = simctl("spawn", UDID, "log", "show", "--start", since, "--predicate", about)
+    lines = [
+        line for line in told.splitlines() if BUNDLE in line or "Invalidating app view" in line
+    ]
+    return bool(lines) and "bootstrap" in lines[0]
+
+
+def killed(times):
+    """Gary dies while the car shows him, as in a crash. He is there again when he is opened, or
+    CarPlay lost him by its own fault, shown by its log, and then he must be there when the car
+    connects again. An empty screen for any other reason is a problem of ours."""
+    lost = 0
+    for n in range(1, times + 1):
+        open_gary()
+        if not expect("car-14-before", "ready", wait=30):
+            return
+        since = time.strftime("%Y-%m-%d %H:%M:%S")
+        simctl("terminate", UDID, BUNDLE)
+        time.sleep(5)
+        open_gary()
+        until = time.time() + 20
+        while "ready" not in (text := said(shot("car-15-after"))) and time.time() < until:
+            time.sleep(1)
+        if "ready" in text:
+            print(f"ok   killed on the screen, {n}: opened again")
+        elif not started_too_soon(since):
+            problems.append(
+                f"killed on the screen, {n}: empty, and not by CarPlay's known fault: {text}"
+            )
+            return
+        else:
+            lost += 1
+            print(f"LOST killed on the screen, {n}: CarPlay's own fault, the car connects again")
+            disconnect()
+            connect()
+            open_gary()
+            if not expect("car-16-connected-again", "ready", wait=40):
+                return
+        leave()
+    if lost:
+        print(f"::warning::CarPlay lost Gary's screen {lost} of {times} times he was killed on it")
 
 
 def expect(name, *any_of, wait=20):
@@ -223,6 +288,10 @@ def main():
     running = simctl("spawn", UDID, "launchctl", "list")
     if BUNDLE not in running:
         problems.append("Gary is not running any more")
+    leave()
+
+    # 5. he dies while the car shows him
+    killed(6)
     fake(voice="off")
     run("screencapture", "-x", f"{OUT}/mac.png")
     print("\n".join(problems) or "all of it as it should be")

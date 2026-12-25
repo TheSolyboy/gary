@@ -24,6 +24,25 @@ protocol CarVoice: AnyObject {
     func hush()
 }
 
+/// The car's conversation now: one at a time. CarPlay may hand over a new screen without a word of
+/// the old one being gone (seen when the car connects again after CarPlay lost the app's screen).
+@MainActor
+final class CarSeat {
+    static let shared = CarSeat()
+    private(set) var talk: CarTalk?
+
+    func take(_ next: CarTalk) {
+        talk?.leave()
+        talk = next
+    }
+
+    /// Its screen is gone. One that says so late does not end the conversation that came after.
+    func leave(_ old: CarTalk) {
+        old.leave()
+        if talk === old { talk = nil }
+    }
+}
+
 @MainActor
 @Observable
 final class CarTalk {

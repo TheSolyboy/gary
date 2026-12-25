@@ -106,6 +106,11 @@ App ID, and a new provisioning profile. Without `GARY_CARPLAY` nothing of CarPla
   simulator's CarPlay screen (`ci/carplay.py`); the pictures are in the artifact `carplay-pictures`.
   `-garyDemo car-tour` shows every state after another. The sound's route in a real car, calls and a
   locked phone can only be tried in one.
+- An app that dies while the car shows it is started again by CarPlay, which sometimes does so
+  before it has ended the old screen. The app's connection is then refused and the car shows an
+  empty screen until it is connected again. It happens to an app with one template and nothing of
+  Gary too, `setRootTemplate` is never answered, and iOS refuses to end such a scene, so no app can
+  mend it. `ci/carplay.py` tells it from an empty screen of our own by CarPlay's log, and warns.
 
 ## Memory picture
 

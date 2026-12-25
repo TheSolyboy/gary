@@ -17,7 +17,9 @@ final class CarSceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     ) {
         guard #available(iOS 26.4, *) else { return }  // CarPlay has no such apps before
         let screen = CarScreenController(interface: interface, app: AppModel.shared)
+        self.screen?.stop()
         self.screen = screen
+        CarSeat.shared.take(screen.talk)
         screen.start()
         if scene.activationState == .foregroundActive { screen.talk.appear() }
     }
@@ -25,7 +27,9 @@ final class CarSceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     func templateApplicationScene(
         _ scene: CPTemplateApplicationScene, didDisconnectInterfaceController interface: CPInterfaceController
     ) {
-        screen?.stop()
+        guard let old = screen else { return }
+        old.stop()
+        CarSeat.shared.leave(old.talk)
         screen = nil
     }
 
@@ -73,7 +77,6 @@ final class CarScreenController {
     func stop() {
         watching?.cancel()
         watching = nil
-        talk.leave()
     }
 
     @available(iOS 26.4, *)
