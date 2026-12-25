@@ -9,7 +9,7 @@
 <p align="center">
   <b>Terminal</b> · <b>Desktop</b> (Linux, macOS, Windows) · <b>iPhone</b> · <b>Web</b>
   <br>
-  <a href="#run-it">Run it</a> · <a href="#what-gary-does">Features</a> · <a href="#meet-quiff">Meet Quiff</a> · <a href="docs/config.md">Config</a> · <a href="docs/security.md">Security</a>
+  <a href="#run-it">Run it</a> · <a href="#what-gary-does">Features</a> · <a href="#meet-gary">Meet Gary</a> · <a href="docs/config.md">Config</a> · <a href="docs/security.md">Security</a>
 </p>
 
 > [!WARNING]
@@ -35,7 +35,7 @@ the config all live in `~/.gary/` on your machine, not in somebody's cloud.
 
 ## What Gary does
 
-<img align="right" width="120" src="docs/readme/quiff/working.gif" alt="Quiff at work">
+<img align="right" width="120" src="docs/readme/quiff/working.gif" alt="Gary at work">
 
 ### It does the work
 
@@ -53,7 +53,7 @@ when it's needed. Gary can write new skills for itself when it works out a proce
   <img src="docs/readme/chat.webp" alt="Gary finds a typo in a backup script, fixes it and runs a dry run" width="100%">
 </p>
 
-<img align="right" width="120" src="docs/readme/quiff/memory.gif" alt="Quiff remembering">
+<img align="right" width="120" src="docs/readme/quiff/memory.gif" alt="Gary remembering">
 
 ### It remembers
 
@@ -74,7 +74,7 @@ a click opens a memory with its links, and you can edit or delete anything Gary 
   <img src="docs/readme/memory.webp" alt="The memory constellation with a search for Lisbon and one memory open" width="100%">
 </p>
 
-<img align="right" width="120" src="docs/readme/quiff/writing.gif" alt="Quiff writing">
+<img align="right" width="120" src="docs/readme/quiff/writing.gif" alt="Gary writing">
 
 ### It makes things
 
@@ -86,7 +86,7 @@ page where all of them live.
   <img src="docs/readme/artifact.webp" alt="An HTML artifact with a month of running in the panel beside the chat" width="100%">
 </p>
 
-<img align="right" width="120" src="docs/readme/quiff/waiting.gif" alt="Quiff waiting for you">
+<img align="right" width="120" src="docs/readme/quiff/waiting.gif" alt="Gary waiting for you">
 
 ### It asks first
 
@@ -107,7 +107,7 @@ your own words before any action with side effects, and the quote is checked in 
 always ask; and a **sandbox** (Landlock on Linux) keeps commands away from Gary's keys, database
 and config.
 
-<img align="right" width="120" src="docs/readme/quiff/reading.gif" alt="Quiff reading">
+<img align="right" width="120" src="docs/readme/quiff/reading.gif" alt="Gary reading">
 
 ### It has its own computer
 
@@ -127,7 +127,7 @@ Pair a PC from the desktop app and Gary can run commands and read and write file
 live on that PC: list the commands and folders he may use without asking, and everything else waits
 for your yes at the PC. Or choose Auto there, and be asked about little more than keys and passwords. [How it works](docs/design/pc.md).
 
-<img align="right" width="120" src="docs/readme/quiff/idle.gif" alt="Quiff">
+<img align="right" width="120" src="docs/readme/quiff/idle.gif" alt="Gary">
 
 ### It keeps your keys without seeing them
 
@@ -143,7 +143,7 @@ card's security code is never stored: you type it into a private box when you pa
 
 More in [docs/security.md](docs/security.md).
 
-<img align="right" width="120" src="docs/readme/quiff/sleeping.gif" alt="Quiff asleep">
+<img align="right" width="120" src="docs/readme/quiff/sleeping.gif" alt="Gary asleep">
 
 ### It works while you sleep
 
@@ -168,7 +168,7 @@ open the chat, on any of your devices.
   <img src="docs/readme/jobs.webp" alt="Jobs: a morning briefing, a backup check and a weekly review" width="100%">
 </p>
 
-<img align="right" width="120" src="docs/readme/quiff/thinking.gif" alt="Quiff thinking">
+<img align="right" width="120" src="docs/readme/quiff/thinking.gif" alt="Gary thinking">
 
 ### It learns
 
@@ -180,10 +180,10 @@ it or undo it.
 ### More than one Gary
 
 Set up other **agents** next to Gary, each with a name, a colour, its own model, prompt and memory
-bank, and its own Quiff in that colour. Gary can also answer on **Telegram** and **Discord** (off by
+bank, and its own mascot in that colour. Gary can also answer on **Telegram** and **Discord** (off by
 default, allow-list only, approvals as buttons).
 
-<img align="right" width="120" src="docs/readme/quiff/command.gif" alt="Quiff running a command">
+<img align="right" width="120" src="docs/readme/quiff/command.gif" alt="Gary running a command">
 
 ### Everywhere you are
 
@@ -220,11 +220,11 @@ small and doesn't need a restart.
 
 <p align="center"><img src="docs/readme/divider.webp" alt="" width="100%"></p>
 
-## Meet Quiff
+## Meet Gary
 
-Gary's mascot is Quiff: a little five-armed creature with its mantle swept back like a pompadour,
-always balancing a laptop or two. Quiff isn't decoration. It sits by the composer and shows what
-Gary is doing right now, in the app, on the phone and in the terminal.
+Gary is also the mascot: a little five-armed creature with its mantle swept back like a pompadour,
+always balancing a laptop or two. He isn't decoration. He sits by the composer and shows what
+he is doing right now, in the app, on the phone and in the terminal.
 
 <table align="center">
   <tr>
@@ -247,7 +247,7 @@ Gary is doing right now, in the app, on the phone and in the terminal.
   </tr>
 </table>
 
-Quiff is made of plain squares in four colours, so it is easy to animate, easy to 3D print and
+The mascot is made of plain squares in four colours, so he is easy to animate, easy to 3D print and
 easy to draw. Fan art very welcome. The pixels live in
 [`docs/design/mascot/quiff.json`](docs/design/mascot/quiff.json), and the sprite sheet for your own
 apps in [`assets/mascot/`](assets/mascot/README.md).
@@ -324,7 +324,7 @@ the SQLite storage, and `memory/` the memory engine. The desktop and web app liv
 `gary/strings.py`. [AGENTS.md](AGENTS.md) has the rules for coding agents working here.
 
 The screenshots above come from a demo with made-up data and a scripted model
-(`apps/desktop/e2e/shoot-readme.mjs`); the Quiffs are cut from the sprite sheet by
+(`apps/desktop/e2e/shoot-readme.mjs`); the mascot animations are cut from the sprite sheet by
 `scripts/readme_quiffs.py`. The banner, the hold-to-approve loop and the dividers are drawn from
 `docs/readme/src/` by `apps/desktop/e2e/shoot-readme-art.mjs`, in the same pixel style as
 [gary-agent.space](https://gary-agent.space).
@@ -340,5 +340,5 @@ Gary borrows patterns and some code from [Hermes Agent](https://github.com/NousR
 (MIT, see [`memory/NOTICE.md`](memory/NOTICE.md)).
 
 <p align="center">
-  <img width="96" src="docs/readme/quiff/done.gif" alt="Quiff, done">
+  <img width="96" src="docs/readme/quiff/done.gif" alt="Gary, done">
 </p>

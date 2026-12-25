@@ -1,6 +1,6 @@
 /** Home: ask Gary, see what runs, recent sessions, usage and status. Every number is real. */
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { HomeMemory } from "../components/HomeMemory";
 import { Icon, Spinner } from "../components/Icons";
 import { Quiff } from "../components/Quiff";
@@ -16,7 +16,7 @@ import type { Agent } from "../lib/api";
 import { useCached, useThemeStamp } from "../lib/hooks";
 import { cacheKey } from "../lib/cache";
 import { markLabel, markOf, unseen } from "../lib/marks";
-import { loadOrchestrators, ofOrchestrator, orchestratorsNow, useOrchestrators } from "../lib/orchestrators";
+import { homeDestination, loadOrchestrators, ofOrchestrator, orchestratorsNow, useOrchestrators } from "../lib/orchestrators";
 import { usePref } from "../lib/prefs";
 import { cellDate, levelColours } from "../lib/usageMonth";
 import { halfGrid, type YearCell } from "../lib/usageHalf";
@@ -91,14 +91,13 @@ export function Home({ go }: { go: (r: Route) => void }) {
   const several = (health.api ?? 1) >= ORCHESTRATORS_API;
   const orchestrators = useOrchestrators(client, health.api ?? 1, 0, version);
   const [homeTo, setHomeTo] = usePref("homeTo");
-  const there = orchestrators.list.find((one) => one.id === homeTo?.id);
-  const to = several && homeTo ? (orchestrators.loaded ? (there ?? null) : homeTo) : null;
+  const to = several ? homeDestination(orchestrators, homeTo) : null;
 
   /** Where Home writes on a Gary with one orchestrator (API 37 to 39): there, unless another agent
    * is picked or it is hidden. Then a new chat, as on an older one. */
   const hasMain = !several && (health.api ?? 1) >= ORCHESTRATOR_API && agent.id === "gary";
-  const target = async (chosen: boolean): Promise<Route & { id: string }> => {
-    if (chosen && to) {
+  const target = async (): Promise<Route & { id: string }> => {
+    if (to) {
       // the choice was remembered, and the list has not come yet
       if (!orchestratorsNow(client).loaded) await loadOrchestrators(client);
       const now = orchestratorsNow(client);
@@ -125,7 +124,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
     });
   };
 
-  /** `chosen`: to where the composer sends; a quick action (API 40) is a new chat of its own. */
+  /** Where the composer sends; `withFiles` false: a quick action, which leaves what is typed. */
   const send = async (prompt: string, withFiles = true, from: Element | null = sendButton.current) => {
     const clean = prompt.trim();
     const attachments = withFiles ? pending.ready : [];
@@ -134,7 +133,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
     setError(null);
     const origin = centreOf(from);
     try {
-      const place = await target(withFiles);
+      const place = await target();
       handOff(place.id, { text: clean, attachments });
       // one wave of pixels rolls out from the button: ahead of it Home, behind it the new chat
       const wave = pageWave(origin, document.querySelector<HTMLElement>(".main"));
@@ -160,6 +159,28 @@ export function Home({ go }: { go: (r: Route) => void }) {
     .slice(0, 5);
   const main = all.find((s) => s.orchestrator);
   const latest = all.find((s) => !s.orchestrator && s.made_by !== "orchestrator" && !isJobSession(s.title, s.job));
+  /** Voice mode, inside the tap or key press (sound needs it): where Home sends, or in a new chat
+   * when there is nowhere. */
+  const talk = () => {
+    requestVoice(client);
+    if (to) go({ name: "orchestrators", id: to.id });
+    else if (hasMain && main) go(routeOf(main));
+    else go({ name: "chat", id: null, ...(agent.id !== "gary" ? { agent: agent.id } : {}) });
+  };
+  // the mic button's shortcut; in a chat, the chat listens for it itself
+  const talkNow = useRef(talk);
+  talkNow.current = talk;
+  useEffect(() => {
+    if (!voiceApi) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || !event.shiftKey || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      if (!event.repeat) talkNow.current();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [voiceApi]);
+
   // the models line shows what Home writes to: the orchestrator's own model
   const chosenModel = model ?? ((hasMain && main ? main.model : agent.model) || status?.model) ?? "";
 
@@ -224,14 +245,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                 {voiceApi && (
                   <button
                     {...part("button")} className="ab mic"
-                    onClick={() => {
-                      // voice mode opens inside this tap (sound needs it), in the orchestrator,
-                      // or in a new chat when there is none
-                      requestVoice(client);
-                      if (to) go({ name: "orchestrators", id: to.id });
-                      else if (hasMain && main) go(routeOf(main));
-                      else go({ name: "chat", id: null, ...(agent.id !== "gary" ? { agent: agent.id } : {}) });
-                    }}
+                    onClick={talk}
                     aria-label="Talk with Gary"
                     title="Talk with Gary (Ctrl Shift Space)"
                     data-testid="home-voice"

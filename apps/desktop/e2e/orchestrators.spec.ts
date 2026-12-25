@@ -51,6 +51,8 @@ const begin = (title: string, agent: string, message: string) => ({
 const RULES = [
   // before the rest: every message to an orchestrator also lists what it gave its sessions, and the
   // fake model takes the first rule whose words are anywhere in the message
+  { when: "Water the lawn", says: "Noted: the lawn is watered on Fridays." },
+  { when: "Check this machine", says: "Plenty of RAM and disk." },
   { when: '[Gary note] The job "Backup check"', says: "Disk 2 is missing from the backup." },
   { when: "[Gary note] Your sessions reported", says: "The database waits for you. The rest is in hand." },
   {
@@ -96,7 +98,6 @@ const RULES = [
   { when: 'The job "Watch the router"', says: "The router is back. I started the tunnel again." },
   { when: "Is the router up?", says: "It answers again, after 3 minutes." },
   { when: "Fix the tunnel", says: "The tunnel waits for the router." },
-  { when: "Water the lawn", says: "Noted: the lawn is watered on Fridays." },
 ];
 
 test.beforeAll(async () => {
@@ -409,6 +410,32 @@ test("Home sends where it was told last", async ({ page }, info) => {
   await page.getByTestId("home-send").click();
   await expect(page.locator(".m.gary").last()).toContainText("Noted.");
   expect(await page.evaluate(() => window.location.hash)).toMatch(/^#\/chat\//);
+});
+
+test("Check server, Talk with Gary and the shortcut on Home go where Home sends", async ({ page }) => {
+  const garden = await byName("Garden, terrace and greenhouse");
+  const there = `#/orchestrators/${garden.id}`;
+  const hash = () => page.evaluate(() => window.location.hash);
+  const soft = expect.configure({ soft: true });
+  await signIn(page);
+  await page.getByTestId("destination-picker").click();
+  await page.locator(`[data-testid="destination"][data-to="${garden.id}"]`).click();
+
+  await page.keyboard.press("Control+k");
+  await page.getByRole("textbox", { name: "Go to" }).fill("Talk with Gary");
+  // a click, not Enter: the pointer left over from the picker can mark another row
+  await page.getByTestId("palette").getByRole("button", { name: /Talk with Gary/ }).click();
+  await soft.poll(hash).toBe(there);
+
+  await at(page, "#/");
+  await expect(page.getByTestId("home-voice")).toBeVisible();
+  await page.keyboard.press("Control+Shift+Space");
+  await soft.poll(hash).toBe(there);
+
+  await at(page, "#/");
+  await page.getByText("Check server").click();
+  await soft(page.getByTestId("chat-title")).toHaveText("Garden, terrace and greenhouse");
+  await soft(page.locator(".m.gary").last()).toContainText("Plenty of RAM and disk.");
 });
 
 test("a message from Home waits for the turn that runs there", async ({ page }) => {
