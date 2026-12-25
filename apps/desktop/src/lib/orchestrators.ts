@@ -141,6 +141,14 @@ export function useOrchestrators(client: GaryClient, api: number, every: number,
   return state;
 }
 
+/** Where Home sends: the one chosen in its composer, or null for a new chat (also when the chosen one
+ * is gone). Until the list has come, the choice as it was kept. */
+export const homeDestination = (
+  state: OrchestratorsState,
+  chosen: { id: string; name: string } | null,
+): { id: string; name: string } | null =>
+  chosen && state.loaded ? (state.list.find((one) => one.id === chosen.id) ?? null) : chosen;
+
 /** How many of their sessions wait on the owner, in all. */
 export const waitingIn = (list: Orchestrator[]): number => list.reduce((sum, one) => sum + one.counts.waiting, 0);
 

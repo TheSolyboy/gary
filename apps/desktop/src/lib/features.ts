@@ -196,8 +196,8 @@ export const FEATURES: Feature[] = [
   },
   {
     id: "mascot",
-    name: "Quiff in the terminal",
-    description: "Quiff over the terminal's status line while a turn runs.",
+    name: "Mascot in the terminal",
+    description: "Gary himself, drawn over the terminal's status line while a turn runs.",
     read: (c) => c.ui?.mascot,
     patch: (on) => ({ ui: { mascot: on } }),
     restart: "terminal",

@@ -132,7 +132,7 @@ export function Quiff({
       style={{ width: box[2] * scale, height: box[3] * scale }}
       data-testid="quiff"
       role="img"
-      aria-label={title ?? `Quiff, ${state}`}
+      aria-label={title ?? `Gary, ${state}`}
     />
   );
 }

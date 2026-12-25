@@ -124,8 +124,8 @@ public let features: [Feature] = [
         detail: "Turning it off signs every browser out after the restart.",
         read: { $0.serve?.web }, patch: { nested("serve", "web", $0) }, restart: .serve),
     Feature(
-        id: "mascot", name: "Quiff in the terminal",
-        description: "Quiff over the terminal's status line while a turn runs.",
+        id: "mascot", name: "Mascot in the terminal",
+        description: "Gary himself, drawn over the terminal's status line while a turn runs.",
         read: { $0.ui?.mascot }, patch: { nested("ui", "mascot", $0) }, restart: .terminal),
 ]
 

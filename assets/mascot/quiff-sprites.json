@@ -8,7 +8,7 @@
  },
  "background": "#0d0a08",
  "sheet": "quiff-sprites.png",
- "note": "One sheet pixel is one Quiff pixel. Scale by whole numbers with no smoothing.",
+ "note": "One sheet pixel is one of the mascot's. Scale by whole numbers with no smoothing.",
  "full": {
   "box": [
    -6,

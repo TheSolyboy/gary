@@ -96,7 +96,7 @@ struct AgentBlock: View {
     private var header: some View {
         HStack(spacing: 8) {
             if portrait {
-                QuiffView(state: .idle, colour: agent.colour, size: .compact, scale: 2)
+                QuiffView(state: .idle, name: agent.name, colour: agent.colour, size: .compact, scale: 2)
                     .environment(\.garyMotion, false)
             }
             Text(agent.name).font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
@@ -829,7 +829,7 @@ struct QuiffDock: View {
     var body: some View {
         HStack(spacing: 8) {
             QuiffView(
-                state: chat.quiffState, colour: chat.agent.colour, size: .full, scale: 2, pulse: chat.pulseState,
+                state: chat.quiffState, name: chat.agent.name, colour: chat.agent.colour, size: .full, scale: 2, pulse: chat.pulseState,
                 pulseCount: chat.pulseCount
             )
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
@@ -866,7 +866,7 @@ struct LiveQuiffRow: View {
         let flying = chat.flight != nil
         HStack(spacing: 8) {
             QuiffView(
-                state: chat.quiffState, colour: chat.agent.colour, size: .full, scale: 2, pulse: chat.pulseState,
+                state: chat.quiffState, name: chat.agent.name, colour: chat.agent.colour, size: .full, scale: 2, pulse: chat.pulseState,
                 pulseCount: chat.pulseCount
             )
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in

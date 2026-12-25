@@ -187,7 +187,7 @@ def contact_sheet(data, anims):
     pen = ImageDraw.Draw(image)
     pen.text(
         (16, 16),
-        "Quiff: every state, full size then compact (docs/design/mascot/quiff.json)",
+        "Gary: every state, full size then compact (docs/design/mascot/quiff.json)",
         fill=(239, 233, 227),
     )
     y = 50
@@ -296,13 +296,13 @@ def html(data, anims) -> str:
     }
     boxes = {size: box(anims[size].values()) for size in SIZES}
     return (
-        "<!doctype html><meta charset=utf-8><title>Quiff, Gary's mascot</title>\n"
+        "<!doctype html><meta charset=utf-8><title>Gary, the mascot</title>\n"
         "<!-- " + HEADER + " -->\n"
         "<style>body{background:#0d0a08;color:#efe9e3;font:14px system-ui;margin:32px}"
         "h2{font-weight:500}.g{display:flex;flex-wrap:wrap;gap:18px}figure{margin:0;padding:10px;"
         "border:1px solid #2a221d;border-radius:12px}figcaption{color:#9a9089;margin-top:6px}"
         "canvas{image-rendering:pixelated;display:block}</style>\n"
-        f"<h2>Quiff</h2><p>{data['concept']}</p>\n"
+        f"<h2>Gary</h2><p>{data['concept']}</p>\n"
         "<h3>Full size</h3><div class=g id=full></div><h3>Compact (the terminal during a turn)</h3><div class=g id=compact></div>\n"
         "<script>const D="
         + json.dumps(payload)
@@ -346,7 +346,7 @@ def write_pictures(data, anims) -> None:
         "palette": palette,
         "background": background,
         "sheet": "quiff-sprites.png",
-        "note": "One sheet pixel is one Quiff pixel. Scale by whole numbers with no smoothing.",
+        "note": "One sheet pixel is one of the mascot's. Scale by whole numbers with no smoothing.",
         **layout,
     }
     (ASSETS / "quiff-sprites.json").write_text(

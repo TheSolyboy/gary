@@ -1,4 +1,6 @@
-# Gary mascot: Quiff
+# Gary, the mascot
+
+File names and code call him `quiff`.
 
 A five-arm seen from the side, its big mantle swept back like a pompadour, with a tail curl behind, three legs and one arm out front. The lean is a shelf: it walks around balancing a laptop on its head, holds another on its tail and reads a third on its arm.
 
@@ -170,7 +172,7 @@ terminal's status line. Each state has `ms` per frame, `loop`, `next` for a one-
 (where the idle body's top left corner sits in the state's frames, so the body stays put when the
 state changes) and `frames` (the full-size idle and working take theirs from the top level).
 
-| state | when | what Quiff does |
+| state | when | what Gary does |
 |---|---|---|
 | idle | nothing runs | breathes, blinks |
 | thinking | the model reasons before output | eyes up, glow pulses, a dot-matrix `...` grows |

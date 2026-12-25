@@ -154,7 +154,8 @@ struct GaryHero: View {
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             QuiffView(
-                state: chat.quiffState, colour: chat.agent.colour, size: .full, scale: 2, pulse: chat.pulseState,
+                state: chat.quiffState, name: chat.mainName, colour: chat.agent.colour, size: .full, scale: 2,
+                pulse: chat.pulseState,
                 pulseCount: chat.pulseCount
             )
             .accessibilityIdentifier("turn-quiff")
