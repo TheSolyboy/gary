@@ -149,6 +149,11 @@ def expect(name, *any_of, wait=20):
             return True
         if time.time() > until:
             problems.append(f"{name}: wanted {any_of}, the screen says: {text}")
+            if len(problems) == 1:  # what CarPlay and the app said of it, once
+                about = 'process == "Gary" OR process == "CarPlayTemplateUIHost" OR process == "CarPlay"'
+                told = ("log", "show", "--last", "2m", "--style", "compact", "--predicate", about)
+                with open(f"{OUT}/{name}.log", "w") as log:
+                    log.write(simctl("spawn", UDID, *told))
             print("FAIL " + problems[-1])
             return False
         time.sleep(1)
