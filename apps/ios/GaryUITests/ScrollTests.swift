@@ -157,6 +157,14 @@ final class ScrollTests: XCTestCase {
             "scroll-probe",
         ]
         app.launch()
+        // the first start on a new simulator is slow, and a look at the screen then can time out:
+        // first the app's own account, which only an app that is not stuck goes on writing
+        let end = Date().addingTimeInterval(90)
+        while probe(app)["covered", default: 0] == 0, Date() < end { usleep(300_000) }
+        let drawn = probe(app)
+        XCTAssertGreaterThan(drawn["covered", default: 0], 0, "the chat was not drawn: \(drawn)")
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertGreaterThan(probe(app)["t", default: 0], drawn["t", default: 0], "the app is stuck: \(drawn)")
         XCTAssertTrue(field(app).waitForExistence(timeout: 60), "no composer")
         return app
     }
