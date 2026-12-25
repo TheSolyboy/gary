@@ -44,8 +44,7 @@ final class ScrollTests: XCTestCase {
         let app = launch(session)
         settled(app, "opened")
         let composer = field(app)
-        composer.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        focus(app, composer)
         settled(app, "keyboard up")
         for n in 1...4 {
             composer.typeText("Number \(n)")
@@ -126,8 +125,7 @@ final class ScrollTests: XCTestCase {
 
         let long = launch("s-long")
         settled(long, "opened")
-        field(long).tap()
-        XCTAssertTrue(long.keyboards.firstMatch.waitForExistence(timeout: 10))
+        focus(long, field(long))
         settled(long, "keyboard up")
         long.swipeDown(velocity: .slow)
         Thread.sleep(forTimeInterval: 1)
