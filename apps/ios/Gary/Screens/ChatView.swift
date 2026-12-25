@@ -233,8 +233,9 @@ struct ChatScreen: View {
             phase = next
             app.scrollProbe?.note("phase \(next) below=\(Int(below(context.geometry)))")
             switch next {
-            case .interacting:
-                // his finger moves it: nothing pulls him down meanwhile
+            case .interacting, .decelerating:
+                // his finger moves it, or did: nothing pulls him down meanwhile. A short flick in a
+                // busy moment is told only as the second (seen when an answer had just begun).
                 follow = false
                 window.hold(count: blocks.count)
             case .idle:
