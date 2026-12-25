@@ -3142,6 +3142,9 @@ button.ab:hover:not(:disabled) {
   min-width: 0;
   text-align: right;
 }
+.kv b:has(> .okd, > .errd) {
+  padding-left: 7px; /* room for the dot's glow, which the ellipsis would cut */
+}
 .kv b > .okd,
 .kv b > .errd {
   margin-right: 7px;
@@ -6372,6 +6375,12 @@ select.finput {
 }
 .pcs-who > .fine {
   grid-column: 2;
+}
+@media (max-width: 560px) {
+  /* both buttons under the name, not one of them */
+  .pcs-list li:has(button + button) > .pcs-who {
+    flex-basis: 100%;
+  }
 }
 .pcs-code {
   display: flex;
