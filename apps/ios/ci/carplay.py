@@ -310,10 +310,12 @@ def main():
 
     # 1. opened from the car alone: no window on the phone, and not connected to any Gary. A few
     # times, since the app starts and what it shows changes at once
-    for _ in range(5):
+    for n in range(5):
         if not open_gary():
             sys.exit("Gary did not open on the car's screen")
-        expect("car-1-not-ready", "ready", wait=30)
+        # the first icon an app asks for on a new simulator takes it up to half a minute (an app with
+        # one icon and nothing of Gary was as slow)
+        expect("car-1-not-ready", "ready", wait=30 if n else 90)
         leave()
 
     # 2. every state after another
