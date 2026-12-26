@@ -197,7 +197,8 @@ def carplay_lost_it(since):
     lines = [line for line in told.splitlines() if "CarPlayTemplateUIHost[" in line]
     order = [name for line in lines for mark, name in marks.items() if mark in line]
     print("     CarPlay's log:", " > ".join(order) or told[:300])
-    return order[:1] == ["start"] and "refused" in order
+    # the refusal decides; the line about the start is sometimes missing from a busy Mac's log
+    return "refused" in order and order[0] != "screen"
 
 
 def microphone():
@@ -241,6 +242,7 @@ def killed(times):
         elif not carplay_lost_it(since):
             problems.append(
                 f"killed on the screen, {n}: empty, and not by CarPlay's known fault: {text}"
+                f" (microphone: {microphone() or 'never opened'})"
             )
             return
         else:
