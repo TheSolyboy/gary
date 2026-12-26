@@ -60,7 +60,7 @@ weight 400, `letter-spacing -0.025em`.
   description and the time on the right. The running row has an orange gradient fading right.
 - **Status chips:** mono, 11.5px, a tinted background (running orange, done green, scheduled
   purple).
-- **Quiff**, the mascot: see [mascot/README.md](mascot/README.md).
+- **Gary**, the mascot (`quiff` in the code): see [mascot/README.md](mascot/README.md).
 
 ## The pixel layer
 
@@ -139,8 +139,8 @@ the iPhone app (GaryKit `Pixel.swift`, `TextFlight.swift` and `VoiceWave.swift`;
    in the same tokens.
 
 The large set pieces have a switch of their own, Settings > Appearance > Big animations: the page
-wave, the text flight, Quiff's jump to a new message and the dots that fly between the memory
-cloud and Quiff. Off, they are left out and everything small still moves (the glow, Quiff, the
+wave, the text flight, the mascot's jump to a new message and the dots that fly between the memory
+cloud and the mascot. Off, they are left out and everything small still moves (the glow, the mascot, the
 hold bar, sweeps). They never play while Motion is still. A new animation of that size goes
 behind the same switch (`bigMotionOn()` in the apps' `lib/motion.ts`, `garyBigMotion` on the
 phone).
@@ -165,7 +165,7 @@ only when a choice is not Gary's, so his own look has none of them.
   (`--sans`, `--mono`, `--dot`), the glass (`--glass-a`, `--blur`), the radii (`--rk` for
   controls, `--rk-card` for cards, multiplying every radius of 4px and more), `color-scheme`
   and the theme-color, and the dithered light (`pixels.glow` scales the ramp, 0 draws none).
-- **What stays fixed:** Quiff keeps his own colours; an agent keeps the colour its owner gave it;
+- **What stays fixed:** the mascot keeps his own colours; an agent keeps the colour its owner gave it;
   the memory types (experience orange, world sand, observation teal) and the code highlighting
   keep their hues (`KEPT`), only made darker on a light ground until they read. The 3D memory
   picture adds light, so it keeps a dark ground of its own in a light theme (`night` in

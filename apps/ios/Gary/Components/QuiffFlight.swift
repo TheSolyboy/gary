@@ -65,7 +65,7 @@ struct QuiffFlightOverlay: View {
                         y: CGFloat(rect.y) - bounds.minY + CGFloat(rect.height) / 2)
                     .opacity(frame.opacity)
                     .accessibilityElement()
-                    .accessibilityLabel("Quiff, \(frame.pose)")
+                    .accessibilityLabel("\(chat.agent.name), \(frame.pose)")
                     .accessibilityIdentifier("turn-quiff")
                     .accessibilityValue("flying")
             }

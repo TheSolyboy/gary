@@ -1310,7 +1310,7 @@ struct AppearancePage: View {
         } header: {
             Text("Motion")
         } footer: {
-            Text("Quiff, spinners, the waveform and the memory cloud. Full moves even when iOS asks for less motion.")
+            Text("The mascot, spinners, the waveform and the memory cloud. Full moves even when iOS asks for less motion.")
         }
         .listRowBackground(dim)
 
@@ -1319,7 +1319,7 @@ struct AppearancePage: View {
                 .tint(Palette.orange)
                 .accessibilityIdentifier("big-motion")
         } footer: {
-            Text("Quiff's jump to a new message, and your message flying up to the chat as pixels. Off, they are left out and everything small still moves. They never play while Motion is still.")
+            Text("Gary's jump to a new message, and your message flying up to the chat as pixels. Off, they are left out and everything small still moves. They never play while Motion is still.")
         }
         .listRowBackground(dim)
     }
@@ -2089,7 +2089,7 @@ struct AboutPage: View {
                     versionText(health).foregroundStyle(Palette.muted)
                 }
             }
-            Text("Gary, with Quiff. The iPhone app of Gary's core on your own server.")
+            Text("The iPhone app of Gary's core on your own server.")
                 .font(Typeface.small).foregroundStyle(Palette.muted)
         }
         .listRowBackground(dim)

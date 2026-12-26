@@ -48,11 +48,20 @@ final class ScrollProbe {
         out?.write(Data("# \(Int(Date().timeIntervalSince(started) * 1000)) \(what)\n".utf8))
     }
 
+    private var screen: CGFloat {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first ?? 0
+    }
+
     func row(_ id: String, _ rect: CGRect?) { rows[id] = rect }
     /// The scroll view fills the screen, under its bars, the composer and the keyboard: what can be
     /// read is what its insets leave.
     func scrolled(_ g: ScrollGeometry) {
-        area = CGRect(x: 0, y: g.contentInsets.top, width: g.containerSize.width, height: g.containerSize.height)
+        // a chat shorter than the screen is held at the bottom by an inset at its top, and iOS may go
+        // on telling the one from before the chat came (seen in CI, with the chat drawn as it should
+        // be): then the bars are what is left of the screen
+        let short = g.contentSize.height < g.containerSize.height
+        let top = short ? screen - g.contentInsets.bottom - g.containerSize.height : g.contentInsets.top
+        area = CGRect(x: 0, y: top, width: g.containerSize.width, height: g.containerSize.height)
         geometry =
             "off=\(Int(g.contentOffset.y)) size=\(Int(g.contentSize.height)) shown=\(Int(g.containerSize.height)) "
             + "top=\(Int(g.contentInsets.top)) under=\(Int(g.contentInsets.bottom))"

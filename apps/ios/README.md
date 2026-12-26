@@ -12,7 +12,7 @@ ios=18` runs the same tests and screenshots on iOS 18.
 | path | what |
 |---|---|
 | `project.yml` | XcodeGen project: the app, the share extension, the unit tests. `Gary.xcodeproj` is generated, never committed |
-| `GaryKit/` | everything that is not a screen: API client, SSE parser, following a turn, transcript reducer, Quiff states, markdown blocks, Keychain |
+| `GaryKit/` | everything that is not a screen: API client, SSE parser, following a turn, transcript reducer, the mascot states, markdown blocks, Keychain |
 | `Gary/` | the app: screens, components, the look (`App/Theme.swift`, `App/Look.swift`), push |
 | `GaryShare/` | the share extension: share a photo, a PDF or text from another app into a new chat |
 | `GaryTests/` | unit tests (Swift Testing), hosted in the app on a simulator |
@@ -31,7 +31,7 @@ Orchestrators (`docs/design/orchestrator.md`, API 40; `Screens/OrchestratorsView
 `Components/CrewViews.swift`, GaryKit `Orchestrators.swift` and `Crew.swift`): one for each project,
 as many as the owner wants. The side bar's row says how many of their sessions wait and opens the
 list (new, and by swipe or long press archive, delete and settings). One opens as the chat screen
-without a chat's title: its name, the live Quiff and a gear for its settings at the top, cards for
+without a chat's title: its name, the live mascot and a gear for its settings at the top, cards for
 what it sends to its sessions and what comes back, and over the message field a strip ("2 wait on
 you") that opens them in a sheet: the artifacts they made, then Waiting on you, Working, Idle and
 Resolved (closed until it is tapped; swipe or long press a session for Resolve or Reopen). A session
@@ -47,10 +47,10 @@ accent), ended with an error and not seen (red), finished and not seen (green, t
 stronger weight). The app says a chat was seen only while it shows: not behind the side bar or a
 page, and not in the background (`Unseen`, `ChatModel.seeIfShown`).
 
-Quiff waits in a new chat's composer (where the agent is picked). With the first message it jumps
+The mascot waits in a new chat's composer (where the agent is picked). With the first message it jumps
 into the transcript (crouch, arc, land; a fade under Reduced motion) and from then on works under
 the newest content with the state and the seconds; later messages make it hop down. There is one
-live Quiff on screen at a time (`Components/QuiffFlight.swift`, maths in GaryKit `QuiffJump`).
+live mascot on screen at a time (`Components/QuiffFlight.swift`, maths in GaryKit `QuiffJump`).
 
 Artifacts (API 15): an `artifact` call is a card in the chat; a tap opens it in a sheet (html and
 svg in a `WKWebView` on the daemon's signed `/raw` link with a non-persistent store, links leave to
@@ -215,7 +215,7 @@ read them in `body`, not into a stored constant.
 - Themes (side bar, below Artifacts; not shown below API 24) lists the installed themes and the
   marketplace with live previews. Preview dresses the whole app until Keep or Back, with a bar at
   the bottom of every page. Settings > Appearance shows the theme in use and leads there.
-- Fixed in every theme, as on the desktop: Quiff's colours, an agent's colour, the memory types'
+- Fixed in every theme, as on the desktop: the mascot's colours, an agent's colour, the memory types'
   hues, pictures and video on black, the camera on black.
 - A theme package (schema 2, API 27; GaryKit `ThemePackage.swift`): the background picture
   (`Look.picture`, fetched from Gary through a client that keeps no answers, checked, made at most
@@ -273,7 +273,7 @@ layer"; the website's version is `static/dither.js` in the gary-site repo). On t
 - `VoiceWave` (`Components/Voice.swift`, maths in GaryKit's `VoiceWave.swift`): the row of pixel
   columns over the composer that rises with your voice while the mic is on.
 
-Settings > Appearance > Big animations switches Quiff's jump and the text flight off on their
+Settings > Appearance > Big animations switches the mascot's jump and the text flight off on their
 own (`garyBigMotion` in the environment); everything small still moves.
 
 ## Voice mode

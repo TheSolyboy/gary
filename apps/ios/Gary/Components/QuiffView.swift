@@ -95,6 +95,8 @@ final class QuiffAssets {
 /// still when motion is off. Whole-pixel scale, never smoothed.
 struct QuiffView: View {
     var state: QuiffState
+    /// Whose picture it is, for VoiceOver.
+    var name = "Gary"
     var colour: String? = nil
     var size: QuiffSize = .full
     var scale: CGFloat = 3
@@ -125,7 +127,7 @@ struct QuiffView: View {
             }
         }
         .accessibilityElement()
-        .accessibilityLabel("Quiff, \(state.label)")
+        .accessibilityLabel("\(name), \(state.label)")
         .onAppear {
             if !started {
                 started = true

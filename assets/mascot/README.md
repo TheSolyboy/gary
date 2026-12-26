@@ -1,11 +1,11 @@
-# Quiff for the phone app
+# Gary, the mascot, for the phone app
 
 Everything here is written by `scripts/mascot.py` from `docs/design/mascot/quiff.json`, except this
 file. Change the pixels in the JSON, run `uv run python scripts/mascot.py`, and commit what it writes.
 
 | file | what |
 |---|---|
-| `quiff-sprites.png` | every frame of every state, one sheet pixel per Quiff pixel, transparent |
+| `quiff-sprites.png` | every frame of every state, one sheet pixel per pixel of his, transparent |
 | `quiff-sprites.json` | where each frame is on the sheet, and how the states play |
 | `png/<size>-<state>-<n>.png` | single frames at 8x, for looking at |
 | `gif/<size>-<state>.gif` | each state as a loop at 8x on Gary's background, for looking at |

@@ -58,6 +58,8 @@ export interface View {
   log: LogEntry[];
   gary: string | null;
   system: "windows" | "macos" | "linux";
+  /** What this computer is called. */
+  computer: string | null;
   tray: boolean;
 }
 

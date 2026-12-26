@@ -164,13 +164,13 @@ conversation again for the new width, also in the middle of an answer and with t
 Scrolling back then shows the conversation once, at the new width, and no longer what the shell
 printed before `gary` started. Very long chats are drawn again from their last 2000 rows.
 
-**Quiff**, Gary's mascot, stands in the header (breathing and blinking for as long as the first
-screen of the chat is in view) and over the status line while a turn runs, where it shows what
-Gary does: `thinking`, `writing`, `running a command`, `reading`, `working` (other tools),
+Gary, as the mascot he is, stands in the header (breathing and blinking for as long as the first
+screen of the chat is in view) and over the status line while a turn runs, where he shows what
+he is doing: `thinking`, `writing`, `running a command`, `reading`, `working` (other tools),
 `remembering` (recall and memory tools), `waiting for you` (an approval), and a hop for `done`
-or a droop when something went wrong. It is drawn in half blocks, two pixels to a cell, and only
-its own cells are redrawn when it moves. With `-p`, a pipe, `NO_COLOR` or `TERM=dumb` there is no
-Quiff. To turn it off:
+or a droop when something went wrong. He is drawn in half blocks, two pixels to a cell, and only
+his own cells are redrawn when he moves. With `-p`, a pipe, `NO_COLOR` or `TERM=dumb` there is no
+mascot. To turn it off:
 
 ```toml
 [ui]
@@ -337,7 +337,7 @@ stays. The apps do not show it: they show no thinking for any provider.
 
 ## Agents
 
-One Gary can hold several agents, each with its own name, colour (Quiff wears it in the apps),
+One Gary can hold several agents, each with its own name, colour (its mascot wears it in the apps),
 model, effort, instructions and memory bank. Gary himself is always there and uses the top-level
 `model` and `effort`; sessions made before agents are his.
 

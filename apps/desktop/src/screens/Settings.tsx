@@ -145,7 +145,7 @@ export function BigMotionChoice() {
   const hint = !moving
     ? "Off while Motion is still"
     : big
-      ? "The wave from Home, your message flying up, Quiff's jump, the memory dots"
+      ? "The wave from Home, your message flying up, Gary's jump, the memory dots"
       : "Left out. Everything small still moves";
   return (
     <div className="seg-row" data-testid="big-motion-setting">
@@ -1798,7 +1798,7 @@ function AgentForm({
               autoFocus
             />
           </Row>
-          <Row label="Colour" hint="Quiff wears it.">
+          <Row label="Colour" hint="Its mascot wears it.">
             <div className="colours">
               {SWATCHES.map((c) => (
                 <button
@@ -3412,7 +3412,8 @@ function ConnectionSections({
         <div className="kv">
           <span>Server</span>
           <b className="mono">
-            <i className={online ? "okd" : "errd"} /> {connection.url}
+            <i className={online ? "okd" : "errd"} />
+            {connection.url}
           </b>
         </div>
         <div className="kv">

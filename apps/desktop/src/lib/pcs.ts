@@ -31,8 +31,9 @@ export const removePc = (client: GaryClient, id: string) => client.request<PcSta
 
 const SYSTEMS: Record<string, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
 
-export function pcLine(pc: PcInfo): string {
-  return `${SYSTEMS[pc.os] ?? pc.os}, ${pc.online ? "online" : "offline"}`;
+/** `here`: the id of the PC this app runs on, when it knows. */
+export function pcLine(pc: PcInfo, here: string | null = null): string {
+  return `${pc.id === here ? "This PC, " : ""}${SYSTEMS[pc.os] ?? pc.os}, ${pc.online ? "online" : "offline"}`;
 }
 
 /** The id of the PC this app runs on, while it is paired and on. */

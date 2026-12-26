@@ -169,7 +169,7 @@ function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange:
 }
 
 function Pair({ view, onPair }: { view: View; onPair: (name: string) => void }) {
-  const [name, setName] = useState<string>(SYSTEM_NAMES[view.system]);
+  const [name, setName] = useState<string>(view.computer?.slice(0, 40) || SYSTEM_NAMES[view.system]);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     onPair(name);
