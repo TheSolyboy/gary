@@ -24,6 +24,7 @@ import urllib.request
 UDID, APP, OUT = sys.argv[1:4]
 BUNDLE = "com.example.gary"
 ASK = "/tmp/gary-car-screen"
+MICROPHONE = "/tmp/gary-car-microphone"
 FAKE = "http://127.0.0.1:7517"
 SIMULATOR = 'tell application "System Events" to tell process "Simulator" to '
 CAR = '(first window whose name contains "CarPlay")'
@@ -199,24 +200,43 @@ def carplay_lost_it(since):
     return order[:1] == ["start"] and "refused" in order
 
 
+def microphone():
+    """Whether Gary's (silent) microphone is open, by his own word; None when it never was."""
+    try:
+        with open(MICROPHONE) as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
 def killed(times):
     """Gary dies while the car shows him, as in a crash. He is there again when he is opened, or
-    CarPlay lost him by its own fault, shown by its log. Then he must be there again when the car
-    connects again, and when he is closed from the car's home screen: one of the two each time. An
-    empty screen for any other reason is a problem of ours."""
+    CarPlay lost him by its own fault, shown by its log. Then his microphone may not be open behind
+    the empty screen, and he must be there again when the car connects again, and when he is closed
+    from the car's home screen: one of the two each time. An empty screen for any other reason is a
+    problem of ours."""
+    there = ("Listening", "Paused")  # he listens, and pauses when nobody speaks for a while
     lost = 0
     for n in range(1, times + 1):
         open_gary()
-        if not expect("car-14-before", "ready", wait=30):
+        if not expect("car-14-before", *there, wait=40):
             return
         since = time.strftime("%Y-%m-%d %H:%M:%S")
+        if microphone() is None:
+            problems.append(
+                "he listens, and his microphone was never open: the test measures nothing"
+            )
+            return
+        os.remove(MICROPHONE)
         simctl("terminate", UDID, BUNDLE)
         time.sleep(5)
         open_gary()
         until = time.time() + 20
-        while "ready" not in (text := said(shot("car-15-after"))) and time.time() < until:
+        text = said(shot("car-15-after"))
+        while not any(w in text for w in there) and time.time() < until:
             time.sleep(1)
-        if "ready" in text:
+            text = said(shot("car-15-after"))
+        if any(w in text for w in there):
             print(f"ok   killed on the screen, {n}: opened again")
         elif not carplay_lost_it(since):
             problems.append(
@@ -225,6 +245,10 @@ def killed(times):
             return
         else:
             lost += 1
+            print(f"     the microphone behind the empty screen: {microphone() or 'never opened'}")
+            if microphone() is not None:
+                problems.append(f"killed on the screen, {n}: he listened behind an empty screen")
+                return
             how = "the car connects again" if lost % 2 else "closed from the home screen"
             print(f"LOST killed on the screen, {n}: CarPlay's own fault, {how}")
             if lost % 2:
@@ -233,7 +257,7 @@ def killed(times):
             else:
                 leave()
             open_gary()
-            if not expect("car-16-back", "ready", wait=40):
+            if not expect("car-16-back", *there, wait=40):
                 return
         leave()
     if lost:
@@ -336,8 +360,15 @@ def main():
         problems.append("Gary is not running any more")
     leave()
 
-    # 5. he dies while the car shows him
-    killed(8)
+    # 5. he dies while the car shows him. CarPlay starts him itself, so what he is started with is
+    # kept on the phone
+    for key, value in (
+        ("garyURL", FAKE),
+        ("garyToken", "ci-fake-token"),
+        ("garyDemo", "car-silent"),
+    ):
+        simctl("spawn", UDID, "defaults", "write", BUNDLE, key, value)
+    killed(int(os.environ.get("KILLS", "8")))
     fake(voice="off")
     run("screencapture", "-x", f"{OUT}/mac.png")
     print("\n".join(problems) or "all of it as it should be")

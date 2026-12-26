@@ -62,7 +62,12 @@ final class CarTalk {
     @ObservationIgnored private var round = 0
     /// The chat beside the one that waits, on its way.
     @ObservationIgnored private var moving: Task<Void, Never>?
-    /// The car shows Gary (not Maps, not a call).
+    /// CarPlay says that Gary is in front (not Maps, not a call).
+    @ObservationIgnored private var front = false
+    /// CarPlay has put up a screen of Gary's. It can say that he is in front and show nothing: an app
+    /// it started again too soon after a crash is refused, and never told (README, CarPlay).
+    @ObservationIgnored private var drawn = false
+    /// The driver can see Gary: both of these.
     @ObservationIgnored private var shown = false
     /// He ended it: nothing starts by itself until he chooses Talk.
     @ObservationIgnored private var ended = false
@@ -83,9 +88,21 @@ final class CarTalk {
 
     // --- the car's screen ------------------------------------------------------------------------
 
-    /// Gary is on the car's screen: he listens at once, unless he was ended here.
+    /// Gary is in front in the car: he listens as soon as his screen shows, unless he was ended here.
     func appear() {
-        guard !shown else { return }
+        front = true
+        begin()
+    }
+
+    /// CarPlay took a screen of Gary's and shows it. Until then nothing starts: no microphone may be
+    /// open behind a car's screen that is empty, with no button to end it.
+    func drew() {
+        drawn = true
+        begin()
+    }
+
+    private func begin() {
+        guard front, drawn, !shown else { return }
         shown = true
         if app.launch.demo == "car-tour" { return tour() }
         startTicking()
@@ -114,6 +131,7 @@ final class CarTalk {
     /// Another app is on the car's screen, or a call: the microphone and the sound go. A turn goes
     /// on at Gary, and its answer is read out when he is back.
     func disappear() {
+        front = false
         guard shown else { return }
         shown = false
         ticking?.cancel()
@@ -490,12 +508,18 @@ final class PhoneCarVoice: NSObject, CarVoice, AVSpeechSynthesizerDelegate {
 /// A microphone in a quiet room (`-garyDemo car-silent`).
 @MainActor
 final class SilentMic: VoiceMicrophone {
+    /// Whether it is open, for the test outside (`ci/carplay.py`).
+    private func tell(_ state: String) {
+        try? Data(state.utf8).write(to: URL(fileURLWithPath: "/tmp/gary-car-microphone"))
+    }
+
+    init() { tell("open") }
     let recording = false
     func db() -> Double { -70 }
     func read() -> VoiceSound { .silence }
     func record() {}
     func finish() -> VoiceRecording? { nil }
     func drop() {}
-    func close() {}
+    func close() { tell("closed") }
 }
 #endif

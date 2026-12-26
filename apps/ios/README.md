@@ -111,7 +111,9 @@ App ID, and a new provisioning profile. Without `GARY_CARPLAY` nothing of CarPla
   it is connected again, or the app is closed while the car shows its home screen. It happens to an
   app with one template and nothing of Gary too: `setRootTemplate` is never answered, and iOS refuses
   to end such a scene, so an app cannot mend it. `ci/carplay.py` tells it from an empty screen of our
-  own by CarPlay's log, and warns.
+  own by CarPlay's log, and warns. Nothing starts until CarPlay has said that it shows a screen of
+  Gary's (`CarTalk.drew`), so behind an empty one no microphone is open and the phone's own voice
+  mode is free.
 
 ## Memory picture
 

@@ -40,7 +40,8 @@ private final class Car {
     private(set) var speakers: [FakeSpeaker] = []
 
     /// `refusals`: how many times the microphone cannot be had before it can.
-    init(mayHear: Bool = true, refusals: Int = 0) {
+    /// `drawn`: CarPlay shows his screen.
+    init(mayHear: Bool = true, refusals: Int = 0, drawn: Bool = true) {
         let box = Box()
         box.refusals = refusals
         let voice = VoiceModeModel(
@@ -48,6 +49,7 @@ private final class Car {
         app = AppModel(voice: voice)
         talk = CarTalk(app: app, local: lines, mayHear: { mayHear })
         box.car = self
+        if drawn { talk.drew() }
     }
 
     @MainActor private final class Box {
@@ -140,6 +142,34 @@ struct CarTalkTests {
         #expect(car.talk.screen == .paused)
     }
 
+    /// CarPlay refused the app's screen (it does after a crash) and says that Gary is in front.
+    @Test(.enabled("the fake gary serve is running", { await fakeIsUp() }), .timeLimit(.minutes(2)))
+    func behindAnEmptyScreenNothingListensOrSpeaks() async throws {
+        try await tellFake(["voice": "on", "keep": true])
+        let car = Car(drawn: false)
+        try await car.app.connect(Connection(url: fake, token: "ci-fake-token"), save: false)
+        car.talk.appear()
+        await car.talk.settled()
+        try await Task.sleep(for: .seconds(3))
+        #expect(car.mics.isEmpty && !car.app.voice.on && car.lines.said.isEmpty)
+        // away and back, and still nothing shows
+        car.talk.disappear()
+        car.talk.appear()
+        try await Task.sleep(for: .seconds(1))
+        #expect(car.mics.isEmpty && !car.app.voice.on)
+        // it shows after all: he listens, as always
+        car.talk.drew()
+        try await car.until("listening") { car.talk.screen == .listening && !car.mics.isEmpty }
+        // another app's turn, and back: that does not have to be drawn again
+        car.talk.disappear()
+        #expect(car.microphonesClosed)
+        car.talk.appear()
+        try await car.until("listening again") { car.talk.screen == .listening && !car.microphonesClosed }
+        car.talk.leave()
+        #expect(car.microphonesClosed)
+        try await tellFake(["voice": "off", "keep": false])
+    }
+
     @Test(.enabled("the fake gary serve is running", { await fakeIsUp() }), .timeLimit(.minutes(2)))
     func aNewScreenEndsTheConversationOfTheOldOne() async throws {
         try await tellFake(["voice": "on", "keep": true])
@@ -153,6 +183,7 @@ struct CarTalkTests {
         seat.take(next)
         #expect(car.talk.chat == nil && car.talk.screen == .paused)
         #expect(car.microphonesClosed && !car.app.voice.on)
+        next.drew()
         next.appear()
         try await car.until("listening again") { next.screen == .listening }
         seat.leave(car.talk)

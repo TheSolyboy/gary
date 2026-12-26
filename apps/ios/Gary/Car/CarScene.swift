@@ -112,7 +112,9 @@ final class CarScreenController {
     private func changed(_ template: CPVoiceControlTemplate?) {
         changing = false
         root = template
-        if template != nil { follow() }
+        guard template != nil else { return }
+        talk.drew()
+        follow()
     }
 
     private func button(_ kind: CarButton) -> CPButton {
