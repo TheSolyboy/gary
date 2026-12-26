@@ -8,6 +8,7 @@ import UIKit
 @MainActor
 @Suite("The composer's focus", .serialized)
 struct ComposerFocusTests {
+    @MainActor
     private final class Field {
         var focused = false
         /// What SwiftUI hands the field may be older than what it was told.
