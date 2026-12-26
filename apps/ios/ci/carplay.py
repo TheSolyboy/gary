@@ -313,8 +313,8 @@ def main():
     for n in range(5):
         if not open_gary():
             sys.exit("Gary did not open on the car's screen")
-        # the first icon an app asks for on a new simulator takes it up to half a minute (an app with
-        # one icon and nothing of Gary was as slow)
+        # the first icon an app asks for on a new simulator takes it up to half a minute (one with a
+        # single icon and nothing of Gary was as slow)
         expect("car-1-not-ready", "ready", wait=30 if n else 90)
         leave()
 
