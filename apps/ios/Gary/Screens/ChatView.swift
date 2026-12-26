@@ -247,6 +247,7 @@ struct ChatScreen: View {
         .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, g in
             app.scrollProbe?.scrolled(g)
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { app.scrollProbe?.readable($0) }
         .onChange(of: "\(blocks.last?.id ?? "") \(newest ?? "") \(atBottom)", initial: true) { _, _ in
             app.scrollProbe?.chat(last: blocks.last?.id, newest: newest, filled: blocks.count > 6, bottom: atBottom)
         }
