@@ -53,15 +53,12 @@ final class ScrollProbe {
     }
 
     func row(_ id: String, _ rect: CGRect?) { rows[id] = rect }
-    /// The scroll view fills the screen, under its bars, the composer and the keyboard: what can be
-    /// read is what its insets leave.
+    /// Where messages can be read on the screen: between the bars, the composer and the keyboard, as
+    /// it is laid out. Not from the scroll view's insets: a short chat has one of its own at the
+    /// top, and iOS may go on telling an old one.
+    func readable(_ rect: CGRect) { area = rect }
+
     func scrolled(_ g: ScrollGeometry) {
-        // a chat shorter than the screen is held at the bottom by an inset at its top, and iOS may go
-        // on telling the one from before the chat came (seen in CI, with the chat drawn as it should
-        // be): then the bars are what is left of the screen
-        let short = g.contentSize.height < g.containerSize.height
-        let top = short ? screen - g.contentInsets.bottom - g.containerSize.height : g.contentInsets.top
-        area = CGRect(x: 0, y: top, width: g.containerSize.width, height: g.containerSize.height)
         geometry =
             "off=\(Int(g.contentOffset.y)) size=\(Int(g.contentSize.height)) shown=\(Int(g.containerSize.height)) "
             + "top=\(Int(g.contentInsets.top)) under=\(Int(g.contentInsets.bottom))"
@@ -100,7 +97,7 @@ final class ScrollProbe {
         let sent = newest.flatMap { rows[$0] }.map { $0.maxY > area.minY + 8 && $0.minY < area.maxY - 8 } ?? false
         let next =
             "covered=\(Int(share * 100)) blank=\(blank) worst=\(worst) gap=\(gap) sent=\(sent ? 1 : 0) "
-            + "bottom=\(bottom ? 1 : 0) rows=\(rows.count) jumps=\(jumps) \(geometry)"
+            + "bottom=\(bottom ? 1 : 0) rows=\(rows.count) jumps=\(jumps) from=\(Int(area.minY)) to=\(Int(area.maxY)) \(geometry)"
         beats += 1
         guard next != line || beats % 40 == 0 else { return }
         line = next
