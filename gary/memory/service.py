@@ -102,12 +102,11 @@ class MemoryService:
         return (self.settings.url or f"http://127.0.0.1:{self.settings.port}").rstrip("/")
 
     def client(self, *, bank: str | None = None, transport: Any = None) -> MemoryClient:
+        # Explicit CLI commands can still contact the engine when automatic memory is off.
         return MemoryClient(
             self.base_url,
             bank if bank is not None else self.settings.bank,
-            api_key_env=self.settings.api_key_env
-            if self.external and self.settings.enabled
-            else None,
+            api_key_env=self.settings.api_key_env if self.external else None,
             transport=transport,
         )
 

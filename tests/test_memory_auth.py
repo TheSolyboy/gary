@@ -11,6 +11,7 @@ from typing import Any
 import httpx2
 import pytest
 
+from gary.cli.memory import memory_command
 from gary.config import ConfigError, parse_config
 from gary.configedit import ChangeError, ConfigEditor
 from gary.memory.client import MemoryClient, MemoryEngineError
@@ -50,10 +51,9 @@ def fake_http(monkeypatch: pytest.MonkeyPatch, handler):
         ("", False),
         (f'url = "{URL}"', False),
         (f'api_key_env = "{KEY_ENV}"', False),
-        (f'enabled = false\nurl = "{URL}"\napi_key_env = "{KEY_ENV}"', False),
         (f'url = "{URL}"\napi_key_env = "{KEY_ENV}"', True),
     ],
-    ids=["legacy-local", "legacy-external", "local", "disabled", "external-bearer"],
+    ids=["legacy-local", "legacy-external", "local", "external-bearer"],
 )
 async def test_memory_auth_is_opt_in(home, monkeypatch, credential, block, authorized):
     sent = []
@@ -75,6 +75,30 @@ async def test_memory_auth_is_opt_in(home, monkeypatch, credential, block, autho
         f"Bearer {credential}" if authorized else None
     }
     assert all(credential not in str(r.url) and credential.encode() not in r.content for r in sent)
+
+
+def test_manual_recall_still_requires_auth_when_memory_is_disabled(home, monkeypatch, credential):
+    sent = []
+
+    def handle(request):
+        sent.append((request.url.path, request.headers.get("Authorization")))
+        return httpx2.Response(200, json={"results": []})
+
+    fake_http(monkeypatch, handle)
+    home.mkdir()
+    (home / "config.toml").write_text(
+        f'[memory]\nenabled = false\nurl = "{URL}"\napi_key_env = "{KEY_ENV}"\n', encoding="utf-8"
+    )
+    assert memory_command(["recall", "synthetic query"]) == 0
+    assert sent == [
+        ("/health", f"Bearer {credential}"),
+        ("/v1/default/banks/gary/memories/recall", f"Bearer {credential}"),
+    ]
+
+    sent.clear()
+    monkeypatch.delenv(KEY_ENV)
+    assert memory_command(["recall", "synthetic query"]) == 1
+    assert not sent
 
 
 async def test_authenticated_memory_operations_keep_base_path(credential):

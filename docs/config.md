@@ -981,6 +981,7 @@ apps use to connect to Gary. The external memory URL and key name can only be se
 With authentication, use HTTPS except for a literal loopback IP in a local test or tunnel.
 Gary won't follow redirects with a bearer token. If the variable is missing or empty, Gary
 reports the problem without making an anonymous request. Chat can still run without memory.
+Explicit commands like `gary memory recall` also use the key when `memory.enabled` is false.
 
 Before every answer Gary asks the memory for what is relevant. That request starts when the turn
 starts and runs beside everything else. The first message of a session (or the first since the
