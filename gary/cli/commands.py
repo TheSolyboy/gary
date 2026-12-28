@@ -19,6 +19,7 @@ from gary.providers.catalog import (  # noqa: F401  used by the chat and the tes
     SUBSCRIPTION,
     ModelGroup,
     access,
+    in_picker_order,
     model_groups,
 )
 from gary.store import Session

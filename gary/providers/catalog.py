@@ -290,3 +290,10 @@ def model_groups(
         if models:
             groups.append(ModelGroup(name, how, tuple(dict.fromkeys(models))))
     return groups
+
+
+def in_picker_order(groups: Iterable[ModelGroup]) -> list[ModelGroup]:
+    """The groups as a picker shows them: subscriptions first, since the same model on an API key
+    costs money for each answer; otherwise in the order of the config. Only for showing: what
+    chooses a model (Automatic, a model named alone, the fallbacks) goes by ``model_groups``."""
+    return sorted(groups, key=lambda group: group.access != SUBSCRIPTION)
