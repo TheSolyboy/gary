@@ -238,7 +238,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                     onManage={() => openSettings(go, "agents")}
                   />}
                   {!to && chosenModel && (
-                    <ModelPicker model={chosenModel} onPick={setModel} className="pc" up={false} />
+                    <ModelPicker model={chosenModel} onPick={setModel} className="pc" up={false} compact />
                   )}
                   {error && <span className="row-note err">{error}</span>}
                 </div>

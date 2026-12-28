@@ -75,6 +75,17 @@ export function modelLabel(spec: string): string {
   return name;
 }
 
+const PROVIDERS: Record<string, string> = { openai: "OpenAI", openrouter: "OpenRouter", chatgpt: "ChatGPT", xai: "xAI" };
+const PAID: Record<string, string> = { subscription: "Subscription", key: "API key", none: "No API key", missing: "Not set up" };
+
+/** A provider as people read it, with how it is paid for as /v1/models says: "Claude ·
+ * Subscription", "Anthropic · API key". An access that is not known is left out, never guessed. */
+export function providerLabel(name: string, access?: string): string {
+  const shown = PROVIDERS[name] ?? name.slice(0, 1).toUpperCase() + name.slice(1);
+  const paid = access ? PAID[access] : undefined;
+  return paid ? `${shown} · ${paid}` : shown;
+}
+
 export function greeting(date = new Date()): {
   hello: string;
   headline: [string, string];

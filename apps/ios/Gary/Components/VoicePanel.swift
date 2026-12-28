@@ -361,7 +361,6 @@ struct VoiceWhoPicker: View {
 
     private func modelMenu(_ who: VoiceWho) -> some View {
         let fast: String? = who.choice == .auto && who.own ? who.model : nil
-        let models = app.models?.all ?? []
         return Menu {
             ForEach(voiceModelChoices(fast: fast), id: \.value) { choice in
                 Button {
@@ -374,15 +373,18 @@ struct VoiceWhoPicker: View {
                     }
                 }
             }
-            Divider()
-            ForEach(models, id: \.self) { spec in
-                Button {
-                    save(["model": .string(spec)])
-                } label: {
-                    if settings.model == spec {
-                        Label(modelLabel(spec), systemImage: "checkmark")
-                    } else {
-                        Text(modelLabel(spec))
+            ForEach(app.models?.sections() ?? [], id: \.self) { section in
+                Section(section.title) {
+                    ForEach(section.specs, id: \.self) { spec in
+                        Button {
+                            save(["model": .string(spec)])
+                        } label: {
+                            if settings.model == spec {
+                                Label(modelLabel(spec), systemImage: "checkmark")
+                            } else {
+                                Text(modelLabel(spec))
+                            }
+                        }
                     }
                 }
             }

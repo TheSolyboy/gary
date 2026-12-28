@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -14,7 +15,7 @@ import type { Agent, MemoryBank, Models, Orchestrator } from "../lib/api";
 import { GARY_COLOUR } from "../lib/quiff";
 import { useGary } from "../lib/context";
 import { useDismiss } from "../lib/hooks";
-import { modelLabel } from "../lib/strings";
+import { modelLabel, providerLabel } from "../lib/strings";
 import { Icon } from "./Icons";
 import { Quiff } from "./Quiff";
 import { part } from "../lib/parts";
@@ -30,7 +31,7 @@ export function forgetModels(): void {
 
 function loadModels(load: () => Promise<Models>): Promise<Models> {
   if (!cached) {
-    cached = load().catch((error) => {
+    cached = Promise.resolve().then(load).catch((error) => {
       cached = null;
       throw error;
     });
@@ -129,6 +130,7 @@ export function ModelPicker({
   label,
   unset,
   choices,
+  compact,
   testId = "model-picker",
 }: {
   model: string;
@@ -143,6 +145,8 @@ export function ModelPicker({
   /** Choices before the models that are not a model ("Automatic", "Same as the chat"): picking
    * one calls `onPick(value)`; a `model` equal to a value shows its label on the button. */
   choices?: { value: string; label: string; hint?: string; testId?: string }[];
+  /** A small button beside a message: it names the model alone, not who runs it. */
+  compact?: boolean;
   testId?: string;
 }) {
   const { client } = useGary();
@@ -152,6 +156,20 @@ export function ModelPicker({
   const close = useCallback(() => setOpen(false), []);
   const panel = useRef<HTMLDivElement>(null);
   const ref = useDismiss(open, close, panel);
+
+  // the same model can come from two providers, one of them paid for by the answer: a setting
+  // says which one it is on
+  const chosen = !label && model.includes("/") && !choices?.some((c) => c.value === model);
+  const owner = model.split("/")[0];
+  const runs = chosen ? providerLabel(owner, models?.providers?.find((g) => g.name === owner)?.access) : "";
+  useEffect(() => {
+    if (!chosen || compact || models) return;
+    let gone = false;
+    loadModels(() => client.models()).then((all) => !gone && setModels(all), () => {});
+    return () => {
+      gone = true;
+    };
+  }, [chosen, compact, models, client]);
 
   const toggle = () => {
     setOpen(!open);
@@ -173,6 +191,7 @@ export function ModelPicker({
       >
         <i className="cd o" />
         {label ?? choices?.find((c) => c.value === model)?.label ?? (model || !unset ? modelLabel(model) : unset)}
+        {runs && !compact && <small className="fine">{runs}</small>}
       </button>
       {open && (
         <Popover anchor={ref} panel={panel} up={up}>
@@ -213,10 +232,7 @@ export function ModelPicker({
           )}
           {models?.providers.map((group) => (
             <div key={group.name}>
-              <h4>
-                {group.name}
-                <span className="chip idle">{group.access}</span>
-              </h4>
+              <h4>{providerLabel(group.name, group.access)}</h4>
               {group.models.map((name) => {
                 const spec = `${group.name}/${name}`;
                 const current = spec === model;

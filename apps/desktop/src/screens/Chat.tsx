@@ -1390,7 +1390,7 @@ export function Chat({
                   }}
                 />}
                 {canAttach && <AttachButtons onFiles={addFiles} onPaste={() => void pending.paste()} />}
-                {model && <ModelPicker model={model} onPick={pickModel} className="pill sm" up />}
+                {model && <ModelPicker model={model} onPick={pickModel} className="pill sm" up compact />}
                 <EffortPicker
                   effort={id ? (session?.effort ?? null) : draftEffort}
                   onPick={pickEffort}
