@@ -69,6 +69,11 @@ his own message or coming back to the bottom starts it. `GaryUITests/ScrollTests
 it with `-garyDemo scroll-probe` (`App/ScrollProbe.swift`): how much of the chat is covered by
 messages, twenty times a second.
 
+A chat is read in parts (API 45, GaryKit `StoredChat`): its newest 60 messages when it is opened, long
+tool results cut, and the 60 before them when he scrolls up and fewer than 20 blocks are left over
+what is laid out. Read again (a turn elsewhere, back from the background), its end is put to what is
+here. An older Gary sends the whole chat, as before. `ScrollTests` prints the times of both.
+
 ## CarPlay
 
 Talk with Gary in the car: the phone's own voice mode in an ordinary chat, shown with Apple's voice

@@ -99,6 +99,13 @@ async def owner_turn(agent: Agent, session_id: str, text: str) -> list[Any]:
     return [e async for e in agent.run_turn(session_id, text, speaker="owner")]
 
 
+def namer(main: FakeProvider, *answers: Any) -> None:
+    """What the chat's own model says when it is asked for a title (its turns are apart)."""
+    main.routes["You name chat sessions"] = [
+        [a] if isinstance(a, Exception) else text_turn(a) for a in answers
+    ]
+
+
 async def settle() -> None:
     while titles.running:
         await asyncio.gather(*list(titles.running))
@@ -232,6 +239,7 @@ async def test_a_failure_keeps_the_first_line(config, store, monkeypatch, proble
         titler.delay = 1.0
         monkeypatch.setattr(titles, "TIMEOUT", 0.05)
     model = "nobody/small" if problem == "bad model" else TITLER
+    namer(main, *[RuntimeError("down")] * 2)
     agent = agent_with(config, store, main, titler, model=model)
     session = store.create_session(model="fake/fake-1", cwd=".")
     events = await owner_turn(agent, session.id, "plan a weekend in Paris")
@@ -421,6 +429,7 @@ async def test_no_title_shows_no_half_sentence_and_says_why_in_the_log(config, s
     main = FakeProvider([text_turn("The disk is full.")])
     titler = Titler()
     titler.fail = ProviderError("HTTP 401", status=401)
+    namer(main, *[ProviderError("HTTP 401", status=401)] * 2)
     agent = agent_with(config, store, main, titler)
     session = store.create_session(model="fake/fake-1", cwd=".")
     with caplog.at_level("WARNING", logger="gary.agent.titles"):
@@ -429,7 +438,8 @@ async def test_no_title_shows_no_half_sentence_and_says_why_in_the_log(config, s
     title = store.get_session(session.id).title
     assert title.startswith("\u201c") and title.endswith("\u2026\u201d") and len(title) <= 60
     lines = [r.getMessage() for r in caplog.records if r.name == "gary.agent.titles"]
-    assert lines == [f"session title for {session.id} not written: HTTP 401"]
+    assert len(lines) == 1 and lines[0].startswith(f"session title for {session.id} not written:")
+    assert "titler/small-1 failed, HTTP 401" in lines[0]
     assert len(titler.requests) == 2  # no retry for a 401: once at once, once after the answer
     assert "backup" not in lines[0]
 
@@ -461,6 +471,214 @@ async def test_a_voice_turn_is_named(config, store):
     assert events
     await settle()
     assert store.get_session(session.id).title == "V\u00e6ret i morgen"
+
+
+# when the titles model cannot be asked (28 December 2026) ----------------------------------------
+#
+# The API account behind [titles] model ran out of credits: every request came back as HTTP 400,
+# every new chat kept its first words as title, and the log said no more than "HTTP 400".
+
+BROKE = "Your credit balance is too low to access the Anthropic API."
+
+
+def broke():
+    from gary.providers.base import ProviderError
+
+    return ProviderError(f"anthropic answered with error 400: {BROKE}", status=400)
+
+
+async def test_the_chats_own_model_names_it_when_the_titles_model_fails(config, store, caplog):
+    main = FakeProvider([text_turn("Sure.")])
+    namer(main, "Paris with kids")
+    titler = Titler()
+    titler.fail = broke()
+    agent = agent_with(config, store, main, titler)
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    with caplog.at_level("WARNING", logger="gary.agent.titles"):
+        await owner_turn(agent, session.id, "plan a weekend in Paris with the kids")
+        await settle()
+    assert store.get_session(session.id).title == "Paris with kids"
+    assert len(titler.requests) == 1  # not tried again: more tries give no credits
+    (line,) = [r.getMessage() for r in caplog.records if r.name == "gary.agent.titles"]
+    assert BROKE in line and "asked fake/fake-1 instead" in line and "weekend" not in line
+
+
+async def test_a_chat_nobody_could_name_is_tried_again_on_its_next_message(config, store):
+    main = FakeProvider([text_turn("Sure."), text_turn("Two.")])
+    namer(main, broke(), broke())
+    titler = Titler()
+    titler.script = [broke(), broke()]
+    agent = agent_with(config, store, main, titler)
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    await owner_turn(agent, session.id, "plan a weekend in Paris")
+    await settle()
+    assert store.get_session(session.id).title == "plan a weekend in Paris"
+    await owner_turn(agent, session.id, "and a hotel")
+    await settle()
+    assert store.get_session(session.id).title == "Paris weekend plans"
+    assert "plan a weekend in Paris" in titler.read(-1) and "Sure." in titler.read(-1)
+
+
+async def test_a_chat_with_a_name_of_its_own_is_not_named_on_a_later_message(config, store):
+    main = FakeProvider([text_turn("One."), text_turn("Two.")])
+    titler = Titler()
+    agent = agent_with(config, store, main, titler, model="")
+    session = store.create_session(model="fake/fake-1", cwd=".")
+    await owner_turn(agent, session.id, "plan a weekend in Paris")
+    store.set_title(session.id, "Mine")
+    agent.config = replace(agent.config, titles=TitlesConfig(model=TITLER))
+    await owner_turn(agent, session.id, "and a hotel")
+    await settle()
+    assert titler.requests == [] and store.get_session(session.id).title == "Mine"
+
+
+def test_later_tries_have_an_end():
+    assert [titles.again("s-end") for _ in range(4)] == [True, True, True, False]
+
+
+def test_the_routes_never_lead_to_another_paid_service(config):
+    from gary.config import ProviderConfig
+
+    def entry(name, kind="anthropic", **more):
+        return ProviderConfig(name=name, type=kind, **more)
+
+    providers = {
+        "anthropic": entry("anthropic"),
+        "work": entry("work", api_key="k"),
+        "proxy": entry("proxy", base_url="http://x", options={"subscription": True}),
+        "claude": entry("claude", options={"subscription": True}),
+    }
+    config = replace(
+        config, providers=providers, titles=TitlesConfig(model="anthropic/claude-haiku-5-5")
+    )
+    assert titles.routes(config, "claude/claude-opus-5-6") == [
+        "anthropic/claude-haiku-5-5",
+        "claude/claude-haiku-5-5",
+        "claude/claude-opus-5-6",
+    ]
+
+
+def test_the_reason_never_repeats_a_key_or_the_message():
+    from gary.providers.base import ProviderError
+
+    text = titles.conversation("my secret plan for Paris")
+    assert BROKE in titles._reason(broke(), text)
+    key = ProviderError("bad key sk-abc", status=401)
+    echo = ProviderError("invalid: 'my secret plan for Paris'", status=400)
+    assert titles._reason(key, text) == "HTTP 401"
+    assert titles._reason(echo, text) == "HTTP 400"
+
+
+# gary sessions retitle ---------------------------------------------------------------------------
+
+LONG = (
+    "Jeg trenger en mobilholder til bilen som ikke faller av når det er kaldt og veien er humpete"
+)
+
+
+def chat(store, first, title=None, *, speaker="owner", answer="Here you go.", **row):
+    session = store.create_session(model="fake/fake-1")
+    store.add_message(
+        session.id, "user", [{"type": "text", "text": first}], speaker=speaker, said=first
+    )
+    store.add_message(session.id, "assistant", [{"type": "text", "text": answer}])
+    store.set_title(session.id, title_from_text(first) if title is None else title)
+    for key, value in row.items():
+        store.conn.execute(f"UPDATE sessions SET {key} = ? WHERE id = ?", (value, session.id))
+    return session.id
+
+
+@pytest.fixture
+def left(config, store):
+    """Three chats without a title of their own, and all the kinds that must be left alone."""
+    named = {
+        chat(store, LONG),
+        chat(store, "Hva skjer her?"),
+        chat(store, LONG, "Jeg trenger en mobilholder til bilen som ikke faller av når..."),
+    }
+    others = [
+        chat(store, LONG, "Mobilholder"),
+        chat(store, LONG, "Min egen tittel"),
+        chat(store, "Run the job", speaker="job:j1"),
+        chat(store, "Dream", kind="dream"),
+        chat(store, "A note", speaker=None),
+    ]
+    main_id = store.create_orchestrator(
+        name="Hva skjer her?", model="fake/fake-1", profile="gary"
+    ).id
+    return named, {sid: store.get_session(sid).title for sid in [*others, main_id]}
+
+
+def run(config, store, monkeypatch, titler, **how):
+    from gary.cli.retitle import retitle
+    from gary.providers import registry
+
+    monkeypatch.setitem(registry.PROVIDER_TYPES, "titler", lambda c: titler)
+    monkeypatch.setitem(registry.PROVIDER_TYPES, "fake", lambda c: titler)
+    from gary.config import ProviderConfig
+
+    providers = {**config.providers, "titler": ProviderConfig(name="titler", type="titler")}
+    config = replace(config, titles=TitlesConfig(model=TITLER), providers=providers)
+    return retitle(config, store, **how)
+
+
+def test_retitle_only_counts_until_told(config, store, left, monkeypatch, capsys):
+    titler = Titler()
+    before = {sid: store.get_session(sid).title for sid in left[0]}
+    assert run(config, store, monkeypatch, titler) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("3 chats") and "Nothing is changed" in out and "mobil" not in out
+    assert titler.requests == [] and not (config.home / "retitled").exists()
+    assert before == {sid: store.get_session(sid).title for sid in left[0]}
+
+
+def test_retitle_names_the_left_ones_only_and_can_be_undone(
+    config, store, left, monkeypatch, capsys
+):
+    named, others = left
+    before = {sid: store.get_session(sid).title for sid in named}
+    times = {sid: store.get_session(sid).updated_at for sid in named}
+    assert run(config, store, monkeypatch, Titler("Ny tittel"), apply=True) == 0
+    assert {store.get_session(sid).title for sid in named} == {"Ny tittel"}
+    assert others == {sid: store.get_session(sid).title for sid in others}
+    assert times == {sid: store.get_session(sid).updated_at for sid in named}  # same order
+    (path,) = (config.home / "retitled").iterdir()
+    kept = next(iter(named))
+    store.set_title(kept, "Mine now")
+    assert run(config, store, monkeypatch, Titler(), undo=str(path)) == 0
+    assert "2 of 3" in capsys.readouterr().out
+    after = {sid: store.get_session(sid).title for sid in named}
+    assert after == {**before, kept: "Mine now"}
+
+
+def test_retitle_asks_one_model_only_and_says_numbers_only(
+    config, store, left, monkeypatch, capsys
+):
+    from gary.agent import titles as module
+
+    asked: list[Any] = []
+    real = module.name_session
+
+    async def name_session(**how):
+        asked.append(how["specs"])
+        return await real(**how)
+
+    monkeypatch.setattr(module, "name_session", name_session)
+    how = {"model": "fake/plan", "pause": 0.01, "quiet": True}
+    assert run(config, store, monkeypatch, Titler("Ny tittel"), **how) == 0
+    assert "fake/plan" in capsys.readouterr().out and asked == []
+    assert run(config, store, monkeypatch, Titler("Ny tittel"), apply=True, **how) == 0
+    out = capsys.readouterr().out
+    assert asked == [["fake/plan"]] * 3 and "Named 3 of 3" in out and "Ny tittel" not in out
+
+
+def test_retitle_stops_when_nobody_answers(config, store, monkeypatch):
+    for number in range(6):
+        chat(store, f"question number {number}")
+    titler = Titler()
+    titler.fail = broke()
+    assert run(config, store, monkeypatch, titler, apply=True) == 1
+    assert len(titler.requests) == 6  # three chats, the titles model and the chat's own
 
 
 # through gary serve ------------------------------------------------------------------------------

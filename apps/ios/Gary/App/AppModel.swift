@@ -702,6 +702,9 @@ final class AppModel {
     private(set) var cameFrom: String? = nil
     /// The orchestrator's page was opened from the list of them: the way back is the list.
     private(set) var fromList = false
+    /// The chat that was on screen before he went in among the orchestrators from their list: the
+    /// list stands over it, so back from the list leads out and not into the one he came from.
+    private var outside: (route: ChatRoute, cameFrom: String?)? = nil
 
     /// The orchestrators as Gary last sent them, the archived too; nil until the first answer.
     private(set) var orchestrators: [Orchestrator]? = nil
@@ -805,6 +808,7 @@ final class AppModel {
         chatKey = UUID()
         cameFrom = nil
         fromList = false
+        outside = nil
         if onPage { show(.orchestrators) }
     }
 
@@ -814,6 +818,7 @@ final class AppModel {
         orchestrators = nil
         cameFrom = nil
         fromList = false
+        outside = nil
     }
 
     /// Whose session it is, by name: the orchestrator that made it, before API 40 Gary himself.
@@ -867,7 +872,9 @@ final class AppModel {
         dismissKeyboard()
         // a session opened from a page that came from the list, and the way back to that page
         let within = page != nil || (cameFrom != nil && cameFrom == session)
+        if list, !fromList { outside = amongOrchestrators ? (.new(agent: nil), nil) : (route, cameFrom) }
         fromList = list || (within && fromList)
+        if !fromList { outside = nil }
         cameFrom = page
         route = .session(session)
         chatKey = UUID()
@@ -895,10 +902,17 @@ final class AppModel {
         dismissKeyboard()
         cameFrom = nil
         fromList = false
+        outside = nil
         route = .new(agent: agent)
         chatKey = UUID()
         path = NavigationPath()
         sidebarOpen = false
+    }
+
+    /// An orchestrator's page is on screen, or a session that was opened from one.
+    private var amongOrchestrators: Bool {
+        guard case .session(let id) = route else { return false }
+        return cameFrom != nil || id == mainID || orchestrator(id) != nil
     }
 
     /// Push a page over the chat (from the side bar, or Memory from the top bar).
@@ -906,6 +920,16 @@ final class AppModel {
         keyboardProbe?.note("show")
         dismissKeyboard()
         sidebarOpen = false
+        // the list is one level up from the page he opened from it, whichever way he takes there:
+        // under it is the chat from before, not that page
+        if page == .orchestrators, fromList {
+            let under = outside
+            fromList = false
+            outside = nil
+            cameFrom = under?.cameFrom
+            route = under?.route ?? .new(agent: nil)
+            chatKey = UUID()
+        }
         path = NavigationPath()
         path.append(page)
         shownPage = page

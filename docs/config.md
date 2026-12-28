@@ -610,6 +610,15 @@ model wrote on in the same turn, and show the chat's own model, as before, over 
 record (a message of a chat from before level 30). The top bar and the pickers keep showing the
 chat's model.
 
+**A spoken turn has a clock.** The person waits in silence, and a model that does not know where
+to look can search for minutes (a question about a light took three). The voice model is told to
+answer within seconds or hand over; after 12 seconds of work it is told once more with a tool's
+results, and after 30 its tools are refused, except `delegate`, `sessions` and `clarify`. A call that only reads is stopped after 10
+seconds, a file search after 6 (30 in a typed turn) with what it has found. Time spent
+waiting for the person does not count, and a request already sent to the model is not cut off. It is
+also told which model it is. For a thing asked often, give the agent a read-only tool of its own
+(`[agents.gary.local_tools.<name>]` with `read_only = true`): the answer then takes a few seconds.
+
 ### Voice, third round (API level 29)
 
 What broke when the owner talked to his own Gary (Opus, memory, next steps and reviews on), and
@@ -1205,12 +1214,23 @@ Settings > General ("Session titles") and `gary setup` set it. The call never ho
 The model reads the start and the end of the first message (a question after a pasted log is
 seen) and the names of its files. A message that says too little to name (only files, only a
 slash command, a word or two) is named once the first answer is there, from both; so is a chat
-whose first try failed. A request that fails for a passing reason (a timeout of 30 seconds, a
+whose first try failed.
+
+When the model cannot be asked (an API account out of credits, a model that is gone), the same
+model on a subscription you have set up is asked, then the chat's own model; never another service
+that bills by the token. A chat nobody could name is tried again when you write in it. A request that fails for a passing reason (a timeout of 30 seconds, a
 rate limit, an overloaded server, a dropped connection) is tried again, three times in all. When
 no title can be had the first-line title stays, and the daemon's log (the journal) gets one
-line with the reason, never the message. A title is set once: a chat you renamed keeps your
+line with the reason in the provider's words, never the message; it also gets one when another
+model had to step in. A title is set once: a chat you renamed keeps your
 name, and a model title is not changed later. Scheduled jobs, subagents and dreams are never
 named this way. Its tokens count in the month's usage, not in the chat's own.
+
+`gary sessions retitle` counts the chats that still have their first words as title, and changes
+nothing. With `--apply` they are named from their first message and answer (`-n 5` for the five
+newest, `--model` to ask one model and no other, `--pause 5` to go slowly, `--quiet` to print
+numbers only). A chat with any other title, yours or a model's, is not touched. The old titles go to a
+file in `retitled/` in Gary's home, and `--undo FILE` puts them back.
 
 ## Next steps as buttons
 

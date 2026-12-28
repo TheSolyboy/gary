@@ -262,7 +262,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                   onClick={() => void send(text)}
                   disabled={(!text.trim() && !pending.ready.length) || pending.uploading || sending}
                 >
-                  <Icon name="sparkle" small />
+                  <Icon name="send" small className="flush-send" />
                   Send
                 </button>
               </div>
@@ -665,7 +665,7 @@ function StatusCard({
                 data-testid={agent.id === "gary" ? "home-quiff" : undefined}
                 data-state={mood}
               >
-                <Quiff state={mood} size="compact" scale={2} states={DAEMON} colour={agent.colour} title={agent.name} />
+                <Quiff state={mood} size="full" scale={1.5} whole headroom states={DAEMON} colour={agent.colour} title={agent.name} />
               </div>
               <b className="agn">{agent.name}</b>
               <small className="mono">{agent.model ? modelLabel(agent.model) : "The default model"}</small>

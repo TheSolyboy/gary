@@ -590,6 +590,13 @@ EN: dict[str, str] = {
     "args.model": "provider/model for this session",
     "args.resume": "resume a session (id or part of one), or open an orchestrator by its name",
     "args.orchestrators": "the orchestrators, or the sessions of the one named",
+    "args.retitle": "have a model name the chats that still have their first words as title",
+    "args.retitle_apply": "do it (without this it only counts them)",
+    "args.retitle_limit": "at most this many, the newest first",
+    "args.retitle_model": "provider/model to ask, and no other (else the model for titles)",
+    "args.retitle_pause": "seconds to wait between two chats",
+    "args.retitle_quiet": "say only how many, never a title",
+    "args.retitle_undo": "put the old titles back from the file a run made",
     "args.archived": "the archived ones too",
     "args.new_orchestrator": "make an orchestrator, one for each project",
     "args.instructions": "standing instructions for it and its sessions",
@@ -780,6 +787,20 @@ EN: dict[str, str] = {
     "approval.ask": "Run it? [y/N] ",
     "approval.denied": "Denied.",
     # cli: sessions
+    "retitle.off": (
+        "No model names your chats. Set one under Settings > General > Session titles first."
+    ),
+    "retitle.none": "Every chat has a title of its own.",
+    "retitle.count": (
+        "{count} chats still have their first words as title. A chat you renamed is not among "
+        "them.\nThey would be named by {models}.\nNothing is changed yet. To do it: gary "
+        "sessions retitle --apply"
+    ),
+    "retitle.row": "{id}  {title}",
+    "retitle.stopped": "Stopped: {count} chats in a row got no title. The reason is above.",
+    "retitle.done": "Named {done} of {count} chats. The old titles are in {path}",
+    "retitle.undone": "Put {done} of {count} old titles back. Titles changed since are kept.",
+    "retitle.bad_file": "{path} is not a file that gary sessions retitle made.",
     "sessions.none": "No sessions yet.",
     "sessions.no_hits": 'Nothing matches "{query}".',
     "sessions.untitled": "(untitled)",
@@ -1223,6 +1244,22 @@ EN: dict[str, str] = {
         "weather on Yr. Once per thing you do, not for every call, and not when you can answer "
         "straight away.]"
     ),
+    "voice.model_note": (
+        "[The model answering this spoken message is {model}. If the user asks which model you "
+        "are, that is the answer, also when the chat itself is set to another.]"
+    ),
+    "voice.hurry": (
+        "[Gary: the user has been waiting in silence for a while. Answer now with what you have, "
+        "or {hand} and say so. Do not look further.]"
+    ),
+    "voice.too_slow": (
+        "Stopped after {seconds} seconds: the user is waiting in silence. Do not run it again. "
+        "Answer with what you know, or {hand}."
+    ),
+    "voice.time_up": (
+        "Refused: this spoken turn has used its time, and the user is waiting in silence. Answer "
+        "now with what you know and what you could not find out, or {hand}."
+    ),
     "voice.language_note": "[The user spoke {name}. Answer in {name}.]",
     "voice.language_unsure": (
         "[Which language the user spoke could not be told from so few words. Answer in the "
@@ -1236,8 +1273,10 @@ EN: dict[str, str] = {
     "voice.read_only_note": (
         "[In this spoken turn you may only read. Tools that would change a file, a process, a "
         "setting, a memory or anything outside this machine are refused by Gary, and the "
-        "terminal runs read-only with no network. For anything that changes something, or a job "
-        "that needs more than a quick look, call delegate with a clear goal and the context it "
+        "terminal runs read-only with no network. Answer within seconds: when you do not know at "
+        "once where to look, or it is behind a service, a login or the network, hand it over "
+        "straight away instead of searching for how. For anything that changes something, or a "
+        "job that needs more than a quick look, call delegate with a clear goal and the context it "
         "needs: a subagent on the chat's own model does it with every tool, and the person "
         "approves on screen what needs approval. Before you call it, say in one short sentence "
         "that you are handing it over. It works in the background; its report comes later as "
@@ -1254,8 +1293,9 @@ EN: dict[str, str] = {
         "[In this spoken turn you may only read here, and hand work to sessions. For anything "
         "that needs doing, start a session with the sessions tool, or send to one of yours, with "
         "all the agent there needs: it works with every tool, and the person approves on screen "
-        "what needs approval. Before you call it, say in one short sentence that you are handing "
-        "it over. Its answer comes back here later.]"
+        "what needs approval. Answer within seconds: when you do not know at once where to look, "
+        "hand it over straight away instead of searching for how. Before you call it, say in one "
+        "short sentence that you are handing it over. Its answer comes back here later.]"
     ),
     "voice.refused_tool": "{tool} can change something.",
     "voice.refused_approval": "This call is one Gary asks the person about first.",

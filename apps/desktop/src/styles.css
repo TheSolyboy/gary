@@ -476,6 +476,18 @@ a {
   color: var(--hi);
   position: relative;
 }
+/* the figure at the top of the rail: no frame, the whole width of the button to click on */
+.app-sq.rgary {
+  width: 40px;
+  height: 40px;
+  align-content: start;
+  /* from 11.5 to 12 px: on a whole screen pixel at 125 and 150 %, so his pixels stay even */
+  left: 0.5px;
+  /* not centred: 10 px from the top puts his first row on a whole screen pixel at every scale */
+  padding: 10px 0 0;
+  background: transparent;
+  cursor: pointer;
+}
 .app-sq.orange {
   background: linear-gradient(160deg, var(--o2), var(--o-deep));
   box-shadow: 0 0 18px -4px rgba(var(--o-rgb), 0.6);
@@ -971,6 +983,14 @@ button.pc:hover {
 }
 .gen:hover:not(:disabled) {
   filter: brightness(1.04);
+}
+/* Send and Stop: the icon's box has empty sides, which would read as more air before the icon than
+ * after the word. Taken back, so what is seen is the button's own padding. */
+.ic.flush-send {
+  margin-inline: -3.2px;
+}
+.ic.flush-stop {
+  margin-inline: -3.8px;
 }
 .qa {
   display: grid;
@@ -1911,6 +1931,10 @@ button.tr:hover {
 .srow:hover {
   background: rgba(var(--hi-rgb), 0.035);
 }
+/* the keyboard's ring, inside the row: the list scrolls, and cut a ring around the first one */
+.srow:focus-visible {
+  outline-offset: -2px;
+}
 .srow span {
   flex: 1;
   min-width: 0;
@@ -2177,6 +2201,10 @@ button.tr:hover {
   min-width: 0;
   min-height: 0;
   padding-bottom: 18px;
+}
+.feed-earlier {
+  align-self: center;
+  flex: none;
 }
 .feed {
   flex: 1;
@@ -5973,7 +6001,8 @@ textarea.ta:focus {
 .tquiff {
   display: inline-flex;
   line-height: 0;
-  margin: -4px 0 -4px -4px;
+  /* the room above his head (a laptop, a thought) does not make the picker taller */
+  margin: -16px 0 -4px -4px;
 }
 .cstat.live {
   display: inline-flex;

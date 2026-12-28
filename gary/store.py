@@ -163,6 +163,17 @@ def title_from_text(text: str) -> str:
     return "\u201c" + cut.rstrip(" ,.;:") + "\u2026\u201d"
 
 
+def _old_title_from_text(text: str) -> str:
+    """The same before 18 December 2026: a long line was cut without quotes. Only to know the
+    titles that were made that way."""
+    line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    line = re.sub(r"\s+", " ", line)
+    if len(line) <= TITLE_MAX:
+        return line
+    cut = line[:TITLE_MAX].rsplit(" ", 1)[0] or line[:TITLE_MAX]
+    return cut.rstrip(" ,.;:") + "..."
+
+
 # The list of its sessions that goes with every message to an orchestrator (``crew_note``). It is
 # for the model only: no client draws it and no search finds it.
 CREW_PREFIX = "[Your sessions] "
@@ -173,6 +184,26 @@ def without_crew(content: Any) -> Any:
     if not isinstance(content, list):
         return content
     return [b for b in content if not str(b.get("text") or "").startswith(CREW_PREFIX)]
+
+
+def _message(row: Any) -> dict[str, Any]:
+    message: dict[str, Any] = {"role": row["role"], "content": json.loads(row["content"])}
+    if row["meta"]:
+        with contextlib.suppress(ValueError):
+            message["meta"] = json.loads(row["meta"])
+    return message
+
+
+def begins_turn(message: dict[str, Any]) -> bool:
+    """A message a turn starts with: words or a file, not results of calls, and not the fix
+    message of a review, which is a part of the turn it reviews."""
+    content = message.get("content")
+    if message.get("role") != "user" or (message.get("meta") or {}).get("auto"):
+        return False
+    if isinstance(content, str):
+        return bool(content)
+    kinds = {b.get("type") for b in content or [] if isinstance(b, dict)}
+    return "tool_result" not in kinds and bool(kinds & {"text", "attachment"})
 
 
 def blocks_to_text(content: list[dict[str, Any]]) -> str:
@@ -1248,6 +1279,63 @@ class Store:
     def set_title(self, session_id: str, title: str) -> None:
         self.conn.execute("UPDATE sessions SET title = ? WHERE id = ?", (title, session_id))
 
+    def replace_title(self, session_id: str, old: str, new: str) -> bool:
+        """Set a title only where ``old`` still stands, in one step: a name the owner gave the
+        chat meanwhile is never written over."""
+        cursor = self.conn.execute(
+            "UPDATE sessions SET title = ? WHERE id = ? AND title = ?", (new, session_id, old)
+        )
+        return cursor.rowcount > 0
+
+    def first_exchange(self, session_id: str) -> tuple[str, str, str] | None:
+        """What the first message of a human in a chat said, the names of its files, and Gary's
+        first answer to it ("" when there is none). None when no human began the chat."""
+        rows = self.conn.execute(
+            "SELECT role, content, speaker, said, meta FROM messages WHERE session_id = ?"
+            " ORDER BY id LIMIT 40",
+            (session_id,),
+        ).fetchall()
+        if not rows or rows[0]["speaker"] is None or rows[0]["speaker"].startswith("job:"):
+            return None
+        names = ", ".join(
+            str(b.get("name"))
+            for b in json.loads(rows[0]["content"])
+            if b.get("type") == "attachment"
+        )
+        answer = ""
+        for row in rows[1:]:
+            if row["speaker"] is not None:
+                break
+            if row["role"] == "assistant":
+                said = [b for b in json.loads(row["content"]) if b.get("type") == "text"]
+                answer = "\n".join(str(b.get("text") or "") for b in said).strip() or answer
+        return str(rows[0]["said"] or ""), names, answer
+
+    def unnamed_chats(self) -> list[tuple[Session, str, str]]:
+        """The chats that still have the title Gary took from their first message: each with
+        that message (and its files' names) and his first answer, newest first. A chat whose
+        title is anything else was named by a model or by the owner, and is not here."""
+        rows = self.conn.execute(
+            f"SELECT * FROM sessions WHERE {HAS_MESSAGES} AND {TOP_LEVEL} AND {AMONG_CHATS}"
+            " ORDER BY updated_at DESC, rowid DESC"
+        ).fetchall()
+        return [(s, *found) for s in map(_session, rows) if (found := self.unnamed(s)) is not None]
+
+    def unnamed(self, session: Session) -> tuple[str, str] | None:
+        """The first message and answer of a chat that still has its first-line title. An
+        orchestrator and the sessions it made are named by others."""
+        among = self.conn.execute(
+            f"SELECT 1 FROM sessions WHERE id = ? AND {AMONG_CHATS}", (session.id,)
+        ).fetchone()
+        found = self.first_exchange(session.id) if session.title and among else None
+        if found is None:
+            return None
+        said, names, answer = found
+        line = said if said.strip() else names
+        if session.title not in (title_from_text(line), _old_title_from_text(line)):
+            return None
+        return "\n".join(part for part in (said, names) if part.strip()), answer
+
     def set_system_prompt(self, session_id: str, prompt: str | None) -> None:
         """``None``: the next turn writes it again."""
         self.conn.execute(
@@ -1496,14 +1584,35 @@ class Store:
             "SELECT role, content, meta FROM messages WHERE session_id = ? ORDER BY id",
             (session_id,),
         ).fetchall()
-        out = []
-        for r in rows:
-            message: dict[str, Any] = {"role": r["role"], "content": json.loads(r["content"])}
-            if r["meta"]:
-                with contextlib.suppress(ValueError):
-                    message["meta"] = json.loads(r["meta"])
-            out.append(message)
-        return out
+        return [_message(r) for r in rows]
+
+    def newest_messages(
+        self, session_id: str, last: int, before: int | None = None
+    ) -> tuple[list[dict[str, Any]], int]:
+        """The end of a chat, or of what is before message number ``before``: at least ``last``
+        messages (or all there are), oldest first, and the number of the first. It begins where a
+        turn does, so every tool result has its call and an answer is whole."""
+        ids = self.message_ids(session_id)
+        end = len(ids) if before is None else min(before, len(ids))
+        start = max(0, end - last)
+        rows = self._messages(session_id, ids[start:end])
+        while start > 0 and not begins_turn(rows[0]):
+            back = max(0, start - 50)
+            older = self._messages(session_id, ids[back:start])
+            at = next((i for i in reversed(range(len(older))) if begins_turn(older[i])), 0)
+            rows, start = older[at:] + rows, back + at
+        return rows, start
+
+    def _messages(self, session_id: str, ids: list[int]) -> list[dict[str, Any]]:
+        """Those of its messages, which follow each other."""
+        if not ids:
+            return []
+        rows = self.conn.execute(
+            "SELECT role, content, meta FROM messages WHERE session_id = ? AND id BETWEEN ? AND ?"
+            " ORDER BY id",
+            (session_id, ids[0], ids[-1]),
+        ).fetchall()
+        return [_message(r) for r in rows]
 
     def annotate(self, session_id: str, key: str, value: Any, *, append: bool = False) -> None:
         """Note something a client draws after the session's last message (a review card,

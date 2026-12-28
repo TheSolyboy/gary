@@ -182,8 +182,9 @@ export function GaryBlock({
         {/* a still portrait: the Quiff that lives sits under the newest answer (LiveQuiff) */}
         <Quiff
           state="idle"
-          size="compact"
-          scale={2}
+          size="full"
+          scale={1.5}
+          whole
           still
           states={AVATAR}
           title={agent?.name ?? "Gary"}
@@ -330,7 +331,7 @@ export function TurnQuiff({
     >
       <Quiff
         state={q.state}
-        size="compact"
+        size="full"
         scale={2}
         colour={colour}
         title={title}

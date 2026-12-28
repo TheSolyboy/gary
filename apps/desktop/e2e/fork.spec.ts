@@ -120,6 +120,8 @@ async function sessionList(page: Page, info: TestInfo) {
     const toggle = page.getByTestId("sessions-toggle");
     if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
     await expect(page.getByTestId("sessions-scrim")).toHaveCSS("pointer-events", "auto");
+    // and until it has stopped sliding in: a forced click on a moving row lands beside its button
+    await expect.poll(() => pane.evaluate((el) => el.getAnimations().length)).toBe(0);
   }
   await expect(pane).toBeVisible();
   await expect(pane).toBeInViewport();

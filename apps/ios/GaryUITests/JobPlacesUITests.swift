@@ -8,7 +8,7 @@ final class JobPlacesUITests: XCTestCase {
         continueAfterFailure = false
         try XCTSkipUnless(
             request("GET", "/v1/health").contains("\"ok\""), "the fake gary serve is not running on 127.0.0.1:7517")
-        _ = request("POST", "/v1/_fake", #"{"api": 44, "orchestrators": "reset"}"#)
+        _ = request("POST", "/v1/_fake", #"{"api": 45, "orchestrators": "reset"}"#)
     }
 
     override func tearDownWithError() throws {
