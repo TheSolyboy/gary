@@ -1254,7 +1254,9 @@ class App:
         runtime.set_job_starter(lambda job: self.scheduler.start(job) is not None)
         runtime.set_job_telling(self.main.telling)
         self.started_at = time.time()
-        self.editor = ConfigEditor(runtime.config.home)
+        self.editor = ConfigEditor(
+            runtime.config.home, memory_key_env=runtime.config.memory.api_key_env
+        )
         # the recall gate's key can be set from Settings, under the name its config gives
         self.editor.extra_secrets = lambda: (self.runtime.config.memory.gate.api_key_env,)
         from gary.channels import ChannelManager

@@ -135,13 +135,12 @@ async def _undo(config: Config, learning: LearningStore, agent: str, entry_id: i
     def memory(bank: str) -> Any:
         if not config.memory.enabled:
             return None
-        from gary.memory.client import MemoryClient
         from gary.memory.service import MemoryService
 
         service = MemoryService(config)
         if not service.installed:
             return None
-        client = MemoryClient(service.base_url, bank)
+        client = service.client(bank=bank)
         clients.append(client)
         return client
 

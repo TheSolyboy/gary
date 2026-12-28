@@ -174,6 +174,7 @@ class MemoryConfig:
     database_url: str = "pg0://gary"  # Hindsight's own embedded Postgres, in its own instance
     package: str = ""  # empty: the engine Gary ships with (memory/); else a pip requirement
     url: str | None = None  # use a Hindsight that already runs instead of Gary's own
+    api_key_env: str | None = None  # server-side bearer token for an external engine
     command: tuple[str, ...] = ()  # replaces the installed executable; for development
     env: dict[str, str] = field(default_factory=dict)  # extra environment for Hindsight
     view_graphics: str = "auto"  # /memory-view as a sixel picture: auto, sixel or text
@@ -1037,6 +1038,13 @@ def _memory(raw: dict[str, Any]) -> MemoryConfig:
             raise ConfigError("[memory.gate] must be a table")
         values["gate"] = _gate(values["gate"])
     config = MemoryConfig(**values)
+    key_env = config.api_key_env
+    if key_env is not None and (
+        not isinstance(key_env, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key_env)
+    ):
+        raise ConfigError("memory.api_key_env must be an environment variable name")
+    if key_env and key_env.upper() == config.gate.api_key_env.upper():
+        raise ConfigError("External memory and the recall gate must use separate credentials.")
     if config.recall_budget not in ("low", "mid", "high"):
         raise ConfigError("memory.recall_budget must be low, mid or high")
     if (

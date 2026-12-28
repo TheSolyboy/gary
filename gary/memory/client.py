@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -11,10 +14,30 @@ from urllib.parse import quote
 import httpx2
 
 from gary.net import tls_options
+from gary.strings import t
 
 
 class MemoryEngineError(Exception):
     """Hindsight did not answer, or answered with an error."""
+
+
+class MemoryAuthenticationError(MemoryEngineError):
+    """The external memory credential could not be used."""
+
+
+def _echoes_key(value: Any, key: str) -> bool:
+    if isinstance(value, str):
+        return key in value
+    if isinstance(value, dict):
+        return any(key in name or _echoes_key(item, key) for name, item in value.items())
+    return isinstance(value, list) and any(_echoes_key(item, key) for item in value)
+
+
+def _loopback(host: str) -> bool:
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 # How a list of memories is narrowed to one tag. Measured against Hindsight 1.2.3 on a bank of
@@ -55,24 +78,91 @@ class Memory:
 
 
 class MemoryClient:
-    def __init__(self, base_url: str, bank: str, *, transport: Any = None) -> None:
+    def __init__(
+        self, base_url: str, bank: str, *, api_key_env: str | None = None, transport: Any = None
+    ) -> None:
         self.bank = bank
+        self._api_key_env = api_key_env
+        if api_key_env is not None:
+            try:
+                base_url = str(httpx2.URL(base_url))
+            except httpx2.InvalidURL:
+                # Leave the client unusable for memory requests without aborting chat startup.
+                base_url = ""
         self._client = httpx2.AsyncClient(
             base_url=base_url.rstrip("/"),
             timeout=httpx2.Timeout(120.0, connect=3.0),
+            follow_redirects=False,
+            # A plaintext loopback request must never use an environment proxy.
+            trust_env=api_key_env is None or not base_url.lower().startswith("http://"),
             **tls_options(base_url),
             transport=transport,
         )
         self._bank_path = f"/v1/default/banks/{bank}"
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+    async def _send(self, method: str, path: str, **kwargs: Any) -> httpx2.Response:
+        if self._api_key_env is None:
+            try:
+                return await self._client.request(method, path, **kwargs)
+            except httpx2.HTTPError as exc:
+                raise MemoryEngineError(f"{type(exc).__name__}: {exc}") from exc
+
+        base = self._client.base_url
+        if (
+            base.userinfo
+            or base.query
+            or base.fragment
+            or not (
+                base.scheme == "https"
+                and base.host
+                or base.scheme == "http"
+                and _loopback(base.host)
+            )
+        ):
+            raise MemoryAuthenticationError(t("memory.auth_url"))
+        key = os.environ.get(self._api_key_env, "")
+        if not key.strip():
+            raise MemoryAuthenticationError(t("memory.auth_missing", name=self._api_key_env))
+        if not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", key):
+            raise MemoryAuthenticationError(t("memory.auth_invalid", name=self._api_key_env))
+
+        request = self._client.build_request(method, path, **kwargs)
+        if path.startswith("//") or (
+            request.url.copy_with(path="/", params=None, fragment=None) != base.copy_with(path="/")
+        ):
+            raise MemoryAuthenticationError(t("memory.auth_origin"))
+        request.headers["Authorization"] = f"Bearer {key}"
         try:
-            response = await self._client.request(method, path, **kwargs)
+            response = await self._client.send(request)
         except httpx2.HTTPError as exc:
-            raise MemoryEngineError(f"{type(exc).__name__}: {exc}") from exc
+            # Exception details may contain headers or other data from the remote service.
+            raise MemoryEngineError(type(exc).__name__) from None
+        if response.status_code in (401, 403):
+            raise MemoryAuthenticationError(t("memory.auth_rejected", status=response.status_code))
+        if response.status_code >= 300:
+            # The backend may echo the credential in a response body or redirect location.
+            raise MemoryEngineError(f"HTTP {response.status_code}")
+        return response
+
+    async def healthy(self, wait: float) -> bool:
+        return (await self._send("GET", "/health", timeout=wait)).status_code == 200
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        response = await self._send(method, path, **kwargs)
         if response.status_code >= 400:
             raise MemoryEngineError(f"HTTP {response.status_code}: {response.text.strip()[:300]}")
-        return response.json() if response.content else {}
+        try:
+            data = response.json() if response.content else {}
+        except ValueError:
+            if self._api_key_env is None:
+                raise
+            raise MemoryEngineError(t("memory.invalid_response")) from None
+        if self._api_key_env is not None:
+            key = response.request.headers["Authorization"].removeprefix("Bearer ")
+            # Strip no data silently. A reply quoting the credential cannot be passed to callers.
+            if _echoes_key(data, key):
+                raise MemoryEngineError(t("memory.auth_reflected"))
+        return data
 
     async def retain(
         self,
