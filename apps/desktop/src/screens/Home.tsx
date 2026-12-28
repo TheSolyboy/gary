@@ -665,7 +665,7 @@ function StatusCard({
                 data-testid={agent.id === "gary" ? "home-quiff" : undefined}
                 data-state={mood}
               >
-                <Quiff state={mood} size="compact" scale={2} states={DAEMON} colour={agent.colour} title={agent.name} />
+                <Quiff state={mood} size="full" scale={2} states={DAEMON} colour={agent.colour} title={agent.name} />
               </div>
               <b className="agn">{agent.name}</b>
               <small className="mono">{agent.model ? modelLabel(agent.model) : "The default model"}</small>

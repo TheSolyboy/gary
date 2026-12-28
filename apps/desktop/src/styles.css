@@ -478,13 +478,14 @@ a {
 }
 /* the figure at the top of the rail: no frame, the whole width of the button to click on */
 .app-sq.rgary {
-  width: 47px;
+  width: 48px;
+  height: 40px;
   padding: 0;
   background: transparent;
   cursor: pointer;
 }
 .rail.open .app-sq.rgary {
-  margin-left: -4px; /* over the icons below */
+  margin-left: -4.5px; /* over the icons below */
 }
 .app-sq.orange {
   background: linear-gradient(160deg, var(--o2), var(--o-deep));
@@ -5991,7 +5992,8 @@ textarea.ta:focus {
 .tquiff {
   display: inline-flex;
   line-height: 0;
-  margin: -4px 0 -4px -4px;
+  /* the room above his head (a laptop, a thought) does not make the picker taller */
+  margin: -16px 0 -4px -4px;
 }
 .cstat.live {
   display: inline-flex;

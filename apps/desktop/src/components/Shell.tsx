@@ -211,10 +211,10 @@ function Rail({
           onClick={() => go({ name: "home" })}
         >
           {/* Idles (breathes, blinks) while Gary is up with nothing to do; still when it works or is away. */}
-          {/* on its own, with no tile behind it; the compact figure fits the narrow rail */}
+          {/* on its own, with no tile behind it */}
           <Quiff
             state="idle"
-            size="compact"
+            size="full"
             scale={3}
             whole
             still={!online || Boolean(status?.running_turns.length)}

@@ -1,5 +1,6 @@
 /** Pickers for model and reasoning effort, like /model and /effort in the terminal. */
 
+import type { QuiffState } from "../lib/quiff";
 import {
   type ReactNode,
   type RefObject,
@@ -17,6 +18,8 @@ import { modelLabel } from "../lib/strings";
 import { Icon } from "./Icons";
 import { Quiff } from "./Quiff";
 import { part } from "../lib/parts";
+
+const IDLE: QuiffState[] = ["idle"];
 
 let cached: Promise<Models> | null = null;
 
@@ -360,9 +363,10 @@ export function BankPicker({
       >
         <Quiff
           state="idle"
-          size="compact"
+          size="full"
           scale={1}
           still
+          states={IDLE}
           colour={colour(current)}
           title={label(current)}
         />
@@ -385,9 +389,10 @@ export function BankPicker({
               <span className="agent-opt">
                 <Quiff
                   state="idle"
-                  size="compact"
+                  size="full"
                   scale={1}
                   still
+                  states={IDLE}
                   colour={colour(b)}
                   title={label(b)}
                 />
@@ -520,9 +525,10 @@ export function AgentPicker({
         {face ?? (
           <Quiff
             state="idle"
-            size="compact"
+            size="full"
             scale={1}
             still
+            states={IDLE}
             colour={agent.colour}
             title={agent.name}
           />
@@ -546,9 +552,10 @@ export function AgentPicker({
               <span className="agent-opt">
                 <Quiff
                   state="idle"
-                  size="compact"
+                  size="full"
                   scale={1}
                   still
+                  states={IDLE}
                   colour={a.colour}
                   title={a.name}
                 />
