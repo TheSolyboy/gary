@@ -262,7 +262,7 @@ export function Home({ go }: { go: (r: Route) => void }) {
                   onClick={() => void send(text)}
                   disabled={(!text.trim() && !pending.ready.length) || pending.uploading || sending}
                 >
-                  <Icon name="sparkle" small />
+                  <Icon name="send" small className="flush-send" />
                   Send
                 </button>
               </div>

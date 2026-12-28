@@ -26,6 +26,7 @@ export function Quiff({
   states,
   onShow,
   onEnd,
+  whole = false,
   className,
   title,
   colour,
@@ -45,6 +46,9 @@ export function Quiff({
   onShow?: (state: QuiffState) => void;
   /** A one-shot (done, error) has played. */
   onEnd?: (state: QuiffState) => void;
+  /** Each pixel of the figure a whole number of screen pixels, also on a screen at 125 %: `scale`
+   * becomes the nearest size that is. */
+  whole?: boolean;
   className?: string;
   title?: string;
 }) {
@@ -64,14 +68,18 @@ export function Quiff({
     wake.current();
   }, [state]);
 
+  const dpr = window.devicePixelRatio || 1;
+  const drawn = whole ? Math.max(1, Math.round(scale * dpr)) / dpr : scale;
+
   useEffect(() => {
     const el = canvas.current;
     if (!el) return;
     const ctx = el.getContext("2d");
     if (!ctx) return;
-    const ratio = Math.max(1, Math.round(window.devicePixelRatio || 1));
-    el.width = box[2] * scale * ratio;
-    el.height = box[3] * scale * ratio;
+    // canvas pixels per art pixel
+    const pixel = whole ? Math.round(drawn * dpr) : scale * Math.max(1, Math.round(dpr));
+    el.width = box[2] * pixel;
+    el.height = box[3] * pixel;
     let timer: number | undefined;
     let visible = true;
     let last = "";
@@ -95,7 +103,7 @@ export function Quiff({
       el.dataset.state = s.state;
       const key = `${s.state}:${index}`;
       if (key !== last) {
-        drawFrame(ctx, size, s.state, index, scale * ratio, palette, box);
+        drawFrame(ctx, size, s.state, index, pixel, palette, box);
         last = key;
       }
       const oneShot = s.state === "done" || s.state === "error" || s.pending !== null;
@@ -123,13 +131,13 @@ export function Quiff({
       document.removeEventListener("visibilitychange", onVisibility);
       seen?.disconnect();
     };
-  }, [box, scale, size, still, motion, palette]);
+  }, [box, scale, size, still, motion, palette, whole, dpr, drawn]);
 
   return (
     <canvas
       ref={canvas}
       className={`quiff${className ? ` ${className}` : ""}`}
-      style={{ width: box[2] * scale, height: box[3] * scale }}
+      style={{ width: box[2] * drawn, height: box[3] * drawn }}
       data-testid="quiff"
       role="img"
       aria-label={title ?? `Gary, ${state}`}

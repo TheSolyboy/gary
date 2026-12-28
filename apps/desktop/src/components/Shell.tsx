@@ -205,17 +205,18 @@ function Rail({
       <div className="rtop">
         <div className="rlogo">
         <button
-          className="app-sq quiffy"
+          className="app-sq rgary"
           aria-label="Gary"
           data-tip="Gary"
           onClick={() => go({ name: "home" })}
         >
           {/* Idles (breathes, blinks) while Gary is up with nothing to do; still when it works or is away. */}
-          {/* the compact Quiff: the full one is wider than the tile and spilled over its edges */}
+          {/* on its own, with no tile behind it; the compact figure fits the narrow rail */}
           <Quiff
             state="idle"
             size="compact"
-            scale={2}
+            scale={3}
+            whole
             still={!online || Boolean(status?.running_turns.length)}
             states={RAIL}
             title="Gary"

@@ -1413,7 +1413,7 @@ export function Chat({
                   onClick={() => void interrupt()}
                   data-testid="stop"
                 >
-                  <Icon name="stop" small />
+                  <Icon name="stop" small className="flush-stop" />
                   Stop
                 </button>
               ) : (
@@ -1425,7 +1425,7 @@ export function Chat({
                   disabled={(!text.trim() && !ready.length) || uploading}
                   data-testid="send"
                 >
-                  <Icon name="send" small />
+                  <Icon name="send" small className="flush-send" />
                   Send
                 </button>
               )}
