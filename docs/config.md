@@ -685,7 +685,10 @@ wrong.
 - **The microphone is heard without gaps.** It stays open while a clip is turned into text: what
   he says meanwhile is recorded and goes with it as one message, and a clip with no words costs
   nothing. Each message's recording starts 600 ms before its start was noticed (`lead_ms`). The
-  browser records 16 kHz mono WAV (32 KB a second); the phone records AAC.
+  browser records 16 kHz mono WAV (32 KB a second); the phone records AAC at the most the encoder
+  takes for its microphone, up to 96 kbit/s (left to itself a car's 24 kHz microphone got 31, which
+  with a fan 5 dB under the voice cost a local Whisper 39% of the words against 30% at 64 kbit/s
+  and 30% without compression).
 - **Speech to text is `scribe_v2`** by default: on 24 real recordings of spoken Norwegian from a
   phone at a distance, `scribe_v3` got the content wrong in several where `scribe_v2` with key
   terms agreed with itself on 97% of the words. `stt_model` stays a choice (Settings > Voice >
