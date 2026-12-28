@@ -40,14 +40,13 @@ final class SideSwipeUITests: XCTestCase {
         XCTAssertFalse(opened(app), "selecting text opened the side bar")
         keep(app, "swipe-selected")
         if opened(app) { close(app) }
-        // what is selected may have its handles out: the drag of one is not a swipe either
-        let handle = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier CONTAINS[c] 'grabber' OR label CONTAINS[c] 'selection'")).firstMatch
-        if handle.exists {
-            print("Test swipe: a handle \(handle.debugDescription.prefix(200))")
-            drag(app, at: handle, by: 120, from: 2)
-            XCTAssertFalse(opened(app), "a handle of the selection opened the side bar")
-        }
+        // on from where it ended: on iOS 27 that is the handle at the end of what is selected
+        let screen = app.coordinate(withNormalizedOffset: .zero)
+        let end = CGVector(dx: words.frame.minX + 230, dy: words.frame.minY + 14)
+        screen.withOffset(end).press(forDuration: 0.02, thenDragTo: screen.withOffset(CGVector(dx: end.dx + 130, dy: end.dy + 4)))
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertFalse(opened(app), "the handle of the selection opened the side bar")
+        keep(app, "swipe-handle")
     }
 
     @MainActor

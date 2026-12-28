@@ -70,7 +70,7 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
         func gestureRecognizer(_ pan: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let window = touch.window else { return true }
             let point = touch.location(in: window)
-            if Self.handle(near: point, in: window) { return false }
+            if Self.selected(near: point, in: window) { return false }
             return !(touch.view is SideEdge.Strip) && !Self.takesSideways(touch.view)
         }
 
@@ -91,13 +91,11 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
         }
 
         /// Something from `view` up takes a finger that goes sideways: a scroll view with more to
-        /// its sides than it shows, a field that is written in, or words of which some are selected
-        /// (on iOS 26 the words of an answer are a text input too, only not one to write in).
+        /// its sides than it shows, or a field that is written in.
         static func takesSideways(_ view: UIView?) -> Bool {
             var here = view
             while let view = here {
                 if view is UITextField || (view as? UITextView)?.isEditable == true { return true }
-                if let words = view as? any UITextInput, let range = words.selectedTextRange, !range.isEmpty { return true }
                 if let scroll = view as? UIScrollView, scroll.isScrollEnabled,
                     scroll.contentSize.width + scroll.adjustedContentInset.left + scroll.adjustedContentInset.right
                         > scroll.bounds.width + 1
@@ -109,16 +107,17 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
             return false
         }
 
-        /// A handle of selected text is under the finger. iOS has no public word for them: they
-        /// are found by name, and without one the swipe only is as it was.
-        static func handle(near point: CGPoint, in view: UIView) -> Bool {
+        /// Some words are selected, and the finger is on them or near enough to have one of the
+        /// handles at their ends (iOS 27 lets a part of an answer be selected, with handles; before
+        /// that a long press offers to copy all of it).
+        static func selected(near point: CGPoint, in view: UIView) -> Bool {
             for child in view.subviews where !child.isHidden && child.alpha > 0.01 {
-                let name = String(describing: type(of: child))
-                if name.contains("SelectionHandle") || name.contains("Lollipop") || name.contains("SelectionGrabber") {
-                    let place = child.convert(child.bounds, to: nil).insetBy(dx: -22, dy: -22)
-                    if place.contains(point) { return true }
+                if let words = child as? any UITextInput, let range = words.selectedTextRange, !range.isEmpty,
+                    child.convert(child.bounds, to: nil).insetBy(dx: -30, dy: -30).contains(point)
+                {
+                    return true
                 }
-                if handle(near: point, in: child) { return true }
+                if selected(near: point, in: child) { return true }
             }
             return false
         }
@@ -127,8 +126,8 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
 
 /// The left edge of the chat, 16 points of nothing to see over it: a drag from there is the side
 /// bar's, whatever is under it. A view of its own, since the navigation's way back takes a finger at
-/// the edge of what is in it (on iOS 18 also when there is no way back). Only a handle of selected
-/// text that has come out so far is let through.
+/// the edge of what is in it (on iOS 18 also when there is no way back). Only beside
+/// words that are selected it lets the finger through: a handle comes out this far.
 struct SideEdge: UIViewRepresentable {
     static let width: CGFloat = 16
     let onBegin: () -> Void
@@ -138,7 +137,7 @@ struct SideEdge: UIViewRepresentable {
     final class Strip: UIView {
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             guard bounds.contains(point), let window else { return nil }
-            return SideSwipe.Rule.handle(near: convert(point, to: window), in: window) ? nil : self
+            return SideSwipe.Rule.selected(near: convert(point, to: window), in: window) ? nil : self
         }
     }
 
