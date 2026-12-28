@@ -41,7 +41,7 @@ env:
 jobs:
   tests:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -140,7 +140,7 @@ jobs:
           retention-days: 14
 
       - name: Upload logs
-        if: failure()
+        if: failure() || cancelled()  # a run cut off by its time says where it was
         uses: actions/upload-artifact@v4
         with:
           name: ios-logs

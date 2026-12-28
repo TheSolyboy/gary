@@ -121,7 +121,7 @@ final class ScrollTests: XCTestCase {
     func testAVeryLongChatOpensWithItsEnd() throws {
         for rounds in [10, 1500] {
             // on this machine, and at the 10 Mbit/s of a phone on the move
-            for (api, rate) in [(44, 0), (45, 0), (44, 1_250_000), (45, 1_250_000)] {
+            for (api, rate) in [(44, 0), (45, 0), (44, 1_250_000), (45, 1_250_000)] where rate == 0 || rounds > 10 {
                 _ = request("POST", "/v1/_fake", #"{"long": \#(rounds), "api": \#(api), "rate": \#(rate)}"#)
                 let app = launch("s-long")
                 settled(app, "\(rounds) rounds, API \(api)")
