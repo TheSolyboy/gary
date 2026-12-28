@@ -15,7 +15,7 @@ final class OrchestratorUITests: XCTestCase {
 
     override func tearDownWithError() throws {
         show(true)
-        _ = request("POST", "/v1/_fake", #"{"api": 44}"#)
+        _ = request("POST", "/v1/_fake", #"{"api": 45}"#)
     }
 
     @MainActor

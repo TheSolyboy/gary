@@ -206,6 +206,8 @@ public struct Transcript: Sendable, Equatable {
     /// the chat is read again, and the turn is not in it.
     public var silent = false
     var nextKey = 0
+    /// Of which older message the keys are now (its number in the chat): "" for what came after.
+    var keyScope = ""
 
     public init() {}
 
@@ -240,25 +242,43 @@ public struct Transcript: Sendable, Equatable {
 
     mutating func newKey() -> String {
         nextKey += 1
-        return "k\(nextKey)"
+        return keyScope.isEmpty ? "k\(nextKey)" : "b\(keyScope)-\(nextKey)"
     }
 
     // --- building ------------------------------------------------------------------------------
 
-    /// The transcript of a stored session.
-    public static func from(messages: [StoredMessage], children: [ChildSession] = []) -> Transcript {
+    /// The transcript of a stored session, or of a part of it that begins with message number
+    /// `first`. What is from message `anchor` on is counted from there, and what is before it by
+    /// its own number, so older messages that come in change no key of what is on screen.
+    public static func from(
+        messages: [StoredMessage], children: [ChildSession] = [], first: Int = 0, anchor: Int = 0
+    ) -> Transcript {
         var t = Transcript()
         var cards: Set<String> = []
         for (index, message) in messages.enumerated() {
+            if first + index <= anchor {
+                t.keyScope = first + index < anchor ? String(first + index) : ""
+                t.nextKey = 0
+            }
             // a turn of Gary's own in which he said nothing
             if message.meta?["silent"]?.boolValue == true { continue }
             let before = t.items.count
             t.add(message, cards: &cards)
             if message.role == "assistant" { t.stamp(from: before, model: message.meta?["model"]?.stringValue) }
-            t.after(message.meta, last: index == messages.count - 1)
+            t.after(message.meta, last: index == messages.count - 1 && first + index >= anchor)
+        }
+        if !t.keyScope.isEmpty {
+            t.keyScope = ""
+            t.nextKey = 0
         }
         if !children.isEmpty { t.attach(children) }
         return t
+    }
+
+    /// Older messages, before everything here (a turn may be running at the other end).
+    public mutating func prepend(_ older: Transcript) {
+        items = older.items + items
+        models.merge(older.models) { mine, _ in mine }
     }
 
     /// The subagents of each stored delegate call, under its row (API 36).

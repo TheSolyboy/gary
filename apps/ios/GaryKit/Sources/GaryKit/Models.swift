@@ -405,6 +405,8 @@ public struct SessionDetail: Decodable, Sendable, Equatable {
     /// a daemon that does not say.
     public var compactDue: Bool?
     public var messages: [StoredMessage]
+    /// The number of the first of `messages` in the chat (API 45); nil: they are all of it.
+    public var messagesFrom: Int?
     /// A fork says where it came from (API 34); nil for any other chat and an older daemon.
     public var forkedFrom: ForkOrigin?
     /// Its subagents (API 8), with their states: the cards of its delegate calls.
@@ -414,6 +416,7 @@ public struct SessionDetail: Decodable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case running, messages, children
+        case messagesFrom = "messages_from"
         case forkedFrom = "forked_from"
         case messageCount = "message_count"
         case contextTokens = "context_tokens"
@@ -434,6 +437,7 @@ public struct SessionDetail: Decodable, Sendable, Equatable {
         compacting = try c.decodeIfPresent(Bool.self, forKey: .compacting) ?? false
         compactDue = try c.decodeIfPresent(Bool.self, forKey: .compactDue)
         messages = try c.decodeIfPresent([StoredMessage].self, forKey: .messages) ?? []
+        messagesFrom = try c.decodeIfPresent(Int.self, forKey: .messagesFrom)
         forkedFrom = try c.decodeIfPresent(ForkOrigin.self, forKey: .forkedFrom)
         children = (try? c.decodeIfPresent([ChildSession].self, forKey: .children)) ?? []
     }

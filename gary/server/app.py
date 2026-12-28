@@ -12,7 +12,14 @@ Every request needs ``Authorization: Bearer <token>``, except ``GET /v1/health``
                                                   says `pinned` and `pinned_at`, and
                                                   `answered`: Gary has answered in it
     POST /v1/sessions                             {model?, cwd?, effort?, agent?}
-    GET  /v1/sessions/{id}?messages=1             id or part of it; "latest" for the newest
+    GET  /v1/sessions/{id}?messages=1             id or part of it; "latest" for the newest.
+                                                  &last=N: only its newest messages, N or a few
+                                                  more (from where a turn begins), with
+                                                  `messages_from`, the number of the first (0:
+                                                  there are no older); &brief=1: long tool
+                                                  results and arguments are cut
+    GET  /v1/sessions/{id}/messages?before=I&last=N  the ones before number I, the same way:
+                                                  {messages, messages_from, children}
     DELETE /v1/sessions/{id}                      delete it for good: messages, compactions,
                                                   its subagents' sessions and its files (409
                                                   while a turn runs). Usage stays, unlinked;
@@ -617,7 +624,14 @@ USAGE_DAYS_MAX = 366
 #     run's `note` then says so though `delivered` is true. `only_if` on a job: tell only when
 #     that is true. GET /v1/jobs?targets=1 adds `targets` {orchestrators, sessions}, what can be
 #     chosen. To an older app such a job reads as one that delivers to the Inbox.
-API_LEVEL = 44
+# 45: a long chat in parts: `last` and `brief` on GET /v1/sessions/{id}?messages=1, which then says
+#     `messages_from`, and GET /v1/sessions/{id}/messages for older ones. An older Gary knows no
+#     `last` and sends the whole chat without `messages_from`; without `last` nothing is changed.
+#     `children` are then those of the calls that were sent.
+API_LEVEL = 45
+PAGE_MAX = 500  # messages asked for at once
+# with `brief`: what is left of one text in a tool's arguments or result
+BRIEF, BRIEF_ARTIFACT = 1000, 6000
 TARGET_CHATS = 30  # chats, and sessions of each orchestrator, a job's picker offers
 # the logins "Save login to Vault" may keep: https, or this computer itself
 SAVEABLE = ("https://", "http://127.", "http://localhost")
@@ -672,6 +686,46 @@ def session_json(session: Session, **extra: Any) -> dict[str, Any]:
 
 def usage_json(totals: UsageTotals) -> dict[str, int]:
     return {**asdict(totals), "total_tokens": totals.total_tokens}
+
+
+def whole(request: Request, name: str, default: int | None = None, *, least: int = 1) -> int:
+    """A whole number from the query."""
+    raw = request.query.get(name)
+    if raw is None and default is not None:
+        return default
+    if raw is None or not raw.isascii() or not raw.isdigit() or int(raw) < least:
+        raise HttpError(400, f"{name} must be a whole number, {least} or more")
+    return int(raw) if name == "before" else min(int(raw), PAGE_MAX)
+
+
+def shortened(message: dict[str, Any]) -> dict[str, Any]:
+    """A stored message for a client that draws one line of each call (``brief``): long texts in
+    arguments and results are cut, and the block says so (``cut``). What was said is whole."""
+    content = message.get("content")
+    if not isinstance(content, list):
+        return message
+    blocks = []
+    for block in content:
+        kind = block.get("type") if isinstance(block, dict) else None
+        key = {"tool_use": "input", "tool_result": "content"}.get(kind or "")
+        if key:
+            most = BRIEF_ARTIFACT if block.get("name") == "artifact" else BRIEF
+            short = _cut(block.get(key), most)
+            if short != block.get(key):
+                block = {**block, key: short, "cut": True}
+        blocks.append(block)
+    return {**message, "content": blocks}
+
+
+def _cut(value: Any, most: int) -> Any:
+    if isinstance(value, str):
+        # the first line that says something is the one that is drawn
+        return value if len(value) <= most else value.lstrip()[:most]
+    if isinstance(value, list):
+        return [_cut(v, most) for v in value]
+    if isinstance(value, dict):
+        return {k: _cut(v, most) for k, v in value.items()}
+    return value
 
 
 class ActiveTurn:
@@ -2128,7 +2182,9 @@ class App:
 
     # sessions --------------------------------------------------------------------------------
 
-    def _describe(self, session: Session, *, messages: bool = False) -> dict[str, Any]:
+    def _describe(
+        self, session: Session, *, messages: bool = False, last: int | None = None, brief=False
+    ) -> dict[str, Any]:
         from gary.agent.compression import context_window
 
         compression = self.runtime.config.compression
@@ -2151,16 +2207,7 @@ class App:
             # whether the next message compacts it: the compressor's own answer, so the apps
             # never guess (it is false when compaction is off, or just ran and left it large)
             compact_due=self.runtime.agent_for(session.profile).compressor.should_compact(session),
-            children=[
-                {
-                    "id": child.id,
-                    "title": child.title,
-                    "parent_call": child.parent_call,
-                    "run_state": self._run_state(child),
-                    "model": child.model,
-                }
-                for child in self.store.children(session.id)
-            ],
+            children=self._children(session),
             processes=[p.info() for p in self.runtime.processes.of_session(session.id)],
         )
         if session.run_state:
@@ -2175,9 +2222,47 @@ class App:
                 # the answer's index in the original's messages (None when it is gone)
                 "message": ids.index(origin["message"]) if origin["message"] in ids else None,
             }
-        if messages:
+        if messages and last is not None:
+            data |= self._some_messages(session, data["children"], last, None, brief)
+        elif messages:
             data["messages"] = [self._with_summaries(m) for m in self.store.messages(session.id)]
         return data
+
+    def _some_messages(
+        self,
+        session: Session,
+        children: list[dict[str, Any]],
+        last: int,
+        before: int | None,
+        brief: bool,
+    ) -> dict[str, Any]:
+        """A part of a chat, with the subagents of the calls in it."""
+        found, first = self.store.newest_messages(session.id, last, before)
+        calls = {
+            block.get("id")
+            for message in found
+            if isinstance(message["content"], list)
+            for block in message["content"]
+            if isinstance(block, dict) and block.get("type") == "tool_use"
+        }
+        found = [self._with_summaries(m) for m in found]
+        return {
+            "messages": [shortened(m) for m in found] if brief else found,
+            "messages_from": first,
+            "children": [c for c in children if c["parent_call"] in calls],
+        }
+
+    def _children(self, session: Session) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": child.id,
+                "title": child.title,
+                "parent_call": child.parent_call,
+                "run_state": self._run_state(child),
+                "model": child.model,
+            }
+            for child in self.store.children(session.id)
+        ]
 
     def _marks(self, session: Session, unread: dict[str, bool]) -> dict[str, Any]:
         """What the mark at the left of a chat's row shows, besides ``running``."""
@@ -2388,7 +2473,19 @@ class App:
         session = self._session(route[0])
         action = route[1:] or [""]
         if method == "GET" and action == [""]:
-            return Response(200, self._describe(session, messages="messages" in request.query))
+            last = whole(request, "last") if "last" in request.query else None
+            brief = request.query.get("brief") == "1"
+            wanted = "messages" in request.query
+            return Response(200, self._describe(session, messages=wanted, last=last, brief=brief))
+        if method == "GET" and action == ["messages"]:
+            page = self._some_messages(
+                session,
+                self._children(session),
+                whole(request, "last", 60),
+                whole(request, "before", least=0),
+                request.query.get("brief") == "1",
+            )
+            return Response(200, page)
         if method == "DELETE" and action == [""]:
             if self.main.owns(session.id):  # its sessions go too: only where that is said
                 raise HttpError(409, t("orchestration.delete_there"))

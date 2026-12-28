@@ -33,6 +33,11 @@ public struct TranscriptWindow: Sendable, Equatable {
         return true
     }
 
+    /// Older blocks were put before the ones there are: the same are laid out.
+    public mutating func prepended(_ count: Int) {
+        if let pinned { self.pinned = pinned + count }
+    }
+
     /// The newest again.
     public mutating func follow() {
         pinned = nil

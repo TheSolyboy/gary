@@ -80,16 +80,18 @@ struct MainShell: View {
     @Environment(\.scenePhase) private var scenePhase
     /// How far a drag has moved the side bar from where it rests (open or closed).
     @State private var drag: CGFloat = 0
-    /// How far a sideways swipe across the chat has pulled the closed bar out. A GestureState, so
-    /// it goes back to 0 by itself when the transcript's scrolling takes the touch over.
-    @GestureState private var pull: CGFloat = 0
+    /// How far a swipe across the chat has pulled the closed bar out (SideSwipe).
+    @State private var pull: CGFloat = 0
     @State private var barMounted = false
 
     var body: some View {
         @Bindable var app = app
+        // read here, and not only in the closure under it, which is drawn by itself: a change that
+        // came as a finger let go was at times not drawn there
+        let open = app.sidebarOpen
         GeometryReader { proxy in
             let width = min(330, proxy.size.width * 0.84)
-            let shown = min(max((app.sidebarOpen ? width : 0) + drag + pull, 0), width)
+            let shown = min(max((open ? width : 0) + drag + pull, 0), width)
             ZStack(alignment: .leading) {
                 NavigationStack(path: $app.path) {
                     ChatView(route: app.route)
@@ -128,14 +130,14 @@ struct MainShell: View {
                         Palette.shade
                             .opacity(0.5 * shown / width)
                             .ignoresSafeArea()
-                            .allowsHitTesting(app.sidebarOpen)
+                            .allowsHitTesting(open)
                             .onTapGesture { close() }
                             .accessibilityHidden(true)
                             .transition(.opacity)
                     }
                 }
                 .offset(x: shown)
-                .accessibilityHidden(app.sidebarOpen)
+                .accessibilityHidden(open)
 
                 // Mounted while it shows or slides; taken out once it is closed, for the same
                 // reason as the dimming above.
@@ -143,31 +145,26 @@ struct MainShell: View {
                     SideBar(edge: min(1, Double(shown) / 48))
                         .frame(width: width)
                         .offset(x: shown - width)
-                        .accessibilityHidden(!app.sidebarOpen)
+                        .accessibilityHidden(!open)
                         .transition(.move(edge: .leading))
                 }
             }
-            // a swipe right anywhere on the chat opens the bar too; on the ZStack, so a drag that
-            // starts on the edge strip below is not counted twice
-            .simultaneousGesture(
-                openDrag(width, height: proxy.size.height),
-                including: !app.sidebarOpen && app.path.isEmpty ? .all : .subviews
-            )
+            // a swipe right on the chat opens the bar, but where a finger that goes sideways means
+            // something else (SideSwipe); not on a pushed page, where it goes back
+            .gesture(openSwipe(width, open: open))
             .overlay(alignment: .leading) {
-                // a drag from the left edge opens the bar; only on the chat itself, since on a
-                // pushed page the same edge swipe goes back
-                if !app.sidebarOpen && app.path.isEmpty {
-                    Color.clear
-                        .frame(width: 16)
+                // from the edge it opens over everything; only on the chat itself, since on a
+                // pushed page the same swipe goes back
+                if !open && app.path.isEmpty {
+                    SideEdge(onBegin: { app.dismissKeyboard() }, onMove: { pull = $0 }, onEnd: { pulled($0, width) })
+                        .frame(width: SideEdge.width)
                         .padding(.top, 110)
                         .padding(.bottom, 130)
-                        .contentShape(Rectangle())
-                        .gesture(edgeDrag(width))
                 }
             }
-            .simultaneousGesture(closeDrag(width), including: app.sidebarOpen ? .all : .subviews)
+            .simultaneousGesture(closeDrag(width), including: open ? .all : .subviews)
             // the keyboard never stays up over the side bar or a pushed page (see dismissKeyboard)
-            .onChange(of: app.sidebarOpen) { _, open in
+            .onChange(of: open) { _, open in
                 if open {
                     app.dismissKeyboard()
                     barMounted = true
@@ -191,7 +188,7 @@ struct MainShell: View {
                     }
                 }
             }
-            .animation(motion ? .spring(duration: 0.32, bounce: 0.08) : nil, value: app.sidebarOpen)
+            .animation(motion ? .spring(duration: 0.32, bounce: 0.08) : nil, value: open)
             .animation(motion ? .interactiveSpring() : nil, value: drag)
             .animation(motion ? .interactiveSpring() : nil, value: pull)
         }
@@ -201,41 +198,19 @@ struct MainShell: View {
         app.sidebarOpen = false
     }
 
-    private func edgeDrag(_ width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 8)
-            .onChanged { value in
-                if drag == 0 { app.dismissKeyboard() }
-                drag = max(0, value.translation.width)
-            }
-            .onEnded { value in
-                let open = value.translation.width > width * 0.35 || value.predictedEndTranslation.width > width * 0.6
-                drag = 0
-                app.setSidebar(open)
-            }
+    /// The bar follows the finger and opens on release past a short distance.
+    private func openSwipe(_ width: CGFloat, open: Bool) -> SideSwipe {
+        SideSwipe(
+            enabled: !open && app.path.isEmpty,
+            onBegin: { app.dismissKeyboard() },
+            onMove: { pull = $0 },
+            onEnd: { pulled($0, width) })
     }
 
-    /// A clearly sideways swipe to the right across the chat (not one that starts on the
-    /// composer, where a drag moves the text selection): the bar follows the finger and opens on
-    /// release past a short distance. A vertical scroll of the transcript never moves it.
-    private func openDrag(_ width: CGFloat, height: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 20)
-            .updating($pull) { value, pull, _ in
-                let move = value.translation
-                guard value.startLocation.y < height - 130, move.width > 0, move.width > abs(move.height) * 1.5
-                else {
-                    pull = 0
-                    return
-                }
-                pull = move.width
-            }
-            .onEnded { value in
-                let move = value.translation
-                guard value.startLocation.y < height - 130, move.width > 60, move.width > abs(move.height) * 1.5
-                else { return }
-                if move.width > width * 0.3 || value.predictedEndTranslation.width > width * 0.5 {
-                    app.setSidebar(true)
-                }
-            }
+    private func pulled(_ end: (moved: CGFloat, predicted: CGFloat)?, _ width: CGFloat) {
+        pull = 0
+        guard let end, end.moved > 24, end.moved > width * 0.3 || end.predicted > width * 0.5 else { return }
+        app.setSidebar(true)
     }
 
     private func closeDrag(_ width: CGFloat) -> some Gesture {
