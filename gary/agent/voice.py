@@ -51,6 +51,15 @@ CHANGERS = frozenset(
 TERMINAL = "terminal"
 # [voice] model: the chat's own model (empty is automatic: a fast model, see model_and_effort)
 CHAT = "chat"
+# A spoken turn is a person waiting in silence. After HURRY_SECONDS of work the model is told to
+# answer or hand over; after LIMIT_SECONDS its tools are refused, and only HAND_OVER still runs.
+# Time spent waiting for the person (a question, an approval) does not count.
+HURRY_SECONDS = 12.0
+LIMIT_SECONDS = 30.0
+# and one call that only reads gets this long: a wide search, or a machine that does not answer,
+# must not use it all up
+CALL_SECONDS = 10.0
+HAND_OVER = frozenset({"delegate", "sessions", "clarify"})
 # The effort of an automatically chosen voice model when [voice] effort is empty
 AUTO_EFFORT = "low"
 # Words in a model's name that mark a small, fast one, the best first (as `gary setup` reads them)
@@ -111,14 +120,19 @@ def fast_in(models: Any) -> str | None:
     return None
 
 
-def notes(read_only: bool, language: str = "", *, main: bool = False) -> list[dict[str, Any]]:
+def notes(
+    read_only: bool, language: str = "", *, main: bool = False, model: str = ""
+) -> list[dict[str, Any]]:
     """The text blocks a spoken turn adds to the person's message, in every request of the turn
     and never in the history (see ``gary.agent.loop.spoken``). ``language``: the short code his
     words were heard in (or the one set in [voice] language), so a short "Hallo?" is not
     answered in a language he did not speak. ``main``: in the orchestrator, which hands work to
-    a session."""
+    a session. ``model``: the provider/model that answers, so it can say so when it is asked (the
+    system prompt is the chat's, and the chat is often on another model)."""
     key = "voice.read_only_note_main" if main else "voice.read_only_note"
     blocks = [{"type": "text", "text": t(key)}] if read_only else []
+    if model:
+        blocks.append({"type": "text", "text": t("voice.model_note", model=model)})
     blocks.append({"type": "text", "text": t("voice.turn_note")})
     if language:
         blocks.append(
@@ -127,6 +141,30 @@ def notes(read_only: bool, language: str = "", *, main: bool = False) -> list[di
     else:
         blocks.append({"type": "text", "text": t("voice.language_unsure")})
     return blocks
+
+
+def time_up(name: str, *, main: bool = False) -> str | None:
+    """Why this call may not run once a spoken turn has used its time; None to run it."""
+    if name in HAND_OVER:
+        return None
+    return t("voice.time_up", hand=t("voice.hand_main" if main else "voice.hand"))
+
+
+def call_limit(tool: Tool, args: dict[str, Any], state: dict[str, Any]) -> float | None:
+    """How long a call of a spoken turn may take; None for no limit. Only what changes nothing is
+    ever cut off."""
+    if not state.get("voice") or tool.name in HAND_OVER:
+        return None
+    return CALL_SECONDS if state.get("read_only") or tool.reads_only(args) else None
+
+
+def too_slow(seconds: float, *, main: bool = False) -> str:
+    hand = t("voice.hand_main" if main else "voice.hand")
+    return t("voice.too_slow", seconds=round(seconds), hand=hand)
+
+
+def hurry(*, main: bool = False) -> str:
+    return t("voice.hurry", hand=t("voice.hand_main" if main else "voice.hand"))
 
 
 def refused(what: str, *, main: bool = False) -> str:

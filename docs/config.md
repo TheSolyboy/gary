@@ -610,6 +610,15 @@ model wrote on in the same turn, and show the chat's own model, as before, over 
 record (a message of a chat from before level 30). The top bar and the pickers keep showing the
 chat's model.
 
+**A spoken turn has a clock.** The person waits in silence, and a model that does not know where
+to look can search for minutes (a question about a light took three). The voice model is told to
+answer within seconds or hand over; after 12 seconds of work it is told once more with a tool's
+results, and after 30 its tools are refused, except `delegate`, `sessions` and `clarify`. A call that only reads is stopped after 10
+seconds, a file search after 6 (30 in a typed turn) with what it has found. Time spent
+waiting for the person does not count, and a request already sent to the model is not cut off. It is
+also told which model it is. For a thing asked often, give the agent a read-only tool of its own
+(`[agents.gary.local_tools.<name>]` with `read_only = true`): the answer then takes a few seconds.
+
 ### Voice, third round (API level 29)
 
 What broke when the owner talked to his own Gary (Opus, memory, next steps and reviews on), and
