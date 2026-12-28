@@ -2178,6 +2178,10 @@ button.tr:hover {
   min-height: 0;
   padding-bottom: 18px;
 }
+.feed-earlier {
+  align-self: center;
+  flex: none;
+}
 .feed {
   flex: 1;
   min-height: 0;
