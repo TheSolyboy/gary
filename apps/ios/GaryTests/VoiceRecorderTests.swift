@@ -31,8 +31,8 @@ struct VoiceRecorderTests {
         // the car's microphone is 24 kHz: left to itself the encoder gave it 31 kbit/s
         let kbits = Double(made.data.count) * 8 / 4 / 1000
         #expect(kbits > (rate < 20000 ? 28 : 45), "\(rate): \(kbits) kbit/s")
-        // noise is the hardest sound there is to pack, and still well under what it is unpacked (256 and up)
-        #expect(kbits < 160, "\(rate): \(kbits) kbit/s")
+        // noise is the hardest sound there is to pack: still well under 16 bits a sample
+        #expect(kbits < 0.6 * rate * 16 / 1000, "\(rate): \(kbits) kbit/s")
         // and it can be read again
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
         try made.data.write(to: url)

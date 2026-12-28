@@ -691,6 +691,11 @@ wrong.
 - **A pause to think.** When his words come back without the end of a sentence (no full stop, or
   "and", "at", "som" last), the phone waits 1 s more before it sends them, and what he says
   meanwhile goes with them (`VoicePause`). A tap sends at once.
+- **By hand, in noise.** On the phone a tap on the light while Gary listens starts a recording that
+  goes on until the next tap (or Done); holding it sends when he lets go. A recording marked by hand
+  is sent when it is a second long or more, also when the noise hides that somebody talks.
+- **The model that answers knows it was spoken.** The voice note tells it that the words come from
+  speech to text and that a word which does not fit is one that sounds like it.
 - **The microphone is heard without gaps.** It stays open while a clip is turned into text: what
   he says meanwhile is recorded and goes with it as one message, and a clip with no words costs
   nothing. Each message's recording starts 600 ms before its start was noticed (`lead_ms`). The
