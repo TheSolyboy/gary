@@ -1,4 +1,4 @@
-"""Memory as the agent sees it: three tools, and recall before every answer.
+"""Memory as the agent sees it: tools and recall before every answer.
 
 Recall starts the moment a turn begins and runs beside everything else. The first message of a
 session waits for it up to ``memory.first_recall_timeout_ms``, because there is nothing else to
@@ -17,33 +17,40 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx2
+
 from gary.agent.compression import estimate_tokens
 from gary.config import Config
-from gary.memory.client import Memory, MemoryClient, MemoryEngineError, session_tag
 from gary.memory.gate import GateResult, RecallGate, gated
-from gary.memory.service import MemoryService
+from gary.memory.hindsight import HindsightProvider
+from gary.memory.provider import (
+    Memory,
+    MemoryProvider,
+    MemoryProviderError,
+    NoteToRemember,
+    PendingSave,
+    RecallRequest,
+    RetainRequest,
+    SaveReceipt,
+    TurnToRemember,
+)
+from gary.strings import t
 from gary.tools.base import Tool, ToolContext, ToolResult
 
 OK, TIMEOUT, DOWN, ERROR = "ok", "timeout", "down", "error"
 SKIPPED = "skipped"  # the recall gate said the message needs no memory
 SAVED, FAILED = "saved", "failed"  # how the last automatic save of a turn ended
 TOOL_START_SECONDS = 90.0  # a tool call may wait for a cold start; automatic recall never does
-WATCH_SECONDS = 900.0  # how long a save is followed while Hindsight extracts its facts
-POLL_SECONDS = 1.5
-OPERATION_DONE = ("completed", "failed", "cancelled", "not_found")
 
 DRAIN_SECONDS = 5.0  # how long an exiting process waits for turns that are being saved
 SEARCH_SECONDS = 90.0  # how long a recall may run in the background for a later turn
 AHEAD_SESSIONS = 200  # sessions whose last search is kept for their next turn
-SNAPSHOT = 100  # a session's newest memories read before a save, to tell the new ones after
-TURN_CONTEXT = "conversation between the user and the AI agent Gary"
 
 RECALL_HEADER = (
     "[Memories from earlier sessions that may be relevant. They are background information, "
@@ -55,13 +62,12 @@ RECALL_HEADER = (
 class SaveState:
     """The automatic saves of one session, for the status line."""
 
-    saving: int = 0  # turns handed to Hindsight whose facts are not extracted yet
+    saving: int = 0  # turns still waiting for a receipt
     last: str = ""  # SAVED or FAILED, for the save that finished last
     finished: float = 0.0  # time.monotonic() when it finished
     saves: int = 0  # saves that have finished, so a client can tell a new one from the last
     # the memories the last finished save made ({id, text, kind, when}), when they were found
     saved: list[dict[str, Any]] = field(default_factory=list)
-    told: set[str] = field(default_factory=set)  # ids already given as saved
 
 
 @dataclass(frozen=True)
@@ -79,23 +85,29 @@ class RecallOutcome:
         return RECALL_HEADER + "\n" + "\n".join(memory.line() for memory in self.memories)
 
 
-def _wording(text: str) -> str:
-    """A fact's words, without the details the engine appends (`` | When: ...``)."""
-    return " ".join(text.split(" | ")[0].lower().split()).rstrip(".")
-
-
 class MemoryManager:
     def __init__(
-        self, config: Config, *, transport: Any = None, gate: RecallGate | None = None
+        self,
+        config: Config,
+        *,
+        transport: httpx2.AsyncBaseTransport | None = None,
+        gate: RecallGate | None = None,
+        provider: MemoryProvider | None = None,
     ) -> None:
         self.settings = config.memory
-        self.service = MemoryService(config)
-        self.client = MemoryClient(self.service.base_url, self.settings.bank, transport=transport)
+        if provider is None:
+            provider = HindsightProvider(config, transport=transport)
+        self.provider = provider
+        # Only Gary Memory has a local service and the client used for browsing and tidying.
+        self.service = provider.service if isinstance(provider, HindsightProvider) else None
+        self.client = provider.client if isinstance(provider, HindsightProvider) else None
         # shared by every bank's manager in a runtime, which also keeps its settings current
+        self._owns_gate = gate is None
         self.gate = gate if gate is not None else RecallGate(self.settings.gate)
         self._retaining: set[asyncio.Task[None]] = set()
         # Per session: the last automatic search (maybe still running), for the next turn to fall
         # back on, and the ids of memories already put into the session.
+        self._searching: set[asyncio.Task[RecallOutcome]] = set()
         self._ahead: dict[str, asyncio.Task[RecallOutcome]] = {}
         self._shown: dict[str, set[str]] = {}
         self._last_retain: asyncio.Task[None] | None = None
@@ -107,17 +119,23 @@ class MemoryManager:
 
     @property
     def available(self) -> bool:
-        return self.settings.enabled and self.service.installed
+        return self.settings.enabled and (self.service is None or self.service.installed)
 
     def start(self) -> None:
-        """Start Hindsight in the background so it is warm when the first recall comes."""
-        self.service.start_in_background()
+        """Warm up the local engine, if there is one."""
+        if self.service is not None:
+            self.service.start_in_background()
 
     async def aclose(self) -> None:
         await self.drain()
-        for task in [*self._retaining, *self._watching]:
+        pending = [*self._retaining, *self._watching, *self._searching]
+        for task in pending:
             task.cancel()
-        await self.client.aclose()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        await self.provider.aclose()
+        if self._owns_gate:
+            await self.gate.aclose()
 
     def save_state(self, session_id: str) -> dict[str, Any]:
         """Whether turns of this session are being saved, and how the last save ended.
@@ -135,75 +153,23 @@ class MemoryManager:
             "saved": list(state.saved),
         }
 
-    def _finish_save(
-        self, session_id: str, outcome: str, saved: list[dict[str, Any]] | None = None
-    ) -> None:
-        state = self._saves.setdefault(session_id, SaveState())
+    def _finish_save(self, session_id: str, receipt: SaveReceipt) -> None:
+        state = self._saves[session_id]
         state.saving = max(state.saving - 1, 0)
-        state.last, state.finished = outcome, time.monotonic()
+        if receipt.outcome == "unknown":
+            return  # stop showing a pending save, without claiming success or failure
+        state.last, state.finished = receipt.outcome, time.monotonic()
         state.saves += 1
-        state.saved = list(saved or [])
-        state.told.update(str(m["id"]) for m in state.saved)
+        state.saved = [memory.wire() for memory in receipt.memories]
         if self.on_saved is not None:
             event = {
                 "bank": self.settings.bank,
-                "outcome": outcome,
+                "outcome": receipt.outcome,
                 "saves": state.saves,
                 "memories": list(state.saved),
             }
             with contextlib.suppress(Exception):  # a listener must never break saving
                 self.on_saved(session_id, event)
-
-    async def _session_ids(self, session_id: str) -> dict[str, str] | None:
-        """The session's newest memories before a save, id to text, or None when they cannot
-        be read."""
-        try:
-            page = await self.client.list_memories(
-                tags=[session_tag(session_id)], limit=SNAPSHOT, wait=5.0
-            )
-        except MemoryEngineError:
-            return None
-        return {str(item.get("id")): str(item.get("text", "")) for item in page.get("items") or []}
-
-    async def _new_memories(
-        self, session_id: str, before: dict[str, str] | None
-    ) -> list[dict[str, Any]]:
-        """What a save that just finished made, as far as it can be told: the session's newest
-        facts that were not there before it, by id and by wording.
-
-        The wording counts because a session is one document that each turn is appended to,
-        and the engine extracts a small document again as a whole: the facts of earlier turns
-        come back with new ids. One it words differently the second time still counts as new.
-        Observations come later from consolidation, so they are left out. Empty when it
-        cannot be told."""
-        if before is None:
-            return []
-        try:
-            page = await self.client.list_memories(
-                tags=[session_tag(session_id)], limit=SNAPSHOT, wait=5.0
-            )
-        except MemoryEngineError:
-            return []
-        told = self._saves.setdefault(session_id, SaveState()).told
-        known = {_wording(text) for text in before.values()}
-        found = []
-        for item in page.get("items") or []:
-            memory_id = str(item.get("id"))
-            kind = item.get("fact_type") or item.get("type")
-            text = str(item.get("text", ""))
-            if memory_id in before or memory_id in told or kind == "observation":
-                continue
-            if _wording(text) in known:
-                continue
-            known.add(_wording(text))
-            memory = Memory(
-                text=text,
-                kind=kind,
-                when=item.get("occurred_start") or item.get("mentioned_at") or item.get("date"),
-                id=memory_id,
-            )
-            found.append(memory.wire())
-        return found
 
     # saving turns ------------------------------------------------------------------------------
 
@@ -212,97 +178,93 @@ class MemoryManager:
     ) -> None:
         """Save a finished turn to memory without making anybody wait for it.
 
-        The same shape Hermes uses: the turn as two messages, appended to one document per
-        session, so Hindsight sees the conversation as a whole and extracts the facts itself.
         ``speaker``: who wrote ``user_text``, when it was not the user.
         """
         if not self.settings.auto_retain or not user_text.strip() or not answer.strip():
             return
         self._saves.setdefault(session_id, SaveState()).saving += 1
         task = asyncio.create_task(
-            self._retain_turn(self._last_retain, session_id, f"{speaker}: {user_text}", answer)
+            self._retain_turn(self._last_retain, session_id, speaker, user_text, answer)
         )
         self._last_retain = task
         self._retaining.add(task)
         task.add_done_callback(self._retaining.discard)
 
     async def _retain_turn(
-        self, previous: asyncio.Task[None] | None, session_id: str, said: str, answer: str
+        self,
+        previous: asyncio.Task[None] | None,
+        session_id: str,
+        speaker: str,
+        user_text: str,
+        answer: str,
     ) -> None:
+        submitting = False
         try:
-            # Turns are appended to one document, so they have to arrive in the order they
-            # happened.
+            # Submit turns in order, without waiting for earlier ones to finish processing.
             if previous is not None and not previous.done():
                 await asyncio.wait({previous})
-            now = datetime.now(UTC).isoformat(timespec="seconds")
-            turn = [
-                {"role": "user", "content": said, "timestamp": now},
-                {"role": "assistant", "content": f"Assistant: {answer}", "timestamp": now},
-            ]
-            if not await self.service.ensure_running(TOOL_START_SECONDS):
-                self._finish_save(session_id, FAILED)
+            turn = TurnToRemember(session_id, speaker, user_text, answer, datetime.now(UTC))
+            if not await self._ready():
+                self._finish_save(session_id, SaveReceipt("failed"))
                 return
-            before = await self._session_ids(session_id)
-            accepted = await self.client.retain(
-                json.dumps(turn, ensure_ascii=False),
-                context=TURN_CONTEXT,
-                tags=[session_tag(session_id)],
-                document_id=session_id,
-                update_mode="append",
-            )
-        except MemoryEngineError:
-            self._finish_save(session_id, FAILED)
+            submitting = True
+            receipt = await self._submit(turn)
+        except (MemoryProviderError, TimeoutError):
+            self._finish_save(session_id, SaveReceipt("failed"))
             return  # memory is a help, never a reason for a turn to fail
         except BaseException:
-            self._finish_save(session_id, FAILED)
+            # Cancellation can lose the reply after the provider accepted a write.
+            # A turn still waiting in Gary's queue definitely never got there.
+            self._finish_save(session_id, SaveReceipt("unknown" if submitting else "failed"))
             raise
-        self._follow(session_id, accepted, before)
+        self._follow(session_id, receipt)
 
-    def _follow(self, session_id: str, accepted: Any, before: dict[str, str] | None) -> None:
-        operation = accepted.get("operation_id") if isinstance(accepted, dict) else None
-        if not operation:
-            self._finish_save(session_id, SAVED)
-            return
-        # Saved once Hindsight has extracted the facts, which is when the count can grow. That
-        # is followed apart from the chain above, so the next turn is not held back by it.
-        watch = asyncio.create_task(self._watch_save(session_id, str(operation), before))
-        self._watching.add(watch)
-        watch.add_done_callback(self._watching.discard)
-
-    async def _watch_save(
-        self, session_id: str, operation: str, before: dict[str, str] | None = None
-    ) -> None:
-        outcome = ""
-        saved: list[dict[str, Any]] = []
-        deadline = time.monotonic() + WATCH_SECONDS
+    async def _submit(self, request: RetainRequest) -> SaveReceipt | PendingSave:
         try:
-            while time.monotonic() < deadline:
-                await asyncio.sleep(POLL_SECONDS)
-                try:
-                    status = (await self.client.operation(operation, wait=5.0)).get("status")
-                except MemoryEngineError as exc:
-                    if "HTTP 404" in str(exc):
-                        status = "not_found"
-                    else:
-                        continue  # a moment without an answer is not a failed save
-                if status in OPERATION_DONE:
-                    outcome = FAILED if status in ("failed", "cancelled") else SAVED
-                    break
-            if outcome == SAVED:
-                saved = await self._new_memories(session_id, before)
-        finally:
-            if outcome:
-                self._finish_save(session_id, outcome, saved)
-            else:  # not known how it ended; stop saying it is being saved
-                state = self._saves.setdefault(session_id, SaveState())
-                state.saving = max(state.saving - 1, 0)
+            return await self.provider.retain(request)
+        except MemoryProviderError as exc:
+            if not exc.may_have_saved:
+                raise
+            return SaveReceipt("unknown")
+        except TimeoutError:
+            return SaveReceipt("unknown")
+
+    def _follow(self, session_id: str, accepted: SaveReceipt | PendingSave) -> None:
+        if isinstance(accepted, SaveReceipt):
+            self._finish_save(session_id, accepted)
+            return
+        receipt = SaveReceipt("unknown")
+
+        async def watch() -> None:
+            nonlocal receipt
+            # Losing touch after submission does not mean the save failed.
+            with contextlib.suppress(MemoryProviderError, TimeoutError):
+                receipt = await accepted.wait()
+                if receipt.outcome == SAVED and accepted.preview is not None:
+                    receipt = SaveReceipt("saved", tuple(await accepted.preview()))
+
+        def finished(task: asyncio.Task[None]) -> None:
+            # Runs even when shutdown cancels the task before it starts.
+            self._watching.discard(task)
+            self._finish_save(session_id, receipt)
+
+        task = asyncio.create_task(watch())
+        self._watching.add(task)
+        task.add_done_callback(finished)
 
     async def drain(self, seconds: float = DRAIN_SECONDS) -> None:
         """Give turns that are being saved a moment to get through, for example at exit."""
         if self._retaining:
             await asyncio.wait(list(self._retaining), timeout=seconds)
 
-    async def _search(self, text: str) -> RecallOutcome:
+    def _request(
+        self, query: str, session_id: str | None, wait: float | None = None
+    ) -> RecallRequest:
+        return RecallRequest(
+            query, session_id, self.settings.recall_budget, self.settings.recall_max_tokens, wait
+        )
+
+    async def _search(self, text: str, session_id: str | None) -> RecallOutcome:
         """One automatic search with no deadline of its own (the caller decides how long to
         wait), apart from a generous cap so a hung engine is let go eventually."""
         started = time.monotonic()
@@ -311,20 +273,13 @@ class MemoryManager:
             return int((time.monotonic() - started) * 1000)
 
         try:
-            memories = await self.client.recall(
-                text,
-                budget=self.settings.recall_budget,
-                max_tokens=self.settings.recall_max_tokens,
-                wait=SEARCH_SECONDS,
-            )
-        except MemoryEngineError as exc:
-            if "Connect" in str(exc):
-                # Not running: get it going for next time, and answer this turn without memory.
-                self.service.start_in_background()
-                return RecallOutcome(DOWN, took())
-            if "Timeout" in str(exc):
-                return RecallOutcome(TIMEOUT, took())
-            return RecallOutcome(ERROR, took())
+            memories = await self.provider.recall(self._request(text, session_id, SEARCH_SECONDS))
+        except MemoryProviderError as exc:
+            if exc.outcome == DOWN:
+                self.start()  # get it going for next time, and answer this turn without memory
+            return RecallOutcome(exc.outcome, took())
+        except TimeoutError:
+            return RecallOutcome(TIMEOUT, took())
         return RecallOutcome(OK, took(), tuple(memories))
 
     def _keep_ahead(self, session_id: str, task: asyncio.Task[RecallOutcome]) -> None:
@@ -389,7 +344,9 @@ class MemoryManager:
         long_wait = first or earlier is None
         ms = self.settings.first_recall_timeout_ms if long_wait else self.settings.recall_timeout_ms
         budget = max(ms, self.settings.recall_timeout_ms) / 1000
-        search = asyncio.create_task(self._search(text))
+        search = asyncio.create_task(self._search(text, session_id))
+        self._searching.add(search)
+        search.add_done_callback(self._searching.discard)
         search.add_done_callback(lambda task: task.cancelled() or task.exception())
         if session_id:
             self._keep_ahead(session_id, search)
@@ -401,7 +358,7 @@ class MemoryManager:
             # Too slow, or not there at all (some systems take seconds to refuse a connection).
             # Starting is a no-op when the engine is already up. The search keeps running for
             # the next turn; this one takes the previous turn's search if that one finished.
-            self.service.start_in_background()
+            self.start()
             if session_id is None:
                 search.cancel()
             if earlier is not None and earlier.done() and not earlier.cancelled():
@@ -417,7 +374,7 @@ class MemoryManager:
     # the model's own access --------------------------------------------------------------------
 
     def prompt_section(self) -> str:
-        return (
+        section = (
             "## Memory\n"
             "You have a long-term memory that lasts across sessions. Memories that look "
             "relevant are added to the user's messages automatically"
@@ -429,49 +386,49 @@ class MemoryManager:
             + "Use memory_retain for things that must not be missed (decisions, preferences, "
             "facts about the user's systems) and memory_recall to look something up, also for "
             "broad questions such as what you know about the user: recall takes seconds, and "
-            "you write the summary yourself. memory_reflect makes a second model write a long "
-            "reasoned answer and takes up to a minute: use it only when the user asks for a "
-            "judgement or analysis across many memories, never just to list what you know."
+            "you write the summary yourself."
         )
+        if self.provider.capabilities.reflect is not None:
+            section += (
+                " memory_reflect makes a second model write a long reasoned answer and takes "
+                "up to a minute: use it only when the user asks for a judgement or analysis "
+                "across many memories, never just to list what you know."
+            )
+        return section
 
-    async def _ready(self) -> str | None:
-        if await self.service.ensure_running(TOOL_START_SECONDS):
-            return None
-        return "The memory service is not running and could not be started. Go on without it."
+    async def _ready(self) -> bool:
+        return self.service is None or await self.service.ensure_running(TOOL_START_SECONDS)
 
     async def _retain(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-        problem = await self._ready()
-        if problem:
-            return ToolResult(problem, is_error=True)
+        if not await self._ready():
+            return ToolResult(t("memory.cannot_start"), is_error=True)
         session_id = ctx.session_id
-        # Tagged with the session like its saved turns, so it counts as made from it, and
-        # followed like them, so a client sees when it lands.
-        before = await self._session_ids(session_id) if session_id else None
         try:
-            accepted = await self.client.retain(
-                args["content"],
-                context=args.get("context"),
-                tags=[session_tag(session_id)] if session_id else None,
+            receipt = await self._submit(
+                NoteToRemember(session_id or None, args["content"], args.get("context"))
             )
-        except MemoryEngineError as exc:
+        except (MemoryProviderError, TimeoutError) as exc:
             return ToolResult(f"Could not save the memory: {exc}", is_error=True)
         if session_id:
             self._saves.setdefault(session_id, SaveState()).saving += 1
-            self._follow(session_id, accepted, before)
-        return ToolResult("Saved. The facts in it are extracted in the background.")
+            self._follow(session_id, receipt)
+        if isinstance(receipt, SaveReceipt) and receipt.outcome != SAVED:
+            return ToolResult(t("memory.unconfirmed"), is_error=True)
+        if self.provider.capabilities.extracts_in_background:
+            return ToolResult(t("memory.extracting"))
+        return ToolResult(
+            t("memory.saved" if isinstance(receipt, SaveReceipt) else "memory.pending")
+        )
 
     async def _recall(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-        problem = await self._ready()
-        if problem:
-            return ToolResult(problem, is_error=True)
+        if not await self._ready():
+            return ToolResult(t("memory.cannot_start"), is_error=True)
         started = time.monotonic()
         try:
-            memories = await self.client.recall(
-                args["query"],
-                budget=self.settings.recall_budget,
-                max_tokens=self.settings.recall_max_tokens,
+            memories = await self.provider.recall(
+                self._request(args["query"], ctx.session_id or None)
             )
-        except MemoryEngineError as exc:
+        except (MemoryProviderError, TimeoutError) as exc:
             return ToolResult(f"Could not search the memory: {exc}", is_error=True)
         output = "\n".join(memory.line() for memory in memories) or "[no memories match]"
         tokens = estimate_tokens([[{"type": "text", "text": output}]]) if memories else 0
@@ -493,12 +450,13 @@ class MemoryManager:
         return ToolResult(output, memory=found)
 
     async def _reflect(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-        problem = await self._ready()
-        if problem:
-            return ToolResult(problem, is_error=True)
+        if not await self._ready():
+            return ToolResult(t("memory.cannot_start"), is_error=True)
+        reflect = self.provider.capabilities.reflect
+        assert reflect is not None
         try:
-            answer = await self.client.reflect(args["query"], budget=self.settings.recall_budget)
-        except MemoryEngineError as exc:
+            answer = await reflect(args["query"], self.settings.recall_budget)
+        except (MemoryProviderError, TimeoutError) as exc:
             return ToolResult(f"Could not reflect on the memory: {exc}", is_error=True)
         return ToolResult(answer or "[the memory has nothing to say about this]")
 
@@ -511,7 +469,7 @@ class MemoryManager:
                 "additionalProperties": False,
             }
 
-        return [
+        tools = [
             Tool(
                 name="memory_retain",
                 description=(
@@ -537,16 +495,20 @@ class MemoryManager:
                 summarize=lambda args: str(args.get("query", "")),
                 read_only=True,
             ),
-            Tool(
-                name="memory_reflect",
-                description=(
-                    "Ask long-term memory a question and get an answer that a second model "
-                    "reasons out from many memories. Slow (up to a minute): only for a "
-                    "judgement or analysis the user asks for. To find out what is known about "
-                    "something, use memory_recall."
-                ),
-                input_schema=schema("query", "The question."),
-                run=self._reflect,
-                summarize=lambda args: str(args.get("query", "")),
-            ),
         ]
+        if self.provider.capabilities.reflect is not None:
+            tools.append(
+                Tool(
+                    name="memory_reflect",
+                    description=(
+                        "Ask long-term memory a question and get an answer that a second model "
+                        "reasons out from many memories. Slow (up to a minute): only for a "
+                        "judgement or analysis the user asks for. To find out what is known about "
+                        "something, use memory_recall."
+                    ),
+                    input_schema=schema("query", "The question."),
+                    run=self._reflect,
+                    summarize=lambda args: str(args.get("query", "")),
+                )
+            )
+        return tools

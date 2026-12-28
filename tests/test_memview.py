@@ -30,6 +30,7 @@ from gary.memory.browse import (
     compact_graph,
 )
 from gary.memory.client import TAG_MATCH, MemoryClient
+from gary.memory.hindsight import HindsightProvider
 from gary.memory.manager import FAILED, SAVED, MemoryManager
 from tests.test_memory import (  # noqa: F401  fixtures
     FAKE,
@@ -598,7 +599,7 @@ async def test_a_save_is_followed_until_the_facts_are_extracted(config, manager,
 async def test_a_save_tells_new_facts_from_old_ones_extracted_again(config):  # noqa: F811
     """The engine extracts a small session document again as a whole on each append, so the
     facts of earlier turns come back with new ids: those are not news."""
-    memory = MemoryManager(config)
+    memory = HindsightProvider(config)
     after = [
         {"id": "n3", "text": "The NAS backup runs at 03:00. | When: now", "fact_type": "world"},
         {"id": "n2", "text": "The icon is navy.", "fact_type": "world"},
@@ -612,7 +613,7 @@ async def test_a_save_tells_new_facts_from_old_ones_extracted_again(config):  # 
     memory.client.list_memories = listed  # type: ignore[method-assign]
     try:
         found = await memory._new_memories("s1", {"old1": "The icon is navy | When: then"})
-        assert [m["id"] for m in found] == ["n3"]
+        assert [m.id for m in found] == ["n3"]
         assert await memory._new_memories("s1", None) == []
     finally:
         await memory.aclose()
@@ -643,6 +644,7 @@ async def test_reading_the_bank_never_writes_or_starts_anything(config, state): 
 
     memory = MemoryManager(config)
     try:
+        assert memory.service is not None and memory.client is not None
         assert await memory.service.ensure_running(30)
         await memory.client.retain("Atlas runs Ubuntu.", tags=["session:s1"])
         before = read_state(state)

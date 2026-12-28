@@ -18,12 +18,15 @@ import argparse
 import asyncio
 import sys
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from gary.config import Config, load_config
 from gary.learning.store import ACTIVE, RETIRED, YOU, Entry, LearningError, LearningStore
 from gary.store import Store
 from gary.strings import t
+
+if TYPE_CHECKING:
+    from gary.memory.client import MemoryClient
 
 
 def _when(timestamp: float | None) -> str:
@@ -130,9 +133,9 @@ def lessons_command(argv: list[str]) -> int:
 
 
 async def _undo(config: Config, learning: LearningStore, agent: str, entry_id: int) -> None:
-    clients: list[Any] = []
+    clients: list[MemoryClient] = []
 
-    def memory(bank: str) -> Any:
+    def memory(bank: str) -> MemoryClient | None:
         if not config.memory.enabled:
             return None
         from gary.memory.client import MemoryClient

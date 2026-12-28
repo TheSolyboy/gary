@@ -10,11 +10,14 @@ view costs nothing but a few GET requests. ``gary serve`` uses the same class fo
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from gary.config import Config
 from gary.memory.client import MemoryClient, MemoryEngineError, session_tag
 from gary.strings import t
+
+if TYPE_CHECKING:
+    from gary.memory.manager import MemoryManager
 
 OFF, NOT_INSTALLED, DOWN, FAILED = "off", "not_installed", "down", "failed"
 KINDS = ("world", "experience", "observation")
@@ -221,12 +224,18 @@ def _entity(item: dict[str, Any]) -> dict[str, Any]:
 
 
 class MemoryBrowser:
-    """Read-only access to the configured bank."""
+    """Browse the configured Hindsight bank, sharing its client when Gary is running."""
 
     def __init__(
-        self, config: Config, *, client: MemoryClient | None = None, transport: Any = None
+        self,
+        config: Config,
+        *,
+        client: MemoryClient | None = None,
+        transport: Any = None,
+        manager: MemoryManager | None = None,
     ) -> None:
         self.config = config
+        self._manager = manager
         self._client = client
         self._transport = transport
         self._owned = False
@@ -238,6 +247,11 @@ class MemoryBrowser:
     def _ready(self) -> MemoryClient:
         if not self.config.memory.enabled:
             raise unavailable(self.config, OFF)
+        if self._manager is not None:
+            # Never open another engine's bank when this provider has no browser.
+            if self._manager.client is None:
+                raise MemoryUnavailable(FAILED, t("memview.unsupported"))
+            return self._manager.client
         if self._client is None:
             from gary.memory.service import MemoryService
 
@@ -427,7 +441,9 @@ class MemoryBrowser:
             self._client = None
 
 
-async def session_state(manager: Any, browser: MemoryBrowser, session_id: str) -> dict[str, Any]:
+async def session_state(
+    manager: MemoryManager | None, browser: MemoryBrowser, session_id: str
+) -> dict[str, Any]:
     """What the status line shows about memory: how many memories this session has made, and
     whether a turn is being saved. ``enabled`` is False when memory is off; then nothing shows."""
     if manager is None:

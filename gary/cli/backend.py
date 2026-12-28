@@ -394,14 +394,11 @@ class LocalBackend:
             if bank not in self._bank_browsers:
                 settings = replace(self.config.memory, bank=bank)
                 self._bank_browsers[bank] = MemoryBrowser(
-                    replace(self.config, memory=settings), client=self.runtime._bank(bank).client
+                    replace(self.config, memory=settings), manager=self.runtime._bank(bank)
                 )
             return self._bank_browsers[bank]
         if self._browser is None:
-            memory = self.runtime.memory
-            self._browser = MemoryBrowser(
-                self.config, client=memory.client if memory is not None else None
-            )
+            self._browser = MemoryBrowser(self.config, manager=self.runtime.memory)
         return self._browser
 
     async def memory_state(self, session_id: str) -> dict[str, Any]:

@@ -458,8 +458,12 @@ def _all_tools() -> dict[str, Tool]:
 
     tools = {tool.name: tool for tool in BUILTIN_TOOLS}
     tools.update({tool.name: tool for tool in (COMPUTER, LEARN, ARTIFACT, SUGGEST)})
-    memory = MemoryManager.__new__(MemoryManager)
-    tools.update({tool.name: tool for tool in MemoryManager.gary_tools(memory)})
+    config = Config(home=Path("/nonexistent-gary-home"))
+    memory = MemoryManager(config)
+    try:
+        tools.update({tool.name: tool for tool in memory.gary_tools()})
+    finally:
+        asyncio.run(memory.aclose())
     writer = SkillWriter.__new__(SkillWriter)
     tools["skill_manage"] = SkillWriter.tool(writer)
     mcp = McpManager.__new__(McpManager)
@@ -471,7 +475,6 @@ def _all_tools() -> dict[str, Tool]:
     }
     mcp._find = lambda name: ("srv", annotated[name]) if name in annotated else "unknown"
     tools.update({tool.name: tool for tool in McpManager.gary_tools(mcp)})
-    config = Config(home=Path("/nonexistent-gary-home"))
     for read_only in (True, False):
         spec = LocalTool(
             name=f"local_{'reader' if read_only else 'writer'}",

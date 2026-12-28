@@ -10,8 +10,9 @@ import socket
 import sys
 import time
 from pathlib import Path
-from unittest.mock import ANY
+from unittest.mock import ANY, AsyncMock
 
+import httpx2
 import pytest
 
 from gary.agent.compression import estimate_tokens
@@ -80,6 +81,7 @@ async def wait_until(check, seconds: float = 15.0) -> bool:
 @pytest.fixture
 async def manager(config: Config):
     memory = MemoryManager(config)
+    assert memory.service is not None
     assert await memory.service.ensure_running(30)
     yield memory
     await memory.aclose()
@@ -236,6 +238,15 @@ async def test_a_hindsight_that_cannot_start_is_reported_not_fatal(config, tmp_p
     assert time.monotonic() - started < 5
 
 
+async def test_an_unreachable_external_engine_never_starts_the_local_one(config, state):
+    # A local command is still configured. The URL takes precedence even when it is down.
+    settings = dataclasses.replace(config.memory, url=f"http://127.0.0.1:{free_port()}/")
+    service = MemoryService(dataclasses.replace(config, memory=settings))
+    assert service.installed and not await service.ensure_running(1)
+    assert not state.exists()
+    assert service.stop() == 0
+
+
 def test_install_creates_the_environment_and_installs_the_package(config, home, monkeypatch):
     from gary.memory import service as service_module
 
@@ -282,6 +293,7 @@ def test_install_creates_the_environment_and_installs_the_package(config, home, 
 
 
 async def test_recall_for_a_turn(manager: MemoryManager):
+    assert manager.client is not None
     await manager.client.retain("Alex foretrekker korte svar på norsk.")
     await manager.client.retain("Backup av serveren går klokka tre om natta.")
 
@@ -294,6 +306,42 @@ async def test_recall_for_a_turn(manager: MemoryManager):
     assert nothing.outcome == OK and nothing.block is None
 
 
+async def test_a_resumed_chat_gets_the_long_wait_on_its_first_search(config):
+    seen = []
+
+    async def reply(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        await asyncio.sleep(0.05)  # longer than the wait for a later turn
+        return httpx2.Response(200, json={"results": [{"id": 7, "text": "Blue."}]})
+
+    settings = dataclasses.replace(
+        config.memory,
+        url="http://h.test/",
+        bank="notes",
+        recall_budget="low",
+        recall_max_tokens=321,
+        recall_timeout_ms=10,
+    )
+    memory = MemoryManager(
+        dataclasses.replace(config, memory=settings), transport=httpx2.MockTransport(reply)
+    )
+    try:
+        # A resumed chat has history, but this manager has no earlier search to fall back on.
+        found = await memory.recall_for_turn("colour", session_id="resumed", first=False)
+        assert found.outcome == OK and found.memories[0].id == "7"
+        [request] = seen
+        assert request.method == "POST"
+        assert str(request.url) == "http://h.test/v1/default/banks/notes/memories/recall"
+        assert json.loads(request.content) == {
+            "query": "colour",
+            "budget": "low",
+            "max_tokens": 321,
+        }
+        assert request.extensions["timeout"]["read"] == 90
+    finally:
+        await memory.aclose()
+
+
 async def test_recall_that_is_too_slow_is_dropped_at_the_deadline(config):
     quick = dataclasses.replace(
         config,
@@ -303,6 +351,7 @@ async def test_recall_that_is_too_slow_is_dropped_at_the_deadline(config):
     )
     memory = MemoryManager(quick)
     try:
+        assert memory.service is not None
         assert await memory.service.ensure_running(30)
         started = time.monotonic()
         late = await memory.recall_for_turn("en treg forespørsel")  # the stand-in sleeps 2 s
@@ -324,6 +373,7 @@ async def test_the_first_message_waits_longer_than_later_ones(config):
     )
     memory = MemoryManager(patient)
     try:
+        assert memory.service is not None and memory.client is not None
         assert await memory.service.ensure_running(30)
         await memory.client.retain("En treg forespørsel om backup av serveren.")
         first = await memory.recall_for_turn("en treg forespørsel", session_id="s1", first=True)
@@ -344,6 +394,7 @@ async def test_a_late_search_falls_back_to_the_previous_one_and_serves_the_next_
     )
     memory = MemoryManager(quick)
     try:
+        assert memory.service is not None and memory.client is not None
         assert await memory.service.ensure_running(30)
         await memory.client.retain("Backup av serveren går klokka tre om natta.")
         await memory.client.retain("Treg disk på NAS-en er byttet.")
@@ -369,6 +420,7 @@ async def test_a_late_search_falls_back_to_the_previous_one_and_serves_the_next_
 
 
 async def test_memories_already_in_the_session_are_not_added_again(manager: MemoryManager):
+    assert manager.client is not None
     await manager.client.retain("Backup av serveren går klokka tre om natta.")
     once = await manager.recall_for_turn("backup av serveren", session_id="s9", first=True)
     again = await manager.recall_for_turn("backup av serveren", session_id="s9", first=False)
@@ -384,6 +436,7 @@ async def test_recall_while_hindsight_is_down_answers_at_once_and_starts_it(conf
         # Linux refuses the connection at once; Windows takes so long that the deadline wins.
         assert down.outcome in (DOWN, TIMEOUT) and time.monotonic() - started < 2.5
         assert down.block is None
+        assert memory.service is not None
         assert await wait_until(memory.service.healthy), "it should be starting in the background"
     finally:
         await memory.aclose()
@@ -430,6 +483,7 @@ async def test_a_turn_never_waits_longer_than_the_deadline_for_memory(config, st
     )
     memory = MemoryManager(quick)
     try:
+        assert memory.service is not None
         assert await memory.service.ensure_running(30)
         provider = FakeProvider([text_turn("Svar uten minne.")])
         agent = make_agent(quick, store, provider)
@@ -570,6 +624,7 @@ async def test_runtime_registers_memory_when_it_is_installed(config):
         assert (
             runtime.agent.memory is runtime.memory and runtime.unattended.memory is runtime.memory
         )
+        assert runtime.memory is not None and runtime.memory.service is not None
         assert await wait_until(runtime.memory.service.healthy)  # warmed up in the background
     finally:
         await runtime.aclose()
@@ -733,6 +788,191 @@ async def test_turns_are_saved_in_the_order_they_happened(config, manager, state
 
     saved = [json.loads(item["content"])[0]["content"] for item in read_state(state)["items"]]
     assert saved == [f"User: spørsmål {index}" for index in range(12)]
+
+
+async def test_only_a_turn_appends_to_the_session_document(config, ctx, state, monkeypatch):
+    memory = MemoryManager(config)
+    ctx.session_id = "s1"
+    retain = next(t for t in memory.gary_tools() if t.name == "memory_retain")
+    assert memory.client is not None
+    close = AsyncMock(wraps=memory.client.aclose)
+    monkeypatch.setattr(memory.client, "aclose", close)
+    try:
+        result = await retain.run({"content": "The cover is blue.", "context": "book"}, ctx)
+        assert not result.is_error
+        memory.retain_turn("s1", "Ready.", "Thanks.", speaker="Editor")
+    finally:
+        await memory.aclose()  # drains the submission, without waiting for extraction
+    close.assert_awaited_once()
+    note, turn = read_state(state)["items"]
+    assert note == {
+        "content": "The cover is blue.",
+        "context": "book",
+        "tags": ["session:s1"],
+        "timestamp": ANY,
+    }
+    assert turn["document_id"] == "s1" and turn["update_mode"] == "append"
+    assert turn["context"] == "conversation between the user and the AI agent Gary"
+    assert json.loads(turn["content"]) == [
+        {"role": "user", "content": "Editor: Ready.", "timestamp": ANY},
+        {"role": "assistant", "content": "Assistant: Thanks.", "timestamp": ANY},
+    ]
+
+
+async def test_save_receipts_and_missing_operations(config, monkeypatch):
+    # Missing operations and incomplete async replies cannot confirm a save.
+    replies = {
+        "now": {"success": True, "async": False},
+        "empty": {},
+        "untracked": {"success": True, "async": True},
+        "rejected": {"success": False},
+    }
+    polls = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "POST":
+            session = json.loads(request.content)["items"][0]["document_id"]
+            return httpx2.Response(200, json=replies.get(session, {"operation_id": session}))
+        if request.url.path.endswith("/memories/list"):
+            return httpx2.Response(200, json={"items": []})
+        operation = request.url.path.rsplit("/", 1)[1]
+        polls.append(operation)
+        return httpx2.Response(404 if operation == "gone" else 200, json={"status": operation})
+
+    memory = MemoryManager(config, transport=httpx2.MockTransport(reply))
+    monkeypatch.setattr(memory.service, "ensure_running", AsyncMock(return_value=True))
+    events = {}
+    memory.on_saved = lambda session, event: events.update({session: event})
+    expected = {
+        "now": "saved",
+        "completed": "saved",
+        "gone": "",
+        "not_found": "",
+        "empty": "",
+        "untracked": "",
+        "rejected": "failed",
+        "failed": "failed",
+        "cancelled": "failed",
+    }
+    try:
+        for session in expected:
+            memory.retain_turn(session, "Question", "Answer")
+        await memory.drain()
+
+        async def done():
+            return all(memory.save_state(session)["saving"] == 0 for session in expected)
+
+        assert await wait_until(done)
+        assert sorted(polls) == sorted(set(expected) - replies.keys())
+        assert set(events) == {session for session, result in expected.items() if result}
+        for session, result in expected.items():
+            state = memory.save_state(session)
+            assert state["last"] == result
+            assert state["saves"] == int(bool(result))
+            if result:
+                assert events[session] == {
+                    "bank": "gary",
+                    "outcome": result,
+                    "saves": 1,
+                    "memories": [],
+                }
+    finally:
+        await memory.aclose()
+
+
+@pytest.mark.parametrize(
+    ("error", "last"),
+    [
+        (httpx2.ConnectTimeout, "failed"),
+        (httpx2.ConnectError, "failed"),
+        (httpx2.PoolTimeout, "failed"),
+        (httpx2.ReadTimeout, ""),
+        (httpx2.ReadError, ""),
+        (httpx2.WriteTimeout, ""),
+        (httpx2.RemoteProtocolError, ""),
+        (None, "failed"),  # an explicit HTTP rejection
+    ],
+)
+async def test_a_lost_reply_is_not_a_rejected_save(config, monkeypatch, error, last):
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET":
+            return httpx2.Response(200, json={"items": []})
+        if error is not None:
+            raise error("connection lost", request=request)
+        return httpx2.Response(403, text="denied")
+
+    memory = MemoryManager(config, transport=httpx2.MockTransport(reply))
+    monkeypatch.setattr(memory.service, "ensure_running", AsyncMock(return_value=True))
+    events = []
+    memory.on_saved = lambda session, event: events.append(event["outcome"])
+    try:
+        memory.retain_turn("s1", "Question", "Answer")
+        await memory.drain()
+        state = memory.save_state("s1")
+        assert state["saving"] == 0 and state["last"] == last
+        assert events == ([last] if last else [])
+    finally:
+        await memory.aclose()
+
+
+@pytest.mark.parametrize("body", [b"<html>Proxy error</html>", b"[]", b'{"results":[null]}'])
+async def test_invalid_memory_reply_does_not_interrupt_the_turn(config, store, monkeypatch, body):
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET":
+            return httpx2.Response(200, json={"items": []})
+        return httpx2.Response(200, content=body)
+
+    memory = MemoryManager(config, transport=httpx2.MockTransport(reply))
+    monkeypatch.setattr(memory.service, "ensure_running", AsyncMock(return_value=True))
+    agent = make_agent(config, store, FakeProvider([text_turn("Here.")]), [])
+    agent.memory = memory
+    session = store.create_session(model=FAKE_MODEL).id
+    try:
+        events = await collect(agent, session, "Where?")
+        assert isinstance(events[-1], TurnDone)
+        assert any(
+            isinstance(event, MemoryRecalled) and event.outcome == "error" for event in events
+        )
+        await memory.drain()
+        state = memory.save_state(session)
+        assert state["saving"] == state["saves"] == 0
+    finally:
+        await memory.aclose()
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+async def test_closing_preserves_a_confirmed_save_even_if_its_preview_is_late(
+    config, monkeypatch, confirmed
+):
+    monkeypatch.setattr("gary.memory.hindsight.POLL_SECONDS", 0)
+    waiting = asyncio.Event()
+    submitted = False
+
+    async def reply(request: httpx2.Request) -> httpx2.Response:
+        nonlocal submitted
+        if request.method == "POST":
+            submitted = True
+            return httpx2.Response(200, json={"operation_id": "one"})
+        if not submitted:
+            return httpx2.Response(200, json={"items": []})
+        if confirmed and request.url.path.endswith("/operations/one"):
+            return httpx2.Response(200, json={"status": "completed"})
+        # Still waiting for the operation, or already fetching the preview.
+        waiting.set()
+        return await asyncio.Future()
+
+    memory = MemoryManager(config, transport=httpx2.MockTransport(reply))
+    monkeypatch.setattr(memory.service, "ensure_running", AsyncMock(return_value=True))
+    events = []
+    memory.on_saved = lambda session, event: events.append(event)
+    try:
+        memory.retain_turn("s1", "Question", "Answer")
+        await asyncio.wait_for(waiting.wait(), 10)
+    finally:
+        await memory.aclose()
+    assert memory.save_state("s1")["saving"] == 0
+    saved = {"bank": "gary", "outcome": "saved", "saves": 1, "memories": []}
+    assert events == ([saved] if confirmed else [])
 
 
 def test_is_engine_on_port():
