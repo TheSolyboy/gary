@@ -17,6 +17,8 @@ export interface Flight {
   kind: FlightKind;
   from: Point;
   fromSize: QuiffSize;
+  /** It leaves the composer's agent picker, whose place stays empty meanwhile. */
+  composer: boolean;
   /** Where it lands, measured again every frame: the transcript can move under it. Null while
    * the place is not laid out yet. */
   to: () => Point | null;

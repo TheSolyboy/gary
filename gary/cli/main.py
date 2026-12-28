@@ -166,6 +166,13 @@ def sessions_command(argv: list[str]) -> int:
     show.add_argument("id")
     for name in ("rm", "pin", "unpin"):
         sub.add_parser(name).add_argument("id")
+    names = sub.add_parser("retitle", help=t("args.retitle"))
+    names.add_argument("--apply", action="store_true", help=t("args.retitle_apply"))
+    names.add_argument("-n", "--limit", type=int, default=0, help=t("args.retitle_limit"))
+    names.add_argument("-m", "--model", help=t("args.retitle_model"))
+    names.add_argument("--pause", type=float, default=0.0, help=t("args.retitle_pause"))
+    names.add_argument("--quiet", action="store_true", help=t("args.retitle_quiet"))
+    names.add_argument("--undo", metavar="FILE", help=t("args.retitle_undo"))
     several = sub.add_parser("orchestrators", help=t("args.orchestrators"))
     several.add_argument("name", nargs="?")
     several.add_argument("--archived", action="store_true", help=t("args.archived"))
@@ -212,6 +219,19 @@ def sessions_command(argv: list[str]) -> int:
                 store.set_pinned(session.id, args.action == "pin")
                 print(t(f"sessions.{args.action}ned", id=session.id))
             return 0
+        if args.action == "retitle":
+            from gary.cli.retitle import retitle
+
+            return retitle(
+                config,
+                store,
+                apply=args.apply,
+                limit=args.limit,
+                undo=args.undo,
+                model=args.model or "",
+                pause=max(0.0, args.pause),
+                quiet=args.quiet,
+            )
         if args.action == "new-orchestrator":
             keys = ("name", "instructions", "session_model", "session_effort", "model", "effort")
             given = {k: getattr(args, k) for k in keys if getattr(args, k) is not None}

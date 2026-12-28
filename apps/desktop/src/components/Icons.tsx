@@ -81,7 +81,7 @@ const PATHS: Record<string, ReactNode> = {
     <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />
   ),
   arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
-  send: <path d="M5 12h13M13 6l6 6-6 6" />,
+  send: <path d="M12 19V5M6 11l6-6 6 6" />,
   check: <path d="M5 12l4 4 10-10" />,
   x: <path d="M6 6l12 12M18 6L6 18" />,
   mic: (

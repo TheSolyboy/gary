@@ -14,6 +14,11 @@ One naming task per chat, at most two questions to the model:
 2. When that failed, or was skipped, once more when the first turn has ended, from the message
    and Gary's answer.
 
+A request that fails goes to the next model of ``routes``: the same model on a subscription
+that is set up (credits on an API account run out while the plan has room), then the chat's own
+model. A chat that still has its first-line title is tried again when the owner writes in it
+(``LATER`` times while Gary runs), and ``gary sessions retitle`` names those that were left.
+
 A request that fails for a passing reason (a timeout, a rate limit, an overloaded or broken
 server, a dropped connection) is tried again, ``ATTEMPTS`` times in all. An answer that is not a
 title (empty, or a reply to the message cut off at ``MAX_TOKENS``) counts as a failure. When no
@@ -34,7 +39,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from gary.config import ConfigError
+from gary.config import Config, ConfigError
 from gary.providers import base as wire
 from gary.store import TITLE_MAX
 
@@ -50,11 +55,14 @@ HEAD = 1500  # characters of a long first message the title model reads from its
 TAIL = 600  # ... and from its end, where a question after a pasted block often is
 ANSWER_HEAD = 1200  # characters of Gary's first answer it reads (second question)
 ANSWER_TAIL = 300
+LATER = 3  # tries on later messages of a chat, while this process runs
 THIN_WORDS = 3  # a message of fewer words than this waits for the answer
 
 # the naming tasks still running: held here, so none is collected halfway (an agent that is
 # rebuilt by a config change must not take its tasks with it)
 running: set[asyncio.Task[Any]] = set()
+# chats tried again on a later message, and how often
+_later: dict[str, int] = {}
 
 SYSTEM = (
     "You name chat sessions. You get the start of a conversation between a person and an AI "
@@ -114,6 +122,35 @@ def wanted(spec: str, session: Any, speaker: str | None) -> bool:
     if getattr(session, "kind", None) is not None or getattr(session, "parent_id", None):
         return False
     return speaker is not None and not speaker.startswith("job:")
+
+
+def routes(config: Config, own: str) -> list[str]:
+    """The models to ask for a title, in order: the titles model, the same model on a
+    subscription, and the chat's own (``own``), which the owner uses anyway. Never another
+    service that bills by the token."""
+    from gary.providers.catalog import SUBSCRIPTION, access
+
+    spec = config.titles.model
+    name, _, model = spec.partition("/")
+    asked = config.providers.get(name)
+    out = [spec]
+    if asked is not None and not asked.base_url:
+        out += [
+            f"{other}/{model}"
+            for other, entry in config.providers.items()
+            if entry.type == asked.type
+            and not entry.base_url
+            and access(config, other) == SUBSCRIPTION
+        ]
+    return list(dict.fromkeys([*out, *([own] if own else [])]))
+
+
+def again(session_id: str) -> bool:
+    """Whether a chat that has no title yet may be tried once more on this message."""
+    if _later.get(session_id, 0) >= LATER:
+        return False
+    _later[session_id] = _later.get(session_id, 0) + 1
+    return True
 
 
 def thin(typed: str) -> bool:
@@ -176,22 +213,51 @@ def _passing(exc: BaseException) -> bool:
     return False
 
 
-def _reason(exc: BaseException) -> str:
-    """A failure in a few words for the log: never the message, never a key."""
+def _reason(exc: BaseException, text: str = "") -> str:
+    """A failure in a few words for the log, with the provider's own words where they help
+    ("credit balance is too low"): never the message (``text``), never a key."""
     if isinstance(exc, TimeoutError):
         return f"no answer in {TIMEOUT:g} s"
     if isinstance(exc, wire.ProviderError):
         if exc.status:
-            return f"HTTP {exc.status}"
+            words = " ".join(str(exc).split())[:300]
+            # a refused sign-in may repeat a part of the key, another error what was sent
+            sent = {line.strip() for line in text.splitlines() if len(line.strip()) >= 8}
+            quoted = any(line[:20] in words for line in sent)
+            if exc.status in (401, 403) or quoted or not words:
+                return f"HTTP {exc.status}"
+            return f"HTTP {exc.status}: {words}"
         return "connection failed" if exc.transient else "provider error"
     if isinstance(exc, ConfigError):
         return f"config: {exc}"
     return type(exc).__name__
 
 
-async def _question(store: Any, providers: Any, spec: str, text: str) -> tuple[str, str]:
-    """One question to the title model, tried again on a passing failure. Returns (title, "")
-    or ("", why not)."""
+async def _question(
+    store: Any, providers: Any, specs: list[str], session_id: str, text: str
+) -> tuple[str, str]:
+    """One question, to the first of ``specs`` that answers. Returns (title, "") or ("", why
+    not). A model that fails while another answers is in the log too: the titles are fine, but
+    something the owner set does not work."""
+    failed: list[str] = []
+    for spec in specs:
+        title, reason, answered = await _one(store, providers, spec, text)
+        if answered:
+            if failed:
+                log.warning(
+                    "session title for %s: %s; asked %s instead",
+                    session_id,
+                    "; ".join(failed),
+                    spec,
+                )
+            return title, reason
+        failed.append(f"{spec} failed, {reason}")
+    return "", "; ".join(failed)
+
+
+async def _one(store: Any, providers: Any, spec: str, text: str) -> tuple[str, str, bool]:
+    """One question to one model, tried again on a passing failure: (title, why not, whether
+    it answered at all)."""
     reason = ""
     wait = 0.0
     for attempt in range(ATTEMPTS):
@@ -205,9 +271,9 @@ async def _question(store: Any, providers: Any, spec: str, text: str) -> tuple[s
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # a timeout, a provider or config error
-            reason = _reason(exc)
+            reason = _reason(exc, text)
             if not _passing(exc) or attempt == ATTEMPTS - 1:
-                return "", reason
+                return "", reason, False
             wait = BACKOFF[min(attempt, len(BACKOFF) - 1)]
             asked = getattr(exc, "retry_after", None)
             if asked is not None and 0 < asked <= RETRY_AFTER_MAX:
@@ -228,12 +294,13 @@ async def _question(store: Any, providers: Any, spec: str, text: str) -> tuple[s
                 )
         if stop == wire.MAX_TOKENS:
             # it wrote on past any title: an answer to the message, or thinking with no title
-            return "", "the answer was not a title (cut off)"
+            return "", "the answer was not a title (cut off)", True
         title = clean(answer)
         if not title:
-            return "", "the answer was empty" if not answer.strip() else "no title in the answer"
-        return title, ""
-    return "", reason or "no answer"
+            empty = not answer.strip()
+            return "", "the answer was empty" if empty else "no title in the answer", True
+        return title, "", True
+    return "", reason or "no answer", False
 
 
 def _untouched(store: Any, session_id: str, auto_title: str) -> bool:
@@ -246,7 +313,7 @@ async def name_session(
     *,
     store: Any,
     providers: Any,
-    spec: str,
+    specs: list[str],
     session_id: str,
     message: str,
     auto_title: str,
@@ -254,15 +321,17 @@ async def name_session(
     answer: Awaitable[str] | None = None,
     skip_first: bool = False,
 ) -> str | None:
-    """Ask ``spec`` for a title and set it, if the session still has ``auto_title`` (the
-    first-line title). ``answer``: Gary's first answer, once the first turn has ended (the
-    second question). ``skip_first``: the message says too little; only the second question
-    is asked. Returns the new title, or None when nothing changed. Never raises (but a
-    cancel)."""
+    """Ask ``specs`` (``routes``) for a title and set it, if the session still has
+    ``auto_title`` (the first-line title). ``answer``: Gary's first answer, once the first turn
+    has ended (the second question). ``skip_first``: the message says too little; only the
+    second question is asked. Returns the new title, or None when nothing changed. Never raises
+    (but a cancel)."""
     title, reason = "", "nothing to name the chat from"
     try:
         if not skip_first:
-            title, reason = await _question(store, providers, spec, conversation(message))
+            title, reason = await _question(
+                store, providers, specs, session_id, conversation(message)
+            )
         if not title and answer is not None:
             try:
                 said = await asyncio.wait_for(answer, timeout=ANSWER_WAIT)
@@ -273,14 +342,15 @@ async def name_session(
             if not _untouched(store, session_id, auto_title):
                 return None  # deleted, or renamed by the owner meanwhile
             if said.strip() or skip_first:
-                title, why = await _question(store, providers, spec, conversation(message, said))
+                title, why = await _question(
+                    store, providers, specs, session_id, conversation(message, said)
+                )
                 reason = why or reason
         if not title:
             log.warning("session title for %s not written: %s", session_id, reason)
             return None
-        if title == auto_title or not _untouched(store, session_id, auto_title):
+        if title == auto_title or not store.replace_title(session_id, auto_title, title):
             return None
-        store.set_title(session_id, title)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # the store, or anything unforeseen: the first line stays

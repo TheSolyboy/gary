@@ -53,6 +53,7 @@ import {
 import { agentOf, useAgents } from "../lib/agents";
 import { setMemoryBank } from "../lib/memoryBank";
 import { draftKey, loadDraft, saveDraft } from "../lib/drafts";
+import { drawnBlocks, useChatWindow } from "../lib/chatWindow";
 import { handOff, openSettings, rememberChat, routeHash, routeOf, takeHandoff, useGary, type Handoff, type Route } from "../lib/context";
 import { followTurn } from "../lib/follow";
 import { ArtifactViewer } from "../components/Artifact";
@@ -194,6 +195,8 @@ export function Chat({
   const feed = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
+  /** How far up the chat is drawn. */
+  const older = useChatWindow(t.items, feed, stick);
   const memoryTimer = useRef<number | undefined>(undefined);
   /** The memory flow's event handler, current on every render (`run` is made once per session). */
   const flowEvent = useRef<(event: WireEvent) => void>(() => {});
@@ -207,7 +210,7 @@ export function Chat({
   /** Quiff in flight from where it stood to under the new message. */
   const [flight, setFlight] = useState<Flight | null>(null);
   /** Set by a send, taken by the render that draws the new message: where the flight starts. */
-  const takeOff = useRef<{ from: Point; fromSize: QuiffSize; kind: FlightKind } | null>(null);
+  const takeOff = useRef<{ from: Point; fromSize: QuiffSize; composer: boolean; kind: FlightKind } | null>(null);
   const flightKey = useRef(0);
   // Quiff's jump to a new message is one of the big animations; without them it fades in there
   const jumping = useBigMotion();
@@ -489,6 +492,7 @@ export function Chat({
     setLink("ok");
     if (!again) {
       setT(emptyTranscript());
+      older.reset(); // the next chat may be here before the empty one is ever drawn
       setSession(null);
       setMemory(null);
       setProcesses([]);
@@ -1022,7 +1026,7 @@ export function Chat({
   const flying = flight !== null || takeOff.current !== null;
   // while it leaves the composer, its place in the picker stays (empty), so the pill does not
   // jump under the crouch; the agent's dot comes when it has landed
-  const leaving = !inComposer && (flight ?? takeOff.current)?.fromSize === "compact";
+  const leaving = !inComposer && Boolean((flight ?? takeOff.current)?.composer);
   // on his own page he stands at the top, by his name: never two on one screen
   const live = inComposer || isMain ? null : (
     <LiveQuiff
@@ -1197,6 +1201,7 @@ export function Chat({
             onScroll={(e) => {
               const el = e.currentTarget;
               stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+              older.onScroll();
             }}
           >
             {!id && (
@@ -1208,7 +1213,12 @@ export function Chat({
                 </p>
               </div>
             )}
-            {session?.forked_from && (
+            {older.hidden > 0 && (
+              <button {...part("button")} className="ab sm feed-earlier" onClick={older.earlier} data-testid="show-earlier">
+                Show earlier messages
+              </button>
+            )}
+            {session?.forked_from && older.hidden === 0 && (
               <div className="row-note fork-note" data-testid="forked-from">
                 <Icon name="fork" small />
                 Forked from{" "}
@@ -1225,7 +1235,7 @@ export function Chat({
                 )}
               </div>
             )}
-            {blocks.map((block) =>
+            {drawnBlocks(blocks, older.hidden).map((block) =>
               block.user !== undefined ? (
                 <UserBubble key={block.key} block={block} sessionId={id} gary={byGary ? garyName : undefined} />
               ) : (
@@ -1234,12 +1244,12 @@ export function Chat({
                   agent={agent}
                   items={block.items}
                   label={answerLabel(
-                    answerModels(t, block.items).model,
+                    answerModels(t, block.all).model,
                     session?.model ?? "",
-                    t.running && block === blocks[blocks.length - 1],
+                    t.running && block.key === lastBlock?.key,
                     modelLabel,
                   )}
-                  by={answerModels(t, block.items).by}
+                  by={answerModels(t, block.all).by}
                   onAnswer={answer}
                   onQuestion={reply}
                   sessionId={id ?? null}
@@ -1247,7 +1257,7 @@ export function Chat({
                   openSession={openSession}
                   openArtifact={(artifactId, version) => setPanel({ id: artifactId, version: version ?? null })}
                   shownArtifact={panel?.id ?? null}
-                  onStep={!t.running && block === blocks[blocks.length - 1] ? sendStep : undefined}
+                  onStep={!t.running && block.key === lastBlock?.key ? sendStep : undefined}
                   stopChild={backgroundApi ? (childId) => void stopChild(childId) : undefined}
                   stopChildren={backgroundApi && !t.running ? () => void stopChildren() : undefined}
                   live={block.key === liveIn ? live : undefined}
@@ -1413,7 +1423,7 @@ export function Chat({
                   onClick={() => void interrupt()}
                   data-testid="stop"
                 >
-                  <Icon name="stop" small />
+                  <Icon name="stop" small className="flush-stop" />
                   Stop
                 </button>
               ) : (
@@ -1425,7 +1435,7 @@ export function Chat({
                   disabled={(!text.trim() && !ready.length) || uploading}
                   data-testid="send"
                 >
-                  <Icon name="send" small />
+                  <Icon name="send" small className="flush-send" />
                   Send
                 </button>
               )}
@@ -1622,17 +1632,18 @@ function FitHint({ text }: { text: string }) {
 function standing(
   root: HTMLElement | null,
   moving: boolean,
-): { from: Point; fromSize: QuiffSize; kind: FlightKind } | null {
+): { from: Point; fromSize: QuiffSize; composer: boolean; kind: FlightKind } | null {
   const el = root?.querySelector<HTMLElement>('[data-testid="turn-quiff"]');
   const canvas = el?.querySelector("canvas");
   if (!el || !canvas) return null;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return null;
-  const size: QuiffSize = el.dataset.place === "composer" ? "compact" : "full";
+  const composer = el.dataset.place === "composer";
   return {
-    from: feetOf(rect, size, quiffBox(size), 2),
-    fromSize: size,
-    kind: !moving ? "fade" : size === "compact" ? "jump" : "hop",
+    from: feetOf(rect, "full", quiffBox("full"), 2),
+    fromSize: "full",
+    composer,
+    kind: !moving ? "fade" : composer ? "jump" : "hop",
   };
 }
 

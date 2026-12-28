@@ -590,6 +590,13 @@ EN: dict[str, str] = {
     "args.model": "provider/model for this session",
     "args.resume": "resume a session (id or part of one), or open an orchestrator by its name",
     "args.orchestrators": "the orchestrators, or the sessions of the one named",
+    "args.retitle": "have a model name the chats that still have their first words as title",
+    "args.retitle_apply": "do it (without this it only counts them)",
+    "args.retitle_limit": "at most this many, the newest first",
+    "args.retitle_model": "provider/model to ask, and no other (else the model for titles)",
+    "args.retitle_pause": "seconds to wait between two chats",
+    "args.retitle_quiet": "say only how many, never a title",
+    "args.retitle_undo": "put the old titles back from the file a run made",
     "args.archived": "the archived ones too",
     "args.new_orchestrator": "make an orchestrator, one for each project",
     "args.instructions": "standing instructions for it and its sessions",
@@ -780,6 +787,20 @@ EN: dict[str, str] = {
     "approval.ask": "Run it? [y/N] ",
     "approval.denied": "Denied.",
     # cli: sessions
+    "retitle.off": (
+        "No model names your chats. Set one under Settings > General > Session titles first."
+    ),
+    "retitle.none": "Every chat has a title of its own.",
+    "retitle.count": (
+        "{count} chats still have their first words as title. A chat you renamed is not among "
+        "them.\nThey would be named by {models}.\nNothing is changed yet. To do it: gary "
+        "sessions retitle --apply"
+    ),
+    "retitle.row": "{id}  {title}",
+    "retitle.stopped": "Stopped: {count} chats in a row got no title. The reason is above.",
+    "retitle.done": "Named {done} of {count} chats. The old titles are in {path}",
+    "retitle.undone": "Put {done} of {count} old titles back. Titles changed since are kept.",
+    "retitle.bad_file": "{path} is not a file that gary sessions retitle made.",
     "sessions.none": "No sessions yet.",
     "sessions.no_hits": 'Nothing matches "{query}".',
     "sessions.untitled": "(untitled)",

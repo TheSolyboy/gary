@@ -811,6 +811,13 @@ class Agent:
                 else:
                     answer.set_result("")
                 self._name_later(session_id, said, auto_title, answer, titles.thin(typed))
+        elif titles.wanted(self.config.titles.model, session, speaker):
+            # no model could name it on its first message: try again, now that he is back in it
+            left = store.unnamed(session)
+            if left is not None and titles.again(session_id):
+                given: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+                given.set_result(left[1])
+                self._name_later(session_id, left[0], session.title, given, True)
 
         work_dir = cwd or (Path(session.cwd) if session.cwd else Path.cwd())
         context = ToolContext(
@@ -1777,11 +1784,12 @@ class Agent:
         """The titles model names the session in the background (gary/agent/titles.py):
         from the message at once, and from the message and ``answer`` (the first answer, once
         the turn has ended) when that failed or the message says too little."""
+        session = self.store.get_session(session_id)
         titles.spawn(
             titles.name_session(
                 store=self.store,
                 providers=self.providers,
-                spec=self.config.titles.model,
+                specs=titles.routes(self.config, session.model if session else ""),
                 session_id=session_id,
                 message=message,
                 auto_title=auto_title,

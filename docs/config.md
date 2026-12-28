@@ -1205,12 +1205,23 @@ Settings > General ("Session titles") and `gary setup` set it. The call never ho
 The model reads the start and the end of the first message (a question after a pasted log is
 seen) and the names of its files. A message that says too little to name (only files, only a
 slash command, a word or two) is named once the first answer is there, from both; so is a chat
-whose first try failed. A request that fails for a passing reason (a timeout of 30 seconds, a
+whose first try failed.
+
+When the model cannot be asked (an API account out of credits, a model that is gone), the same
+model on a subscription you have set up is asked, then the chat's own model; never another service
+that bills by the token. A chat nobody could name is tried again when you write in it. A request that fails for a passing reason (a timeout of 30 seconds, a
 rate limit, an overloaded server, a dropped connection) is tried again, three times in all. When
 no title can be had the first-line title stays, and the daemon's log (the journal) gets one
-line with the reason, never the message. A title is set once: a chat you renamed keeps your
+line with the reason in the provider's words, never the message; it also gets one when another
+model had to step in. A title is set once: a chat you renamed keeps your
 name, and a model title is not changed later. Scheduled jobs, subagents and dreams are never
 named this way. Its tokens count in the month's usage, not in the chat's own.
+
+`gary sessions retitle` counts the chats that still have their first words as title, and changes
+nothing. With `--apply` they are named from their first message and answer (`-n 5` for the five
+newest, `--model` to ask one model and no other, `--pause 5` to go slowly, `--quiet` to print
+numbers only). A chat with any other title, yours or a model's, is not touched. The old titles go to a
+file in `retitled/` in Gary's home, and `--undo FILE` puts them back.
 
 ## Next steps as buttons
 
