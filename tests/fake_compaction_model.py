@@ -108,6 +108,7 @@ def serve(port: int) -> ThreadingHTTPServer:
             messages = request["messages"]
             summary = "handoff summaries" in json.dumps(messages[:1])
             calls: list[dict[str, Any]] = []
+            rule: dict[str, Any] | None = None
             if summary:
                 with lock:
                     state["summaries"] += 1
@@ -174,7 +175,13 @@ def serve(port: int) -> ThreadingHTTPServer:
             self.send_header("Connection", "close")
             self.end_headers()
             usage = {"prompt_tokens": tokens, "completion_tokens": 20}
-            self.send({"choices": [{"delta": {"content": text}}]})
+            # a rule with "pieces" streams its answer in that many, "every" seconds apart
+            count = int((rule or {}).get("pieces") or 1)
+            size = max(1, -(-len(text) // count))
+            for at in range(0, max(1, len(text)), size):
+                if at:
+                    time.sleep(float(rule.get("every") or 0))
+                self.send({"choices": [{"delta": {"content": text[at : at + size]}}]})
             for index, call in enumerate(calls):
                 tool = {
                     "index": index,

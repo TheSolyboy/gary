@@ -1244,6 +1244,22 @@ EN: dict[str, str] = {
         "weather on Yr. Once per thing you do, not for every call, and not when you can answer "
         "straight away.]"
     ),
+    "voice.model_note": (
+        "[The model answering this spoken message is {model}. If the user asks which model you "
+        "are, that is the answer, also when the chat itself is set to another.]"
+    ),
+    "voice.hurry": (
+        "[Gary: the user has been waiting in silence for a while. Answer now with what you have, "
+        "or {hand} and say so. Do not look further.]"
+    ),
+    "voice.too_slow": (
+        "Stopped after {seconds} seconds: the user is waiting in silence. Do not run it again. "
+        "Answer with what you know, or {hand}."
+    ),
+    "voice.time_up": (
+        "Refused: this spoken turn has used its time, and the user is waiting in silence. Answer "
+        "now with what you know and what you could not find out, or {hand}."
+    ),
     "voice.language_note": "[The user spoke {name}. Answer in {name}.]",
     "voice.language_unsure": (
         "[Which language the user spoke could not be told from so few words. Answer in the "
@@ -1257,8 +1273,10 @@ EN: dict[str, str] = {
     "voice.read_only_note": (
         "[In this spoken turn you may only read. Tools that would change a file, a process, a "
         "setting, a memory or anything outside this machine are refused by Gary, and the "
-        "terminal runs read-only with no network. For anything that changes something, or a job "
-        "that needs more than a quick look, call delegate with a clear goal and the context it "
+        "terminal runs read-only with no network. Answer within seconds: when you do not know at "
+        "once where to look, or it is behind a service, a login or the network, hand it over "
+        "straight away instead of searching for how. For anything that changes something, or a "
+        "job that needs more than a quick look, call delegate with a clear goal and the context it "
         "needs: a subagent on the chat's own model does it with every tool, and the person "
         "approves on screen what needs approval. Before you call it, say in one short sentence "
         "that you are handing it over. It works in the background; its report comes later as "
@@ -1275,8 +1293,9 @@ EN: dict[str, str] = {
         "[In this spoken turn you may only read here, and hand work to sessions. For anything "
         "that needs doing, start a session with the sessions tool, or send to one of yours, with "
         "all the agent there needs: it works with every tool, and the person approves on screen "
-        "what needs approval. Before you call it, say in one short sentence that you are handing "
-        "it over. Its answer comes back here later.]"
+        "what needs approval. Answer within seconds: when you do not know at once where to look, "
+        "hand it over straight away instead of searching for how. Before you call it, say in one "
+        "short sentence that you are handing it over. Its answer comes back here later.]"
     ),
     "voice.refused_tool": "{tool} can change something.",
     "voice.refused_approval": "This call is one Gary asks the person about first.",

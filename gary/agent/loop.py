@@ -31,6 +31,7 @@ from gary.agent.compacting import TrackedCompressor
 from gary.agent.compression import CompactionResult, estimate_tokens
 from gary.agent.events import (
     ApprovalNeeded,
+    ClarifyNeeded,
     ContextCompacted,
     Event,
     MemoryRecalled,
@@ -155,6 +156,7 @@ def spoken(
     foreign: bool = False,
     marked: set[int] | frozenset[int] | dict[int, str] = frozenset(),
     main: bool = False,
+    model: str = "",
 ) -> list[dict[str, Any]]:
     """The conversation as the model gets it in a voice turn: the person's message of this turn
     ends with the note that the answer is read aloud (`voice.turn_note`), after the note on what
@@ -172,6 +174,7 @@ def spoken(
     message on. A typed turn has no notes anywhere.
 
     ``main``: the chat is the orchestrator, which hands over with ``sessions``, not ``delegate``.
+    ``model``: what answers, named in the notes.
 
     ``foreign``: the turn runs on another model than the chat's (``[voice] model``). Thinking
     blocks are signed by the model that wrote them, so those of earlier turns are left out of
@@ -184,11 +187,14 @@ def spoken(
             continue
         if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
             continue
-        notes = voice_rules.notes(read_only, _heard_in(marked, index), main=main)
+
+        def noted(position: int) -> list[dict[str, Any]]:
+            heard = _heard_in(marked, position)
+            return voice_rules.notes(read_only, heard, main=main, model=model)
+
+        notes = noted(index)
         earlier = [
-            _with_notes(m, voice_rules.notes(read_only, _heard_in(marked, position), main=main))
-            if position in marked
-            else m
+            _with_notes(m, noted(position)) if position in marked else m
             for position, m in enumerate(messages[:index])
         ]
         if foreign:
@@ -964,6 +970,9 @@ class Agent:
             ProgressWatch(progress.nudge_after, progress.stop_after) if progress.enabled else None
         )
         stopping = False
+        # a spoken turn's clock (gary/agent/voice.py), without the time spent waiting for him
+        spoken_since = time.monotonic()
+        hurried = False
 
         try:
             for _ in range(self.config.max_steps):
@@ -987,6 +996,7 @@ class Agent:
                                         foreign=spec != session.model,
                                         marked=marked,
                                         main=self.limited,
+                                        model=spec,
                                     )
                                     if voice
                                     else messages,
@@ -1168,11 +1178,17 @@ class Agent:
                 outputs: dict[str, ToolResult] = {}
                 try:
                     for batch in self._batches(calls, cut_off):
+                        if voice and time.monotonic() - spoken_since > voice_rules.LIMIT_SECONDS:
+                            context.state["voice_time_up"] = True
                         if len(batch) == 1:
+                            began, asked = time.monotonic(), False
                             async for event in self._run_call(
                                 batch[0], context, results, cut_off, outputs
                             ):
+                                asked = asked or isinstance(event, ApprovalNeeded | ClarifyNeeded)
                                 yield event
+                            if asked:  # he was the one who took his time
+                                spoken_since += time.monotonic() - began
                         else:
                             async for event in self._run_together(batch, context, results, outputs):
                                 yield event
@@ -1202,6 +1218,12 @@ class Agent:
                     extra.append({"type": "text", "text": note})
                     round_meta = {"auto": NO_PROGRESS}
                     stopping = verdict == STOP
+                waited = time.monotonic() - spoken_since
+                if voice and not (hurried or verdict) and waited > voice_rules.HURRY_SECONDS:
+                    hurried = True
+                    note = voice_rules.hurry(main=self.limited)
+                    extra.append({"type": "text", "text": note})
+                    round_meta = {"auto": NO_PROGRESS}
                 append("user", self._in_order(calls, results) + extra, meta=round_meta)
 
                 # Inside a long turn as well: the turn's older rounds go into the summary, its
@@ -1471,6 +1493,8 @@ class Agent:
                 # a command that needs an approval cannot be one that only reads: asking the
                 # person to approve what the kernel would then stop helps nobody
                 refused = voice_rules.refused(t("voice.refused_approval"), main=self.limited)
+            if refused is None and context.state.get("voice_time_up"):
+                refused = voice_rules.time_up(name, main=self.limited)
             if refused is not None:
                 # a read-only spoken turn: never run, never asked about (gary/agent/voice.py)
                 result = ToolResult(refused, True)
@@ -1541,10 +1565,16 @@ class Agent:
                 own = replace(context, emit=emit, call_id=call["id"], approved=approved)
                 task = asyncio.ensure_future(self._call(tool, args, own))
                 getter: asyncio.Future[Event] | None = None
+                limit = voice_rules.call_limit(tool, args, context.state)
                 try:
                     while not task.done():
+                        left = None if limit is None else started + limit - time.monotonic()
+                        if left is not None and left <= 0:
+                            break
                         getter = asyncio.ensure_future(queue.get())
-                        await asyncio.wait({task, getter}, return_when=asyncio.FIRST_COMPLETED)
+                        await asyncio.wait(
+                            {task, getter}, timeout=left, return_when=asyncio.FIRST_COMPLETED
+                        )
                         if getter.done():
                             yield getter.result()
                         else:
@@ -1552,7 +1582,11 @@ class Agent:
                         getter = None
                     while not queue.empty():
                         yield queue.get_nowait()
-                    result = task.result()
+                    if task.done():
+                        result = task.result()
+                    else:  # a spoken turn: cancelled below
+                        slow = voice_rules.too_slow(limit or 0, main=self.limited)
+                        result = ToolResult(slow, True)
                 finally:
                     if getter is not None:
                         getter.cancel()

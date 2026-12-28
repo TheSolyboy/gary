@@ -99,7 +99,7 @@ export function OrchestratorPane({
         data-archived={one.archived ? "true" : undefined}
         onContextMenu={(event) => {
           event.preventDefault();
-          menu.open(one.id, event.clientX, event.clientY);
+          menu.open(one.id, event.clientX, event.clientY, event.currentTarget);
         }}
       >
         <button

@@ -23,7 +23,7 @@ import { FORK_RUNNING, families, forkOffer, keepFolded, readFolded, type Family 
 import { ChatMark } from "./ChatMark";
 import { askGary } from "./Guard";
 import { GaryMark } from "./GaryMark";
-import { letGo } from "./RowMenu";
+import { letGo, movesRow } from "./RowMenu";
 import { Icon } from "./Icons";
 import { part } from "../lib/parts";
 
@@ -31,6 +31,8 @@ interface MenuAt {
   id: string;
   x: number;
   y: number;
+  /** The row it hangs from. */
+  row: Element;
 }
 
 const MENU_W = 170;
@@ -101,6 +103,7 @@ export function SessionPane({
     const close = (event: Event) => {
       if (event instanceof KeyboardEvent && event.key !== "Escape") return;
       if (event.type === "mousedown" && menuRef.current?.contains(event.target as Node)) return;
+      if (event.type === "scroll" && !movesRow(event, menu.row)) return;
       setMenu(null);
     };
     document.addEventListener("mousedown", close);
@@ -140,11 +143,12 @@ export function SessionPane({
     go({ name: "chat", id });
   };
 
-  const openMenu = (id: string, x: number, y: number) => {
+  const openMenu = (id: string, x: number, y: number, row: Element) => {
     setProblem(null);
     setAsking(null);
     setMenu({
       id,
+      row,
       x: Math.max(8, Math.min(x, window.innerWidth - MENU_W - 8)),
       y: Math.max(8, Math.min(y, window.innerHeight - 200)),
     });
@@ -329,7 +333,7 @@ export function SessionPane({
           menus
             ? (event) => {
                 event.preventDefault();
-                openMenu(session.id, event.clientX, event.clientY);
+                openMenu(session.id, event.clientX, event.clientY, event.currentTarget);
               }
             : undefined
         }
@@ -380,7 +384,7 @@ export function SessionPane({
             onClick={(event) => {
               if (menu?.id === session.id) return setMenu(null);
               const box = event.currentTarget.getBoundingClientRect();
-              openMenu(session.id, box.right - MENU_W, box.bottom + 4);
+              openMenu(session.id, box.right - MENU_W, box.bottom + 4, event.currentTarget);
             }}
           >
             <Icon name="more" small />

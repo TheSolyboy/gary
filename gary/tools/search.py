@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,14 +20,22 @@ from gary.tools.base import Tool, ToolContext, ToolResult, in_thread, resolve_pa
 DEFAULT_RESULTS = 100
 MAX_RESULTS = 1000
 MAX_FILE_BYTES = 2_000_000
+SECONDS = 30.0  # a search that takes longer stops, and gives what it has found
+SPOKEN_SECONDS = 6.0  # in a spoken turn, where a person waits in silence
 SKIP_DIRS = frozenset(
     {".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", "target", "dist"}
 )
 
 
 def _ripgrep(
-    pattern: str, root: Path, glob: str | None, names_only: bool, limit: int
-) -> list[str] | None:
+    pattern: str,
+    root: Path,
+    glob: str | None,
+    names_only: bool,
+    limit: int,
+    seconds: float = SECONDS,
+) -> tuple[list[str], bool] | None:
+    """The lines, and whether the time ran out first; None when ripgrep cannot do it."""
     rg = shutil.which("rg")
     if not rg:
         return None
@@ -56,15 +65,22 @@ def _ripgrep(
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=60,
+            timeout=seconds,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+        out, late = proc.stdout, False
+        if proc.returncode not in (0, 1):  # 1 means no matches
+            return None
+    except subprocess.TimeoutExpired as exc:
+        # Never the slower search below instead: it would take many times as long. What was
+        # printed comes as bytes here, and its last line can be cut off.
+        raw = exc.stdout or b""
+        out = raw if isinstance(raw, str) else raw.decode("utf-8", "replace")
+        out, late = out[: out.rfind("\n") + 1], True
+    except OSError:
         return None
-    if proc.returncode not in (0, 1):  # 1 means no matches
-        return None
-    lines = [line.replace("\\", "/") for line in proc.stdout.splitlines() if line]
-    return lines[: limit + 1]
+    lines = [line.replace("\\", "/") for line in out.splitlines() if line]
+    return lines[: limit + 1], late
 
 
 def _walk(root: Path):
@@ -75,12 +91,20 @@ def _walk(root: Path):
 
 
 def _python_search(
-    pattern: str, root: Path, glob: str | None, names_only: bool, limit: int
-) -> list[str]:
+    pattern: str,
+    root: Path,
+    glob: str | None,
+    names_only: bool,
+    limit: int,
+    seconds: float = SECONDS,
+) -> tuple[list[str], bool]:
     results: list[str] = []
+    until = time.monotonic() + seconds
     regex = None if names_only else re.compile(pattern)
     name_glob = glob or (f"*{pattern}*" if names_only and pattern else None)
     for path in _walk(root):
+        if time.monotonic() > until:
+            return results, True
         relative = path.relative_to(root).as_posix()
         if name_glob and not (
             fnmatch.fnmatch(path.name, name_glob) or fnmatch.fnmatch(relative, name_glob)
@@ -98,12 +122,12 @@ def _python_search(
                         if regex.search(line):
                             results.append(f"{relative}:{number}:{line.rstrip()[:300]}")
                             if len(results) > limit:
-                                return results
+                                return results, False
             except (OSError, UnicodeDecodeError):
                 continue
         if len(results) > limit:
             break
-    return results
+    return results, False
 
 
 def search_files(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
@@ -125,17 +149,22 @@ def search_files(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
     if problem := refuse(root, ctx, write=False):
         return ToolResult(problem, is_error=True)
-    lines = _ripgrep(pattern, root, glob, names_only, limit)
-    if lines is None:
-        lines = _python_search(pattern, root, glob, names_only, limit)
+    seconds = SPOKEN_SECONDS if ctx.state.get("voice") else SECONDS
+    found = _ripgrep(pattern, root, glob, names_only, limit, seconds)
+    if found is None:
+        found = _python_search(pattern, root, glob, names_only, limit, seconds)
+    lines, late = found
+    cut = f"[stopped after {seconds:.0f} s, so files are left unsearched: use a narrower path]"
     # never a protected file of Gary's, by name or by content
     lines = [line for line in lines if visible(root / line.split(":", 1)[0], ctx)]
     if not lines:
-        return ToolResult("[no matches]")
+        return ToolResult(f"[no matches so far]\n{cut}" if late else "[no matches]")
     more = len(lines) > limit
     text = "\n".join(sorted(lines[:limit]) if names_only else lines[:limit])
     if more:
         text += f"\n[more than {limit} results; narrow the pattern, path or glob]"
+    if late:
+        return ToolResult(f"{truncate(text)}\n{cut}")
     return ToolResult(truncate(text))
 
 
