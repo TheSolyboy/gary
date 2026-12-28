@@ -398,6 +398,7 @@ final class ChatModel: FileTray {
     func add(_ older: MessagePage) -> Int? {
         guard stored.add(older) else { return nil }
         hasOlder = stored.hasOlder
+        app?.scrollProbe?.note("older: \(older.messages.count) messages from \(older.from)")
         let before = chatBlocks(transcript.items).count
         transcript.prepend(
             Transcript.from(

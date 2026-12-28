@@ -26,7 +26,7 @@ final class ScrollTests: XCTestCase {
             log.lifetime = .keepAlways
             add(log)
         }
-        _ = request("POST", "/v1/_fake", #"{"long": false, "api": 45}"#)
+        _ = request("POST", "/v1/_fake", #"{"long": false, "api": 45, "rate": 0}"#)
     }
 
     @MainActor
@@ -120,15 +120,16 @@ final class ScrollTests: XCTestCase {
     @MainActor
     func testAVeryLongChatOpensWithItsEnd() throws {
         for rounds in [10, 1500] {
-            for api in [44, 45] {
-                _ = request("POST", "/v1/_fake", #"{"long": \#(rounds), "api": \#(api)}"#)
+            // on this machine, and at the 10 Mbit/s of a phone on the move
+            for (api, rate) in [(44, 0), (45, 0), (44, 1_250_000), (45, 1_250_000)] {
+                _ = request("POST", "/v1/_fake", #"{"long": \#(rounds), "api": \#(api), "rate": \#(rate)}"#)
                 let app = launch("s-long")
                 settled(app, "\(rounds) rounds, API \(api)")
                 let (times, read) = opening()
-                print("Test open rounds=\(rounds) api=\(api) \(read) \(times)")
+                print("Test open rounds=\(rounds) api=\(api) rate=\(rate) \(read) \(times)")
                 if rounds == 1500 {
                     XCTAssertEqual(read.contains(" from 0"), api == 44, read)
-                    if api == 45 { try readUp(app) }
+                    if api == 45, rate > 0 { try readUp(app) }
                 }
                 app.terminate()
             }
@@ -139,7 +140,7 @@ final class ScrollTests: XCTestCase {
     private func readUp(_ app: XCUIApplication) throws {
         let start = wait(app, "from here", for: 0) { _ in true }
         var most = 0
-        for n in 1...30 {
+        for n in 1...60 where most <= 60 {
             app.swipeDown(velocity: .fast)
             let seen = wait(app, "long up \(n)", for: 0) { _ in true }
             XCTAssertGreaterThanOrEqual(seen["covered", default: 0], 40, "black on the way up: \(seen)")

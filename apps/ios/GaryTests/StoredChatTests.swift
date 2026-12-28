@@ -12,7 +12,7 @@ import Testing
     private func detail(_ messages: ArraySlice<StoredMessage>, from: Int?) throws -> SessionDetail {
         var out = try JSONDecoder().decode(
             SessionDetail.self,
-            from: Data(#"{"id": "s", "title": "t", "agent": "gary", "model": "m/m", "updated_at": "2026-12-28T10:00:00Z"}"#.utf8))
+            from: Data(#"{"id": "s", "title": "t", "agent": "gary", "model": "m/m", "updated_at": 1798000000}"#.utf8))
         out.messages = Array(messages)
         out.messagesFrom = from
         return out

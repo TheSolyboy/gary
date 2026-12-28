@@ -2371,6 +2371,15 @@ def long_talk(rounds=60):
     out = []
     for n in range(rounds):
         out.append({"role": "user", "content": [text(f"Message {n + 1}: how does it go?")]})
+        if rounds > 100:  # work, as in a chat that has gone on for weeks: calls with long answers
+            for k in range(n % 4):
+                call = f"work-{n}-{k}"
+                out.append(
+                    {"role": "assistant", "content": [tool_use(call, "terminal", "rsync --stats")]}
+                )
+                told = "sent 1,204 bytes  received 88 bytes  total size is 4,221,904\n"
+                found = tool_result(call, told * (4 + (n + k) % 90))
+                out.append({"role": "user", "content": [found]})
         parts = [f"Answer {n + 1}. Short this time."]
         if n % 3 == 1:
             parts = [f"## Answer {n + 1}"] + [
@@ -2411,6 +2420,7 @@ def long_talk(rounds=60):
 # `_fake {"long": true}`: a long chat in s-main, whose turns answer at length (LONG_TURN)
 # or `{"long": 1500}`: that many rounds in s-long
 LONG = {"on": False, "told": 0}
+RATE = {"bytes": 0}
 WIDE_TALK = [
     {"role": "user", "content": [text("Show me the command and the table.")]},
     {
@@ -2774,7 +2784,14 @@ def begins_turn(message):
     return bool(message["role"] == "user" and not auto and typed)
 
 
-def some_messages(sid, last, before=None):
+def shortened(block):
+    """As gary/server/app.py: the start of a long result."""
+    out = block["content"]
+    short = out[:1000] if isinstance(out, str) else out
+    return block if short == out else {**block, "content": short, "cut": True}
+
+
+def some_messages(sid, last, before=None, brief=False):
     """As gary/store.py newest_messages (API 45): the end of a chat, from where a turn begins."""
     every = MESSAGES.get(sid, [])
     end = len(every) if before is None else min(before, len(every))
@@ -2784,6 +2801,16 @@ def some_messages(sid, last, before=None):
     found = every[start:end]
     calls = {b.get("id") for m in found for b in m["content"] if b.get("type") == "tool_use"}
     children = CHILDREN.get(sid, []) if SHOWN_API["level"] >= 36 else []
+    if brief:
+        found = [
+            {
+                **m,
+                "content": [
+                    shortened(b) if b["type"] == "tool_result" else b for b in m["content"]
+                ],
+            }
+            for m in found
+        ]
     return {
         "messages": found,
         "messages_from": start,
@@ -2926,6 +2953,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
         self.end_headers()
+        if RATE["bytes"] and isinstance(data, dict) and "messages" in data:
+            for at in range(0, len(body), 32_768):
+                part = body[at : at + 32_768]
+                self.wfile.write(part)
+                self.wfile.flush()
+                time.sleep(len(part) / RATE["bytes"])
+            return
         self.wfile.write(body)
 
     def body(self):
@@ -3432,6 +3466,8 @@ class Handler(BaseHTTPRequestHandler):
                     # long enough that older messages come in twice on the way up
                     SESSIONS.append(session("s-mid", "Not as long", ago=400))
                     MESSAGES["s-mid"] = long_talk(24)
+            if "rate" in ask:  # bytes a second for a chat's messages, as on a phone's line; 0: all
+                RATE["bytes"] = int(ask["rate"])
             if "told" in ask:  # his sessions report, and he answers in a turn of his own
                 MESSAGES["s-main"] += json.loads(json.dumps(CREW_TALK[-2:]))
                 LONG["told"] += 1
@@ -3640,12 +3676,17 @@ class Handler(BaseHTTPRequestHandler):
                 if query.get("messages"):
                     data["messages"] = MESSAGES.get(found["id"], [])
                     if query.get("last") and SHOWN_API["level"] >= 45:
-                        data |= some_messages(found["id"], int(query["last"]))
+                        data |= some_messages(
+                            found["id"], int(query["last"]), brief=query.get("brief") == "1"
+                        )
                 return self.send_json(data)
             if action == ["messages"] and SHOWN_API["level"] >= 45:
                 return self.send_json(
                     some_messages(
-                        found["id"], int(query.get("last", 60)), int(query.get("before", 0))
+                        found["id"],
+                        int(query.get("last", 60)),
+                        int(query.get("before", 0)),
+                        query.get("brief") == "1",
                     )
                 )
             if action == ["events"]:
