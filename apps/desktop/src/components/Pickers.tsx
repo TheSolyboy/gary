@@ -209,8 +209,10 @@ export function ModelPicker({
         data-testid={testId}
       >
         <i className="cd o" />
-        {label ?? choices?.find((c) => c.value === model)?.label ?? (model || !unset ? modelLabel(model) : unset)}
-        {runs && !compact && <small className="fine">{runs}</small>}
+        <span className="mp-name">
+          {label ?? choices?.find((c) => c.value === model)?.label ?? (model || !unset ? modelLabel(model) : unset)}
+          {runs && !compact && <small className="fine">{runs}</small>}
+        </span>
       </button>
       {open && (
         <Popover anchor={ref} panel={panel} up={up}>
