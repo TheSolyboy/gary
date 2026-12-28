@@ -20,7 +20,7 @@ private func second(_ format: AVAudioFormat) -> [AVAudioPCMBuffer] {
 @Suite("Voice mode's recordings")
 struct VoiceRecorderTests {
     @Test(arguments: [16000.0, 24000, 44100, 48000])
-    func aRecordingKeepsWhatTheMicrophoneHeard(rate: Double) throws {
+    func aRecordingKeepsWhatTheMicrophoneHeard(rate: Double) async throws {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1))
         let recorder = VoiceRecorder()
         recorder.prepare(format: format)
@@ -28,11 +28,6 @@ struct VoiceRecorderTests {
         for _ in 0..<4 { for buffer in second(format) { recorder.write(buffer) } }
         let made = try #require(recorder.finish())
         #expect(made.type == "audio/mp4")
-        // the car's microphone is 24 kHz: left to itself the encoder gave it 31 kbit/s
-        let kbits = Double(made.data.count) * 8 / 4 / 1000
-        #expect(kbits > (rate < 20000 ? 28 : 45), "\(rate): \(kbits) kbit/s")
-        // noise is the hardest sound there is to pack: still well under 16 bits a sample
-        #expect(kbits < 0.6 * rate * 16 / 1000, "\(rate): \(kbits) kbit/s")
         // and it can be read again
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
         try made.data.write(to: url)
@@ -40,6 +35,12 @@ struct VoiceRecorderTests {
         let read = try AVAudioFile(forReading: url)
         #expect(read.fileFormat.sampleRate == rate)
         #expect(abs(Double(read.length) / rate - 4) < 0.2)
+        // the sound's own bits, not the file's size (a short file is a third wrapping). The car's
+        // microphone is 24 kHz: left to itself the encoder gave it 31 kbit/s
+        let track = try #require(try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first)
+        let kbits = Double(try await track.load(.estimatedDataRate)) / 1000
+        #expect(kbits > (rate < 20000 ? 40 : 55), "\(rate): \(kbits) kbit/s")
+        #expect(kbits < 75, "\(rate): \(kbits) kbit/s")
     }
 
     @Test func theAppCarriesTheModelAndTheMicrophoneUsesIt() throws {
