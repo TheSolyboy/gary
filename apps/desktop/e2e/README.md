@@ -132,6 +132,12 @@ GARY_HOME=<throwaway> gary serve --port 7771
 GARY_E2E_GARY_HOME=<throwaway> npm run e2e:orchestrators
 ```
 
+## A long chat
+
+`chat-window.spec.ts` (`npm run e2e:chat-window`) runs against a throwaway daemon and the fake model:
+long chats written into its home by `seed_long_chat.py`, opened at the end, scrolled up, streamed
+into and searched. The head of the file has the rig.
+
 ## The README pictures
 
 `shoot-readme.mjs` takes the README's screenshots against a demo daemon with made-up data
