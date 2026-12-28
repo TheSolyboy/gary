@@ -84,15 +84,15 @@ final class VoiceRecorder: @unchecked Sendable {
             AVSampleRateKey: format.sampleRate,
             AVNumberOfChannelsKey: format.channelCount,
         ]
-        func file(_ settings: [String: Any]) -> AVAudioFile? {
+        func making(_ settings: [String: Any]) -> AVAudioFile? {
             try? AVAudioFile(
                 forWriting: target, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         }
         var made: AVAudioFile?
         if let rate = voiceBitRate(from: format, settings: plain) {
-            made = file(plain.merging([AVEncoderBitRateKey: rate]) { $1 })
+            made = making(plain.merging([AVEncoderBitRateKey: rate]) { $1 })
         }
-        made = made ?? file(plain)
+        made = made ?? making(plain)
         lock.withLock {
             file = made
             url = made == nil ? nil : target
