@@ -1,5 +1,6 @@
 /** The "update available" banner and the Updates card in Settings (desktop app only). */
 
+import type { QuiffState } from "../lib/quiff";
 import { useEffect, useState } from "react";
 import { useUpdates } from "../lib/updates";
 import { ago, bannerVisible, canSelfUpdate, fraction, megabytes, type UpdateState } from "../lib/updater";
@@ -7,6 +8,8 @@ import { SWEEP, pixelSweep } from "../lib/sweep";
 import { Icon, Spinner } from "./Icons";
 import { Quiff } from "./Quiff";
 import { part } from "../lib/parts";
+
+const UPDATE: QuiffState[] = ["waiting", "working", "error"];
 
 function ProgressBar({ state }: { state: UpdateState }) {
   const part = fraction(state.progress);
@@ -58,7 +61,7 @@ export function UpdateBanner() {
       }}
     >
       <div className="upd-head">
-        <Quiff state={failed ? "error" : working ? "working" : "waiting"} size="compact" scale={2} />
+        <Quiff state={failed ? "error" : working ? "working" : "waiting"} size="full" scale={2} states={UPDATE} />
         <div className="upd-text">
           <b>Gary {update.version} is available</b>
           {update.note && <span className="upd-note">{update.note}</span>}

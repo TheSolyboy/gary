@@ -8,7 +8,7 @@ const STILL: QuiffState[] = ["idle"];
 export function GaryMark({ label = "Gary made this session" }: { label?: string }) {
   return (
     <span className="gmark" title={label} data-testid="gary-mark">
-      <Quiff state="idle" size="compact" scale={1} still states={STILL} title={label} />
+      <Quiff state="idle" size="full" scale={1} still states={STILL} title={label} />
     </span>
   );
 }

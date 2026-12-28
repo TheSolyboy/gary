@@ -207,7 +207,7 @@ export function Chat({
   /** Quiff in flight from where it stood to under the new message. */
   const [flight, setFlight] = useState<Flight | null>(null);
   /** Set by a send, taken by the render that draws the new message: where the flight starts. */
-  const takeOff = useRef<{ from: Point; fromSize: QuiffSize; kind: FlightKind } | null>(null);
+  const takeOff = useRef<{ from: Point; fromSize: QuiffSize; composer: boolean; kind: FlightKind } | null>(null);
   const flightKey = useRef(0);
   // Quiff's jump to a new message is one of the big animations; without them it fades in there
   const jumping = useBigMotion();
@@ -1022,7 +1022,7 @@ export function Chat({
   const flying = flight !== null || takeOff.current !== null;
   // while it leaves the composer, its place in the picker stays (empty), so the pill does not
   // jump under the crouch; the agent's dot comes when it has landed
-  const leaving = !inComposer && (flight ?? takeOff.current)?.fromSize === "compact";
+  const leaving = !inComposer && Boolean((flight ?? takeOff.current)?.composer);
   // on his own page he stands at the top, by his name: never two on one screen
   const live = inComposer || isMain ? null : (
     <LiveQuiff
@@ -1413,7 +1413,7 @@ export function Chat({
                   onClick={() => void interrupt()}
                   data-testid="stop"
                 >
-                  <Icon name="stop" small />
+                  <Icon name="stop" small className="flush-stop" />
                   Stop
                 </button>
               ) : (
@@ -1425,7 +1425,7 @@ export function Chat({
                   disabled={(!text.trim() && !ready.length) || uploading}
                   data-testid="send"
                 >
-                  <Icon name="send" small />
+                  <Icon name="send" small className="flush-send" />
                   Send
                 </button>
               )}
@@ -1622,17 +1622,18 @@ function FitHint({ text }: { text: string }) {
 function standing(
   root: HTMLElement | null,
   moving: boolean,
-): { from: Point; fromSize: QuiffSize; kind: FlightKind } | null {
+): { from: Point; fromSize: QuiffSize; composer: boolean; kind: FlightKind } | null {
   const el = root?.querySelector<HTMLElement>('[data-testid="turn-quiff"]');
   const canvas = el?.querySelector("canvas");
   if (!el || !canvas) return null;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return null;
-  const size: QuiffSize = el.dataset.place === "composer" ? "compact" : "full";
+  const composer = el.dataset.place === "composer";
   return {
-    from: feetOf(rect, size, quiffBox(size), 2),
-    fromSize: size,
-    kind: !moving ? "fade" : size === "compact" ? "jump" : "hop",
+    from: feetOf(rect, "full", quiffBox("full"), 2),
+    fromSize: "full",
+    composer,
+    kind: !moving ? "fade" : composer ? "jump" : "hop",
   };
 }
 

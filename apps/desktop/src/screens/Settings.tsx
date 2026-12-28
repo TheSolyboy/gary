@@ -5,6 +5,7 @@
  * here. Settings > Features lists every on/off from lib/features.ts.
  */
 
+import type { QuiffState } from "../lib/quiff";
 import { saveFile } from "../lib/saveFile";
 import {
   Suspense,
@@ -83,6 +84,8 @@ import { playClip } from "../lib/voiceAudio";
 import { ConnectionForm } from "./ConnectionForm";
 import { part } from "../lib/parts";
 import { KEEP_CLIPS_HINT, KEEP_CLIPS_LABEL, hearingModelHint, hearingModelName, keyTerms, keyTermsHint, keyTermsText } from "../lib/voiceHearing";
+
+const IDLE: QuiffState[] = ["idle"];
 
 // The iPhone app's pairing code (and its QR library) only in the app: the web UI has no token.
 // The mode is compared here, not through WEB, so the web build drops the import entirely.
@@ -1624,8 +1627,9 @@ function AgentsSection({
             >
               <Quiff
                 state="idle"
-                size="compact"
+                size="full"
                 scale={2}
+                states={IDLE}
                 still
                 colour={agent.colour}
                 title={agent.name}
@@ -1823,8 +1827,9 @@ function AgentForm({
               >
                 <Quiff
                   state="idle"
-                  size="compact"
+                  size="full"
                   scale={2}
+                  states={IDLE}
                   colour={colour}
                   title="Preview"
                 />
