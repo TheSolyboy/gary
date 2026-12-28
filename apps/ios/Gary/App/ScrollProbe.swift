@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// What the transcript shows, by the app's own measure, for ScrollTests (`-garyDemo scroll-probe`,
 /// a debug build only). A UI test sees a picture now and then and calls an empty list an empty
@@ -17,7 +18,7 @@ final class ScrollProbe {
     private let started = Date()
     private var out: FileHandle?
 
-    private var rows: [String: CGRect] = [:]
+    private var places: [String: Place] = [:]
     private var area = CGRect.zero
     private var newest: String?
     private var last: String?
@@ -52,16 +53,27 @@ final class ScrollProbe {
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.height }.first ?? 0
     }
 
-    func row(_ id: String, _ rect: CGRect?) { rows[id] = rect }
-    /// The scroll view fills the screen, under its bars, the composer and the keyboard: what can be
-    /// read is what its insets leave.
+    /// A row's own view, behind it: where it is, is asked when it is looked for. What SwiftUI tells
+    /// of a row's place can be of a step on the way: older messages laid out, and the chat not yet
+    /// moved by as much (told so once in CI, while the screen showed no such thing).
+    final class Place { weak var view: UIView? }
+
+    func row(_ id: String, _ view: UIView) {
+        let place = Place()
+        place.view = view
+        places[id] = place
+    }
+
+    func gone(_ id: String, _ view: UIView) {
+        if places[id]?.view == nil || places[id]?.view === view { places[id] = nil }
+    }
+
+    /// Where messages can be read on the screen: between the bars, the composer and the keyboard, as
+    /// it is laid out. Not from the scroll view's insets: a short chat has one of its own at the
+    /// top, and iOS may go on telling an old one.
+    func readable(_ rect: CGRect) { area = rect }
+
     func scrolled(_ g: ScrollGeometry) {
-        // a chat shorter than the screen is held at the bottom by an inset at its top, and iOS may go
-        // on telling the one from before the chat came (seen in CI, with the chat drawn as it should
-        // be): then the bars are what is left of the screen
-        let short = g.contentSize.height < g.containerSize.height
-        let top = short ? screen - g.contentInsets.bottom - g.containerSize.height : g.contentInsets.top
-        area = CGRect(x: 0, y: top, width: g.containerSize.width, height: g.containerSize.height)
         geometry =
             "off=\(Int(g.contentOffset.y)) size=\(Int(g.contentSize.height)) shown=\(Int(g.containerSize.height)) "
             + "top=\(Int(g.contentInsets.top)) under=\(Int(g.contentInsets.bottom))"
@@ -79,6 +91,9 @@ final class ScrollProbe {
 
     private func look() {
         guard area.height > 0 else { return }
+        let rows = places.compactMapValues { place in
+            place.view.flatMap { $0.window == nil ? nil : $0.convert($0.bounds, to: nil) }
+        }
         let covered = rows.values.reduce(CGFloat(0)) { sum, rect in
             sum + max(0, min(rect.maxY, area.maxY) - max(rect.minY, area.minY))
         }
@@ -100,7 +115,7 @@ final class ScrollProbe {
         let sent = newest.flatMap { rows[$0] }.map { $0.maxY > area.minY + 8 && $0.minY < area.maxY - 8 } ?? false
         let next =
             "covered=\(Int(share * 100)) blank=\(blank) worst=\(worst) gap=\(gap) sent=\(sent ? 1 : 0) "
-            + "bottom=\(bottom ? 1 : 0) rows=\(rows.count) jumps=\(jumps) \(geometry)"
+            + "bottom=\(bottom ? 1 : 0) rows=\(rows.count) jumps=\(jumps) from=\(Int(area.minY)) to=\(Int(area.maxY)) \(geometry)"
         beats += 1
         guard next != line || beats % 40 == 0 else { return }
         line = next
@@ -115,11 +130,36 @@ struct ProbedRow: ViewModifier {
 
     func body(content: Content) -> some View {
         if let probe {
-            content
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { probe.row(id, $0) }
-                .onDisappear { probe.row(id, nil) }
+            content.background { ProbedPlace(probe: probe, id: id) }
         } else {
             content
         }
     }
+}
+
+/// Nothing to see, as large as the row it stands behind.
+private struct ProbedPlace: UIViewRepresentable {
+    let probe: ScrollProbe
+    let id: String
+
+    final class Standing { var gone: (() -> Void)? }
+
+    func makeCoordinator() -> Standing { Standing() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.gone?()
+        probe.row(id, view)
+        context.coordinator.gone = { [weak probe, weak view, id] in
+            if let view { probe?.gone(id, view) }
+        }
+    }
+
+    static func dismantleUIView(_ view: UIView, coordinator: Standing) { coordinator.gone?() }
 }

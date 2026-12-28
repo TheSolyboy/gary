@@ -120,6 +120,8 @@ final class ScrollTests: XCTestCase {
         let app = launch("s-tools")
         let short = wait(app, "short", for: 5) { $0["covered", default: 0] > 10 && $0["bottom"] == 1 }
         XCTAssertGreaterThan(short["covered", default: 0], 10, "\(short)")
+        // and by the picture itself, whatever the app says of it
+        XCTAssertGreaterThan(drawn(app, short), 10, "nothing is drawn: \(short)")
         XCTAssertFalse(app.buttons["scroll-to-bottom"].exists, "an arrow with nowhere to go")
         app.terminate()
 
@@ -201,6 +203,34 @@ final class ScrollTests: XCTestCase {
             if pair.count == 2, let value = Int(pair[1]) { out[String(pair[0])] = value }
         }
         return out
+    }
+
+    /// How much of the readable part has something drawn on it, in percent of its height, from a
+    /// picture of the screen: what he sees.
+    @MainActor
+    private func drawn(_ app: XCUIApplication, _ seen: [String: Int]) -> Int {
+        let picture = app.screenshot().image
+        guard let image = picture.cgImage, let from = seen["from"], let to = seen["to"], to > from else { return 0 }
+        let wide = Int(picture.size.width)
+        let high = Int(picture.size.height)
+        var pixels = [UInt8](repeating: 0, count: wide * high * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            let page = CGContext(
+                data: bytes.baseAddress, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            page?.draw(image, in: CGRect(x: 0, y: 0, width: wide, height: high))
+        }
+        let rows = max(0, from)..<min(high, to)
+        let inked = rows.filter { y in
+            let ground = (y * wide + 3) * 4
+            return stride(from: 16, to: wide - 16, by: 2).contains { x in
+                let at = (y * wide + x) * 4
+                return (0..<3).reduce(0) { $0 + abs(Int(pixels[at + $1]) - Int(pixels[ground + $1])) } > 90
+            }
+        }
+        let share = inked.count * 100 / max(1, rows.count)
+        print("Test scroll drawn: \(share) % of \(rows)")
+        return share
     }
 
     /// Look for `seconds`, or until `good`; the last look, and each one in the log.

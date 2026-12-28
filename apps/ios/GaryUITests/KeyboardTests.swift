@@ -41,6 +41,7 @@ final class KeyboardTests: XCTestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: 15))
         composer.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        waitUntilUp(app)
         for page in ["sidebar-jobs", "sidebar-settings", "sidebar-skills", "sidebar-home"] {
             app.buttons["sidebar"].tap()
             let row = app.buttons[page].firstMatch
@@ -62,6 +63,7 @@ final class KeyboardTests: XCTestCase {
             // the keyboard up again: the composer must sit right above it
             composer.tap()
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+            waitUntilUp(app)
             assertComposerAboveKeyboard(app, composer)
         }
     }
@@ -85,6 +87,20 @@ final class KeyboardTests: XCTestCase {
         app.launchArguments = ["-garyURL", "http://127.0.0.1:7517", "-garyToken", "ci-fake-token"] + more
         app.launch()
         return app
+    }
+
+    /// The keyboard is all the way up, by the app's clock. One that is still on its way when it is
+    /// told to go says "willShow" once more by itself, with nobody asking for it (measured: 11 of 900
+    /// times in the app itself, and it always went), which is not a keyboard that came back.
+    @MainActor
+    private func waitUntilUp(_ app: XCUIApplication) {
+        let probe = app.descendants(matching: .any).matching(identifier: "keyboard-probe").firstMatch
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            if probe.exists, probe.label.split(separator: " ").last?.hasPrefix("didShow@") == true { return }
+            usleep(200_000)
+        }
+        XCTFail("the keyboard did not come all the way up: \(probe.exists ? probe.label : "no clock")")
     }
 
     /// What the app's keyboard clock says happened from the last `since` up to the `until` after
