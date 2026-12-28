@@ -149,6 +149,16 @@ struct MainShell: View {
             // a swipe right on the chat opens the bar, but where a finger that goes sideways means
             // something else (SideSwipe); not on a pushed page, where it goes back
             .gesture(openSwipe(width))
+            .overlay(alignment: .leading) {
+                // from the edge it opens over everything; only on the chat itself, since on a
+                // pushed page the same swipe goes back
+                if !app.sidebarOpen && app.path.isEmpty {
+                    SideEdge(onBegin: { app.dismissKeyboard() }, onMove: { pull = $0 }, onEnd: { pulled($0, width) })
+                        .frame(width: SideEdge.width)
+                        .padding(.top, 110)
+                        .padding(.bottom, 130)
+                }
+            }
             .simultaneousGesture(closeDrag(width), including: app.sidebarOpen ? .all : .subviews)
             // the keyboard never stays up over the side bar or a pushed page (see dismissKeyboard)
             .onChange(of: app.sidebarOpen) { _, open in
@@ -191,12 +201,13 @@ struct MainShell: View {
             enabled: !app.sidebarOpen && app.path.isEmpty,
             onBegin: { app.dismissKeyboard() },
             onMove: { pull = $0 },
-            onEnd: { end in
-                pull = 0
-                if let end, end.moved > 24, end.moved > width * 0.3 || end.predicted > width * 0.5 {
-                    app.setSidebar(true)
-                }
-            })
+            onEnd: { pulled($0, width) })
+    }
+
+    private func pulled(_ end: (moved: CGFloat, predicted: CGFloat)?, _ width: CGFloat) {
+        pull = 0
+        guard let end, end.moved > 24, end.moved > width * 0.3 || end.predicted > width * 0.5 else { return }
+        app.setSidebar(true)
     }
 
     private func closeDrag(_ width: CGFloat) -> some Gesture {

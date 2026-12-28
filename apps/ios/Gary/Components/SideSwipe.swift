@@ -5,7 +5,7 @@ import UIKit
 /// goes sideways can mean nothing else. It gives way to what is under the finger: code and tables
 /// that scroll sideways (also at their start, where one more swipe back would open the bar), text
 /// that is being selected or has its handles out, and text that is written. From the very edge of
-/// the screen it always opens the bar, as everywhere on an iPhone.
+/// the screen a swipe always opens the bar, as everywhere on an iPhone (`SideEdge`).
 struct SideSwipe: UIGestureRecognizerRepresentable {
     /// The chat shows, and the bar is closed.
     let enabled: Bool
@@ -29,6 +29,13 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
     }
 
     func handleUIGestureRecognizerAction(_ pan: HeldPan, context: Context) {
+        Self.tell(pan, onBegin, onMove, onEnd)
+    }
+
+    static func tell(
+        _ pan: UIPanGestureRecognizer, _ onBegin: () -> Void, _ onMove: (CGFloat) -> Void,
+        _ onEnd: ((moved: CGFloat, predicted: CGFloat)?) -> Void
+    ) {
         let moved = pan.translation(in: pan.view).x
         switch pan.state {
         case .began:
@@ -48,23 +55,15 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
     /// A pan that knows when its finger came down.
     final class HeldPan: UIPanGestureRecognizer {
         private(set) var down: TimeInterval = 0
-        /// And that it came down at the edge of the screen, where the system may hold it back a
-        /// while before it tells.
-        private(set) var atEdge = false
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-            if numberOfTouches == 0, let first = touches.first {
-                down = first.timestamp
-                atEdge = first.location(in: nil).x <= Rule.edge
-            }
+            if numberOfTouches == 0, let first = touches.first { down = first.timestamp }
             super.touchesBegan(touches, with: event)
         }
     }
 
     @MainActor
     final class Rule: NSObject, UIGestureRecognizerDelegate {
-        /// From here to the left edge nothing else is meant.
-        static let edge: CGFloat = 16
         /// A finger that has rested this long is selecting, not swiping.
         static let rest: TimeInterval = 0.3
 
@@ -72,7 +71,7 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
             guard let window = touch.window else { return true }
             let point = touch.location(in: window)
             if Self.handle(near: point, in: window) { return false }
-            return point.x <= Self.edge || !Self.takesSideways(touch.view)
+            return !(touch.view is SideEdge.Strip) && !Self.takesSideways(touch.view)
         }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
@@ -81,16 +80,14 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
             let speed = pan.velocity(in: pan.view)
             let way = move == .zero ? speed : move
             guard way.x > 0, way.x > abs(way.y) * 1.5 else { return false }
-            return pan.atEdge || ProcessInfo.processInfo.systemUptime - pan.down < Self.rest || move.x > 60
+            return ProcessInfo.processInfo.systemUptime - pan.down < Self.rest || move.x > 60
         }
 
-        /// The chat's own scrolling up and down goes on, and so does the way back from the edge,
-        /// which leads nowhere here (on iOS 18 it took the finger all the same). Anything else has
-        /// the finger alone.
+        /// The chat's own scrolling up and down goes on; anything else has the finger alone.
         func gestureRecognizer(
             _ pan: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
         ) -> Bool {
-            other is UIScreenEdgePanGestureRecognizer || (other.view as? UIScrollView)?.panGestureRecognizer === other
+            (other.view as? UIScrollView)?.panGestureRecognizer === other
         }
 
         /// Something from `view` up takes a finger that goes sideways: a scroll view with more to
@@ -126,4 +123,43 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
             return false
         }
     }
+}
+
+/// The left edge of the chat, 16 points of nothing to see over it: a drag from there is the side
+/// bar's, whatever is under it. A view of its own, since the navigation's way back takes a finger at
+/// the edge of what is in it (on iOS 18 also when there is no way back). Only a handle of selected
+/// text that has come out so far is let through.
+struct SideEdge: UIViewRepresentable {
+    static let width: CGFloat = 16
+    let onBegin: () -> Void
+    let onMove: (CGFloat) -> Void
+    let onEnd: ((moved: CGFloat, predicted: CGFloat)?) -> Void
+
+    final class Strip: UIView {
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard bounds.contains(point), let window else { return nil }
+            return SideSwipe.Rule.handle(near: convert(point, to: window), in: window) ? nil : self
+        }
+    }
+
+    @MainActor
+    final class Finger: NSObject {
+        var edge: SideEdge
+        init(_ edge: SideEdge) { self.edge = edge }
+        @objc func moved(_ pan: UIPanGestureRecognizer) {
+            SideSwipe.tell(pan, edge.onBegin, edge.onMove, edge.onEnd)
+        }
+    }
+
+    func makeCoordinator() -> Finger { Finger(self) }
+
+    func makeUIView(context: Context) -> Strip {
+        let strip = Strip()
+        strip.backgroundColor = .clear
+        strip.isAccessibilityElement = false
+        strip.addGestureRecognizer(UIPanGestureRecognizer(target: context.coordinator, action: #selector(Finger.moved)))
+        return strip
+    }
+
+    func updateUIView(_ strip: Strip, context: Context) { context.coordinator.edge = self }
 }
