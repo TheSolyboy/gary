@@ -163,6 +163,17 @@ def title_from_text(text: str) -> str:
     return "\u201c" + cut.rstrip(" ,.;:") + "\u2026\u201d"
 
 
+def _old_title_from_text(text: str) -> str:
+    """The same before 18 December 2026: a long line was cut without quotes. Only to know the
+    titles that were made that way."""
+    line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    line = re.sub(r"\s+", " ", line)
+    if len(line) <= TITLE_MAX:
+        return line
+    cut = line[:TITLE_MAX].rsplit(" ", 1)[0] or line[:TITLE_MAX]
+    return cut.rstrip(" ,.;:") + "..."
+
+
 # The list of its sessions that goes with every message to an orchestrator (``crew_note``). It is
 # for the model only: no client draws it and no search finds it.
 CREW_PREFIX = "[Your sessions] "
@@ -1247,6 +1258,63 @@ class Store:
 
     def set_title(self, session_id: str, title: str) -> None:
         self.conn.execute("UPDATE sessions SET title = ? WHERE id = ?", (title, session_id))
+
+    def replace_title(self, session_id: str, old: str, new: str) -> bool:
+        """Set a title only where ``old`` still stands, in one step: a name the owner gave the
+        chat meanwhile is never written over."""
+        cursor = self.conn.execute(
+            "UPDATE sessions SET title = ? WHERE id = ? AND title = ?", (new, session_id, old)
+        )
+        return cursor.rowcount > 0
+
+    def first_exchange(self, session_id: str) -> tuple[str, str, str] | None:
+        """What the first message of a human in a chat said, the names of its files, and Gary's
+        first answer to it ("" when there is none). None when no human began the chat."""
+        rows = self.conn.execute(
+            "SELECT role, content, speaker, said, meta FROM messages WHERE session_id = ?"
+            " ORDER BY id LIMIT 40",
+            (session_id,),
+        ).fetchall()
+        if not rows or rows[0]["speaker"] is None or rows[0]["speaker"].startswith("job:"):
+            return None
+        names = ", ".join(
+            str(b.get("name"))
+            for b in json.loads(rows[0]["content"])
+            if b.get("type") == "attachment"
+        )
+        answer = ""
+        for row in rows[1:]:
+            if row["speaker"] is not None:
+                break
+            if row["role"] == "assistant":
+                said = [b for b in json.loads(row["content"]) if b.get("type") == "text"]
+                answer = "\n".join(str(b.get("text") or "") for b in said).strip() or answer
+        return str(rows[0]["said"] or ""), names, answer
+
+    def unnamed_chats(self) -> list[tuple[Session, str, str]]:
+        """The chats that still have the title Gary took from their first message: each with
+        that message (and its files' names) and his first answer, newest first. A chat whose
+        title is anything else was named by a model or by the owner, and is not here."""
+        rows = self.conn.execute(
+            f"SELECT * FROM sessions WHERE {HAS_MESSAGES} AND {TOP_LEVEL} AND {AMONG_CHATS}"
+            " ORDER BY updated_at DESC, rowid DESC"
+        ).fetchall()
+        return [(s, *found) for s in map(_session, rows) if (found := self.unnamed(s)) is not None]
+
+    def unnamed(self, session: Session) -> tuple[str, str] | None:
+        """The first message and answer of a chat that still has its first-line title. An
+        orchestrator and the sessions it made are named by others."""
+        among = self.conn.execute(
+            f"SELECT 1 FROM sessions WHERE id = ? AND {AMONG_CHATS}", (session.id,)
+        ).fetchone()
+        found = self.first_exchange(session.id) if session.title and among else None
+        if found is None:
+            return None
+        said, names, answer = found
+        line = said if said.strip() else names
+        if session.title not in (title_from_text(line), _old_title_from_text(line)):
+            return None
+        return "\n".join(part for part in (said, names) if part.strip()), answer
 
     def set_system_prompt(self, session_id: str, prompt: str | None) -> None:
         """``None``: the next turn writes it again."""
