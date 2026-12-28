@@ -27,6 +27,7 @@ export function Quiff({
   onShow,
   onEnd,
   whole = false,
+  headroom = false,
   className,
   title,
   colour,
@@ -49,6 +50,8 @@ export function Quiff({
   /** Each pixel of the figure a whole number of screen pixels, also on a screen at 125 %: `scale`
    * becomes the nearest size that is. */
   whole?: boolean;
+  /** What a state draws above his head (a laptop, a z) takes no room in the layout. */
+  headroom?: boolean;
   className?: string;
   title?: string;
 }) {
@@ -137,7 +140,7 @@ export function Quiff({
     <canvas
       ref={canvas}
       className={`quiff${className ? ` ${className}` : ""}`}
-      style={{ width: box[2] * drawn, height: box[3] * drawn }}
+      style={{ width: box[2] * drawn, height: box[3] * drawn, marginTop: headroom ? box[1] * drawn : undefined }}
       data-testid="quiff"
       role="img"
       aria-label={title ?? `Gary, ${state}`}

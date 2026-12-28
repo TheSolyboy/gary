@@ -1628,7 +1628,8 @@ function AgentsSection({
               <Quiff
                 state="idle"
                 size="full"
-                scale={2}
+                scale={1.5}
+                whole
                 states={IDLE}
                 still
                 colour={agent.colour}
@@ -1828,7 +1829,8 @@ function AgentForm({
                 <Quiff
                   state="idle"
                   size="full"
-                  scale={2}
+                  scale={1.5}
+                  whole
                   states={IDLE}
                   colour={colour}
                   title="Preview"

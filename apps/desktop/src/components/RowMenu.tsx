@@ -16,6 +16,12 @@ export interface RowMenuState {
   close: () => void;
 }
 
+/** A row clicked with the mouse or a finger gives up the focus: the next Shift or arrow key would
+ * otherwise draw the keyboard's ring on it. A row opened with Enter or Space keeps it. */
+export function letGo(event: { detail: number; currentTarget: HTMLElement }): void {
+  if (event.detail > 0) event.currentTarget.blur();
+}
+
 export function useRowMenu(height = 200): RowMenuState {
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   return {
