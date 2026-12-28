@@ -502,14 +502,14 @@ public struct Models: Decodable, Sendable, Equatable {
         if let index = providers.firstIndex(where: { $0.name == owner }) {
             out[index].specs.insert(selection, at: 0)
         } else {
-            out.insert(ModelSection(title: providerLabel(owner, access: nil), specs: [selection]), at: 0)
+            out.insert(ModelSection(title: GaryKit.providerLabel(owner, access: nil), specs: [selection]), at: 0)
         }
         return out
     }
 
     /// Who runs a "provider/model" and how that is paid for: "Claude · Subscription". Only the
     /// provider's name when Gary has not said how.
-    public func providerLabel(of spec: String) -> String {
+    public func runsOn(_ spec: String) -> String {
         let owner = providerName(of: spec)
         return GaryKit.providerLabel(owner, access: providers.first { $0.name == owner }?.access)
     }

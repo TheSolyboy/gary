@@ -765,7 +765,7 @@ CLAUDE_CONFIG = (
     base.CONFIG.replace(
         'model = "fake/fake-1"\n[providers.fake]\ntype = "fake"\n',
         'model = "claude/claude-opus-5-5"\n[providers.claude]\ntype = "fake"\nmodels = '
-        + json.dumps(REAL_MODELS["providers"][0]["models"])
+        + json.dumps(REAL_MODELS["providers"][1]["models"])
         + "\n",
     )
     # the fake's agents and MCP servers: the names its voice sends as key terms (API 31)

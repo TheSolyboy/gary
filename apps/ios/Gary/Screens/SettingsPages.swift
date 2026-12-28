@@ -421,7 +421,7 @@ struct GeneralPage: View {
                         Text("\(index + 1)").font(Typeface.chip).foregroundStyle(Palette.dim)
                         Text(modelLabel(spec)).font(Typeface.callout)
                         Spacer()
-                        Text((app.models ?? Models()).providerLabel(of: spec))
+                        Text((app.models ?? Models()).runsOn(spec))
                             .font(Typeface.small).foregroundStyle(Palette.dim).lineLimit(1)
                     }
                 }

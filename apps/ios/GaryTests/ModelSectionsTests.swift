@@ -17,9 +17,9 @@ struct ModelSectionsTests {
     }
 
     @Test func theChosenModelNamesItsProvider() {
-        #expect(models.providerLabel(of: "claude/claude-sonnet-5-6") == "Claude · Subscription")
-        #expect(models.providerLabel(of: "anthropic/claude-sonnet-5-6") == "Anthropic · API key")
-        #expect(models.providerLabel(of: "local/org/small") == "Local · No API key")
+        #expect(models.runsOn("claude/claude-sonnet-5-6") == "Claude · Subscription")
+        #expect(models.runsOn("anthropic/claude-sonnet-5-6") == "Anthropic · API key")
+        #expect(models.runsOn("local/org/small") == "Local · No API key")
     }
 
     @Test func aModelTakenOffTheListIsStillThere() {
