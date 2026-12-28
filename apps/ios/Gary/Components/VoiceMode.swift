@@ -305,6 +305,8 @@ final class VoiceEngine {
         return [
             "out": .string(now.outputs.map(\.portType.rawValue).joined(separator: ",")),
             "in": .string(now.inputs.map(\.portType.rawValue).joined(separator: ",")),
+            // what else could listen: the car's microphone or the iPhone's own
+            "could": .string((session.availableInputs ?? []).map(\.portType.rawValue).joined(separator: ",")),
             "processing": .bool(processing ?? false),
             "mode": .string(session.mode.rawValue),
             "rate": .number(session.sampleRate),

@@ -940,6 +940,26 @@ struct VoiceDriverTests {
         #expect(r.chat.sent.count == 1)
     }
 
+    @Test func whatHeMarksByHandGoesAlsoWhenTheNoiseHidesHisVoice() async {
+        let r = await rig()
+        r.mic.sure = 0.1
+        r.driver.hold()
+        r.hear(-40, for: 1500)
+        #expect(r.driver.state.phase == .hearing)
+        r.driver.release()
+        await r.driver.settled()
+        #expect(r.chat.sent == ["What is in the backup folder?"])
+        // a slip of the finger does not
+        let slip = await rig()
+        slip.mic.sure = 0.1
+        slip.driver.hold()
+        slip.hear(-40, for: 400)
+        slip.driver.release()
+        await slip.driver.settled()
+        #expect(slip.chat.transcribed.isEmpty)
+        #expect(slip.driver.state.phase == .listening)
+    }
+
     @Test func eachFailureIsAStateHeCanRead() async {
         let refused = await rig(micError: VoiceMicError(.micRefused))
         #expect(refused.driver.state.failure == VoiceFailure(kind: .micRefused, message: VoiceWords.micRefused))

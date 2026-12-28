@@ -150,6 +150,9 @@ public struct VoicePause: Sendable {
     public static let standard = VoicePause()
 }
 
+/// A recording he starts and ends by hand is sent when it is this long, whatever was heard in it.
+public let voiceByHandMs = 1000.0
+
 /// Words a sentence does not end with, in Norwegian and English.
 private let voiceLeadsOn: Set<String> = [
     "og", "men", "eller", "at", "som", "om", "hvis", "fordi", "så", "for", "til", "med", "å", "en", "et",
@@ -217,6 +220,7 @@ public final class VoiceDriver {
     private var overOn = false
     private var lastOver: Double?
     private var heldVoicedMs = 0.0
+    private var heldSince = 0.0
     // the answer being spoken
     private var sentences = Sentences()
     private var waiting: [String] = []
@@ -376,13 +380,16 @@ public final class VoiceDriver {
         // on its way
         if state.phase != .hearing || !(mic?.recording ?? false) { mic?.record() }
         heldVoicedMs = ending.speaking ? ending.voicedMs : 0
+        heldSince = now()
         ending.reset()
         dispatch(.hold)
     }
 
     public func release() {
         guard state.holding else { return }
-        let said = heldVoicedMs >= Ending.standard.leastSpeechMs
+        // he says himself where it begins and ends: a recording of some length goes also when the
+        // noise hides that it is speech (that is when he does it by hand)
+        let said = heldVoicedMs >= Ending.standard.leastSpeechMs || now() - heldSince >= voiceByHandMs
         if !said { mic?.drop() }
         // nothing more was said: the words before it, which wait, go
         let enough = said || heldBack
