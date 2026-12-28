@@ -686,7 +686,7 @@ wrong.
   he says meanwhile is recorded and goes with it as one message, and a clip with no words costs
   nothing. Each message's recording starts 600 ms before its start was noticed (`lead_ms`). The
   browser records 16 kHz mono WAV (32 KB a second); the phone records AAC at the most the encoder
-  takes for its microphone, up to 96 kbit/s (left to itself a car's 24 kHz microphone got 31, which
+  takes for its microphone, up to 64 kbit/s (left to itself a car's 24 kHz microphone got 31, which
   with a fan 5 dB under the voice cost a local Whisper 39% of the words against 30% at 64 kbit/s
   and 30% without compression).
 - **Speech to text is `scribe_v2`** by default: on 24 real recordings of spoken Norwegian from a

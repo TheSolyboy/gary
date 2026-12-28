@@ -90,7 +90,11 @@ final class VoiceRecorder: @unchecked Sendable {
         }
         var made: AVAudioFile?
         if let rate = voiceBitRate(from: format, settings: plain) {
-            made = making(plain.merging([AVEncoderBitRateKey: rate]) { $1 })
+            made = making(
+                plain.merging([
+                    AVEncoderBitRateKey: rate,
+                    AVEncoderBitRateStrategyKey: AVAudioBitRateStrategy_LongTermAverage,
+                ]) { $1 })
         }
         made = made ?? making(plain)
         lock.withLock {
@@ -153,13 +157,13 @@ final class VoiceRecorder: @unchecked Sendable {
 }
 
 /// The bits a second a recording gets: as many as the encoder takes for the microphone's format, up
-/// to 96 000. Left to itself it gives the car's microphone (24 kHz) about 31 000, and with a fan
+/// to 64 000 (what it gives the iPhone's own). Left to itself it gives the car's microphone (24 kHz) about 31 000, and with a fan
 /// behind the voice that costs words.
 func voiceBitRate(from format: AVAudioFormat, settings: [String: Any]) -> Int? {
     guard let coded = AVAudioFormat(settings: settings), let encoder = AVAudioConverter(from: format, to: coded) else {
         return nil
     }
-    return encoder.applicableEncodeBitRates?.map(\.intValue).filter { $0 <= 96_000 }.max()
+    return encoder.applicableEncodeBitRates?.map(\.intValue).filter { $0 <= 64_000 }.max()
 }
 
 /// A buffer of the microphone's sound, copied (the tap reuses its own).
