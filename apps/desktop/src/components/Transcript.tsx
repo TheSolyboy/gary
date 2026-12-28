@@ -183,7 +183,8 @@ export function GaryBlock({
         <Quiff
           state="idle"
           size="full"
-          scale={2}
+          scale={1.5}
+          whole
           still
           states={AVATAR}
           title={agent?.name ?? "Gary"}

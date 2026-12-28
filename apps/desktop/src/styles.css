@@ -478,14 +478,15 @@ a {
 }
 /* the figure at the top of the rail: no frame, the whole width of the button to click on */
 .app-sq.rgary {
-  width: 48px;
+  width: 40px;
   height: 40px;
-  padding: 0;
+  align-content: start;
+  /* from 11.5 to 12 px: on a whole screen pixel at 125 and 150 %, so his pixels stay even */
+  left: 0.5px;
+  /* not centred: 10 px from the top puts his first row on a whole screen pixel at every scale */
+  padding: 10px 0 0;
   background: transparent;
   cursor: pointer;
-}
-.rail.open .app-sq.rgary {
-  margin-left: -4.5px; /* over the icons below */
 }
 .app-sq.orange {
   background: linear-gradient(160deg, var(--o2), var(--o-deep));
@@ -1929,6 +1930,10 @@ button.tr:hover {
 }
 .srow:hover {
   background: rgba(var(--hi-rgb), 0.035);
+}
+/* the keyboard's ring, inside the row: the list scrolls, and cut a ring around the first one */
+.srow:focus-visible {
+  outline-offset: -2px;
 }
 .srow span {
   flex: 1;

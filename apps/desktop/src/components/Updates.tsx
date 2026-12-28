@@ -61,7 +61,7 @@ export function UpdateBanner() {
       }}
     >
       <div className="upd-head">
-        <Quiff state={failed ? "error" : working ? "working" : "waiting"} size="full" scale={2} states={UPDATE} />
+        <Quiff state={failed ? "error" : working ? "working" : "waiting"} size="full" scale={1.5} whole headroom states={UPDATE} />
         <div className="upd-text">
           <b>Gary {update.version} is available</b>
           {update.note && <span className="upd-note">{update.note}</span>}

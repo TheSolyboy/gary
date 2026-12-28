@@ -379,7 +379,7 @@ export function MadePanel({
         className={`srow-w gsrow-w${menu.id === session.id ? " menu" : ""}`}
         onContextMenu={(event) => {
           event.preventDefault();
-          menu.open(session.id, event.clientX, event.clientY);
+          menu.open(session.id, event.clientX, event.clientY, event.currentTarget);
         }}
       >
         {inner}
