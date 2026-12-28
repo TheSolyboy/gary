@@ -40,7 +40,9 @@ final class SideSwipeUITests: XCTestCase {
         XCTAssertFalse(opened(app), "selecting text opened the side bar")
         keep(app, "swipe-selected")
         if opened(app) { close(app) }
-        // on from where it ended: on iOS 27 that is the handle at the end of what is selected
+        // on from where it ended: on iOS 27 that is the handle at the end of what is selected. Before
+        // it nothing is selected, a menu offers to copy all of it, and a swipe is a swipe
+        guard #available(iOS 27, *) else { return }
         let screen = app.coordinate(withNormalizedOffset: .zero)
         let end = CGVector(dx: words.frame.minX + 230, dy: words.frame.minY + 14)
         screen.withOffset(end).press(forDuration: 0.02, thenDragTo: screen.withOffset(CGVector(dx: end.dx + 130, dy: end.dy + 4)))
