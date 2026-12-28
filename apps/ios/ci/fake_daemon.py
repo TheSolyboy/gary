@@ -802,7 +802,7 @@ CONFIG = {
         "stt_models": ["scribe_v2", "scribe_v3"],
         "fast": {"claude": "claude/claude-haiku-5-5"},
         # API 31: this home's names, sent after his key terms (Gary, the agents, the MCP servers)
-        "auto_terms": ["Gary", "Merlin", "codemagic", "laptop"],
+        "auto_terms": ["Gary", "Merlin", "codemagic", "laptop", "Grok", "Claude", "subagent"],
     },
 }
 RESTART_KEYS = {"memory", "mcp_servers", "serve"}
