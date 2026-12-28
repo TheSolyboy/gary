@@ -651,6 +651,27 @@ def test_retitle_names_the_left_ones_only_and_can_be_undone(
     assert after == {**before, kept: "Mine now"}
 
 
+def test_retitle_asks_one_model_only_and_says_numbers_only(
+    config, store, left, monkeypatch, capsys
+):
+    from gary.agent import titles as module
+
+    asked: list[Any] = []
+    real = module.name_session
+
+    async def name_session(**how):
+        asked.append(how["specs"])
+        return await real(**how)
+
+    monkeypatch.setattr(module, "name_session", name_session)
+    how = {"model": "fake/plan", "pause": 0.01, "quiet": True}
+    assert run(config, store, monkeypatch, Titler("Ny tittel"), **how) == 0
+    assert "fake/plan" in capsys.readouterr().out and asked == []
+    assert run(config, store, monkeypatch, Titler("Ny tittel"), apply=True, **how) == 0
+    out = capsys.readouterr().out
+    assert asked == [["fake/plan"]] * 3 and "Named 3 of 3" in out and "Ny tittel" not in out
+
+
 def test_retitle_stops_when_nobody_answers(config, store, monkeypatch):
     for number in range(6):
         chat(store, f"question number {number}")

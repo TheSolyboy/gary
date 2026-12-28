@@ -1219,7 +1219,8 @@ named this way. Its tokens count in the month's usage, not in the chat's own.
 
 `gary sessions retitle` counts the chats that still have their first words as title, and changes
 nothing. With `--apply` they are named from their first message and answer (`-n 5` for the five
-newest). A chat with any other title, yours or a model's, is not touched. The old titles go to a
+newest, `--model` to ask one model and no other, `--pause 5` to go slowly, `--quiet` to print
+numbers only). A chat with any other title, yours or a model's, is not touched. The old titles go to a
 file in `retitled/` in Gary's home, and `--undo FILE` puts them back.
 
 ## Next steps as buttons
