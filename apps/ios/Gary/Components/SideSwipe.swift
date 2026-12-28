@@ -52,13 +52,34 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
         }
     }
 
-    /// A pan that knows when its finger came down.
+    /// A pan that knows how long its finger rested before it went anywhere: by the times of the
+    /// touches themselves, since a busy phone tells of them late.
     final class HeldPan: UIPanGestureRecognizer {
-        private(set) var down: TimeInterval = 0
+        private var down: (at: TimeInterval, point: CGPoint)?
+        private(set) var rested: TimeInterval = 0
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-            if numberOfTouches == 0, let first = touches.first { down = first.timestamp }
+            if down == nil, let first = touches.first {
+                down = (first.timestamp, first.location(in: nil))
+                rested = 0
+            }
             super.touchesBegan(touches, with: event)
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+            if let down, rested == 0, let finger = touches.first {
+                // the first of the moves that came at once
+                let moves = event.coalescedTouches(for: finger) ?? [finger]
+                if let off = moves.first(where: { hypot($0.location(in: nil).x - down.point.x, $0.location(in: nil).y - down.point.y) > 4 }) {
+                    rested = max(0.001, off.timestamp - down.at)
+                }
+            }
+            super.touchesMoved(touches, with: event)
+        }
+
+        override func reset() {
+            super.reset()
+            down = nil
         }
     }
 
@@ -80,7 +101,7 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
             let speed = pan.velocity(in: pan.view)
             let way = move == .zero ? speed : move
             guard way.x > 0, way.x > abs(way.y) * 1.5 else { return false }
-            return ProcessInfo.processInfo.systemUptime - pan.down < Self.rest || move.x > 60
+            return pan.rested < Self.rest
         }
 
         /// The chat's own scrolling up and down goes on; anything else has the finger alone.
