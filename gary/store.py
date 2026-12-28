@@ -186,6 +186,26 @@ def without_crew(content: Any) -> Any:
     return [b for b in content if not str(b.get("text") or "").startswith(CREW_PREFIX)]
 
 
+def _message(row: Any) -> dict[str, Any]:
+    message: dict[str, Any] = {"role": row["role"], "content": json.loads(row["content"])}
+    if row["meta"]:
+        with contextlib.suppress(ValueError):
+            message["meta"] = json.loads(row["meta"])
+    return message
+
+
+def begins_turn(message: dict[str, Any]) -> bool:
+    """A message a turn starts with: words or a file, not results of calls, and not the fix
+    message of a review, which is a part of the turn it reviews."""
+    content = message.get("content")
+    if message.get("role") != "user" or (message.get("meta") or {}).get("auto"):
+        return False
+    if isinstance(content, str):
+        return bool(content)
+    kinds = {b.get("type") for b in content or [] if isinstance(b, dict)}
+    return "tool_result" not in kinds and bool(kinds & {"text", "attachment"})
+
+
 def blocks_to_text(content: list[dict[str, Any]]) -> str:
     """The searchable text of a message: what was said, which tools ran and what they returned."""
     parts: list[str] = []
@@ -1564,14 +1584,35 @@ class Store:
             "SELECT role, content, meta FROM messages WHERE session_id = ? ORDER BY id",
             (session_id,),
         ).fetchall()
-        out = []
-        for r in rows:
-            message: dict[str, Any] = {"role": r["role"], "content": json.loads(r["content"])}
-            if r["meta"]:
-                with contextlib.suppress(ValueError):
-                    message["meta"] = json.loads(r["meta"])
-            out.append(message)
-        return out
+        return [_message(r) for r in rows]
+
+    def newest_messages(
+        self, session_id: str, last: int, before: int | None = None
+    ) -> tuple[list[dict[str, Any]], int]:
+        """The end of a chat, or of what is before message number ``before``: at least ``last``
+        messages (or all there are), oldest first, and the number of the first. It begins where a
+        turn does, so every tool result has its call and an answer is whole."""
+        ids = self.message_ids(session_id)
+        end = len(ids) if before is None else min(before, len(ids))
+        start = max(0, end - last)
+        rows = self._messages(session_id, ids[start:end])
+        while start > 0 and not begins_turn(rows[0]):
+            back = max(0, start - 50)
+            older = self._messages(session_id, ids[back:start])
+            at = next((i for i in reversed(range(len(older))) if begins_turn(older[i])), 0)
+            rows, start = older[at:] + rows, back + at
+        return rows, start
+
+    def _messages(self, session_id: str, ids: list[int]) -> list[dict[str, Any]]:
+        """Those of its messages, which follow each other."""
+        if not ids:
+            return []
+        rows = self.conn.execute(
+            "SELECT role, content, meta FROM messages WHERE session_id = ? AND id BETWEEN ? AND ?"
+            " ORDER BY id",
+            (session_id, ids[0], ids[-1]),
+        ).fetchall()
+        return [_message(r) for r in rows]
 
     def annotate(self, session_id: str, key: str, value: Any, *, append: bool = False) -> None:
         """Note something a client draws after the session's last message (a review card,

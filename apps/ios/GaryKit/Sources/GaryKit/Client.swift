@@ -289,6 +289,17 @@ public final class GaryClient: Sendable {
         try await get("/v1/sessions/\(percentEncode(id))\(messages ? "?messages=1" : "")")
     }
 
+    /// A session with its newest messages: `last` or a few more, long tool results cut (API 45). An
+    /// older Gary does not know of it and sends them all.
+    public func session(_ id: String, last: Int) async throws -> SessionDetail {
+        try await get("/v1/sessions/\(percentEncode(id))?messages=1&last=\(last)&brief=1")
+    }
+
+    /// The messages before number `before`, the same way (API 45).
+    public func messages(_ id: String, before: Int, last: Int) async throws -> MessagePage {
+        try await get("/v1/sessions/\(percentEncode(id))/messages?before=\(before)&last=\(last)&brief=1")
+    }
+
     public func agents() async throws -> [Agent] {
         struct Answer: Decodable { var agents: [Agent] }
         return try await get("/v1/agents", as: Answer.self).agents

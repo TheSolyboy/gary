@@ -9,7 +9,7 @@ final class OrchestratorsUITests: XCTestCase {
         continueAfterFailure = false
         try XCTSkipUnless(
             request("GET", "/v1/health").contains("\"ok\""), "the fake gary serve is not running on 127.0.0.1:7517")
-        fake(#"{"api": 44, "orchestrators": "reset"}"#)
+        fake(#"{"api": 45, "orchestrators": "reset"}"#)
     }
 
     override func tearDownWithError() throws {
@@ -63,6 +63,11 @@ final class OrchestratorsUITests: XCTestCase {
         keep(app, "orchestrator-page")
         app.buttons["back-to-orchestrators"].tap()
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10), "the way back does not lead to the list")
+        // and from the list out, not into the page he came from
+        app.navigationBars["Orchestrators"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["sidebar"].firstMatch.waitForExistence(timeout: 10), "back from the list is not out")
+        XCTAssertFalse(any(app, "gary-page").exists, "back from the list leads into the orchestrator again")
+        XCTAssertFalse(app.buttons["back-to-orchestrators"].exists)
     }
 
     @MainActor

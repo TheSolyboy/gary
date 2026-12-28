@@ -132,17 +132,28 @@ struct ChatScreen: View {
         // next-step buttons under the last answer only, and not while a turn runs
         let stepsIn = chat.transcript.running ? nil : blocks.last?.id
         let newest = blocks.last(where: { $0.user != nil })?.id
-        let start = window.start(of: blocks.count)
+        let start = first(of: blocks)
+        // the chat's own beginning is laid out
+        let whole = start == 0 && !chat.hasOlder
         return ScrollView {
             // not lazy: a lazy stack guesses the heights it has not seen, and the bottom with them
             VStack(alignment: .leading, spacing: CGFloat(spaced(22, .messages, Look.shared.paint.theme))) {
                 if chat.isNew && chat.transcript.items.isEmpty {
                     NewChatHeader(chat: chat)
                 }
-                if start == 0, let origin = chat.session?.forkedFrom {
+                if chat.hasOlder, start == lowest(of: blocks), !blocks.isEmpty {
+                    HStack {
+                        Spacer()
+                        ProgressView().tint(Palette.orange)
+                        Spacer()
+                    }
+                    .accessibilityLabel("Reading older messages")
+                    .accessibilityIdentifier("older-messages")
+                }
+                if whole, let origin = chat.session?.forkedFrom {
                     ForkedFromRow(origin: origin) { id in app.open(session: id) }
                 }
-                if start == 0, chat.isMade {
+                if whole, chat.isMade {
                     MadeNote(
                         maker: app.makerName(chat.session?.summary), agent: chat.agent,
                         page: chat.session?.summary.orchestratorRef?.id)
@@ -216,9 +227,10 @@ struct ChatScreen: View {
         } action: { _, next in
             top = next
         }
-        .onChange(of: Reach(top: top, phase: phase, start: start, follow: follow)) { _, reach in
-            if reach.wantsOlder { older() }
+        .onChange(of: reach(blocks)) { _, reach in
+            if reach.wantsOlder || reach.wantsPage { older() }
         }
+        .onChange(of: follow, initial: true) { _, follow in chat.reading = !follow }
         // followed, at rest, and yet not at the bottom (it grew by itself): there it goes; and what
         // he had scrolled up through is let go of
         .onChange(of: Rest(follow: follow && phase == .idle, bottom: atBottom), initial: true) { _, rest in
@@ -525,8 +537,18 @@ struct ChatScreen: View {
         guard asking == nil else { return }
         asking = Task {
             try? await Task.sleep(for: .milliseconds(50))
-            while wantsOlder {
-                page()
+            while !Task.isCancelled {
+                if wantsOlder {
+                    page()
+                } else if reach(chatBlocks(chat.transcript.items)).wantsPage, let more = await chat.fetchOlder() {
+                    // in one go with the window: what is laid out stays the same, but for an
+                    // answer whose beginning was not here
+                    if !follow { hold.holdForAbove() }
+                    guard let count = chat.add(more) else { break }
+                    window.prepended(count)
+                } else {
+                    break
+                }
                 try? await Task.sleep(for: .milliseconds(350))
             }
             asking = nil
@@ -534,9 +556,24 @@ struct ChatScreen: View {
     }
 
     private var wantsOlder: Bool {
-        let start = window.start(of: chatBlocks(chat.transcript.items).count)
-        return Reach(top: top, phase: phase, start: start, follow: follow).wantsOlder
-            && (hold.short || (!follow && hold.nearTop))
+        reach(chatBlocks(chat.transcript.items)).wantsOlder && (hold.short || (!follow && hold.nearTop))
+    }
+
+    /// The first block that can be laid out. An answer whose beginning is not here yet waits for
+    /// it, so that it does not change where it stands.
+    private func lowest(of blocks: [ChatBlock]) -> Int {
+        chat.hasOlder && blocks.count > 1 && blocks[0].user == nil ? 1 : 0
+    }
+
+    /// The first block that is laid out.
+    private func first(of blocks: [ChatBlock]) -> Int {
+        max(window.start(of: blocks.count), lowest(of: blocks))
+    }
+
+    private func reach(_ blocks: [ChatBlock]) -> Reach {
+        Reach(
+            top: top, phase: phase, above: first(of: blocks) - lowest(of: blocks), follow: follow,
+            hasOlder: chat.hasOlder)
     }
 
     private enum Top { case far, near, short }
@@ -544,12 +581,24 @@ struct ChatScreen: View {
     private struct Reach: Equatable {
         let top: Top
         let phase: ScrollPhase
-        let start: Int
+        /// How many blocks are here and not laid out.
+        let above: Int
         let follow: Bool
+        /// Gary has more.
+        let hasOlder: Bool
 
         /// Not under his finger: what it holds would move.
+        private var free: Bool { phase != .interacting && phase != .tracking }
+
+        /// More of what is here is to be laid out.
         var wantsOlder: Bool {
-            start > 0 && phase != .interacting && phase != .tracking && (top == .short || (top == .near && !follow))
+            above > 0 && free && (top == .short || (top == .near && !follow))
+        }
+
+        /// The next part is to be fetched: he scrolls up and there is not much left, so it is here
+        /// before he is.
+        var wantsPage: Bool {
+            hasOlder && above < TranscriptWindow.page && free && (top == .short || !follow)
         }
     }
 
