@@ -2954,11 +2954,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("content-length", str(len(body)))
         self.end_headers()
         if RATE["bytes"] and isinstance(data, dict) and "messages" in data:
+            began = time.monotonic()  # by the clock: a sleep is longer than it is told
             for at in range(0, len(body), 32_768):
                 part = body[at : at + 32_768]
                 self.wfile.write(part)
                 self.wfile.flush()
-                time.sleep(len(part) / RATE["bytes"])
+                ahead = (at + len(part)) / RATE["bytes"] - (time.monotonic() - began)
+                time.sleep(max(0, ahead))
             return
         self.wfile.write(body)
 

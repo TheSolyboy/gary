@@ -48,9 +48,15 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
     /// A pan that knows when its finger came down.
     final class HeldPan: UIPanGestureRecognizer {
         private(set) var down: TimeInterval = 0
+        /// And that it came down at the edge of the screen, where the system may hold it back a
+        /// while before it tells.
+        private(set) var atEdge = false
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-            if numberOfTouches == 0, let first = touches.first { down = first.timestamp }
+            if numberOfTouches == 0, let first = touches.first {
+                down = first.timestamp
+                atEdge = first.location(in: nil).x <= Rule.edge
+            }
             super.touchesBegan(touches, with: event)
         }
     }
@@ -75,7 +81,7 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
             let speed = pan.velocity(in: pan.view)
             let way = move == .zero ? speed : move
             guard way.x > 0, way.x > abs(way.y) * 1.5 else { return false }
-            return ProcessInfo.processInfo.systemUptime - pan.down < Self.rest || move.x > 60
+            return pan.atEdge || ProcessInfo.processInfo.systemUptime - pan.down < Self.rest || move.x > 60
         }
 
         /// The chat's own scrolling up and down goes on, and so does the way back from the edge,
