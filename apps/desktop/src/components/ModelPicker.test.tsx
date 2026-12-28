@@ -6,7 +6,7 @@ import { providerLabel } from "../lib/strings";
 const models = vi.fn();
 vi.mock("../lib/context", () => ({ useGary: () => ({ client: { models } }) }));
 
-import { ModelPicker, forgetModels } from "./Pickers";
+import { ModelPicker, RunsOn, forgetModels } from "./Pickers";
 
 const ANSWER = {
   providers: [
@@ -50,4 +50,9 @@ describe("who runs a model, and how it is paid for", () => {
     expect(screen.getByTestId("b").textContent).toBe("Sonnet 5.6Claude");
     expect(providerLabel("openai", "something-new")).toBe("OpenAI");
   });
+});
+
+it("is named beside a fallback model too", async () => {
+  render(<RunsOn model="anthropic/claude-sonnet-5-6" />);
+  await waitFor(() => expect(screen.getByText("Anthropic · API key")).toBeTruthy());
 });

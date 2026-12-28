@@ -91,6 +91,12 @@ def call(base: str, method: str, path: str, body: dict | None = None) -> tuple[i
 
 REAL_MODELS = {
     "providers": [
+        # a home with both an API key and the subscription, as his: the same models twice
+        {
+            "name": "anthropic",
+            "access": "key",
+            "models": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
+        },
         {
             "name": "claude",
             "access": "subscription",
@@ -100,7 +106,8 @@ REAL_MODELS = {
                 "claude-sonnet-5-5",
                 "claude-haiku-5-5",
             ],
-        }
+        },
+        {"name": "grok", "access": "subscription", "models": ["grok-4.7", "grok-4.6"]},
     ],
     "efforts": ["low", "medium", "high", "xhigh", "max"],
     "default_effort": "medium",

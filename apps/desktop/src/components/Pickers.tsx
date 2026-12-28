@@ -39,6 +39,26 @@ function loadModels(load: () => Promise<Models>): Promise<Models> {
   return cached;
 }
 
+/** Who runs a "provider/model", and how that is paid for when the daemon has said so. */
+function runsOn(model: string, models: Models | null): string {
+  const owner = model.split("/")[0];
+  return providerLabel(owner, models?.providers?.find((g) => g.name === owner)?.access);
+}
+
+/** The same, beside a model's name outside a picker (the fallback list). */
+export function RunsOn({ model }: { model: string }) {
+  const { client } = useGary();
+  const [models, setModels] = useState<Models | null>(null);
+  useEffect(() => {
+    let gone = false;
+    loadModels(() => client.models()).then((all) => !gone && setModels(all), () => {});
+    return () => {
+      gone = true;
+    };
+  }, [client]);
+  return <small className="fine">{runsOn(model, models)}</small>;
+}
+
 /**
  * A menu drawn in a portal on top of everything, placed by its button. Inside a glass panel a
  * plain absolute menu is trapped in the panel's stacking context (backdrop-filter makes one), so
@@ -160,8 +180,7 @@ export function ModelPicker({
   // the same model can come from two providers, one of them paid for by the answer: a setting
   // says which one it is on
   const chosen = !label && model.includes("/") && !choices?.some((c) => c.value === model);
-  const owner = model.split("/")[0];
-  const runs = chosen ? providerLabel(owner, models?.providers?.find((g) => g.name === owner)?.access) : "";
+  const runs = chosen ? runsOn(model, models) : "";
   useEffect(() => {
     if (!chosen || compact || models) return;
     let gone = false;
