@@ -215,7 +215,7 @@ function Rail({
           <Quiff
             state="idle"
             size="full"
-            scale={3}
+            scale={1.5}
             whole
             still={!online || Boolean(status?.running_turns.length)}
             states={RAIL}

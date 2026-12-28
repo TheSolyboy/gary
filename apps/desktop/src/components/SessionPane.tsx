@@ -23,6 +23,7 @@ import { FORK_RUNNING, families, forkOffer, keepFolded, readFolded, type Family 
 import { ChatMark } from "./ChatMark";
 import { askGary } from "./Guard";
 import { GaryMark } from "./GaryMark";
+import { letGo } from "./RowMenu";
 import { Icon } from "./Icons";
 import { part } from "../lib/parts";
 
@@ -336,7 +337,8 @@ export function SessionPane({
         <button
           className={`srow${session.id === current ? " sel" : ""}${unread ? " unread" : ""}`}
           aria-current={session.id === current ? "true" : undefined}
-          onClick={() => {
+          onClick={(event) => {
+            letGo(event);
             onOpen?.();
             go(ofOrchestrator(session) ? routeOf(session) : { name: "chat", id: session.id });
           }}
