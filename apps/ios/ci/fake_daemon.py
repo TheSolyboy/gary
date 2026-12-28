@@ -45,9 +45,10 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 `voice`, below 28 `voice` has no model, effort or read_only, below 29 no trace or fast, below 31
 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`,
 below 36 no background delegation, below 37 no orchestrator, below 38 no `made_by` or panel of
-the orchestrator's sessions, below 39 no `unread` on ordinary chats, below 40 one orchestrator);
-`{"api": 44}` puts it back (36: delegation in the background, see `s-deleg`, whose two subagents
-of a delegate call work on after its turn). The screenshot script uses it for "needs a newer Gary".
+the orchestrator's sessions, below 39 no `unread` on ordinary chats, below 40 one orchestrator,
+below 45 the whole chat at once); `{"api": 45}` puts it back (36: delegation in the background, see
+`s-deleg`, whose two subagents of a delegate call work on after its turn). The screenshot script
+uses it for "needs a newer Gary".
 
 The orchestrator (API 37): `s-main`, first in the list, with a job's delivery and Gary's own
 message in it; `POST /v1/orchestrator` answers it, or 409 when PATCH /v1/config has hidden it
@@ -90,7 +91,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 44
+API = 45
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -2408,7 +2409,25 @@ def long_talk(rounds=60):
 
 
 # `_fake {"long": true}`: a long chat in s-main, whose turns answer at length (LONG_TURN)
+# or `{"long": 1500}`: that many rounds in s-long
 LONG = {"on": False, "told": 0}
+WIDE_TALK = [
+    {"role": "user", "content": [text("Show me the command and the table.")]},
+    {
+        "role": "assistant",
+        "content": [
+            text(
+                "A paragraph to select in, with more than one line of words in it so that a "
+                "finger has somewhere to go.\n\n```sh\n"
+                + "rsync -a --delete --exclude cache /data/first/folder /mnt/backup/folder && "
+                "echo done with all of it and nothing went wrong this time either\n```\n\n"
+                "| Folder | Size last week | Size now | What changed there | Who asked for it |\n"
+                "|---|---|---|---|---|\n| photos | 210 GB | 214 GB | the trip in August | the "
+                "nightly job |\n\nThat is all."
+            )
+        ],
+    },
+]
 LONG_TURN = [
     (0.0, {"type": "step_started", "model": "claude/claude-opus-5-5"}),
     (1.5, {"type": "text_delta", "text": "Here is where it stands. "}),
@@ -2745,6 +2764,31 @@ WEB_TALK = [
     },
 ]
 MESSAGES["s-web"] = json.loads(json.dumps(WEB_TALK))
+
+
+def begins_turn(message):
+    """As gary/store.py: a message a turn starts with."""
+    kinds = {b.get("type") for b in message["content"]}
+    auto = (message.get("meta") or {}).get("auto")
+    typed = "tool_result" not in kinds and kinds & {"text", "attachment"}
+    return bool(message["role"] == "user" and not auto and typed)
+
+
+def some_messages(sid, last, before=None):
+    """As gary/store.py newest_messages (API 45): the end of a chat, from where a turn begins."""
+    every = MESSAGES.get(sid, [])
+    end = len(every) if before is None else min(before, len(every))
+    start = max(0, end - last)
+    while start > 0 and not begins_turn(every[start]):
+        start -= 1
+    found = every[start:end]
+    calls = {b.get("id") for m in found for b in m["content"] if b.get("type") == "tool_use"}
+    children = CHILDREN.get(sid, []) if SHOWN_API["level"] >= 36 else []
+    return {
+        "messages": found,
+        "messages_from": start,
+        "children": [c for c in children if c["parent_call"] in calls],
+    }
 
 
 def detail(s):
@@ -3375,13 +3419,16 @@ class Handler(BaseHTTPRequestHandler):
             if "orchestrators" in ask:
                 reset_orchestrators(ask["orchestrators"])
             if "long" in ask:
-                LONG["on"] = ask["long"] is True
+                LONG["on"] = bool(ask["long"])
+                rounds = 60 if ask["long"] is True else int(ask["long"])
                 show_crew(LONG["on"])
-                SESSIONS[:] = [s for s in SESSIONS if s["id"] not in ("s-long", "s-mid")]
+                SESSIONS[:] = [s for s in SESSIONS if s["id"] not in ("s-long", "s-mid", "s-wide")]
                 if LONG["on"]:
                     MESSAGES["s-main"] = long_talk()
                     SESSIONS.append(session("s-long", "A long one", ago=300))
-                    MESSAGES["s-long"] = long_talk()
+                    MESSAGES["s-long"] = long_talk(rounds)
+                    SESSIONS.append(session("s-wide", "Wide things", ago=500))
+                    MESSAGES["s-wide"] = json.loads(json.dumps(WIDE_TALK))
                     # long enough that older messages come in twice on the way up
                     SESSIONS.append(session("s-mid", "Not as long", ago=400))
                     MESSAGES["s-mid"] = long_talk(24)
@@ -3592,7 +3639,15 @@ class Handler(BaseHTTPRequestHandler):
                 data = detail(found)
                 if query.get("messages"):
                     data["messages"] = MESSAGES.get(found["id"], [])
+                    if query.get("last") and SHOWN_API["level"] >= 45:
+                        data |= some_messages(found["id"], int(query["last"]))
                 return self.send_json(data)
+            if action == ["messages"] and SHOWN_API["level"] >= 45:
+                return self.send_json(
+                    some_messages(
+                        found["id"], int(query.get("last", 60)), int(query.get("before", 0))
+                    )
+                )
             if action == ["events"]:
                 if found["id"] != "s-live":
                     return self.send_json({"error": "no turn to attach to"}, 404)

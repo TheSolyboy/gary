@@ -150,6 +150,11 @@ final class ChatModel: FileTray {
     /// Goes up each time the session's messages were read in full (opened, read again), so the
     /// transcript shows the newest after each.
     var loads = 0
+    /// Gary has older messages than the ones here (API 45).
+    private(set) var hasOlder = false
+    /// He reads further up: older messages that are here stay when the chat is read again.
+    @ObservationIgnored var reading = false
+    @ObservationIgnored private var stored = StoredChat()
     /// Goes up with each message sent from here: the chat goes to it wherever he had scrolled.
     private(set) var sends = 0
     /// The microphone is on and words go into `text`.
@@ -340,7 +345,17 @@ final class ChatModel: FileTray {
         loading = transcript.items.isEmpty
         defer { loading = false }
         do {
-            let detail = try await client.session(id, messages: true)
+            app?.scrollProbe?.note("open: asks")
+            var detail = try await client.session(id, last: StoredChat.page)
+            app?.scrollProbe?.note("open: \(detail.messages.count) messages from \(detail.messagesFrom ?? 0)")
+            let missing = stored.missing(before: detail)
+            var between: MessagePage?
+            if reading, missing > 0, missing <= StoredChat.most, let first = detail.messagesFrom {
+                between = try? await client.messages(id, before: first, last: missing)
+            }
+            stored.take(detail, between: between)
+            hasOlder = stored.hasOlder
+            detail.messages = []  // `stored` has them
             session = detail
             problem = nil
             app?.compactions.seed(id, compacting: detail.compacting)
@@ -350,7 +365,7 @@ final class ChatModel: FileTray {
             watchProcesses()
             if compactionWatch == nil { watchCompaction() }
             if detail.running {
-                var t = Transcript.from(messages: Transcript.beforeRunningTurn(detail.messages), children: detail.children)
+                var t = stored.transcript(running: true)
                 t.running = true
                 joinedTurn = true
                 transcript = t
@@ -361,7 +376,8 @@ final class ChatModel: FileTray {
                 // no turn runs: a stream still open from before the app was away is stale
                 following?.cancel()
                 link = .ok
-                transcript = Transcript.from(messages: detail.messages, children: detail.children)
+                transcript = stored.transcript()
+                app?.scrollProbe?.note("open: made")
                 watchMemory(news: false)
                 loads += 1
             }
@@ -369,6 +385,25 @@ final class ChatModel: FileTray {
             problem = message(error)
             app?.noteFailure(error)
         }
+    }
+
+    /// Older messages than the ones here, to be put in with `add`.
+    func fetchOlder() async -> MessagePage? {
+        guard hasOlder, let id, let client else { return nil }
+        return try? await client.messages(id, before: stored.from, last: StoredChat.page)
+    }
+
+    /// Put them in, while a turn may be running at the other end. How many blocks came before the
+    /// ones there were; nil: they do not belong there (the chat was read anew meanwhile).
+    func add(_ older: MessagePage) -> Int? {
+        guard stored.add(older) else { return nil }
+        hasOlder = stored.hasOlder
+        let before = chatBlocks(transcript.items).count
+        transcript.prepend(
+            Transcript.from(
+                messages: older.messages, children: older.children, first: older.from,
+                anchor: older.from + older.messages.count))
+        return chatBlocks(transcript.items).count - before
     }
 
     /// The app came back to the foreground, or the network did: attach again from the last

@@ -26,7 +26,7 @@ final class ScrollTests: XCTestCase {
             log.lifetime = .keepAlways
             add(log)
         }
-        _ = request("POST", "/v1/_fake", #"{"long": false}"#)
+        _ = request("POST", "/v1/_fake", #"{"long": false, "api": 45}"#)
     }
 
     @MainActor
@@ -106,12 +106,74 @@ final class ScrollTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(seen["covered", default: 0], 40, "black on the way up: \(seen)")
             XCTAssertEqual(seen["jumps"], start["jumps"], "it jumped: \(seen)")
             start = seen
-            if seen["off", default: 1] <= 4 - seen["top", default: 0] { break }
+            if seen["off", default: 1] <= 4 - seen["top", default: 0], first.exists { break }
         }
         XCTAssertTrue(first.exists, "the first message was not reached")
         keep(app, "scroll-first-message")
         app.buttons["scroll-to-bottom"].firstMatch.tap()
         settled(app, "down again")
+    }
+
+    /// Only the end of a very long chat is read when it is opened, and older messages as he scrolls
+    /// up to them, without a jump. The times are printed, also those of an older Gary, which sends
+    /// the whole chat.
+    @MainActor
+    func testAVeryLongChatOpensWithItsEnd() throws {
+        for rounds in [10, 1500] {
+            for api in [44, 45] {
+                _ = request("POST", "/v1/_fake", #"{"long": \#(rounds), "api": \#(api)}"#)
+                let app = launch("s-long")
+                settled(app, "\(rounds) rounds, API \(api)")
+                let (times, read) = opening()
+                print("Test open rounds=\(rounds) api=\(api) \(read) \(times)")
+                if rounds == 1500 {
+                    XCTAssertEqual(read.contains(" from 0"), api == 44, read)
+                    if api == 45 { try readUp(app) }
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    @MainActor
+    private func readUp(_ app: XCUIApplication) throws {
+        let start = wait(app, "from here", for: 0) { _ in true }
+        var most = 0
+        for n in 1...30 {
+            app.swipeDown(velocity: .fast)
+            let seen = wait(app, "long up \(n)", for: 0) { _ in true }
+            XCTAssertGreaterThanOrEqual(seen["covered", default: 0], 40, "black on the way up: \(seen)")
+            XCTAssertEqual(seen["jumps"], start["jumps"], "it jumped: \(seen)")
+            most = max(most, seen["rows", default: 0])
+        }
+        XCTAssertGreaterThan(most, 60, "no older messages came")
+        app.buttons["scroll-to-bottom"].firstMatch.tap()
+        settled(app, "down from far up")
+    }
+
+    /// From the app's account: ms from asking for the chat to its answer, to its transcript, and to
+    /// messages on the screen; and what was read.
+    private func opening() -> (times: String, read: String) {
+        let all = (try? String(contentsOfFile: "/tmp/gary-scroll-probe.log", encoding: .utf8)) ?? ""
+        var at: [String: Int] = [:]
+        var read = ""
+        for line in all.split(separator: "\n") {
+            let words = line.split(separator: " ")
+            if line.hasPrefix("# "), let ms = Int(words[1]) {
+                if line.hasSuffix("open: asks") { at["asked"] = at["asked"] ?? ms }
+                if line.contains(" messages from ") {
+                    at["read"] = at["read"] ?? ms
+                    if read.isEmpty { read = words.dropFirst(3).joined(separator: " ") }
+                }
+                if line.hasSuffix("open: made") { at["made"] = at["made"] ?? ms }
+            } else if at["made"] != nil, at["drawn"] == nil, let t = words.first?.dropFirst(2), let ms = Int(t),
+                let covered = words.dropFirst().first?.split(separator: "=").last.flatMap({ Int($0) }), covered > 50
+            {
+                at["drawn"] = ms
+            }
+        }
+        let asked = at["asked"] ?? 0
+        return (["read", "made", "drawn"].map { "\($0)=\((at[$0] ?? -1) - asked)ms" }.joined(separator: " "), read)
     }
 
     /// A short chat, the keyboard up and down, another chat and back, and the app away and back.
