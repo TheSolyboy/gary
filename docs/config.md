@@ -668,6 +668,20 @@ wrong.
   (`gary/voice/ending.py`); `tests/voice_ending_cases.json` holds the cases all three must give the
   same events for (`scripts/voice_ending_cases.py` writes it). Every number is in one place in
   each (`ENDING`). While he is heard, a tap (or Send now, or Space) sends what was heard so far.
+- **On the phone a small model says what is speech.** A car's fan, engine and road go up and down
+  by 15 to 25 dB from one moment to the next, so by the level alone a message either never started
+  or never ended. The phone now runs Silero VAD (MIT, 1.2 MB, carried in the app; GaryKit's
+  `SpeechSense.swift`) on the microphone's sound, 32 ms at a time, and that decides what is speech
+  (`SpeechTune`: 0.5 starts a message, 0.35 goes on with it); the lengths above are the same. No
+  sound leaves the phone for it. The desktop still goes by the level.
+  `scripts/voice_noise_bench.py` measures both on Norwegian speech (FLEURS, and a made voice) in
+  fan, engine and road noise 15 to 0 dB under the voice: of 264 sentences the level alone found
+  and ended 110, the model 261; when the noise came while he talked, the message ended 1.9 s
+  after his last word in the middle case and 7.9 s in the worst, now 1.2 s and 2.1 s.
+  `tests/voice_speech_cases.json` holds the phone's and the Python port's shared cases.
+- **A pause to think.** When his words come back without the end of a sentence (no full stop, or
+  "and", "at", "som" last), the phone waits 1 s more before it sends them, and what he says
+  meanwhile goes with them (`VoicePause`). A tap sends at once.
 - **The microphone is heard without gaps.** It stays open while a clip is turned into text: what
   he says meanwhile is recorded and goes with it as one message, and a clip with no words costs
   nothing. Each message's recording starts 600 ms before its start was noticed (`lead_ms`). The
@@ -677,8 +691,8 @@ wrong.
   terms agreed with itself on 97% of the words. `stt_model` stays a choice (Settings > Voice >
   Hearing model; `stt_models` in `GET /v1/voice` lists what can be chosen).
 - **Key terms** go with every clip (ElevenLabs' `keyterms`): his own (`key_terms`, Settings >
-  Voice), then this home's names, Gary, the agents and the MCP servers (`auto_terms` in `GET
-  /v1/voice`), at most 100 in all. A term is at most 50 characters and 5 words, without `< > { }
+  Voice), then this home's names, Gary, the agents and the MCP servers, and
+  "Grok", "Claude" and "subagent" (`auto_terms` in `GET /v1/voice`), at most 100 in all. A term is at most 50 characters and 5 words, without `< > { }
   [ ]` or a backslash. ElevenLabs charges 20% more for a clip with key terms (and over 100 of them,
   at least 20 seconds a clip, which is why Gary sends at most 100). They are sent as one form
   field per term; the reference does not say how a list goes in a form, so this is the one thing

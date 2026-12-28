@@ -16,6 +16,10 @@ import Foundation
 //
 // Time comes from `tick()`, which the app calls about every 30 ms while voice mode is open (one
 // clock for end of speech, talking over Gary and the speaker's progress).
+//
+// Where the microphone can tell speech from noise (`pieces`, SpeechSense.swift) that says when he
+// starts and stops, not the level alone. And when his words come back as half a sentence he is
+// given a moment more to think (`VoicePause`) before the message goes.
 
 /// A finished recording, as the daemon takes it.
 public struct VoiceRecording: Sendable, Equatable {
@@ -55,6 +59,16 @@ public protocol VoiceMicrophone: AnyObject {
     /// End the recording and throw it away.
     func drop()
     func close()
+    /// What was heard since the last time, piece by piece, with how sure the phone is that it is
+    /// speech. Nil where it cannot tell: then the level decides (`db`).
+    func pieces() -> [VoicePiece]?
+    /// Forget what was heard until now (Gary's own voice, as he stops).
+    func afresh()
+}
+
+extension VoiceMicrophone {
+    public func pieces() -> [VoicePiece]? { nil }
+    public func afresh() {}
 }
 
 /// What the speaker tells voice mode.
@@ -123,6 +137,37 @@ public let voiceLowCredits = 0.1
 let levelEveryMs = 1000.0
 let levelIdleEveryMs = 5000.0
 
+/// A pause to think: a message whose words stop in the middle of a sentence waits a moment more
+/// before it goes, and what he says meanwhile goes with it.
+public struct VoicePause: Sendable {
+    /// How much longer it waits after its words came back.
+    public var graceMs: Double = 1000
+    /// Fewer words than this without a full stop are an answer ("Ja"), not half a sentence.
+    public var leastWords = 4
+
+    public init() {}
+
+    public static let standard = VoicePause()
+}
+
+/// Words a sentence does not end with, in Norwegian and English.
+private let voiceLeadsOn: Set<String> = [
+    "og", "men", "eller", "at", "som", "om", "hvis", "fordi", "så", "for", "til", "med", "å", "en", "et",
+    "and", "but", "or", "that", "which", "if", "because", "so", "to", "with", "the", "a",
+]
+
+/// Whether the words stop in the middle of a sentence: speech to text writes the full stop when it
+/// hears an end.
+public func voiceUnfinished(_ text: String) -> Bool {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let end = trimmed.last else { return false }
+    if trimmed.hasSuffix("...") || "…,-–—:".contains(end) { return true }
+    if ".?!\"”»)".contains(end) { return false }
+    let words = trimmed.split(whereSeparator: \.isWhitespace)
+    if words.count > 1, let last = words.last, voiceLeadsOn.contains(last.lowercased()) { return true }
+    return words.count >= VoicePause.standard.leastWords
+}
+
 /// Why voice mode cannot open right now, in one line, or nil when it can. A feature that is off
 /// says so; it does not hide.
 public func voiceBlocked(_ settings: VoiceSettings?, api: Int?) -> String? {
@@ -189,6 +234,11 @@ public final class VoiceDriver {
     private var opening: Task<Void, Never>?
     /// The clips on their way, one after another (their words go together in order).
     private var sending: Task<Void, Never>?
+    /// Half a sentence that waits for the rest (`VoicePause`): when it goes anyway, and what goes on.
+    private var held: (until: Double, go: CheckedContinuation<Void, Never>)?
+    /// He sent it himself (a tap, or he let go): it does not wait.
+    private var byHand = false
+    private var settling = false
 
     public init(
         openMic: @escaping @MainActor () async throws -> any VoiceMicrophone,
@@ -332,10 +382,13 @@ public final class VoiceDriver {
 
     public func release() {
         guard state.holding else { return }
-        let enough = heldVoicedMs >= Ending.standard.leastSpeechMs
+        let said = heldVoicedMs >= Ending.standard.leastSpeechMs
+        if !said { mic?.drop() }
+        // nothing more was said: the words before it, which wait, go
+        let enough = said || heldBack
         dispatch(.release(enough: enough))
         if enough {
-            sendClip()
+            sendClip(byHand: true)
         } else {
             mic?.drop()
         }
@@ -349,7 +402,7 @@ public final class VoiceDriver {
             ["speech_ms": .number(ending.voicedMs.rounded()), "quiet_ms": .number(ending.quietMs.rounded())])
         ending.reset()
         dispatch(.sendNow)
-        sendClip()
+        sendClip(byHand: true)
     }
 
     /// The sound to draw now: his voice while listening, Gary's while speaking.
@@ -370,6 +423,7 @@ public final class VoiceDriver {
         speaker?.tick()
         if listeningOn { frame() }
         if overOn { overFrame() }
+        if let held, now() >= held.until, !ending.stirring { goOn() }
     }
 
     /// What the chat's transcript is now: the answer to speak, approvals, questions, the end.
@@ -437,10 +491,13 @@ public final class VoiceDriver {
     }
 
     /// Wait for what voice mode started in the background (opening the microphone, the clips on
-    /// their way): for tests.
+    /// their way; half a sentence does not wait for the rest): for tests.
     public func settled() async {
         await opening?.value
+        settling = true
+        goOn()
         await sending?.value
+        settling = false
     }
 
     // --- inside ------------------------------------------------------------------------------
@@ -465,6 +522,7 @@ public final class VoiceDriver {
         if !voiceHears(after.phase) && voiceHears(before.phase) { stopListening() }
         if after.phase == .speaking && before.phase != .speaking { watchTalkOver() }
         if after.phase != .speaking { overOn = false }
+        if after.phase != .sending { goOn() }
         if case .heard = event, after.phase == .thinking, before.question == nil {
             // a new message: its answer begins (an answer to a question goes on in the same turn)
             sentences = Sentences()
@@ -550,6 +608,7 @@ public final class VoiceDriver {
         speaker?.hush()
         ending.reset()
         mic.drop()
+        mic.afresh()
         listeningOn = true
         lastFrame = nil
         lastLevel = now()
@@ -565,15 +624,25 @@ public final class VoiceDriver {
         let t = now()
         let ms = min(200, t - (lastFrame ?? t))
         lastFrame = t
-        let db = mic.db()
+        guard let pieces = mic.pieces() else {
+            hear(mic.db(), ms, speech: nil, at: t)
+            return
+        }
+        for piece in pieces where listeningOn { hear(piece.db, piece.ms, speech: piece.speech, at: t) }
+    }
+
+    /// One frame of the microphone's sound.
+    private func hear(_ db: Double, _ ms: Double, speech: Double?, at t: Double) {
+        guard let mic else { return }
         let tune = Ending.standard
         if state.holding {
-            if db > tune.quietestDb && db > ending.floor + tune.overFloorDb - tune.holdDb { heldVoicedMs += ms }
+            let over = db > tune.quietestDb && db > ending.floor + tune.overFloorDb - tune.holdDb
+            if speech.map({ $0 >= SpeechTune.standard.hold }) ?? over { heldVoicedMs += ms }
             return
         }
         // his voice in the message, as it was before an end forgets it
         let loudest = ending.loudest
-        let heard = ending.feed(db, ms)
+        let heard = ending.feed(db, ms, speech: speech)
         if let heard {
             trace.add(
                 "speech_\(heard.rawValue)",
@@ -586,7 +655,9 @@ public final class VoiceDriver {
         // what the microphone does, about once a second while he talks (and now and then while not)
         if t - lastLevel >= (ending.speaking ? levelEveryMs : levelIdleEveryMs) {
             lastLevel = t
-            trace.add("level", voiceLevelLine(db, ending, phase: state.phase))
+            var line = voiceLevelLine(db, ending, phase: state.phase)
+            if let speech { line["sure"] = .number(speech) }
+            trace.add("level", line)
         }
         switch heard {
         case .start?:
@@ -595,7 +666,13 @@ public final class VoiceDriver {
             dispatch(.speechStart)
         case .drop?:
             mic.drop()
-            dispatch(.speechDropped)
+            if heldBack {
+                // the words before it are back and wait for these, which were none: they go
+                dispatch(.speechEnd)
+                sendClip()
+            } else {
+                dispatch(.speechDropped)
+            }
         case .end?:
             dispatch(.speechEnd)
             sendClip()
@@ -606,8 +683,9 @@ public final class VoiceDriver {
 
     /// The recording of what he said, on its way to be turned into text: after the clips before it,
     /// so their words go together in order. The microphone goes on meanwhile.
-    private func sendClip() {
+    private func sendClip(byHand: Bool = false) {
         guard let mic, host != nil else { return }
+        self.byHand = byHand
         let mine = generation
         let before = sending
         let audio = mic.finish()
@@ -654,6 +732,11 @@ public final class VoiceDriver {
                 return
             }
         }
+        if state.phase == .sending, state.clips == 1, !byHand, !settling, !said.isEmpty, voiceUnfinished(said) {
+            trace.add("wait", ["ms": .number(VoicePause.standard.graceMs)])
+            await withCheckedContinuation { held = (now() + VoicePause.standard.graceMs, $0) }
+            guard mine == generation, state.clips > 0 else { return }
+        }
         let question = state.question
         let before = state.phase
         dispatch(.heard(said))
@@ -671,6 +754,16 @@ public final class VoiceDriver {
         } else {
             trace.add("send", ["ok": .bool(true), "ms": .number(now() - sent)])
         }
+    }
+
+    /// Words of his are back and wait for what he says now, with nothing else on its way.
+    private var heldBack: Bool { state.clips == 0 && !state.held.isEmpty }
+
+    /// Half a sentence has waited long enough, he talks again, or voice mode is over.
+    private func goOn() {
+        guard let held else { return }
+        self.held = nil
+        held.go.resume()
     }
 
     /// The detector's settings, once a session, in two events (the daemon keeps 16 keys an event).

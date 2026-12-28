@@ -62,15 +62,17 @@ def test_the_names_this_home_has_go_after_his_own(tmp_path):
         '[mcp_servers.hyper-brain]\nurl = "http://127.0.0.1:9/mcp"\n'
         '[mcp_servers.off]\nurl = "http://127.0.0.1:9/mcp"\nenabled = false\n',
     )
-    assert terms.automatic(config) == ["Gary", "Pip", "hyper brain"]
+    # and the words any Gary is told: "Grok" was heard as "rock"
+    assert terms.OWN == ("Grok", "Claude", "subagent")
+    assert terms.automatic(config) == ["Gary", "Pip", "hyper brain", *terms.OWN]
     # his own first, each name once (whatever its case)
-    assert terms.sent(config) == ["Haugesund", "gary", "Pip", "hyper brain"]
+    assert terms.sent(config) == ["Haugesund", "gary", "Pip", "hyper brain", *terms.OWN]
     # never more than the provider bills without a minimum
     many = parse_config(
         tmp_path, "[voice]\nkey_terms = [" + ", ".join(f'"w{i}"' for i in range(100)) + "]\n"
     )
     assert len(terms.sent(many)) == terms.MOST == 100
-    assert terms.sent(parse_config(tmp_path, "")) == ["Gary"]
+    assert terms.sent(parse_config(tmp_path, "")) == ["Gary", *terms.OWN]
 
 
 def test_the_editor_writes_key_terms_and_the_clips_switch(tmp_path):
@@ -97,18 +99,18 @@ def test_every_clip_goes_with_the_key_terms_on_scribe_v2(api, eleven):  # noqa: 
     assert state["stt_model"] == "scribe_v2"
     assert state["stt_models"] == ["scribe_v2", "scribe_v3"]
     assert state["key_terms"] == ["Haugesund", "Karmøy"]
-    assert state["auto_terms"] == ["Gary"]
+    assert state["auto_terms"] == ["Gary", *terms.OWN]
     assert state["keep_clips"] is False
     hear(api)
     (upload,) = eleven.uploads
     assert upload["model_id"] == "scribe_v2"
     # one form field per term: his own, then this home's names
-    assert upload["keyterms"] == ["Haugesund", "Karmøy", "Gary"]
+    assert upload["keyterms"] == ["Haugesund", "Karmøy", "Gary", *terms.OWN]
     # the model stays a choice; the retired one takes no key terms
     api.patch("/v1/config", json={"voice": {"stt_model": "scribe_v3"}})
     hear(api)
     assert eleven.uploads[-1]["model_id"] == "scribe_v3"
-    assert eleven.uploads[-1]["keyterms"] == ["Haugesund", "Karmøy", "Gary"]
+    assert eleven.uploads[-1]["keyterms"] == ["Haugesund", "Karmøy", "Gary", *terms.OWN]
     api.patch("/v1/config", json={"voice": {"stt_model": "scribe_v1"}})
     hear(api)
     assert "keyterms" not in eleven.uploads[-1]

@@ -41,14 +41,27 @@ final class VoiceSoundTap: @unchecked Sendable {
     }
 }
 
+/// The model that tells speech from a car's noise (GaryKit's SpeechSense), from the app's own files.
+/// Read once; nil when it cannot be, and then the level alone decides.
+enum SpeechModelFile {
+    static let weights: Data? = Bundle.main.url(forResource: "silero_vad_16k", withExtension: "safetensors")
+        .flatMap { try? Data(contentsOf: $0) }
+
+    static func listener() -> SpeechListener? {
+        weights.flatMap { SpeechSense(weights: $0) }.map { SpeechListener($0) }
+    }
+}
+
 /// One recording at a time, written by the microphone's tap on the audio thread, and the last
-/// moment of sound kept all the time, so a recording starts with what came just before it.
+/// moment of sound kept all the time, so a recording starts with what came just before it. All of
+/// it goes to `speech` too, which says what of it is somebody talking.
 final class VoiceRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var file: AVAudioFile?
     private var url: URL?
     private var frames: Int64 = 0
     private var lead = VoiceLead<AVAudioPCMBuffer>(capacity: 0)
+    let speech = SpeechModelFile.listener()
 
     var recording: Bool { lock.withLock { file != nil } }
 
@@ -85,6 +98,10 @@ final class VoiceRecorder: @unchecked Sendable {
     }
 
     func write(_ buffer: AVAudioPCMBuffer) {
+        if let speech, let channel = buffer.floatChannelData?[0] {
+            speech.write(
+                UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)), rate: buffer.format.sampleRate)
+        }
         lock.withLock {
             // the tap hands over the same buffer again: the lead keeps a copy
             if lead.capacity > 0, let copy = copyBuffer(buffer) {
@@ -366,6 +383,10 @@ final class PhoneMic: VoiceMicrophone {
     func finish() -> VoiceRecording? { recorder.finish() }
 
     func drop() { recorder.drop() }
+
+    func pieces() -> [VoicePiece]? { recorder.speech?.take() }
+
+    func afresh() { recorder.speech?.afresh() }
 
     func close() {
         recorder.drop()

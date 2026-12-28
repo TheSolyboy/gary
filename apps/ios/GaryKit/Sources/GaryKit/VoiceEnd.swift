@@ -13,6 +13,10 @@ import Foundation
 // sound breaks a quiet spell only when it lasts `burstMs`. A message ends after `endMs` with no
 // speech. One with too little speech in it (a cough, a click), or whose loudest part was never
 // clearly over the room as it is at its end (the room got louder and nobody spoke), is dropped.
+//
+// The phone also knows whether a frame is speech (SpeechSense.swift). Then that decides instead of
+// the floor (`SpeechTune`): a fan, an engine and the road are never speech, however loud or uneven,
+// and a voice barely over them is. The desktop has levels only.
 
 public struct Ending: Sendable {
     /// A frame is speech when it is this many dB over the noise floor...
@@ -71,6 +75,18 @@ public struct Ending: Sendable {
     }
 }
 
+/// How sure the phone must be that a frame is speech (SpeechSense), 0 to 1.
+public struct SpeechTune: Sendable {
+    /// A frame is speech when it is this sure...
+    public var start: Double = 0.5
+    /// ...and inside a message, this sure.
+    public var hold: Double = 0.35
+
+    public init() {}
+
+    public static let standard = SpeechTune()
+}
+
 /// dB full scale of an RMS level (0..1); silence is -100.
 public func dbOf(_ rms: Double) -> Double {
     rms > 1e-5 ? 20 * log10(rms) : -100
@@ -123,7 +139,8 @@ public final class EndOfSpeech {
     }
 
     /// One frame of `ms` milliseconds at `db`. Says when a message starts, ends, or is dropped.
-    public func feed(_ db: Double, _ ms: Double) -> EndEvent? {
+    /// `speech`: how sure the phone is that it is speech, where it can tell.
+    public func feed(_ db: Double, _ ms: Double, speech: Double? = nil) -> EndEvent? {
         let t = tune
         remember(db, ms)
         if warm < t.warmMs {
@@ -131,10 +148,12 @@ public final class EndOfSpeech {
             warm += ms
             warmSum += db * ms
             floor = clamp(warmSum / warm, t.floorMinDb, t.floorMaxDb)
-            return nil
+            // speech is speech from the first moment
+            if speech == nil { return nil }
         }
         let over = speaking ? t.overFloorDb - t.holdDb : t.overFloorDb
         var voiced = db > t.quietestDb && db > floor + over
+        if let speech { voiced = speech >= (speaking ? SpeechTune.standard.hold : SpeechTune.standard.start) }
         if speaking && db <= voice - t.voiceRangeDb { voiced = false }
         if !voiced { follow(db, ms) }
         // the room as it is now: never below its quietest level of the last roomMs, nor below a
@@ -187,7 +206,7 @@ public final class EndOfSpeech {
         }
         if quietMs >= t.endMs || lengthMs >= t.longestMs {
             let heard = voicedMs >= t.leastSpeechMs
-            let clear = loudest > floor + t.overFloorDb - t.holdDb
+            let clear = speech != nil || loudest > floor + t.overFloorDb - t.holdDb
             reset()
             return heard && clear ? .end : .drop
         }
@@ -207,6 +226,9 @@ public final class EndOfSpeech {
         burst = tune.startMs
         warm = tune.warmMs
     }
+
+    /// Something is heard right now that may become a message.
+    public var stirring: Bool { speaking || run > 0 }
 
     /// Whether what was heard so far is enough to send (push to talk ends on release).
     public func enough() -> Bool {
