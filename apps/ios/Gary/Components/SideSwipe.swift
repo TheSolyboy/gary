@@ -78,19 +78,23 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
             return ProcessInfo.processInfo.systemUptime - pan.down < Self.rest || move.x > 60
         }
 
-        /// The chat's own scrolling up and down goes on; anything else has the finger alone.
+        /// The chat's own scrolling up and down goes on, and so does the way back from the edge,
+        /// which leads nowhere here (on iOS 18 it took the finger all the same). Anything else has
+        /// the finger alone.
         func gestureRecognizer(
             _ pan: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
         ) -> Bool {
-            (other.view as? UIScrollView)?.panGestureRecognizer === other
+            other is UIScreenEdgePanGestureRecognizer || (other.view as? UIScrollView)?.panGestureRecognizer === other
         }
 
         /// Something from `view` up takes a finger that goes sideways: a scroll view with more to
-        /// its sides than it shows, or a field that is written in.
+        /// its sides than it shows, a field that is written in, or words of which some are selected
+        /// (on iOS 26 the words of an answer are a text input too, only not one to write in).
         static func takesSideways(_ view: UIView?) -> Bool {
             var here = view
             while let view = here {
-                if view is any UITextInput { return true }
+                if view is UITextField || (view as? UITextView)?.isEditable == true { return true }
+                if let words = view as? any UITextInput, let range = words.selectedTextRange, !range.isEmpty { return true }
                 if let scroll = view as? UIScrollView, scroll.isScrollEnabled,
                     scroll.contentSize.width + scroll.adjustedContentInset.left + scroll.adjustedContentInset.right
                         > scroll.bounds.width + 1
