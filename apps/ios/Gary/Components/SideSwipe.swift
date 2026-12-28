@@ -20,16 +20,17 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
         let pan = HeldPan()
         pan.maximumNumberOfTouches = 1
         pan.delegate = context.coordinator
+        // told by UIKit itself, not by `handleUIGestureRecognizerAction`: on iOS 26 what was changed
+        // there was at times not drawn, and the bar was open with nothing of it on the screen
+        context.coordinator.swipe = self
+        pan.addTarget(context.coordinator, action: #selector(Rule.moved))
         pan.isEnabled = enabled
         return pan
     }
 
     func updateUIGestureRecognizer(_ pan: HeldPan, context: Context) {
+        context.coordinator.swipe = self
         if pan.isEnabled != enabled { pan.isEnabled = enabled }
-    }
-
-    func handleUIGestureRecognizerAction(_ pan: HeldPan, context: Context) {
-        Self.tell(pan, onBegin, onMove, onEnd)
     }
 
     static func tell(
@@ -87,6 +88,12 @@ struct SideSwipe: UIGestureRecognizerRepresentable {
     final class Rule: NSObject, UIGestureRecognizerDelegate {
         /// A finger that has rested this long is selecting, not swiping.
         static let rest: TimeInterval = 0.3
+        var swipe: SideSwipe?
+
+        @objc func moved(_ pan: UIPanGestureRecognizer) {
+            guard let swipe else { return }
+            SideSwipe.tell(pan, swipe.onBegin, swipe.onMove, swipe.onEnd)
+        }
 
         func gestureRecognizer(_ pan: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let window = touch.window else { return true }
