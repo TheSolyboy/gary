@@ -15,7 +15,7 @@ import { Dialog } from "./Dialog";
 import { askGary } from "./Guard";
 import { Icon, Spinner } from "./Icons";
 import { EffortPicker, ModelPicker } from "./Pickers";
-import { RowMenu, RowMore, useRowMenu } from "./RowMenu";
+import { letGo, RowMenu, RowMore, useRowMenu } from "./RowMenu";
 
 /** What a dialog is open for. */
 export type OrchestratorAsk = { kind: "new" } | { kind: "settings" | "delete"; id: string };
@@ -99,13 +99,16 @@ export function OrchestratorPane({
         data-archived={one.archived ? "true" : undefined}
         onContextMenu={(event) => {
           event.preventDefault();
-          menu.open(one.id, event.clientX, event.clientY);
+          menu.open(one.id, event.clientX, event.clientY, event.currentTarget);
         }}
       >
         <button
           className={`srow orow${selected ? " sel" : ""}${unseen(mark) ? " unread" : ""}`}
           aria-current={selected ? "true" : undefined}
-          onClick={() => open(one.id)}
+          onClick={(event) => {
+            letGo(event);
+            open(one.id);
+          }}
         >
           <ChatMark mark={mark} waitingOn={one.waiting_on} />
           <span className="on">{one.name}</span>
