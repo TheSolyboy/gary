@@ -21,6 +21,7 @@ import { useCached } from "../lib/hooks";
 import { ago } from "../lib/strings";
 import { OffBar } from "./Settings";
 import { part } from "../lib/parts";
+import { movesRow } from "../components/RowMenu";
 
 const KINDS = ["", "html", "svg", "markdown", "code"] as const;
 const MENU_W = 168;
@@ -79,7 +80,7 @@ function ArtifactList({ go }: { go: (route: Route) => void }) {
   const [shown, setShown] = useState("");
   const [kind, setKind] = useState<string>("");
   const [agent, setAgent] = useState<string>("");
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; row: Element } | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -107,6 +108,7 @@ function ArtifactList({ go }: { go: (route: Route) => void }) {
     const close = (event: Event) => {
       if (event instanceof KeyboardEvent && event.key !== "Escape") return;
       if (event.type === "mousedown" && menuRef.current?.contains(event.target as Node)) return;
+      if (event.type === "scroll" && !movesRow(event, menu.row)) return;
       setMenu(null);
     };
     document.addEventListener("mousedown", close);
@@ -149,10 +151,11 @@ function ArtifactList({ go }: { go: (route: Route) => void }) {
       setProblem((error as Error).message);
     }
   };
-  const openMenu = (artifactId: string, x: number, y: number) => {
+  const openMenu = (artifactId: string, x: number, y: number, row: Element) => {
     setAsking(null);
     setMenu({
       id: artifactId,
+      row,
       x: Math.max(8, Math.min(x, window.innerWidth - MENU_W - 8)),
       y: Math.max(8, Math.min(y, window.innerHeight - 100)),
     });
@@ -168,7 +171,7 @@ function ArtifactList({ go }: { go: (route: Route) => void }) {
         data-pinned={artifact.pinned ? "true" : undefined}
         onContextMenu={(event) => {
           event.preventDefault();
-          openMenu(artifact.id, event.clientX, event.clientY);
+          openMenu(artifact.id, event.clientX, event.clientY, event.currentTarget);
         }}
       >
         <button className="art-open" onClick={() => go({ name: "artifacts", id: artifact.id })} aria-label={`Open ${artifact.title}`}>
@@ -204,7 +207,7 @@ function ArtifactList({ go }: { go: (route: Route) => void }) {
           onClick={(event) => {
             if (menu?.id === artifact.id) return setMenu(null);
             const box = event.currentTarget.getBoundingClientRect();
-            openMenu(artifact.id, box.right - MENU_W, box.bottom + 4);
+            openMenu(artifact.id, box.right - MENU_W, box.bottom + 4, event.currentTarget);
           }}
         >
           <Icon name="more" small />

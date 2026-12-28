@@ -9,7 +9,7 @@
  *   GARY_E2E_GARY_HOME=<that home> GARY_E2E_PYTHON=../../.venv/bin/python npm run e2e:chat-window
  */
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +33,8 @@ test.beforeAll(async () => {
     const [name, id] = line.split(" ");
     ids[name] = id;
   }
-  await fake({ rules: [{ when: "Write at length", says: "A long new line of the answer.\n\n".repeat(60) + "NEW-END" }], hold: false, turn_hold: false });
+  const slowly = { when: "Stream slowly", says: "Another line of a long answer.\n\n".repeat(200) + "SLOW-END", pieces: 200, every: 0.1 };
+  await fake({ rules: [slowly, { when: "Write at length", says: "A long new line of the answer.\n\n".repeat(60) + "NEW-END" }], hold: false, turn_hold: false });
 });
 
 async function open(page: Page, name: string, last: string) {
@@ -148,4 +149,50 @@ test("find in page and select all get the whole chat; another chat starts at its
   await page.evaluate((id) => (location.hash = "#/chat/" + id), ids.short);
   await expect(page.getByText("Question short-0:")).toHaveCount(1);
   await expect(page.getByTestId("show-earlier")).toHaveCount(0);
+});
+
+/** A row's menu closes when its own list scrolls, not when the chat beside it does. */
+async function menuStays(page: Page, info: TestInfo, chat: string, pane: string, row: string, more: string, menu: string) {
+  const list = async () => {
+    if (info.project.name !== "phone") return;
+    await page.getByTestId("sessions-toggle").click();
+    await expect.poll(() => page.getByTestId(pane).evaluate((el) => el.getAnimations().length)).toBe(0);
+  };
+  const feed = page.getByTestId("feed");
+  await page.locator('[data-part~="composer-input"], [data-testid="rich-input"]').first().fill("Stream slowly");
+  await page.getByTestId("send").click();
+  await expect(feed).toContainText("Another line of a long answer.");
+  await list();
+  const line = page.getByTestId(pane).getByTestId(row).filter({ hasText: chat }).first();
+  if (info.project.name !== "phone") await line.hover();
+  await line.getByTestId(more).click();
+  await expect(page.getByTestId(menu)).toBeVisible();
+  const before = await feed.evaluate((el) => el.scrollTop);
+  await page.waitForTimeout(1500);
+  expect(await feed.evaluate((el) => el.scrollTop)).toBeGreaterThan(before + 100); // the chat did scroll
+  await expect(page.getByTestId(menu)).toBeVisible();
+  // its own list: that does close it
+  await page.getByTestId(pane).locator(".spane-l").dispatchEvent("scroll");
+  await expect(page.getByTestId(menu)).toHaveCount(0);
+  await expect(feed).toContainText("SLOW-END", { timeout: 60_000 });
+}
+
+test("a chat's menu in the list stays while an answer streams beside it", async ({ page }, info) => {
+  await open(page, "medium", "END-medium-49");
+  await menuStays(page, info, "Chat short", "session-pane", "session-row", "session-more", "session-menu");
+});
+
+test("an orchestrator's menu in its list stays too", async ({ page }, info) => {
+  const call = (path: string, body?: unknown) =>
+    fetch(URL + path, { method: body ? "POST" : "GET", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
+  const all = (await call("/v1/orchestrators")).orchestrators;
+  const one = all[0] ?? (await call("/v1/orchestrators", { name: "Watcher" }));
+  await open(page, "short", "END-short-2");
+  await page.evaluate((id) => (location.hash = "#/orchestrators/" + id), one.id);
+  await expect(page.getByTestId("chat-title")).toHaveText("Watcher");
+  // enough there to scroll
+  await fetch(`${URL}/v1/sessions/${one.id}/turns`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ text: "Write at length" }) }).then((r) => r.text());
+  await page.reload();
+  await expect(page.getByTestId("feed")).toContainText("NEW-END");
+  await menuStays(page, info, "Watcher", "orchestrator-pane", "orchestrator-row", "orchestrator-more", "orchestrator-menu");
 });
