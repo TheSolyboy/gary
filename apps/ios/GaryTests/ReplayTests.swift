@@ -26,6 +26,7 @@ private func tellFake(_ body: [String: Any]) async throws {
 @MainActor
 @Suite("A turn joined late", .serialized, .enabled("the fake gary serve is running", { await fakeIsUp() }))
 struct ReplayTests {
+    @MainActor
     private final class Changes {
         var count = 0
         func watch(_ chat: ChatModel) {
