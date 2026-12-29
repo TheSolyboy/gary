@@ -13,6 +13,12 @@ also counts only when it is within ``voice_range_db`` of his own voice in that m
 or a TV well under his voice does not hold the message open. A message ends after ``end_ms`` with
 no speech. A message whose loudest part was never clearly over the room as it is at its end (the
 room got louder, nobody spoke) is dropped, as is one with too little speech in it.
+
+The phone also knows whether a frame is speech (GaryKit's SpeechSense, a small model that runs on
+the phone; ``scripts/voice_sense.py`` is the same in numpy). Then that decides instead of the noise
+floor: a fan, an engine and the road are never speech, however loud or uneven, and a voice barely
+over them is. ``tests/voice_speech_cases.json`` holds the cases for it, which the desktop, that has
+levels only, does not read.
 """
 
 from __future__ import annotations
@@ -51,6 +57,17 @@ class Ending:
 ENDING = Ending()
 
 
+@dataclass(frozen=True)
+class SpeechTune:
+    """How sure the model must be, the same names and values as SpeechTune in VoiceEnd.swift."""
+
+    start: float = 0.5  # a frame is speech when the model is this sure (0 to 1)...
+    hold: float = 0.35  # ...and inside a message, this sure
+
+
+SPEECH = SpeechTune()
+
+
 def db_of(rms: float) -> float:
     """dB full scale of an RMS level (0..1); silence is -100."""
     return 20 * math.log10(rms) if rms > 1e-5 else -100.0
@@ -80,8 +97,9 @@ class EndOfSpeech:
         self._room: deque[tuple[float, float]] = deque()
         self._room_ms = 0.0
 
-    def feed(self, db: float, ms: float) -> str | None:
-        """One frame of ``ms`` milliseconds at ``db``: "start", "end", "drop" or None."""
+    def feed(self, db: float, ms: float, speech: float | None = None) -> str | None:
+        """One frame of ``ms`` milliseconds at ``db``: "start", "end", "drop" or None. ``speech``:
+        how sure the model is that it is speech, where there is one."""
         t = self.tune
         self._remember(db, ms)
         if self._warm < t.warm_ms:
@@ -89,9 +107,13 @@ class EndOfSpeech:
             self._warm += ms
             self._warm_sum += db * ms
             self.floor = _clamp(self._warm_sum / self._warm, t.floor_min_db, t.floor_max_db)
-            return None
+            if speech is None:  # speech is speech from the first moment
+                return None
         over = t.over_floor_db - t.hold_db if self.speaking else t.over_floor_db
-        voiced = db > t.quietest_db and db > self.floor + over
+        if speech is None:
+            voiced = db > t.quietest_db and db > self.floor + over
+        else:
+            voiced = speech >= (SPEECH.hold if self.speaking else SPEECH.start)
         if self.speaking and db <= self.voice - t.voice_range_db:
             voiced = False
         if not voiced:
@@ -140,7 +162,7 @@ class EndOfSpeech:
             self.quiet_ms += ms
         if self.quiet_ms >= t.end_ms or self.length_ms >= t.longest_ms:
             heard = self.voiced_ms >= t.least_speech_ms
-            clear = self.loudest > self.floor + t.over_floor_db - t.hold_db
+            clear = speech is not None or self.loudest > self.floor + t.over_floor_db - t.hold_db
             self.reset()
             return "end" if heard and clear else "drop"
         return None

@@ -8,8 +8,9 @@ import UIKit
 // approval shows here, over the visualizer, and is answered here by hand (never by voice).
 //
 // Tap the visualizer to stop Gary talking; while he is heard, a tap (or Send now) sends what was
-// heard so far; press and hold it to talk in a noisy room (it sends when you let go); End leaves
-// voice mode. The chat stays.
+// heard so far. In a noisy room he says himself where a message begins and ends: a tap while Gary
+// listens starts a recording that goes on until the next tap (or Done), and a press held sends when
+// he lets go. End leaves voice mode. The chat stays.
 
 /// A press on the visualizer longer than this is push to talk; shorter is a tap.
 private let holdAfter: Duration = .milliseconds(280)
@@ -128,7 +129,7 @@ struct VoicePanel: View {
                     Circle()
                         .fill(state.phase == .waiting ? Palette.planned : Palette.orange)
                         .frame(width: 7, height: 7)
-                    Text(voicePhaseLabel(state))
+                    Text(phaseWords(state))
                         .font(Typeface.chip)
                         .foregroundStyle(Palette.muted)
                 }
@@ -252,23 +253,35 @@ struct VoicePanel: View {
             }
     }
 
-    /// A tap: while he is heard it sends what was heard so far, else it stops Gary talking.
+    /// A tap: it ends a recording he started by one, sends what was heard so far, starts a
+    /// recording while nothing is heard, or stops Gary talking.
     private func tapped() {
-        if voice.state.phase == .hearing {
+        if voice.state.holding {
+            voice.release()
+        } else if voice.state.phase == .hearing {
             voice.sendNow()
+        } else if voice.state.phase == .listening {
+            voice.hold()
         } else {
             voice.interrupt()
         }
     }
 
+    /// A recording started by a tap: it goes on until the next one.
+    private func byTap(_ state: VoiceState) -> Bool { state.holding && !holding }
+
+    private func phaseWords(_ state: VoiceState) -> String {
+        byTap(state) ? "Recording until you tap" : voicePhaseLabel(state)
+    }
+
     /// Send now, while he is heard: what was heard so far goes at once.
     @ViewBuilder
     private func sendButton(_ state: VoiceState) -> some View {
-        if state.phase == .hearing && !state.holding {
+        if state.phase == .hearing && (!state.holding || byTap(state)) {
             Button {
-                voice.sendNow()
+                tapped()
             } label: {
-                Label("Send now", systemImage: "arrow.up")
+                Label(byTap(state) ? "Done" : "Send now", systemImage: "arrow.up")
                     .font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
             }
             .buttonStyle(GaryButtonStyle(kind: .orange))
@@ -280,13 +293,14 @@ struct VoicePanel: View {
     private func stageHint(_ state: VoiceState) -> String {
         switch state.phase {
         case .speaking, .thinking: "Stops Gary talking"
-        case .hearing: state.holding ? "" : "Sends what you said now"
+        case .hearing: holding ? "" : "Sends what you said now"
+        case .listening: "Starts a recording. Tap again when you are done"
         default: ""
         }
     }
 
     private func stageLabel(_ state: VoiceState) -> String {
-        var parts = [voicePhaseLabel(state)]
+        var parts = [phaseWords(state)]
         if !state.heard.isEmpty { parts.append("You said: \(state.heard)") }
         if !state.saying.isEmpty { parts.append("Gary says: \(state.saying)") }
         return parts.joined(separator: ". ")
@@ -307,8 +321,12 @@ struct VoicePanel: View {
     private func hint(_ state: VoiceState) -> String? {
         switch state.phase {
         case .speaking, .thinking: "Tap the light to stop him."
-        case .hearing: state.holding ? "Let go to send." : "Tap the light or Send now to send it now."
-        case .listening, .sending: "Talk when you are ready. Hold the light to talk in a noisy room."
+        case .hearing:
+            byTap(state)
+                ? "Tap the light or Done when you are done."
+                : state.holding ? "Let go to send." : "Tap the light or Send now to send it now."
+        case .listening: "Talk when you are ready. In noise, tap the light, talk, and tap it again."
+        case .sending: "Talk when you are ready. Hold the light to talk in a noisy room."
         default: nil
         }
     }

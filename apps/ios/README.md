@@ -204,6 +204,15 @@ for the words, the system's mono for times, and the mono or the sans for counts;
 downloaded. The bundled faces scale with Dynamic Type; a system face is sized for the text size
 the phone had when the view was drawn.
 
+## Telling speech from noise
+
+Voice mode asks a small model, on the phone, whether what the microphone hears is speech (GaryKit's
+`SpeechSense.swift`): Silero VAD 6.3 (MIT, `Gary/Resources/silero_vad_16k.safetensors`, unchanged,
+its licence next to it). `scripts/voice_sense.py` is the same arithmetic in numpy, and
+`scripts/voice_noise_bench.py` measures end of speech in a car's noise and writes the sounds and
+numbers the tests hold it to (`GaryTests/Sounds`, `VoiceSpeechCases.swift`): a made voice and made
+noise, nobody's own recording. See docs/config.md, "Hearing you".
+
 ## The pixel layer
 
 Gary's look is clean app UI with pixel art as the accent (`docs/design/STYLE.md`, "The pixel

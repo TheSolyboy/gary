@@ -470,3 +470,10 @@ def test_a_session_resumed_after_a_restart(provider, home, tmp_path):
     assert results(provider.requests[3])[-1]["content"].startswith("Refused")
     assert typed["model"] == "fake-1" and NOTE not in texts(typed)
     assert NOTE not in str(messages) and READ_ONLY not in str(messages)
+
+
+def test_the_note_says_the_words_may_be_heard_wrong():
+    """In noise a name comes back as something that sounds like it: the model is told, and asks
+    before it does something hard to undo on a word that may be wrong."""
+    assert "speech to text" in NOTE and "heard wrong" in NOTE
+    assert "hard to undo" in NOTE
