@@ -3029,6 +3029,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
         self.close_connection = True
+        waiting = b""  # the past goes in one piece, so a busy machine makes no pauses in it
         try:
             for seq, event in enumerate(old + new, 1):
                 if seq <= after:
@@ -3039,8 +3040,11 @@ class Handler(BaseHTTPRequestHandler):
                     time.sleep(0.2)
                 past = {"replay": True} if seq <= len(old) else {}
                 data = json.dumps({**event, **past})
-                self.wfile.write(f"id: {seq}\nevent: {event['type']}\ndata: {data}\n\n".encode())
-                self.wfile.flush()
+                waiting += f"id: {seq}\nevent: {event['type']}\ndata: {data}\n\n".encode()
+                if seq >= len(old) or REPLAY["drop"] == seq:
+                    self.wfile.write(waiting)
+                    self.wfile.flush()
+                    waiting = b""
                 if REPLAY["drop"] == seq:  # the line goes, once
                     REPLAY["drop"] = 0
                     return

@@ -357,8 +357,8 @@ struct CarTalkTests {
         #expect(CarPictures(moving: false).image(for: CarFace(.speaking))?.images == nil)
     }
 
-    /// The light of a state's picture, its tallest column (0 to 1), and how much its left and right
-    /// halves differ.
+    /// The light of a state's picture, its tallest column (0 to 1), and by how many cells its left and
+    /// right margins differ.
     private func look(_ screen: CarScreen, _ step: Int = 3) throws -> (colour: [Double], tall: Double, askew: Double) {
         let image = try #require(CarPictures(moving: true).image(for: CarFace(screen, step))?.images?.first?.cgImage)
         let w = image.width
@@ -372,17 +372,19 @@ struct CarTalkTests {
         var sum = [0.0, 0.0, 0.0]
         var lit = 0.0
         var rows = Set<Int>()
-        var left = 0.0
+        var left = w
+        var right = 0
         for y in 0..<h {
             for x in 0..<w where data[(y * w + x) * 4 + 3] > 60 {
                 for c in 0..<3 { sum[c] += Double(data[(y * w + x) * 4 + c]) }
                 lit += 1
                 rows.insert(y)
-                if x < w / 2 { left += 1 }
+                left = min(left, x)
+                right = max(right, x)
             }
         }
         #expect(lit > 0)
-        return (sum.map { $0 / max(1, lit) }, Double(rows.count) / Double(h), abs(left * 2 - lit) / max(1, lit))
+        return (sum.map { $0 / max(1, lit) }, Double(rows.count) / Double(h), abs(Double(left - (w - 1 - right))) / (Double(w) / Double(CarPictures.across)))
     }
 
     @Test func aGlanceTellsWhoTalks() throws {
@@ -393,10 +395,10 @@ struct CarTalkTests {
         // his voice is light, Gary's orange, a thought a dimmer orange and low
         #expect(hearing.colour[2] > 90 && speaking.colour[2] < 90 && thinking.colour[2] < 60)
         #expect(speaking.colour[0] > thinking.colour[0] + 20)
-        #expect(hearing.tall > 0.4 && speaking.tall > 0.5)
+        #expect(try look(.hearing, 4).tall > 0.6 && look(.speaking, 4).tall > 0.6)
         #expect(listening.tall < hearing.tall && thinking.tall < speaking.tall / 2)
         #expect(try look(.speaking, 0).tall < look(.speaking, 2).tall)
         #expect(try look(.speaking, 2).tall < look(.speaking, 4).tall)
-        for one in [hearing, listening, thinking, speaking] { #expect(one.askew < 0.05, "\(one)") }
+        for one in [hearing, listening, thinking, speaking] { #expect(one.askew <= 1, "\(one)") }
     }
 }
