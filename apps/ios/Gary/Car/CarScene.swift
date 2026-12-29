@@ -45,10 +45,10 @@ final class CarSceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
 final class CarScreenController {
     let talk: CarTalk
     private let interface: CPInterfaceController
-    /// The template on the car's screen, and those it can be.
+    /// The template on the car's screen, and the states it holds.
     private var root: CPVoiceControlTemplate?
-    private var talking: CPVoiceControlTemplate?
-    private var stopped: CPVoiceControlTemplate?
+    private var holds: [CarScreen] = []
+    private var pictures: [CarScreen: UIImage] = [:]
     /// A template is on its way to the screen.
     private var changing = false
     private var watching: Task<Void, Never>?
@@ -61,8 +61,7 @@ final class CarScreenController {
     func start() {
         guard #available(iOS 26.4, *) else { return }
         let pictures = CarPictures(scale: max(2, interface.carTraitCollection.displayScale), moving: talk.moves)
-        talking = template(CarScreen.talking, pictures)
-        stopped = template(CarScreen.stopped, pictures)
+        for screen in CarScreen.allCases { self.pictures[screen] = pictures.image(for: screen) }
         follow()
         // CarPlay ignores a change that comes too soon after another, so the state is held to what
         // it should be, not only told once
@@ -80,12 +79,12 @@ final class CarScreenController {
     }
 
     @available(iOS 26.4, *)
-    private func template(_ screens: [CarScreen], _ pictures: CarPictures) -> CPVoiceControlTemplate {
+    private func template(_ screens: [CarScreen]) -> CPVoiceControlTemplate {
         CPVoiceControlTemplate(
             voiceControlStates: screens.map { screen in
                 let state = CPVoiceControlState(
                     identifier: screen.rawValue, titleVariants: [screen.title],
-                    image: pictures.image(for: screen), repeats: true)
+                    image: pictures[screen], repeats: true)
                 state.actionButtons = screen.buttons.prefix(CPVoiceControlState.maximumActionButtonCount)
                     .map(button)
                 return state
@@ -94,25 +93,30 @@ final class CarScreenController {
 
     private func follow() {
         // behind Maps or a call nothing is put up: he comes back to what it is then
-        guard !changing, talk.front || root == nil, let wanted = CarScreen.talking.contains(talk.screen) ? talking : stopped else { return }
-        if root !== wanted {
+        guard #available(iOS 26.4, *), !changing, talk.front || root == nil else { return }
+        guard let root, holds.contains(talk.screen) else {
+            // a new one each time: CarPlay shows a template's first state when it is put up, while one
+            // that was up before still says that it is in the state it had then
+            let screens = CarScreen.talking.contains(talk.screen) ? CarScreen.talking : CarScreen.stopped
+            let wanted = template(screens)
             // CarPlay says when it shows; another before that leaves the car's screen empty, and a
             // state is taken only by a template that shows. It answers on a queue of its own.
             changing = true
             interface.setRootTemplate(wanted, animated: false) { @Sendable [weak self] shows, _ in
-                Task { @MainActor in self?.changed(shows ? wanted : nil) }
+                Task { @MainActor in self?.changed(shows ? wanted : nil, holds: screens) }
             }
             return
         }
-        if wanted.activeStateIdentifier != talk.screen.rawValue {
-            wanted.activateVoiceControlState(withIdentifier: talk.screen.rawValue)
+        if root.activeStateIdentifier != talk.screen.rawValue {
+            root.activateVoiceControlState(withIdentifier: talk.screen.rawValue)
         }
     }
 
     /// The template shows; nil: CarPlay did not take it, and `follow` asks again.
-    private func changed(_ template: CPVoiceControlTemplate?) {
+    private func changed(_ template: CPVoiceControlTemplate?, holds screens: [CarScreen]) {
         changing = false
         root = template
+        holds = screens
         guard template != nil else { return }
         talk.drew()
         follow()

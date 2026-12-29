@@ -331,6 +331,10 @@ def main():
         ("car-5-paused", "paused", "Paused"),
         ("car-6-no-connection", "offline", "connection"),
         ("car-7-microphone-off", "noMicrophone", "Microphone"),
+        # from what stopped the talk back to the state it had: the screen follows
+        ("car-7-speaks-again", "speaking", "Speaking"),
+        ("car-7-paused-again", "paused", "Paused"),
+        ("car-7-speaks-once-more", "speaking", "Speaking"),
     ]:
         ask(screen)
         expect(name, word, wait=40)
