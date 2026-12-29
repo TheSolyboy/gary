@@ -8189,9 +8189,6 @@ a.rg-row:hover {
   line-height: 0;
 }
 .att-save {
-  position: absolute;
-  top: 8px;
-  right: 8px;
   display: grid;
   place-items: center;
   width: 30px;
@@ -8206,6 +8203,12 @@ a.rg-row:hover {
   cursor: pointer;
   opacity: 0.85;
   transition: opacity 0.15s, background 0.15s;
+}
+/* only on a picture: in its corner (a file card's button stands in the row) */
+.att-pic > .att-save {
+  position: absolute;
+  top: 8px;
+  right: 8px;
 }
 .att-save:hover,
 .att-save:focus-visible {

@@ -302,3 +302,38 @@ test("a recording of the ring", async ({ browser }, info) => {
   copyFileSync(await video.path(), join(SHOTS, `${info.project.name}-ring.webm`));
   rmSync(join(SHOTS, "raw"), { recursive: true, force: true });
 });
+
+/** Where the button stands in a file card: its middle against the name's, its distance from the
+ * size and from the card's edge. */
+const place = (page: Page, name: string) =>
+  card(page, name).evaluate((el) => {
+    const box = (q: string) => el.querySelector(q)!.getBoundingClientRect();
+    const [button, size, title, card_] = [box('[data-testid="save-image"]'), box(".att-card-row em"), box(".att-card-row .att-n"), el.getBoundingClientRect()];
+    const one = (n: number) => Math.round(n * 2) / 2;
+    return {
+      offLine: one(button.top + button.height / 2 - (title.top + title.height / 2)),
+      fromSize: one(button.left - size.right),
+      fromEdge: one(card_.right - button.right),
+      size: [button.width, button.height],
+    };
+  });
+/** The same as before the button could show anything (main at 3caca24, measured). */
+const PLACE = { offLine: 0, fromSize: 8, fromEdge: 8, size: [30, 30] };
+
+test("the button keeps its place in the file card, whatever it shows", async ({ page }) => {
+  await open(page);
+  const [name] = files.small;
+  const now = () => place(page, name);
+  expect(await now()).toEqual(PLACE);
+  rule.rate = 1_500_000;
+  await button(page, name).click();
+  await expect(card(page, name).getByTestId("download-ring")).toBeVisible();
+  expect(await now()).toEqual(PLACE);
+  await expect(button(page, name)).toHaveClass(/\bdone\b/, { timeout: 30_000 });
+  expect(await now()).toEqual(PLACE);
+  rule.refuse = true;
+  await expect(button(page, name)).not.toHaveClass(/\bdone\b/);
+  await button(page, name).click();
+  await expect(card(page, name).getByTestId("download-error")).toBeVisible();
+  expect(await now()).toEqual(PLACE);
+});
