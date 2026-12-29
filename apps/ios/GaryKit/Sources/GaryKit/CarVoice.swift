@@ -102,10 +102,12 @@ public enum CarScreen: String, Sendable, CaseIterable {
     /// At most two, which is what the template holds.
     public var buttons: [CarButton] {
         switch self {
-        case .starting: [.end]
         // one large button that turns: Talk when he wants to say something, also while Gary thinks or
         // speaks, and Done when he has. He never has to: a message ends by itself too
-        case .listening, .thinking, .speaking: [.talk, .end]
+        // `starting` has it too. A car with a knob presses what CarPlay's ring is on, and an app cannot
+        // move the ring: it starts on a template's first button and stays with it. With End alone
+        // here it was on End from then on, also while Gary listened and thought
+        case .starting, .listening, .thinking, .speaking: [.talk, .end]
         case .hearing: [.done, .end]
         case .paused, .offline, .noMicrophone, .notSetUp: [.talk]
         }

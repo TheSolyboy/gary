@@ -56,6 +56,14 @@ struct CarScreenTests {
         #expect(CarFace(.thinking, 3) == CarFace(.thinking) && CarFace(.hearing, 9).step == 4)
     }
 
+    /// CarPlay's ring (what a knob presses) stays with its button when a template changes its state.
+    @Test func theRingIsNeverLeftOnEnd() {
+        for screen in CarScreen.allCases {
+            #expect(screen.buttons.first != .end)
+            for other in screen.beside { #expect(other.buttons == screen.buttons, "\(screen) and \(other)") }
+        }
+    }
+
     @Test func theWaveFollowsTheVoiceInStepsCarPlayTakes() {
         var loudness = CarLoudness()
         var changes: [Double] = []
@@ -91,7 +99,7 @@ struct CarScreenTests {
     }
 
     @Test func theLargeButtonTurnsBetweenTalkAndDone() {
-        for screen in CarScreen.allCases where screen != .starting {
+        for screen in CarScreen.allCases {
             #expect(screen.buttons.first == (screen == .hearing ? .done : .talk), "\(screen)")
         }
     }
