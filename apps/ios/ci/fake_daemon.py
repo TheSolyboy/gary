@@ -3007,7 +3007,7 @@ class Handler(BaseHTTPRequestHandler):
                 if seq <= after:
                     continue
                 if seq == len(old) + 1:
-                    time.sleep(2)
+                    time.sleep(4)
                 elif seq > len(old):
                     time.sleep(0.2)
                 past = {"replay": True} if seq <= len(old) else {}

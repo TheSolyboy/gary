@@ -71,11 +71,15 @@ struct ReplayTests {
     @Test func whatItHasDoneIsOneChangeAndNewWordsStream() async throws {
         let (app, chat, changes) = try await open(["replay": 300])
         await chat.open()
-        try await Task.sleep(for: .milliseconds(300))
+        // on a busy machine the first of it may come after the chat gave up waiting: then it is one
+        // change more, still not one for each event
+        try await until("what the turn has done") { whole(words(chat)) }
+        try await Task.sleep(for: .milliseconds(100))
         #expect(changes.count <= 2, "\(changes.count) changes")
         #expect(whole(words(chat)) && !words(chat).contains("New"))
         // what waits for him shows, and did not buzz: it was asked before
-        #expect(chat.transcript.pendingApprovals.count == 1 && chat.approvalsAsked == 0 && chat.pulseCount == 0)
+        #expect(chat.transcript.pendingApprovals.count == 1)
+        #expect(chat.approvalsAsked == 0 && chat.pulseCount == 0)
         let before = changes.count
         try await until("the end") { !chat.transcript.running }
         #expect(words(chat).contains("New 0. New 1. New 2. New 3. New 4."))
