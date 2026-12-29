@@ -79,10 +79,25 @@ public enum CarScreen: String, Sendable, CaseIterable {
         }
     }
 
-    /// The states of one template: it shows no more than five and ignores the rest. So the
-    /// conversation has one, and what keeps it from going on another.
-    public static let talking: [CarScreen] = [.starting, .listening, .hearing, .thinking, .speaking]
-    public static let stopped: [CarScreen] = [.paused, .offline, .noMicrophone, .notSetUp]
+    /// Whether its wave follows how loud the voice is.
+    public var follows: Bool { self == .hearing || self == .speaking }
+
+    /// The screens that share a template with this one.
+    public var beside: [CarScreen] {
+        switch self {
+        case .starting, .listening, .thinking: [.starting, .listening, .thinking]
+        case .hearing, .speaking: [self]
+        case .paused, .offline, .noMicrophone, .notSetUp: [.paused, .offline, .noMicrophone, .notSetUp]
+        }
+    }
+
+    /// What its template holds, which is five states at most (CarPlay ignores the rest): a voice has
+    /// all five, from quiet to loud.
+    public var faces: [CarFace] {
+        beside.flatMap { screen in
+            screen.follows ? (0..<CarFace.steps).map { CarFace(screen, $0) } : [CarFace(screen)]
+        }
+    }
 
     /// At most two, which is what the template holds.
     public var buttons: [CarButton] {
@@ -136,6 +151,48 @@ public enum CarScreen: String, Sendable, CaseIterable {
             default: .paused
             }
         }
+    }
+}
+
+/// One state of the car's template: a screen, and how loud its voice is drawn.
+public struct CarFace: Sendable, Hashable {
+    public static let steps = 5
+    public let screen: CarScreen
+    /// 0 to `steps` - 1; 0 where nothing is followed.
+    public let step: Int
+
+    public init(_ screen: CarScreen, _ step: Int = 0) {
+        self.screen = screen
+        self.step = screen.follows ? max(0, min(CarFace.steps - 1, step)) : 0
+    }
+
+    public var id: String { "\(screen.rawValue)-\(step)" }
+
+    /// How loud (0...1) the step is drawn.
+    public var level: Double { [0.1, 0.3, 0.5, 0.72, 0.95][step] }
+}
+
+/// Which step a voice is at. CarPlay plays a loop for each and takes a change some three times a
+/// second, so it follows the loudest of the last moment, and only a change that shows.
+public struct CarLoudness: Sendable, Equatable {
+    public static let pause = 0.3
+    public private(set) var step = 0
+    private var peak = 0.0
+    private var last: Double?
+    private var changed = -Double.infinity
+
+    public init() {}
+
+    public mutating func hear(_ level: Double, at now: Double) {
+        let passed = last.map { max(0, now - $0) } ?? 0
+        last = now
+        peak = max(min(1, max(0, level)), peak - passed * 1.5)
+        guard now - changed >= CarLoudness.pause else { return }
+        let place = peak * Double(CarFace.steps)
+        // past the middle of the next step, so a voice between two does not flutter
+        guard abs(place - (Double(step) + 0.5)) > 0.7 else { return }
+        step = max(0, min(CarFace.steps - 1, Int(place)))
+        changed = now
     }
 }
 

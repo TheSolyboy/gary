@@ -45,10 +45,44 @@ struct CarScreenTests {
     }
 
     @Test func eachTemplateHoldsNoMoreStatesThanCarPlayShows() {
-        #expect(CarScreen.talking.count <= 5 && CarScreen.stopped.count <= 5)
-        #expect(CarScreen.talking + CarScreen.stopped == CarScreen.allCases)
+        for screen in CarScreen.allCases {
+            #expect(screen.faces.count <= 5 && screen.faces.contains(CarFace(screen)))
+            #expect(Set(screen.faces.map(\.id)).count == screen.faces.count)
+            for other in screen.beside { #expect(other.faces == screen.faces) }
+        }
         // the first state of a template is what it shows until another is chosen
-        #expect(CarScreen.talking.first == .starting)
+        #expect(CarScreen.listening.faces.first == CarFace(.starting))
+        #expect(CarScreen.speaking.faces.map(\.step) == [0, 1, 2, 3, 4])
+        #expect(CarFace(.thinking, 3) == CarFace(.thinking) && CarFace(.hearing, 9).step == 4)
+    }
+
+    @Test func theWaveFollowsTheVoiceInStepsCarPlayTakes() {
+        var loudness = CarLoudness()
+        var changes: [Double] = []
+        var now = 100.0
+        func hear(_ level: Double, for seconds: Double) {
+            let end = now + seconds
+            while now < end {
+                let before = loudness.step
+                loudness.hear(level, at: now)
+                if loudness.step != before { changes.append(now) }
+                now += 0.06
+            }
+        }
+        hear(0.02, for: 1)
+        #expect(loudness.step == 0)
+        hear(0.95, for: 0.5)
+        #expect(loudness.step == 4)
+        hear(0, for: 2)
+        #expect(loudness.step == 0)
+        // a voice at the edge of two steps does not flutter
+        changes = []
+        for n in 0..<40 { hear(n % 2 == 0 ? 0.39 : 0.41, for: 0.06) }
+        #expect(changes.count <= 1)
+        changes = []
+        for n in 0..<200 { hear(voiceDemoLevel(at: Double(n) * 0.06), for: 0.06) }
+        #expect(changes.count > 5)
+        for (a, b) in zip(changes, changes.dropFirst()) { #expect(b - a >= CarLoudness.pause - 0.001) }
     }
 
     @Test func noButtonApproves() {

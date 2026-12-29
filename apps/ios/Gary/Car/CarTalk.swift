@@ -79,6 +79,12 @@ final class CarTalk {
     @ObservationIgnored private var tries: [Date] = []
 
     private var voice: VoiceModeModel { app.voice }
+    /// How loud whoever talks is now, 0...1: his voice while he is heard, Gary's while he speaks.
+    var level: Double {
+        touring ? voiceDemoLevel(at: ProcessInfo.processInfo.systemUptime) : voice.tap.current.level
+    }
+    /// Every screen is shown for pictures: no conversation, and a press is only told of.
+    private var touring: Bool { app.launch.demo == "car-tour" }
     /// Whether the pictures on the car's screen move (Settings > Appearance > Motion).
     var moves: Bool { app.motion.allows(systemReduced: UIAccessibility.isReduceMotionEnabled) }
 
@@ -106,7 +112,7 @@ final class CarTalk {
     private func begin() {
         guard front, drawn, !shown else { return }
         shown = true
-        if app.launch.demo == "car-tour" { return tour() }
+        if touring { return tour() }
         startTicking()
         if !ended { talk() }
     }
@@ -156,6 +162,12 @@ final class CarTalk {
     }
 
     func press(_ button: CarButton) {
+        if touring {
+            let told = URL(fileURLWithPath: "/tmp/gary-car-presses")
+            let before = (try? String(contentsOf: told, encoding: .utf8)) ?? ""
+            try? Data((before + button.rawValue + "\n").utf8).write(to: told)
+            return
+        }
         switch button {
         case .talk: speak()
         case .done: finish()
