@@ -1279,6 +1279,7 @@ name = "gary-desktop"
 version = "0.1.0"
 dependencies = [
  "gary-pc",
+ "gary-save",
  "gtk",
  "libc",
  "serde",
@@ -1308,6 +1309,13 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "gary-save"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

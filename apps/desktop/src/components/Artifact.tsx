@@ -24,6 +24,7 @@ import { useCached } from "../lib/hooks";
 import { ago } from "../lib/strings";
 import type { ArtifactItem } from "../lib/transcript";
 import { askGary, type Ask } from "./Guard";
+import { DownloadButton } from "./DownloadButton";
 import { Icon, Spinner } from "./Icons";
 import { Markdown } from "./Markdown";
 import { part } from "../lib/parts";
@@ -229,11 +230,15 @@ export function ArtifactViewer({ id, version, onVersion, go, onClose, full = fal
           )}
           <span className="art-tools end">
             <ToolButton icon={copied ? "check" : "copy"} label={copied ? "Copied" : "Copy"} onClick={() => void copy()} testId="artifact-copy" />
-            <ToolButton
-              icon="download"
+            <DownloadButton
+              id={`artifact:${detail.id}:${detail.shown}`}
+              name={fileName(detail.title, detail.kind, detail.language)}
               label="Download"
-              onClick={() => void download(detail.content, fileName(detail.title, detail.kind, detail.language), mimeType(detail.kind)).catch(() => {})}
-              testId="artifact-download"
+              className="ab icon sm"
+              data-testid="artifact-download"
+              job={async () => ({
+                saved: (await download(detail.content, fileName(detail.title, detail.kind, detail.language), mimeType(detail.kind))) ?? "",
+              })}
             />
             <ToolButton
               icon="external"

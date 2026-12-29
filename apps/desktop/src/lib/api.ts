@@ -1795,6 +1795,11 @@ export class GaryClient {
     return (await response.json()) as AttachmentRef;
   }
 
+  /** The same file, as the response itself: for a download that shows how far it is. */
+  attachmentResponse(sessionId: string, attachmentId: string, signal?: AbortSignal): Promise<Response> {
+    return this.send("GET", `/v1/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`, undefined, signal);
+  }
+
   /** A file sent in a session, as a blob (the app cannot put its token in an <img src>). */
   async attachment(
     sessionId: string,

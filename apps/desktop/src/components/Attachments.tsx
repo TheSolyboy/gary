@@ -5,7 +5,9 @@ import type { AttachmentRef, GaryClient } from "../lib/api";
 import { MAX_IMAGE_BYTES, attachKind, pastedName, refuse, size } from "../lib/attach";
 import { useGary } from "../lib/context";
 import { WEB } from "../lib/target";
+import { attachmentJob, type Job } from "../lib/downloads";
 import { saveFile } from "../lib/saveFile";
+import { DownloadButton } from "./DownloadButton";
 import { Icon, Spinner } from "./Icons";
 import { part } from "../lib/parts";
 import { lookState } from "../lib/look";
@@ -219,15 +221,13 @@ function fileUrl(sessionId: string, fileId: string, download = false): string {
 }
 
 /** Save a picture to the device. On a phone: the share sheet, whose "Save Image" puts it in
- * Photos; the file is fetched beforehand, because Safari only shares straight from a tap. In
- * the browser elsewhere: a plain download link. In the app: fetched, then downloaded. */
+ * Photos; the file is fetched beforehand, because Safari only shares straight from a tap.
+ * Elsewhere: a download that shows how far it is (DownloadButton). */
 export function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId: string | null }) {
   const { client } = useGary();
   // only a picture is fetched ahead for the share sheet; a film is too big to fetch unasked
   const share = touchScreen() && typeof navigator.share === "function" && file.kind === "image";
   const [ready, setReady] = useState<File | null>(null);
-  /** After a save: where it went ("" in a browser), or "!" and why it failed. */
-  const [saved, setSaved] = useState<string | null>(null);
   const get = useCallback(
     (signal?: AbortSignal): Promise<File> | null => {
       const kept = pictures.get(file.id);
@@ -246,61 +246,38 @@ export function SaveImage({ file, sessionId }: { file: AttachmentRef; sessionId:
     return () => controller.abort();
   }, [share, get]);
 
-  if (!share && WEB && sessionId) {
+  const key = `file:${file.id}`;
+  if (!share) {
     return (
-      <a
-        className="att-save"
-        href={fileUrl(sessionId, file.id, true)}
-        download={file.name}
-        title="Download"
-        aria-label={`Download ${file.name}`}
-        onClick={(e) => e.stopPropagation()}
+      <DownloadButton
+        id={key}
+        name={file.name}
+        disabled={!sessionId}
         data-testid="save-image"
-      >
-        <Icon name="download" small />
-      </a>
+        job={attachmentJob({
+          client,
+          sessionId: sessionId ?? "",
+          file,
+          kept: pictures.get(file.id),
+          url: WEB && sessionId ? fileUrl(sessionId, file.id, true) : null,
+        })}
+      />
     );
   }
-  const store = (made: File) =>
-    saveFile(made, file.name).then(
-      (where) => {
-        setSaved(where ?? "");
-        window.setTimeout(() => setSaved(null), 4000);
-      },
-      (error: Error) => setSaved(`!${error?.message ?? error}`),
-    );
-  const save = () => {
-    if (share && ready && navigator.canShare?.({ files: [ready] })) {
-      // dismissed is fine; refused falls back to a download
-      navigator.share({ files: [ready] }).catch((error: Error) => {
-        if (error?.name !== "AbortError") void store(ready);
-      });
-      return;
-    }
-    if (ready) {
-      void store(ready);
-      return;
-    }
-    get()?.then((made) => store(made), (error: Error) => setSaved(`!${error?.message ?? error}`));
-  };
-  const failed = saved?.startsWith("!");
-  return (
-    <button
-      type="button"
-      className={`att-save${failed ? " bad" : saved !== null ? " done" : ""}`}
-      onClick={(e) => {
-        e.stopPropagation();
-        save();
-      }}
-      disabled={share && !ready}
-      title={
-        failed ? `Could not save: ${saved!.slice(1)}` : saved ? `Saved to ${saved}` : saved === "" ? "Saved" : "Save"
+  // the phone's share sheet, inside the tap; refused falls back to a download
+  const viaShare: Job = async () => {
+    if (navigator.canShare?.({ files: [ready!] })) {
+      try {
+        await navigator.share({ files: [ready!] });
+        return "cancelled"; // the sheet was the answer
+      } catch (error) {
+        if ((error as Error)?.name === "AbortError") return "cancelled";
       }
-      aria-label={`Save ${file.name}`}
-      data-testid="save-image"
-    >
-      <Icon name={failed ? "x" : saved !== null ? "check" : "download"} small />
-    </button>
+    }
+    return { saved: (await saveFile(ready!, file.name)) ?? "" };
+  };
+  return (
+    <DownloadButton id={key} name={file.name} idle="Save" disabled={!ready} data-testid="save-image" job={viaShare} />
   );
 }
 

@@ -12,8 +12,11 @@
 mod pc;
 
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use tauri::Manager;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+use tauri::{Manager, State};
 
 #[derive(Serialize)]
 struct LocalGary {
@@ -127,6 +130,69 @@ fn safe_name(name: &str) -> String {
     }
 }
 
+fn downloads(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir())
+        .map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// The downloads being written, by number.
+#[derive(Default)]
+struct Saves {
+    last: AtomicU32,
+    open: Mutex<HashMap<u32, gary_save::Part>>,
+}
+
+/// A big file comes piece by piece, so it is never whole in memory: `save_begin` with its
+/// URI-encoded name, `save_chunk` with the bytes and the number in `x-save-id`, then
+/// `save_end` (the path) or `save_abort` (nothing is left).
+#[tauri::command(async)]
+fn save_begin(app: tauri::AppHandle, saves: State<'_, Saves>, name: String) -> Result<u32, String> {
+    let dir = downloads(&app)?;
+    let part = gary_save::Part::begin(&dir, &safe_name(&percent_decode(&name)))
+        .map_err(|e| e.to_string())?;
+    let id = saves.last.fetch_add(1, Ordering::Relaxed) + 1;
+    saves.open.lock().map_err(|e| e.to_string())?.insert(id, part);
+    Ok(id)
+}
+
+#[tauri::command(async)]
+fn save_chunk(saves: State<'_, Saves>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("expected the file's bytes".into());
+    };
+    let id: u32 = request
+        .headers()
+        .get("x-save-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .ok_or("no download number")?;
+    let mut open = saves.open.lock().map_err(|e| e.to_string())?;
+    let part = open.get_mut(&id).ok_or("no such download")?;
+    part.write(data).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn save_end(saves: State<'_, Saves>, id: u32) -> Result<String, String> {
+    let part = saves.open.lock().map_err(|e| e.to_string())?.remove(&id);
+    let path = part
+        .ok_or("no such download")?
+        .finish()
+        .map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command(async)]
+fn save_abort(saves: State<'_, Saves>, id: u32) {
+    if let Ok(mut open) = saves.open.lock() {
+        open.remove(&id);
+    }
+}
+
 /// Save a file the web UI hands over (a picture Gary sent, an artifact) in the Downloads
 /// folder, as `name (1).ext` and so on when the name is taken. The webviews don't all download
 /// on their own (WKWebView and WebKitGTK ignore a download link), so the app writes it itself.
@@ -142,23 +208,8 @@ fn save_download(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Res
         .and_then(|value| value.to_str().ok())
         .map(percent_decode)
         .unwrap_or_else(|| "download".into());
-    let name = safe_name(&name);
-    let dir = app
-        .path()
-        .download_dir()
-        .or_else(|_| app.path().home_dir())
-        .map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let (stem, ext) = match name.rfind('.') {
-        Some(dot) if dot > 0 => (name[..dot].to_string(), name[dot..].to_string()),
-        _ => (name.clone(), String::new()),
-    };
-    let mut path = dir.join(&name);
-    let mut n = 1;
-    while path.exists() {
-        path = dir.join(format!("{stem} ({n}){ext}"));
-        n += 1;
-    }
+    let dir = downloads(&app)?;
+    let path = gary_save::free_path(&dir, &safe_name(&name));
     std::fs::write(&path, data).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
 }
@@ -213,11 +264,16 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .manage(Saves::default())
         .on_window_event(pc::window_event)
         .invoke_handler(tauri::generate_handler![
             local_gary,
             update_kind,
             save_download,
+            save_begin,
+            save_chunk,
+            save_end,
+            save_abort,
             pc::pc_node,
             pc::pc_mode,
             pc::pc_open,
