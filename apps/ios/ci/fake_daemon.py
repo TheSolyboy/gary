@@ -1290,7 +1290,13 @@ LEARNING = {
 
 
 MODELS = {
+    # the same models twice, as in a home with both: first on an API key, then on the subscription
     "providers": [
+        {
+            "name": "anthropic",
+            "access": "key",
+            "models": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
+        },
         {
             "name": "claude",
             "access": "subscription",
@@ -1300,7 +1306,8 @@ MODELS = {
                 "claude-sonnet-5-5",
                 "claude-haiku-5-5",
             ],
-        }
+        },
+        {"name": "grok", "access": "subscription", "models": ["grok-4.7", "grok-4.6"]},
     ],
     "efforts": ["low", "medium", "high", "xhigh", "max"],
     "default_effort": "medium",

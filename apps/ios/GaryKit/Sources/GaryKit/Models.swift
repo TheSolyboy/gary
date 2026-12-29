@@ -495,6 +495,59 @@ public struct Models: Decodable, Sendable, Equatable {
         }
         return out
     }
+
+    /// The models under the provider that runs them, for a picker: the same model can be there
+    /// twice, once on a subscription and once on an API key that costs money for each answer.
+    /// `selection` is listed too when no provider names it (a model taken off the list since).
+    public func sections(with selection: String? = nil) -> [ModelSection] {
+        var out = providers.map { ModelSection(title: $0.label, specs: $0.specs) }
+        guard let selection, selection.contains("/"), !all.contains(selection) else { return out }
+        let owner = providerName(of: selection)
+        if let index = providers.firstIndex(where: { $0.name == owner }) {
+            out[index].specs.insert(selection, at: 0)
+        } else {
+            out.insert(ModelSection(title: GaryKit.providerLabel(owner, access: nil), specs: [selection]), at: 0)
+        }
+        return out
+    }
+
+    /// Who runs a "provider/model" and how that is paid for: "Claude · Subscription". Only the
+    /// provider's name when Gary has not said how.
+    public func runsOn(_ spec: String) -> String {
+        let owner = providerName(of: spec)
+        return GaryKit.providerLabel(owner, access: providers.first { $0.name == owner }?.access)
+    }
+}
+
+/// One provider's part of a model picker.
+public struct ModelSection: Sendable, Equatable, Hashable {
+    public var title: String
+    public var specs: [String]
+
+    public init(title: String, specs: [String]) {
+        self.title = title
+        self.specs = specs
+    }
+}
+
+extension ModelGroup {
+    /// "Claude · Subscription", "Anthropic · API key".
+    public var label: String { providerLabel(name, access: access) }
+}
+
+/// The provider of a "provider/model": the part before the first slash ("" without one).
+public func providerName(of spec: String) -> String {
+    spec.contains("/") ? String(spec.prefix { $0 != "/" }) : ""
+}
+
+/// A provider as people read it, with how it is paid for as GET /v1/models says (`access`). An
+/// access this app does not know is left out, never guessed.
+public func providerLabel(_ name: String, access: String?) -> String {
+    let known = ["openai": "OpenAI", "openrouter": "OpenRouter", "chatgpt": "ChatGPT", "xai": "xAI"]
+    let shown = known[name] ?? (name.prefix(1).uppercased() + String(name.dropFirst()))
+    let paid = ["subscription": "Subscription", "key": "API key", "none": "No API key", "missing": "Not set up"]
+    guard let access, let words = paid[access] else { return shown }
+    return shown.isEmpty ? words : "\(shown) · \(words)"
 }
 
 public struct MemoryState: Decodable, Sendable, Equatable {

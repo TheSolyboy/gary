@@ -197,7 +197,8 @@ struct SecretRow: View {
     }
 }
 
-/// Pick a model as provider/model, or (with `allowDefault`) none: the default.
+/// Pick a model as provider/model, or (with `allowDefault`) none: the default. The models are
+/// listed under their provider, and the row says which one the chosen model runs on.
 struct ModelChoice: View {
     let title: String
     let selection: String?
@@ -206,16 +207,20 @@ struct ModelChoice: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        ChoiceLink(title: title, choices: choices, selection: selection ?? "") { pick($0.isEmpty ? nil : $0) }
+        ChoiceLink(
+            title: title, choices: allowDefault.map { [Choice(value: "", label: $0)] } ?? [],
+            groups: modelChoices(app.models, selection: selection), selection: selection ?? ""
+        ) { pick($0.isEmpty ? nil : $0) }
         if app.models == nil, let problem = app.modelsProblem {
             Text("Could not read the models: \(problem)").font(Typeface.small).foregroundStyle(Palette.error)
         }
     }
+}
 
-    private var choices: [Choice] {
-        var list = app.models?.all ?? []
-        if let selection, !selection.isEmpty, !list.contains(selection) { list.insert(selection, at: 0) }
-        return (allowDefault.map { [Choice(value: "", label: $0)] } ?? []) + list.map { Choice(value: $0, label: modelLabel($0)) }
+/// The models of a picker, a group for each provider with its name and how it is paid for.
+private func modelChoices(_ models: Models?, selection: String?) -> [ChoiceGroup] {
+    (models ?? Models()).sections(with: selection).map { section in
+        ChoiceGroup(title: section.title, choices: section.specs.map { Choice(value: $0, label: modelLabel($0)) })
     }
 }
 
@@ -225,26 +230,39 @@ struct Choice: Hashable {
     let label: String
 }
 
-/// A setting chosen from a list on a page of its own: the row says the choice, a tap pushes the
-/// list. The list is the app's own rows on the app's own ground (a system Picker's pushed list is
-/// plain system grey in every theme), and a tap on a row chooses it and goes back.
+/// Choices under a heading of their own.
+struct ChoiceGroup: Hashable {
+    let title: String
+    let choices: [Choice]
+}
+
+/// A setting chosen from a list on a page of its own: the row says the choice (and the heading it
+/// stands under, when it has one), a tap pushes the list. The list is the app's own rows on the
+/// app's own ground (a system Picker's pushed list is plain system grey in every theme), and a
+/// tap on a row chooses it and goes back.
 struct ChoiceLink: View {
     let title: String
     let choices: [Choice]
+    var groups: [ChoiceGroup] = []
     let selection: String
     let pick: (String) -> Void
 
     var body: some View {
         NavigationLink {
-            ChoiceList(title: title, choices: choices, selection: selection, pick: pick)
+            ChoiceList(title: title, choices: choices, groups: groups, selection: selection, pick: pick)
         } label: {
             HStack(spacing: 10) {
                 Text(title).font(Typeface.callout)
                 Spacer(minLength: 8)
-                Text(choices.first { $0.value == selection }?.label ?? selection)
-                    .font(Typeface.callout)
-                    .foregroundStyle(Palette.muted)
-                    .multilineTextAlignment(.trailing)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text((choices + groups.flatMap(\.choices)).first { $0.value == selection }?.label ?? selection)
+                        .font(Typeface.callout)
+                        .foregroundStyle(Palette.muted)
+                    if let group = groups.first(where: { $0.choices.contains { $0.value == selection } }) {
+                        Text(group.title).font(Typeface.small).foregroundStyle(Palette.dim)
+                    }
+                }
+                .multilineTextAlignment(.trailing)
             }
         }
     }
@@ -254,35 +272,21 @@ struct ChoiceLink: View {
 struct ChoiceList: View {
     let title: String
     let choices: [Choice]
+    var groups: [ChoiceGroup] = []
     let selection: String
     let pick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
-            Section {
-                ForEach(choices, id: \.self) { choice in
-                    Button {
-                        pick(choice.value)
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(choice.label).font(Typeface.callout).foregroundStyle(Palette.text)
-                            Spacer(minLength: 8)
-                            if choice.value == selection {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Palette.orange)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(choice.value == selection ? .isSelected : [])
-                    .accessibilityIdentifier("choice-\(choice.value.isEmpty ? "default" : choice.value)")
-                }
+            if !choices.isEmpty {
+                Section { rows(choices) }
+                    .listRowBackground(Palette.hi.opacity(0.05))
             }
-            .listRowBackground(Palette.hi.opacity(0.05))
+            ForEach(groups, id: \.self) { group in
+                Section(group.title) { rows(group.choices) }
+                    .listRowBackground(Palette.hi.opacity(0.05))
+            }
         }
         .listStyle(.insetGrouped)
         .garyScreen(guarded: true)
@@ -290,10 +294,33 @@ struct ChoiceList: View {
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("choice-list")
     }
+
+    private func rows(_ choices: [Choice]) -> some View {
+        ForEach(choices, id: \.self) { choice in
+            Button {
+                pick(choice.value)
+                dismiss()
+            } label: {
+                HStack(spacing: 10) {
+                    Text(choice.label).font(Typeface.callout).foregroundStyle(Palette.text)
+                    Spacer(minLength: 8)
+                    if choice.value == selection {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Palette.orange)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(choice.value == selection ? .isSelected : [])
+            .accessibilityIdentifier("choice-\(choice.value.isEmpty ? "default" : choice.value)")
+        }
+    }
 }
 
 /// Settings > Voice's model (API 29): Automatic ("") first, "Same as the chat" ("chat") second,
-/// then the providers' models, each saved as Gary takes it.
+/// then the models under their providers, each saved as Gary takes it.
 struct VoiceModelSetting: View {
     let voice: VoiceSettings
     let pick: (String) -> Void
@@ -302,21 +329,14 @@ struct VoiceModelSetting: View {
     var body: some View {
         ChoiceLink(
             title: "Model",
-            choices: voiceModelChoices(fast: nil).map { Choice(value: $0.value, label: $0.label) }
-                + options.map { Choice(value: $0, label: modelLabel($0)) },
+            choices: voiceModelChoices(fast: nil).map { Choice(value: $0.value, label: $0.label) },
+            groups: modelChoices(app.models, selection: voice.model),
             selection: voice.model, pick: pick
         )
         .accessibilityIdentifier("voice-model-setting")
         if app.models == nil, let problem = app.modelsProblem {
             Text("Could not read the models: \(problem)").font(Typeface.small).foregroundStyle(Palette.error)
         }
-    }
-
-    private var options: [String] {
-        var list = app.models?.all ?? []
-        let chosen = voice.model
-        if !chosen.isEmpty, chosen != voiceSameAsChat, !list.contains(chosen) { list.insert(chosen, at: 0) }
-        return list
     }
 }
 
@@ -401,7 +421,8 @@ struct GeneralPage: View {
                         Text("\(index + 1)").font(Typeface.chip).foregroundStyle(Palette.dim)
                         Text(modelLabel(spec)).font(Typeface.callout)
                         Spacer()
-                        Text(spec).font(Typeface.chip).foregroundStyle(Palette.dim).lineLimit(1)
+                        Text((app.models ?? Models()).runsOn(spec))
+                            .font(Typeface.small).foregroundStyle(Palette.dim).lineLimit(1)
                     }
                 }
                 .onDelete { offsets in
@@ -415,8 +436,12 @@ struct GeneralPage: View {
                     save(list)
                 }
                 Menu {
-                    ForEach((app.models?.all ?? []).filter { !fallback.contains($0) && $0 != config.model }, id: \.self) { spec in
-                        Button(modelLabel(spec)) { save(fallback + [spec]) }
+                    ForEach(app.models?.sections() ?? [], id: \.self) { section in
+                        Section(section.title) {
+                            ForEach(section.specs.filter { !fallback.contains($0) && $0 != config.model }, id: \.self) { spec in
+                                Button(modelLabel(spec)) { save(fallback + [spec]) }
+                            }
+                        }
                     }
                 } label: {
                     Label("Add a fallback model", systemImage: "plus")

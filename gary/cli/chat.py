@@ -1042,7 +1042,9 @@ class Chat:
         self.prompt.set_plan(shown)
 
     def _groups(self) -> list[commands.ModelGroup]:
-        return commands.model_groups(self.config, self._used, self._fetched)
+        return commands.in_picker_order(
+            commands.model_groups(self.config, self._used, self._fetched)
+        )
 
     def _load_models(self) -> None:
         """Fill the model picker with what the providers themselves offer.

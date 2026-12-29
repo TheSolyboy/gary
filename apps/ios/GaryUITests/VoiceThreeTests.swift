@@ -33,6 +33,8 @@ final class VoiceThreeTests: XCTestCase {
         XCTAssertEqual(why.label, "is talking, picked for speed")
         // the chat's own, saved on Gary; then Automatic again, as it was
         model.tap()
+        XCTAssertTrue(app.buttons["Sonnet 5.5"].firstMatch.waitForExistence(timeout: 5))
+        keep(app, "voice-panel-model-menu")
         let same = app.buttons["Same as the chat: the chat's model and effort"].firstMatch
         XCTAssertTrue(same.waitForExistence(timeout: 5), "the menu has no Same as the chat")
         same.tap()
@@ -42,6 +44,36 @@ final class VoiceThreeTests: XCTestCase {
         XCTAssertTrue(auto.waitForExistence(timeout: 5), "the menu has no Automatic")
         auto.tap()
         XCTAssertTrue(wait(for: why, label: "is talking, picked for speed"), "Automatic was not saved")
+    }
+
+    /// Settings > Voice: the same model stands under each provider with how it is paid for, and the
+    /// row says which one was chosen.
+    @MainActor
+    func testTheVoiceModelSaysItsProviderInSettings() throws {
+        let app = launch(["-garyPage", "settings-voice"])
+        let row = app.buttons["voice-model-setting"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "no voice model row")
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        let plan = app.buttons["choice-claude/claude-sonnet-5-5"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 10), "the list has no Claude models")
+        XCTAssertTrue(app.buttons["choice-anthropic/claude-sonnet-5-5"].exists, "the API key's own is not listed")
+        for title in ["Anthropic · API key", "Claude · Subscription"] {
+            let head = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", title)).firstMatch
+            XCTAssertTrue(head.exists, "no heading \(title)")
+        }
+        keep(app, "voice-model-list")
+        plan.tap()
+        let says = expectation(for: NSPredicate(format: "label CONTAINS 'Claude · Subscription'"), evaluatedWith: row)
+        XCTAssertEqual(XCTWaiter().wait(for: [says], timeout: 15), .completed, "the row does not name the provider")
+        keep(app, "voice-model-row")
+        // as it was: Automatic
+        row.tap()
+        let auto = app.buttons["choice-default"]
+        XCTAssertTrue(auto.waitForExistence(timeout: 10))
+        auto.tap()
+        let back = expectation(for: NSPredicate(format: "label CONTAINS 'Automatic'"), evaluatedWith: row)
+        XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 15), .completed)
     }
 
     @MainActor
@@ -62,6 +94,14 @@ final class VoiceThreeTests: XCTestCase {
     }
 
     // --- helpers -------------------------------------------------------------------------------
+
+    @MainActor
+    private func keep(_ app: XCUIApplication, _ name: String) {
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
 
     @MainActor
     private func wait(for element: XCUIElement, label: String) -> Bool {

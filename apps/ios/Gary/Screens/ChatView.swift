@@ -766,10 +766,7 @@ struct ChoiceSheet: View {
                         modelRow(spec)
                     }
                 } header: {
-                    HStack {
-                        Text("Model · \(group.name)")
-                        if let access = group.access { Chip(text: access) }
-                    }
+                    Text(group.label)
                 }
                 .listRowBackground(Palette.hi.opacity(0.05))
             }

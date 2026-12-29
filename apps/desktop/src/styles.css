@@ -730,6 +730,26 @@ kbd {
   background: rgba(var(--well-rgb), 0.4);
   white-space: nowrap;
 }
+/* a model and who runs it: side by side, and under each other on a phone, where the setting's own
+   words need the room */
+.mp-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+}
+@media (max-width: 700px) {
+  .mp-name:has(.fine) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    line-height: 1.25;
+  }
+  .pill:has(.mp-name .fine) {
+    height: auto;
+    min-height: 32px;
+    padding-block: 5px;
+  }
+}
 button.pill:hover,
 .tb:hover {
   background: rgba(var(--panel-rgb), 0.6);

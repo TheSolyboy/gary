@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icon, Spinner } from "../components/Icons";
-import { EffortPicker, ModelPicker, forgetModels } from "../components/Pickers";
+import { EffortPicker, ModelPicker, RunsOn, forgetModels } from "../components/Pickers";
 import { Quiff } from "../components/Quiff";
 import { TopBar, hostOf } from "../components/Shell";
 import { UpdatesSection } from "../components/Updates";
@@ -571,6 +571,7 @@ function FallbackList({
         <span className="chip fbchip" key={model} title={model}>
           <em className="mono">{index + 1}</em>
           {modelLabel(model)}
+          <RunsOn model={model} />
           <button
             className="fbx"
             aria-label={`Remove ${modelLabel(model)}`}
