@@ -2166,7 +2166,7 @@ class App:
     async def _models(self) -> dict[str, Any]:
         """The providers that are set up and their models, for a model picker. Providers whose
         answer is a day old are asked again first, in a thread so nothing else waits."""
-        from gary.providers.catalog import Catalog, model_groups
+        from gary.providers.catalog import Catalog, in_picker_order, model_groups
 
         config = self.runtime.config
         fetched = await asyncio.to_thread(Catalog(config).refresh)
@@ -2174,7 +2174,7 @@ class App:
         return {
             "providers": [
                 {"name": group.provider, "access": group.access, "models": list(group.models)}
-                for group in model_groups(config, used, fetched)
+                for group in in_picker_order(model_groups(config, used, fetched))
             ],
             "efforts": list(EFFORTS),
             "default_effort": config.effort,
