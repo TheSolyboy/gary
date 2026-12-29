@@ -14,7 +14,7 @@ import re
 import secrets
 import sqlite3
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -255,6 +255,10 @@ TOP_LEVEL = "sessions.parent_id IS NULL AND sessions.kind IS NULL"
 JOB_KIND = "job"
 IN_INBOX = "(sessions.kind = 'job' AND sessions.delivered_at IS NOT NULL)"
 LISTED = f"(({TOP_LEVEL}) OR {IN_INBOX})"
+# Wiping deleted chats out of the search index (``Store.wipe``): the empty row that says it is not
+# done, how many rows and index pages one step takes, and how often the log is tried
+WIPE_MARK = -1
+WIPE_ROWS, WIPE_PAGES, WIPE_TRIES = 5, 100, 50
 # Finished, not seen yet: a turn that ended (``session_ends`` e, migration 25), or a delivery,
 # after the owner last saw the chat; and whether what he did not see last is an error.
 UNSEEN = (
@@ -443,6 +447,38 @@ class Store:
         ).fetchall()
         return [_session(r) for r in rows]
 
+    def job_chats(self, job_id: str) -> list[str]:
+        """Every chat a job's runs made, in a list or not."""
+        rows = self.conn.execute(
+            "SELECT id FROM sessions WHERE kind = ? AND job_id = ? ORDER BY rowid",
+            (JOB_KIND, job_id),
+        )
+        return [str(row[0]) for row in rows]
+
+    def job_chat_counts(self) -> dict[str, int]:
+        rows = self.conn.execute(
+            f"SELECT job_id, COUNT(*) FROM sessions WHERE kind = ? AND {HAS_MESSAGES}"
+            " GROUP BY job_id",
+            (JOB_KIND,),
+        )
+        return {str(row[0]): int(row[1]) for row in rows}
+
+    def left_job_chats(self, limit: int = 50) -> tuple[list[Session], int]:
+        """Job chats nothing else leads to, the newest first, and how many there are: never
+        delivered, so in no list, and of a run no job lists any more (the job was deleted, or
+        the run is too old)."""
+        where = (
+            f"kind = ? AND delivered_at IS NULL AND {HAS_MESSAGES} AND id NOT IN"
+            " (SELECT session_id FROM job_runs WHERE session_id IS NOT NULL"
+            " UNION SELECT session_id FROM jobs WHERE session_id IS NOT NULL)"
+        )
+        rows = self.conn.execute(
+            f"SELECT * FROM sessions WHERE {where} ORDER BY updated_at DESC, rowid DESC LIMIT ?",
+            (JOB_KIND, limit),
+        ).fetchall()
+        total = self.conn.execute(f"SELECT COUNT(*) FROM sessions WHERE {where}", (JOB_KIND,))
+        return [_session(row) for row in rows], int(total.fetchone()[0])
+
     def create_job_session(
         self, *, job_id: str, title: str, model: str, cwd: str, profile: str
     ) -> Session:
@@ -587,10 +623,14 @@ class Store:
         return out
 
     def delete_session(self, session_id: str) -> list[str]:
-        """Delete a session for good: its messages, their search index, its compactions and
-        its subagents' sessions. Usage and recall rows stay, without the link, so totals over
-        time do not drop. Job runs and lessons that name it keep the id. Returns the ids that
-        were deleted (none when there was no such session)."""
+        """Delete a session for good: its messages, its compactions and its subagents' sessions,
+        and what other tables quote of them. Usage, recall and log rows stay, without the link and
+        the words, so totals over time do not drop. Job runs and lessons that name it keep the id,
+        and memories made from it stay. Returns the ids that were deleted (none when there was no
+        such session).
+
+        The words are still in the search index's file pages after this (no search finds them):
+        ``wipe`` takes them out, in small steps, since a long chat's take seconds."""
         if self.get_session(session_id) is None:
             return []
         ids = self.family(session_id)
@@ -603,20 +643,94 @@ class Store:
                     " WHERE id = job_sessions.session_id), title) WHERE session_id = ?",
                     (sid,),
                 )
-                self.conn.execute("DELETE FROM messages_fts WHERE session_id = ?", (sid,))
                 self.conn.execute("UPDATE usage SET session_id = NULL WHERE session_id = ?", (sid,))
                 self.conn.execute(
                     "UPDATE recalls SET session_id = NULL WHERE session_id = ?", (sid,)
                 )
                 self.conn.execute(
-                    "UPDATE trust_log SET session_id = NULL WHERE session_id = ?", (sid,)
+                    "UPDATE trust_log SET session_id = NULL, action = '', reason = '',"
+                    " quotes = '[]' WHERE session_id = ?",
+                    (sid,),
+                )
+                self.conn.execute(
+                    "UPDATE computer_log SET session_id = NULL, action = '{}', url = ''"
+                    " WHERE session_id = ?",
+                    (sid,),
+                )
+                self.conn.execute(
+                    "UPDATE job_runs SET output = '', error = NULL WHERE session_id = ?", (sid,)
                 )
                 # the gate log quotes the start of each message: it goes with the chat
                 self.conn.execute("DELETE FROM recall_gates WHERE session_id = ?", (sid,))
             # children first, so no row points at a parent that is gone
             for sid in reversed(ids):
                 self.conn.execute("DELETE FROM sessions WHERE id = ?", (sid,))
+            if not self.wipe_waits():
+                self.conn.execute(
+                    "INSERT INTO messages_fts (rowid, body, session_id) VALUES (?, '', '')",
+                    (WIPE_MARK,),
+                )
         return ids
+
+    def wipe_waits(self) -> bool:
+        """Whether words of deleted chats may still be in the file (``wipe``)."""
+        mark = "SELECT 1 FROM messages_fts WHERE rowid = ?"
+        return self.conn.execute(mark, (WIPE_MARK,)).fetchone() is not None
+
+    def wipe(self) -> Iterator[None]:
+        """Take the words of deleted chats out of the search index and the write-ahead log. Each
+        step is a short transaction of its own: run it to the end, resting between the steps
+        where others wait for the database. Nothing is lost when it stops halfway: the mark in the
+        index stays until the end, and the next run starts over."""
+        while self.wipe_waits():
+            gone = [
+                row[0]
+                for row in self.conn.execute(
+                    "SELECT rowid FROM messages_fts WHERE rowid != ?"
+                    " AND session_id NOT IN (SELECT id FROM sessions)",
+                    (WIPE_MARK,),
+                )
+            ]
+            yield
+            for start in range(0, len(gone), WIPE_ROWS):
+                some = gone[start : start + WIPE_ROWS]
+                marks = ",".join("?" * len(some))
+                self.conn.execute(f"DELETE FROM messages_fts WHERE rowid IN ({marks})", some)
+                yield
+            # The index only notes that a row is gone; its words go when the parts of the index
+            # are merged. The first step (negative) takes every part into one merge.
+            pages = -WIPE_PAGES
+            while True:
+                before = self.conn.total_changes
+                self.conn.execute(
+                    "INSERT INTO messages_fts (messages_fts, rank) VALUES ('merge', ?)", (pages,)
+                )
+                if self.conn.total_changes - before < 2:
+                    break
+                pages = WIPE_PAGES
+                yield
+            left = self.conn.execute(
+                "SELECT 1 FROM messages_fts WHERE rowid != ?"
+                " AND session_id NOT IN (SELECT id FROM sessions) LIMIT 1",
+                (WIPE_MARK,),
+            ).fetchone()
+            if left is None:  # else a chat was deleted meanwhile: once more
+                self.conn.execute("DELETE FROM messages_fts WHERE rowid = ?", (WIPE_MARK,))
+            yield
+        # The log holds the pages as they were. It is emptied when nobody reads from it just now;
+        # this never waits for them.
+        wait = self.conn.execute("PRAGMA busy_timeout").fetchone()[0]
+        for _ in range(WIPE_TRIES):
+            self.conn.execute("PRAGMA busy_timeout = 0")
+            try:
+                busy = self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+            except sqlite3.OperationalError:
+                busy = 1
+            finally:
+                self.conn.execute(f"PRAGMA busy_timeout = {int(wait)}")
+            if not busy:
+                return
+            yield
 
     # the orchestrators (docs/design/orchestrator.md) -------------------------------------------
 

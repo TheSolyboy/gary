@@ -46,6 +46,8 @@ async def serve(
         dreams = asyncio.create_task(app.dreams.run_forever())
         # the orchestrator is compacted while nobody uses it (docs/design/orchestrator.md)
         main = asyncio.create_task(app.main.run_forever())
+        if runtime.store.wipe_waits():
+            app.wipe_soon()
         await app.channels.apply(config)  # Telegram and Discord, when they are switched on
         if on_ready is not None:
             on_ready(host, bound)

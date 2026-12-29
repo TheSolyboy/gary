@@ -271,7 +271,7 @@ def orchestrators_command(store: Store, name: str | None, archived: bool) -> int
     return 0
 
 
-def remove_session(store: Store, session: Session) -> int:
+def remove_session(store: Store, session: Session, *, quiet: bool = False) -> int:
     """``gary sessions rm``: through the daemon when one runs (it knows whether a turn is
     running), else straight in the database."""
     from gary.attachments import Uploads
@@ -298,6 +298,10 @@ def remove_session(store: Store, session: Session) -> int:
         deleted = store.delete_session(session.id)
         for sid in deleted:
             Uploads(config.home).remove_session(sid)
+        for _ in store.wipe():
+            pass
+    if quiet:
+        return 0
     print(t("sessions.removed", id=session.id, count=len(deleted)))
     return 0
 

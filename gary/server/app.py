@@ -300,7 +300,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import logging
 import os
+import sqlite3
 import sys
 import time
 from collections.abc import Callable
@@ -335,6 +337,7 @@ from gary.jobs.runner import (
     JobRun,
     JobStore,
     Scheduler,
+    delete_answers,
 )
 from gary.learning.dream import DreamScheduler, agent_ids
 from gary.learning.store import YOU, LearningError, LearningStore
@@ -628,7 +631,11 @@ USAGE_DAYS_MAX = 366
 #     `messages_from`, and GET /v1/sessions/{id}/messages for older ones. An older Gary knows no
 #     `last` and sends the whole chat without `messages_from`; without `last` nothing is changed.
 #     `children` are then those of the calls that were sent.
-API_LEVEL = 45
+# 46: a deleted job's chats: `chats` on each job (how many it has), DELETE /v1/jobs/{id}?chats=1
+#     deletes them with it, and GET /v1/job-chats lists those that are in no other list.
+API_LEVEL = 46
+log = logging.getLogger(__name__)
+WIPE_REST = 0.02  # seconds between two steps of ``Store.wipe``, for everything else
 PAGE_MAX = 500  # messages asked for at once
 # with `brief`: what is left of one text in a tool's arguments or result
 BRIEF, BRIEF_ARTIFACT = 1000, 6000
@@ -1256,6 +1263,7 @@ class App:
         self.runtime = runtime
         self.store = runtime.store
         self.token = token
+        self._wiping: asyncio.Task[None] | None = None
         self.site: web.StaticSite | None = None
         self.web: web.WebAuth | None = None
         if runtime.config.serve_web:
@@ -1342,7 +1350,8 @@ class App:
         if self._browser is not None:
             await self._browser.aclose()
         self.grok_login.cancel()
-        for task in [*self._manual_runs, *self._theme_tasks]:
+        wiping = [self._wiping] if self._wiping is not None else []
+        for task in [*self._manual_runs, *self._theme_tasks, *wiping]:
             task.cancel()
 
     # plumbing --------------------------------------------------------------------------------
@@ -1439,6 +1448,10 @@ class App:
             return await self._grok(method, route[1:], request)
         if route[:1] == ["channels"]:
             return await self._channels(method, route[1:])
+        if method == "GET" and route == ["job-chats"]:
+            return self._left_job_chats(_int(request.query.get("limit"), 50))
+        if method == "DELETE" and len(route) == 2 and route[0] == "jobs":
+            return await self._delete_job(route[1], chats=request.query.get("chats") == "1")
         if route[:1] == ["jobs"]:
             return self._jobs(method, route[1:], request)
         if route[:1] == ["skills"] and method == "GET":
@@ -2688,7 +2701,21 @@ class App:
             self.main.crew.forget(sid)
         self.store.forget_orchestrator()
         self.main.rehome()  # a job's result that waited there
+        self.wipe_soon()
         return {"deleted": deleted}
+
+    def wipe_soon(self) -> None:
+        """Take what deleted chats said out of the database's file, beside everything else (at
+        start too: a restart may have come between)."""
+        if self._wiping is None or self._wiping.done():
+            self._wiping = asyncio.get_running_loop().create_task(self._wipe())
+
+    async def _wipe(self) -> None:
+        try:
+            for _ in self.store.wipe():
+                await asyncio.sleep(WIPE_REST)
+        except sqlite3.Error:  # the mark stays: the next deletion or start goes on
+            log.warning("the text of deleted chats is not wiped yet", exc_info=True)
 
     async def _watch(self, session_id: str):
         """A session's own events, for as long as the client listens: what runs in it now, then
@@ -3394,7 +3421,7 @@ class App:
             reason = ""
         return {"ready": self.pusher.enabled and devices > 0, "devices": devices, "reason": reason}
 
-    def _job_json(self, job: Job, last: JobRun | None) -> dict[str, Any]:
+    def _job_json(self, job: Job, last: JobRun | None, chats: int | None = None) -> dict[str, Any]:
         data = asdict(job)
         data.pop("watch_output", None)
         # the orchestrator a `deliver: "main"` job delivers to
@@ -3409,6 +3436,7 @@ class App:
             }
         data["continue"] = data.pop("continue_session")
         data["running"] = self.scheduler.running(job.id)
+        data["chats"] = self.store.job_chat_counts().get(job.id, 0) if chats is None else chats
         return {**data, "last_run": asdict(last) if last else None}
 
     def _job_fields(self, body: dict[str, Any], *, creating: bool) -> dict[str, Any]:
@@ -3510,13 +3538,52 @@ class App:
             "sessions": sessions,
         }
 
+    def _left_job_chats(self, limit: int) -> Response:
+        chats, total = self.store.left_job_chats(max(1, min(limit, 500)))
+        unread = self.store.unread(s.id for s in chats)
+        listed = [
+            session_json(
+                s,
+                **self._marks(s, unread),
+                running=self.hub.running(s.id) is not None,
+                orchestrator=False,
+            )
+            for s in chats
+        ]
+        return Response(200, {"chats": listed, "total": total})
+
+    async def _delete_job(self, job_id: str, *, chats: bool) -> Response:
+        """The job, and with ``chats`` every chat its runs made and the answers kept beside them
+        (jobs/output/<id>). Without it nothing of them is touched."""
+        job = self.jobs.get(job_id)
+        if job is None:
+            raise HttpError(404, f"no job with id '{job_id}'")
+        deleted: list[str] = []
+        if chats:
+            ids = self.store.job_chats(job.id)
+            if self.scheduler.running(job.id) or any(
+                self.hub.running(sid) for chat in ids for sid in self.store.family(chat)
+            ):
+                raise HttpError(409, "the job or one of its chats is running; stop it first")
+            for chat in ids:
+                session = self.store.get_session(chat)
+                if session is not None:
+                    await self._delete_session(session)
+                    deleted.append(chat)
+            await asyncio.to_thread(delete_answers, self.runtime.config.home, job.id)
+        self.jobs.remove(job.id)
+        return Response(200, {"removed": job.id, "chats": len(deleted)})
+
     def _jobs(self, method: str, route: list[str], request: Request) -> Response:
         if method == "GET" and not route:
-            last = self.jobs.last_runs()
+            last, chats = self.jobs.last_runs(), self.store.job_chat_counts()
             return Response(
                 200,
                 {
-                    "jobs": [self._job_json(job, last.get(job.id)) for job in self.jobs.every()],
+                    "jobs": [
+                        self._job_json(job, last.get(job.id), chats.get(job.id, 0))
+                        for job in self.jobs.every()
+                    ],
                     "push": self._push_state(),
                     "scripts": self._scripts(),
                     "sandbox": sandbox_settings(self.runtime.config)[0],
@@ -3540,9 +3607,6 @@ class App:
                 raise HttpError(404, f"no job with id '{route[0]}'")
             if method == "GET":
                 return Response(200, self._job_json(job, self.jobs.last_runs().get(job.id)))
-            if method == "DELETE":
-                self.jobs.remove(job.id)
-                return Response(200, {"removed": job.id})
             if method == "PATCH":
                 body = request.json()
                 fields = self._job_fields(body, creating=False)

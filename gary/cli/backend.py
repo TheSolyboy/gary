@@ -112,6 +112,8 @@ class LocalBackend:
         deleted = self.store.delete_session(session_id)
         for sid in deleted:
             self.runtime.agent.uploads.remove_session(sid)
+        for _ in self.store.wipe():
+            await asyncio.sleep(0)
         return deleted
 
     async def fork(self, session_id: str, back: int = 0) -> Session | None:

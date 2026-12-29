@@ -6,7 +6,9 @@
     [--cwd DIR] [--timeout SECONDS] [--env-file FILE] [--timezone ZONE] [--skill NAME]...
     [--effort E] [--silent | --main | --to NAME | --session ID] [--only-if TEXT]
     [--push/--no-push] [--continue] [--paused]
-``gary jobs remove|enable|disable ID``
+``gary jobs remove ID [--chats]``              delete it, and with --chats its chats
+``gary jobs enable|disable ID``
+``gary jobs chats``                            chats of deleted jobs that are in no list
 ``gary jobs run ID``                           run it now, in the foreground
 ``gary jobs runs [ID]``                        the latest runs
 ``gary jobs show RUN``                         what a run delivered
@@ -22,7 +24,16 @@ from datetime import datetime
 from pathlib import Path
 
 from gary.config import load_config
-from gary.jobs.runner import ERROR, JobContext, JobError, JobRun, JobStore, run_job
+from gary.jobs.runner import (
+    ERROR,
+    RUNNING,
+    JobContext,
+    JobError,
+    JobRun,
+    JobStore,
+    delete_answers,
+    run_job,
+)
 from gary.store import Store
 from gary.strings import t
 
@@ -90,13 +101,43 @@ def _parser() -> argparse.ArgumentParser:
     add.add_argument("--push", action=argparse.BooleanOptionalAction, default=True)
     add.add_argument("--continue", action="store_true", dest="continue_session")
     add.add_argument("--paused", action="store_true")
-    for action in ("remove", "enable", "disable", "run"):
+    remove = sub.add_parser("remove")
+    remove.add_argument("id")
+    remove.add_argument("--chats", action="store_true", help="delete the chats of its runs too")
+    for action in ("enable", "disable", "run"):
         sub.add_parser(action).add_argument("id")
+    chats = sub.add_parser("chats")
+    chats.add_argument("-n", "--limit", type=int, default=50)
     runs = sub.add_parser("runs")
     runs.add_argument("id", nargs="?")
     runs.add_argument("-n", "--limit", type=int, default=20)
     sub.add_parser("show").add_argument("run", type=int)
     return parser
+
+
+def _remove(store: Store, jobs: JobStore, job_id: str, *, chats: bool) -> int:
+    from gary.cli.main import remove_session
+
+    job = jobs.get(job_id)
+    if job is None:
+        print(t("jobs.not_found", id=job_id), file=sys.stderr)
+        return 1
+    count = store.job_chat_counts().get(job.id, 0)
+    if chats:
+        last = jobs.last_runs().get(job.id)
+        if last is not None and last.status == RUNNING:
+            print(t("jobs.chats_running"), file=sys.stderr)
+            return 1
+        for chat in store.job_chats(job.id):
+            session = store.get_session(chat)
+            if session is not None and remove_session(store, session, quiet=True) != 0:
+                return 1  # it said why; the job stays, so this can be done again
+        delete_answers(load_config().home, job.id)
+    jobs.remove(job.id)
+    print(t("jobs.removed", id=job.id))
+    if count:
+        print(t("jobs.chats_removed" if chats else "jobs.chats_kept_cli", count=count))
+    return 0
 
 
 def jobs_command(argv: list[str]) -> int:
@@ -151,19 +192,26 @@ def jobs_command(argv: list[str]) -> int:
             print(t("jobs.added", id=job.id, next=_when(job.next_run_at)))
             print(t("jobs.needs_serve"))
             return 0
-        if args.action in ("remove", "enable", "disable"):
+        if args.action == "chats":
+            left, total = store.left_job_chats(args.limit)
+            for chat in left:
+                print(f"{chat.id}  {_when(chat.updated_at)}  {chat.title or chat.job_id}")
+            if total > len(left):
+                print(t("jobs.chats_more", count=total - len(left), total=total))
+            elif not left:
+                print(t("jobs.no_chats"))
+            return 0
+        if args.action == "remove":
+            return _remove(store, jobs, args.id, chats=args.chats)
+        if args.action in ("enable", "disable"):
             try:
-                if args.action == "remove":
-                    found = jobs.remove(args.id)
-                    message = t("jobs.removed", id=args.id)
-                else:
-                    found = jobs.set_enabled(args.id, args.action == "enable")
-                    job = jobs.get(args.id)
-                    message = (
-                        t("jobs.enabled", id=args.id, next=_when(job.next_run_at if job else None))
-                        if args.action == "enable"
-                        else t("jobs.disabled", id=args.id)
-                    )
+                found = jobs.set_enabled(args.id, args.action == "enable")
+                job = jobs.get(args.id)
+                message = (
+                    t("jobs.enabled", id=args.id, next=_when(job.next_run_at if job else None))
+                    if args.action == "enable"
+                    else t("jobs.disabled", id=args.id)
+                )
             except JobError as exc:
                 print(t("jobs.bad_job", error=exc), file=sys.stderr)
                 return 2

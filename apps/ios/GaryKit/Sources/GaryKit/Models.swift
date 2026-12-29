@@ -717,9 +717,11 @@ public struct Job: Decodable, Sendable, Equatable, Identifiable {
     public var deliverTo: JobPlace?
     /// It tells only when this is true (API 44); empty is every time.
     public var onlyIf: String
+    /// How many chats its runs made (API 46; nil when Gary does not say).
+    public var chats: Int?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, schedule, prompt, model, enabled, cwd, kind, trusted, deliver
+        case id, name, schedule, prompt, model, enabled, cwd, kind, trusted, deliver, chats
         case deliverTo = "deliver_to"
         case onlyIf = "only_if"
         case nextRunAt = "next_run_at"
@@ -744,6 +746,7 @@ public struct Job: Decodable, Sendable, Equatable, Identifiable {
         deliver = try? c.decodeIfPresent(String.self, forKey: .deliver)
         deliverTo = try? c.decodeIfPresent(JobPlace.self, forKey: .deliverTo)
         onlyIf = (try? c.decodeIfPresent(String.self, forKey: .onlyIf)) ?? ""
+        chats = try? c.decodeIfPresent(Int.self, forKey: .chats)
     }
 
     /// It runs a script outside the sandbox when it runs.

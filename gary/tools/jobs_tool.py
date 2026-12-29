@@ -408,8 +408,10 @@ def _switch(args: dict[str, Any], ctx: ToolContext, enabled: bool) -> ToolResult
 
 def _remove(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     job = _job(ctx, args)
+    chats = ctx.store.job_chat_counts().get(job.id, 0) if ctx.store is not None else 0
     _store(ctx).remove(job.id)
-    return ToolResult(t("jobs.removed", id=job.id))
+    kept = " " + t("jobs.chats_kept", count=chats) if chats else ""
+    return ToolResult(t("jobs.removed", id=job.id) + kept)
 
 
 def _deliver(args: dict[str, Any], ctx: ToolContext) -> ToolResult:

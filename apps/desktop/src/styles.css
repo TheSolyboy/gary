@@ -3571,6 +3571,7 @@ button.ab:hover:not(:disabled) {
   font-size: 12px;
 }
 .confirm .acts {
+  flex-wrap: wrap;
   margin-top: 8px;
 }
 /* memory types in the colours the memory pictures use (graph.ts TYPE_COLOURS) */
@@ -4158,6 +4159,18 @@ textarea.ta:focus {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.jchat {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+.jchat-ask {
+  margin: 0 10px 10px;
+}
+.jchat .rhead {
+  flex: 1;
+  min-width: 0;
 }
 .rnone {
   padding: 14px;

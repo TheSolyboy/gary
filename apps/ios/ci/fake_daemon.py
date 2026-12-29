@@ -46,7 +46,7 @@ keeps what it is sent in memory (the daemon's checks, the word keys dropped) and
 no key terms, kept clips or speech to text models, below 34 no forks, below 35 no `answered`,
 below 36 no background delegation, below 37 no orchestrator, below 38 no `made_by` or panel of
 the orchestrator's sessions, below 39 no `unread` on ordinary chats, below 40 one orchestrator,
-below 45 the whole chat at once); `{"api": 45}` puts it back (36: delegation in the background, see
+below 45 the whole chat at once); `{"api": 46}` puts it back (36: delegation in the background, see
 `s-deleg`, whose two subagents of a delegate call work on after its turn). The screenshot script
 uses it for "needs a newer Gary".
 
@@ -91,7 +91,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 TOKEN = "ci-fake-token"
 NOW = time.time()
-API = 45
+API = 46
 # What /v1/health says. `POST /v1/_fake {"api": 23}` makes the fake an older Gary for a screenshot:
 # below 25 /v1/config has no `voice`, below 28 `voice` lacks model, effort and read_only, below 29
 # trace and fast. API 30 only adds `step_started` and `meta.model`, which a client reads if
@@ -111,6 +111,8 @@ API = 45
 # and `grok_plan` in /v1/usage while signed in.
 # API 44: a job's `deliver` may be "session" (`deliver_to` {id, name, gone, orchestrator}),
 # `only_if` on a job, and ?targets=1 on GET /v1/jobs.
+# API 45: a long chat in parts. API 46: `chats` on a job, DELETE /v1/jobs/{id}?chats=1, and GET
+# /v1/job-chats: none until `_fake {"left_chats": 2}` says a deleted job left some.
 SHOWN_API = {"level": API}
 
 GROK = {"signed_in": False, "enabled": False, "looks": 0}  # looks: left before xAI says yes
@@ -3501,6 +3503,11 @@ class Handler(BaseHTTPRequestHandler):
                 THEME_STATE["market_down"] = ask["market"] == "down"
             if "api" in ask:
                 SHOWN_API["level"] = int(ask["api"])
+            if "left_chats" in ask:
+                SESSIONS[:] = [s for s in SESSIONS if not s["id"].startswith("s-left-")]
+                for number in range(int(ask["left_chats"])):
+                    left = session(f"s-left-{number}", "Disk check", ago=86400 * (number + 1))
+                    SESSIONS.append({**left, "kind": "job", "job": "j-gone"})
             if "compression" in ask:  # e.g. {"enabled": false}: compaction switched off in the file
                 CONFIG["compression"].update(ask["compression"])
             if "compacting" in ask:
@@ -4012,10 +4019,19 @@ class Handler(BaseHTTPRequestHandler):
             }
             JOBS.append(job)
             return self.send_json(job, 201)
+        if rest == ["job-chats"] and SHOWN_API["level"] >= 46:
+            left = [s for s in SESSIONS if s["id"].startswith("s-left-")]
+            shown = left[: int(query.get("limit", 50))]
+            return self.send_json({"chats": shown, "total": len(left)})
         if rest == ["jobs"]:
             hidden = {"deliver_to"} if SHOWN_API["level"] < 40 else set()
             hidden |= {"only_if"} if SHOWN_API["level"] < 44 else set()
-            answer = {"jobs": [{k: v for k, v in j.items() if k not in hidden} for j in JOBS]}
+            hidden |= {"chats"} if SHOWN_API["level"] < 46 else set()
+            answer = {
+                "jobs": [
+                    {k: v for k, v in {"chats": 0, **j}.items() if k not in hidden} for j in JOBS
+                ]
+            }
             if query.get("targets") and SHOWN_API["level"] >= 44:
                 answer["targets"] = job_targets()
             return self.send_json(answer)
@@ -4037,7 +4053,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(job)
             if method == "DELETE":
                 JOBS.remove(job)
-                return self.send_json({"removed": job["id"]})
+                gone = job.get("chats", 0) if query.get("chats") == "1" else 0
+                return self.send_json({"removed": job["id"], "chats": gone})
             return self.send_json(job)
         if rest == ["memory", "stats"]:
             return self.send_json(
