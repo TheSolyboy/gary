@@ -63,12 +63,13 @@ public enum CarWords {
 
 /// What the car's screen shows: a state, never a word of the conversation.
 public enum CarScreen: String, Sendable, CaseIterable {
-    case starting, listening, thinking, speaking, paused, offline, noMicrophone, notSetUp
+    /// `hearing`: he is heard, or records by hand; the button is then the one that ends it.
+    case starting, listening, hearing, thinking, speaking, paused, offline, noMicrophone, notSetUp
 
     public var title: String {
         switch self {
         case .starting: "One moment"
-        case .listening: "Listening"
+        case .listening, .hearing: "Listening"
         case .thinking: "Thinking"
         case .speaking: "Speaking"
         case .paused: "Paused"
@@ -80,15 +81,17 @@ public enum CarScreen: String, Sendable, CaseIterable {
 
     /// The states of one template: it shows no more than five and ignores the rest. So the
     /// conversation has one, and what keeps it from going on another.
-    public static let talking: [CarScreen] = [.starting, .listening, .thinking, .speaking, .paused]
-    public static let stopped: [CarScreen] = [.offline, .noMicrophone, .notSetUp]
+    public static let talking: [CarScreen] = [.starting, .listening, .hearing, .thinking, .speaking]
+    public static let stopped: [CarScreen] = [.paused, .offline, .noMicrophone, .notSetUp]
 
     /// At most two, which is what the template holds.
     public var buttons: [CarButton] {
         switch self {
         case .starting: [.end]
-        case .listening: [.send, .end]
-        case .thinking, .speaking: [.stop, .end]
+        // one large button that turns: Talk when he wants to say something, also while Gary thinks or
+        // speaks, and Done when he has. He never has to: a message ends by itself too
+        case .listening, .thinking, .speaking: [.talk, .end]
+        case .hearing: [.done, .end]
         case .paused, .offline, .noMicrophone, .notSetUp: [.talk]
         }
     }
@@ -96,7 +99,7 @@ public enum CarScreen: String, Sendable, CaseIterable {
     /// The phase whose picture it wears; nil is a still, quiet one.
     public var picture: VoicePhase? {
         switch self {
-        case .listening: .hearing
+        case .listening, .hearing: .hearing
         case .thinking, .starting: .thinking
         case .speaking: .speaking
         default: nil
@@ -118,7 +121,8 @@ public enum CarScreen: String, Sendable, CaseIterable {
         switch state.phase {
         case .off: .paused
         case .opening: .starting
-        case .listening, .hearing: .listening
+        case .listening: .listening
+        case .hearing: .hearing
         case .sending, .thinking: .thinking
         case .speaking: .speaking
         // never in the car (`VoiceManner.aside`); a phone's wait would be a pause there
@@ -135,22 +139,20 @@ public enum CarScreen: String, Sendable, CaseIterable {
 }
 
 public enum CarButton: String, Sendable, CaseIterable {
-    case talk, send, stop, end
+    case talk, done, end
 
     public var title: String {
         switch self {
         case .talk: "Talk"
-        case .send: "Send"
-        case .stop: "Stop"
+        case .done: "Done"
         case .end: "End"
         }
     }
 
     public var symbol: String {
         switch self {
-        case .talk: "waveform"
-        case .send: "arrow.up"
-        case .stop: "stop.fill"
+        case .talk: "mic.fill"
+        case .done: "checkmark"
         case .end: "xmark"
         }
     }
@@ -163,6 +165,8 @@ public struct CarClocks: Sendable, Equatable {
     public static let quiet = 25.0
     public static let long = 6.0
     public static let weak = 10.0
+    /// A recording he started himself and forgot goes after this.
+    public static let byHand = 60.0
 
     public enum Due: Sendable, Equatable {
         case pause, rest, weak

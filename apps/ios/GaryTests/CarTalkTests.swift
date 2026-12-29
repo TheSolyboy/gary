@@ -94,7 +94,7 @@ private final class Car {
         }
         try await Task.sleep(for: .milliseconds(300))
         mic.level = -70
-        talk.press(.send)
+        talk.press(.done)
     }
 
     /// Play everything he is told, until he is listened to again.
@@ -240,6 +240,26 @@ struct CarTalkTests {
         try await car.speak("Read my notes again")
         try await car.until("an answer in the other chat") { second.transcript.running }
         #expect(car.app.voice.state.phase == .thinking || car.app.voice.state.phase == .speaking)
+        try await car.playOut()
+
+        // by hand, in noise: Talk, and nothing that sounds like speech until Done
+        try await tellFake(["hear": "Read my notes by hand"])
+        let asked = second.transcript.items.count { $0.isMessage }
+        car.mics.last?.level = -30
+        talk.press(.talk)
+        #expect(talk.screen == .hearing && car.app.voice.state.holding)
+        try await Task.sleep(for: .milliseconds(1300))
+        #expect(talk.screen == .hearing, "it ended before Done")
+        talk.press(.done)
+        try await car.until("what he said by hand") { second.transcript.items.count { $0.isMessage } > asked }
+        // and into Gary's answer: he stops, and the next recording runs
+        try await car.until("an answer") { car.app.voice.state.phase == .speaking }
+        talk.press(.talk)
+        #expect(car.app.voice.state.holding && talk.screen == .hearing)
+        // forgotten: it goes by itself
+        talk.tick(at: ProcessInfo.processInfo.systemUptime + CarClocks.byHand + 1)
+        #expect(!car.app.voice.state.holding)
+        car.mics.last?.level = -70
         try await car.playOut()
 
         // Maps on the car's screen: the microphone goes; back: it listens again

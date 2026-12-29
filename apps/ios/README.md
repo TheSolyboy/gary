@@ -99,6 +99,9 @@ App ID, and a new provisioning profile. Without `GARY_CARPLAY` nothing of CarPla
 - **Nothing is approved from the car**, by button or voice. Gary says that it waits until the drive
   is over, the chat is left waiting, and the conversation goes on in a fork of it from the last
   answer. `VoiceManner.car.aside` is the one switch for this.
+- One large button turns between Talk and Done (`CarTalk.speak`, `finish`): in noise he says himself
+  where he begins and ends, also into Gary's answer. He never has to: a message ends by itself too,
+  and a recording that was forgotten goes after a minute. The template's own two buttons are used.
 - An answer that came while the sound was away (a call, Maps on the screen, a subagent's report, a
   dead spot) is read out when he is back. What he stopped is not.
 - The sound is held only while voice is in use: after 25 seconds without a word it pauses, and

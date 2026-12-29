@@ -32,7 +32,7 @@ struct CarScreenTests {
             #expect(!screen.title.contains("SECRET"))
             #expect(screen.buttons.count <= 2 && !screen.buttons.isEmpty)
         }
-        #expect(CarScreen.of(VoiceState(phase: .hearing)) == .listening)
+        #expect(CarScreen.of(VoiceState(phase: .hearing)) == .hearing)
         #expect(CarScreen.of(VoiceState(phase: .sending)) == .thinking)
         func failed(_ kind: VoiceFailureKind) -> CarScreen {
             .of(VoiceState(phase: .failed, failure: VoiceFailure(kind: kind, message: "x")))
@@ -52,8 +52,14 @@ struct CarScreenTests {
     }
 
     @Test func noButtonApproves() {
-        #expect(Set(CarScreen.allCases.flatMap(\.buttons)) == [.talk, .send, .stop, .end])
-        #expect(Set(CarButton.allCases.map(\.title)) == ["Talk", "Send", "Stop", "End"])
+        #expect(Set(CarScreen.allCases.flatMap(\.buttons)) == [.talk, .done, .end])
+        #expect(Set(CarButton.allCases.map(\.title)) == ["Talk", "Done", "End"])
+    }
+
+    @Test func theLargeButtonTurnsBetweenTalkAndDone() {
+        for screen in CarScreen.allCases where screen != .starting {
+            #expect(screen.buttons.first == (screen == .hearing ? .done : .talk), "\(screen)")
+        }
     }
 
     @Test func theClocksPauseAQuietCarAndGiveTheMusicBack() {

@@ -63,7 +63,7 @@ final class CarTalk {
     /// The chat beside the one that waits, on its way.
     @ObservationIgnored private var moving: Task<Void, Never>?
     /// CarPlay says that Gary is in front (not Maps, not a call).
-    @ObservationIgnored private var front = false
+    @ObservationIgnored private(set) var front = false
     /// CarPlay has put up a screen of Gary's. It can say that he is in front and show nothing: an app
     /// it started again too soon after a crash is refused, and never told (README, CarPlay).
     @ObservationIgnored private var drawn = false
@@ -73,6 +73,8 @@ final class CarTalk {
     @ObservationIgnored private var ended = false
     /// Nobody said anything for a while: an answer that comes still speaks.
     @ObservationIgnored private var quiet = false
+    /// Since when he records by hand.
+    @ObservationIgnored private var byHand: Double?
     /// When it started again by itself lately.
     @ObservationIgnored private var tries: [Date] = []
 
@@ -155,11 +157,28 @@ final class CarTalk {
 
     func press(_ button: CarButton) {
         switch button {
-        case .talk: talk()
-        case .send: voice.sendNow()
-        case .stop: voice.interrupt()
+        case .talk: speak()
+        case .done: finish()
         case .end: end()
         }
+    }
+
+    /// Talk: with the conversation open he begins now, whatever Gary does, and it goes on until Done
+    /// (in noise nobody can hear where he begins and ends); else it opens.
+    private func speak() {
+        guard voice.car === self, opening == nil, shown, !ended,
+            [.listening, .sending, .thinking, .speaking].contains(voice.state.phase)
+        else { return talk() }
+        // the music may have had the sound during a long think
+        guard voice.wake() else { return talk() }
+        local.hush()
+        voice.hold()
+        byHand = voice.state.holding ? ProcessInfo.processInfo.systemUptime : nil
+    }
+
+    private func finish() {
+        byHand = nil
+        if voice.state.holding { voice.release() } else { voice.sendNow() }
     }
 
     /// Start, or go on. What came since is read out first.
@@ -323,6 +342,9 @@ final class CarTalk {
         if chat.link == .lost, voice.state.phase == .thinking {
             voice.lost()
             return
+        }
+        if let since = byHand {
+            if !voice.state.holding { byHand = nil } else if now - since > CarClocks.byHand { finish() }
         }
         switch clocks.due(at: now, phase: voice.state.phase, reconnecting: chat.link == .reconnecting) {
         case .pause?:

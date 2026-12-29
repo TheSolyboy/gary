@@ -40,7 +40,7 @@ final class CarSceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
 
 /// A voice control template with a state for each `CarScreen`: its name, its picture and its
 /// buttons. Nothing of the conversation is shown. A template holds five states, so there are two:
-/// the conversation's, and that of what stopped it.
+/// the conversation's, and that of a pause and what stopped it.
 @MainActor
 final class CarScreenController {
     let talk: CarTalk
@@ -93,7 +93,8 @@ final class CarScreenController {
     }
 
     private func follow() {
-        guard !changing, let wanted = CarScreen.talking.contains(talk.screen) ? talking : stopped else { return }
+        // behind Maps or a call nothing is put up: he comes back to what it is then
+        guard !changing, talk.front || root == nil, let wanted = CarScreen.talking.contains(talk.screen) ? talking : stopped else { return }
         if root !== wanted {
             // CarPlay says when it shows; another before that leaves the car's screen empty, and a
             // state is taken only by a template that shows. It answers on a queue of its own.

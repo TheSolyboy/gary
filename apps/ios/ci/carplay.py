@@ -325,6 +325,7 @@ def main():
     open_gary()
     for name, screen, word in [
         ("car-2-listening", "listening", "Listening"),
+        ("car-2-hearing", "hearing", "Listening"),
         ("car-3-thinking", "thinking", "Thinking"),
         ("car-4-speaking", "speaking", "Speaking"),
         ("car-5-paused", "paused", "Paused"),
@@ -344,6 +345,14 @@ def main():
     time.sleep(6)
     open_gary()
     if expect("car-8-open", "Listening", wait=40):
+        # the large button: he talks by hand (the microphone hears nothing), and is done
+        press("car-8-open", 0)
+        time.sleep(2)
+        expect("car-8-talks", "Listening")
+        press("car-8-talks", 0)
+        expect("car-8-done", "Thinking", "Speaking", "Listening")
+        time.sleep(6)
+        shot("car-8-open")
         press("car-8-open", 1)
         expect("car-9-ended", "Paused", wait=12)
         press("car-9-ended", 0)
