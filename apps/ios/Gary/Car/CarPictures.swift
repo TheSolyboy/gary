@@ -8,9 +8,10 @@ import UIKit
 /// on Gary's own dark ground whatever the car's screen or the phone's theme is.
 struct CarPictures: Sendable {
     /// The largest picture the template shows, in points: 150 wide, and some 46 high under a title.
-    static let size = CGSize(width: 150, height: 46)
-    /// Two points a cell, so every dot is a whole number of pixels on a 2x and a 3x screen.
-    static let cell = 2.0
+    /// Twelve columns of three dots with a gap between them, and nothing over at one side.
+    static let size = CGSize(width: 141, height: 45)
+    /// Dots large enough to be seen in a glance, and whole pixels on a 2x and a 3x screen.
+    static let cell = 3.0
     static let across = Int(size.width / cell)
     static let down = Int(size.height / cell)
     static let count = 16
@@ -91,11 +92,12 @@ struct CarPictures: Sendable {
         }
     }
 
-    /// Fills the template behind everything (iOS 27).
+    /// Fills the template behind everything (iOS 27). CarPlay lays a grey veil over it (58 percent of the
+    /// colour is left, over 27 of 255): this one comes out as the brown of Gary's panels.
     static func backdrop() -> UIImage {
         let size = CGSize(width: 64, height: 64)
         return UIGraphicsImageRenderer(size: size).image { context in
-            ground.setFill()
+            UIColor(red: 23 / 255, green: 7 / 255, blue: 0, alpha: 1).setFill()
             context.fill(CGRect(origin: .zero, size: size))
         }
     }
