@@ -152,6 +152,27 @@ final class ScrollTests: XCTestCase {
         settled(app, "down from far up")
     }
 
+    /// A chat whose turn has worked for a while: all of that is there at once, at the bottom, and is
+    /// not played again line by line.
+    @MainActor
+    func testAChatThatWorksOpensWithWhatItHasDone() throws {
+        _ = request("POST", "/v1/_fake", #"{"replay": 300}"#)
+        defer { _ = request("POST", "/v1/_fake", #"{"replay": 0}"#) }
+        let app = launch("s-live")
+        settled(app, "opened at work")
+        let all = (try? String(contentsOfFile: "/tmp/gary-scroll-probe.log", encoding: .utf8)) ?? ""
+        // how high the chat was, from its first messages until it got quiet
+        var heights: [String] = []
+        for line in all.split(separator: "\n") where line.hasPrefix("t=") && !line.contains("rows=0") {
+            let size = line.split(separator: " ").first { $0.hasPrefix("size=") }.map(String.init) ?? ""
+            if heights.last != size { heights.append(size) }
+        }
+        print("Test replay heights \(heights.count): \(heights.prefix(30))")
+        XCTAssertLessThanOrEqual(heights.count, 6, "the turn was played again: \(heights.prefix(40))")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'New 4.'")).firstMatch.waitForExistence(timeout: 20))
+        settled(app, "went on")
+    }
+
     /// From the app's account: ms from asking for the chat to its answer, to its transcript, and to
     /// messages on the screen; and what was read.
     private func opening() -> (times: String, read: String) {

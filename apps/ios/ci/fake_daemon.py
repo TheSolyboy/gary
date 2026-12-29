@@ -2421,6 +2421,30 @@ def long_talk(rounds=60):
 # or `{"long": 1500}`: that many rounds in s-long
 LONG = {"on": False, "told": 0}
 RATE = {"bytes": 0}
+REPLAY = {"count": 0, "drop": 0}
+
+
+def long_turn(count):
+    """A turn that has worked for a while: `count` events, the last an approval that waits, and
+    what comes after a quiet moment."""
+    old = [{"type": "step_started", "model": "claude/claude-opus-5-5"}]
+    while len(old) < count - 2:
+        k = len(old)
+        if k % 3 == 1:
+            old.append({"type": "tool_started", "id": f"r{k}", "name": "terminal", "summary": "ls"})
+        elif k % 3 == 2:
+            done = {"id": f"r{k - 1}", "name": "terminal", "is_error": False, "preview": "ok"}
+            old.append({"type": "tool_finished", "seconds": 0.1, **done})
+        else:
+            old.append({"type": "text_delta", "text": f"Old {k}. " + "It looks at a folder. " * 6})
+    old.append({"type": "tool_started", "id": "ask", "name": "terminal", "summary": "rm -r old"})
+    old.append(
+        {"type": "approval_needed", "id": "ask", "reason": "It deletes files.", "summary": "rm"}
+    )
+    new = [{"type": "text_delta", "text": f"New {k}. "} for k in range(5)]
+    return old, [*new, {"type": "turn_done", "stop_reason": "end_turn"}, {"type": "stream_end"}]
+
+
 WIDE_TALK = [
     {"role": "user", "content": [text("Show me the command and the table.")]},
     {
@@ -2971,6 +2995,31 @@ class Handler(BaseHTTPRequestHandler):
     def authorized(self):
         return self.headers.get("authorization") == f"Bearer {TOKEN}"
 
+    def sse_replay(self, after):
+        """As ActiveTurn.stream in gary/server/app.py: what is past comes at once, marked."""
+        old, new = long_turn(REPLAY["count"])
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            for seq, event in enumerate(old + new, 1):
+                if seq <= after:
+                    continue
+                if seq == len(old) + 1:
+                    time.sleep(2)
+                elif seq > len(old):
+                    time.sleep(0.2)
+                past = {"replay": True} if seq <= len(old) else {}
+                data = json.dumps({**event, **past})
+                self.wfile.write(f"id: {seq}\nevent: {event['type']}\ndata: {data}\n\n".encode())
+                self.wfile.flush()
+                if REPLAY["drop"] == seq:  # the line goes, once
+                    REPLAY["drop"] = 0
+                    return
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def sse(self, script, after=0, chat=None):
         """Send a turn's events; `chat` is unread from its end until it is seen (API 39)."""
         self.send_response(200)
@@ -3468,6 +3517,8 @@ class Handler(BaseHTTPRequestHandler):
                     # long enough that older messages come in twice on the way up
                     SESSIONS.append(session("s-mid", "Not as long", ago=400))
                     MESSAGES["s-mid"] = long_talk(24)
+            if "replay" in ask:  # s-live has done this much when it is opened; then it is quiet
+                REPLAY.update(count=int(ask["replay"]), drop=int(ask.get("drop", 0)))
             if "rate" in ask:  # bytes a second for a chat's messages, as on a phone's line; 0: all
                 RATE["bytes"] = int(ask["rate"])
             if "told" in ask:  # his sessions report, and he answers in a turn of his own
@@ -3691,6 +3742,8 @@ class Handler(BaseHTTPRequestHandler):
                         query.get("brief") == "1",
                     )
                 )
+            if action == ["events"] and REPLAY["count"] and found["id"] == "s-live":
+                return self.sse_replay(int(query.get("after", 0)))
             if action == ["events"]:
                 if found["id"] != "s-live":
                     return self.send_json({"error": "no turn to attach to"}, 404)

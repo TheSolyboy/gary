@@ -155,6 +155,7 @@ final class ChatModel: FileTray {
     /// He reads further up: older messages that are here stay when the chat is read again.
     @ObservationIgnored var reading = false
     @ObservationIgnored private var stored = StoredChat()
+    @ObservationIgnored private var past = PastEvents()
     /// Goes up with each message sent from here: the chat goes to it wherever he had scrolled.
     private(set) var sends = 0
     /// The microphone is on and words go into `text`.
@@ -368,13 +369,17 @@ final class ChatModel: FileTray {
                 var t = stored.transcript(running: true)
                 t.running = true
                 joinedTurn = true
-                transcript = t
                 if turnStartedAt == nil { turnStartedAt = Date() }
-                follow(client.attach(id, after: 0), after: 0)
+                // the chat shows with all that the turn has done so far, and until then as it was
+                if transcript.items.isEmpty { hasOlder = false }  // nothing to put older ones over
+                follow(client.attach(id, after: 0), after: 0, onto: t)
+                await caughtUp()
+                hasOlder = stored.hasOlder
                 loads += 1
             } else {
                 // no turn runs: a stream still open from before the app was away is stale
                 following?.cancel()
+                past.drop()
                 link = .ok
                 transcript = stored.transcript()
                 app?.scrollProbe?.note("open: made")
@@ -400,10 +405,11 @@ final class ChatModel: FileTray {
         hasOlder = stored.hasOlder
         app?.scrollProbe?.note("older: \(older.messages.count) messages from \(older.from)")
         let before = chatBlocks(transcript.items).count
-        transcript.prepend(
-            Transcript.from(
-                messages: older.messages, children: older.children, first: older.from,
-                anchor: older.from + older.messages.count))
+        let part = Transcript.from(
+            messages: older.messages, children: older.children, first: older.from,
+            anchor: older.from + older.messages.count)
+        transcript.prepend(part)
+        past.onto?.prepend(part)
         return chatBlocks(transcript.items).count - before
     }
 
@@ -589,8 +595,12 @@ final class ChatModel: FileTray {
     }
 
     /// Read a turn's events until it ends, attaching again if the stream drops.
-    private func follow(_ first: AsyncThrowingStream<WireEvent, any Error>, after: Int) {
+    /// `onto`: what the turn's first events are drawn on, not shown before them.
+    private func follow(_ first: AsyncThrowingStream<WireEvent, any Error>, after: Int, onto: Transcript? = nil) {
         following?.cancel()
+        // what another stream told and is not shown is told again: it was not counted
+        past.drop()
+        past.onto = onto
         guard let id, let client else { return }
         if processWatch == nil { watchProcesses() }  // a new chat has its id from now on
         if compactionWatch == nil { watchCompaction() }
@@ -600,14 +610,23 @@ final class ChatModel: FileTray {
                 let end = try await followTurn(
                     first, after: after,
                     attach: { client.attach(id, after: $0) },
-                    onEvent: { event in self?.apply(event) },
-                    onReconnecting: { _, _ in self?.link = .reconnecting },
+                    onEvent: { event in
+                        guard !Task.isCancelled else { return }
+                        self?.receive(event)
+                    },
+                    onReconnecting: { _, _ in
+                        guard !Task.isCancelled else { return }
+                        self?.showPast()
+                        self?.link = .reconnecting
+                    },
                     onReconnected: { self?.link = .ok })
                 guard let self, !Task.isCancelled, end != .aborted else { return }
+                self.showPast()
                 self.link = end == .lost ? .lost : .ok
                 if end == .lost { self.transcript.running = false }
             } catch {
                 guard let self, !Task.isCancelled else { return }
+                self.showPast()
                 self.transcript.fail(self.message(error))
                 self.transcript.running = false
                 self.errors += 1
@@ -625,6 +644,50 @@ final class ChatModel: FileTray {
     private func tellVoice() {
         guard let app, app.voice.isOpen(in: self) else { return }
         app.voice.follow(transcript)
+    }
+
+    /// What a turn did before this phone listened comes all at once, marked `replay`: it is drawn as
+    /// one change, not played again line by line. When something new comes, when the stream ends or
+    /// drops, or when nothing has come for a moment (a long command says nothing).
+    private func receive(_ event: WireEvent) {
+        guard event.bool("replay") else {
+            showPast()
+            return apply(event)
+        }
+        past.events.append(event)
+        past.last = ContinuousClock.now
+        guard past.waiting == nil else { return }
+        past.waiting = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                let quiet = ContinuousClock.now - self.past.last
+                if quiet >= PastEvents.pause { return self.showPast() }
+                try? await Task.sleep(for: PastEvents.pause - quiet)
+            }
+        }
+    }
+
+    /// Draw what was held back. Nothing of it buzzes or moves: it happened before.
+    private func showPast() {
+        guard let (onto, events) = past.take() else { return }
+        var next = onto ?? transcript
+        for event in events {
+            next.apply(event)
+            if event.type == "session_title", !event.string("title").isEmpty {
+                session?.summary.title = event.string("title")
+            }
+        }
+        transcript = next
+        app?.scrollProbe?.note("past: \(events.count) events")
+        tellVoice()
+    }
+
+    /// Until the turn so far is shown; a Gary that says nothing at all is not waited for long.
+    private func caughtUp() async {
+        for _ in 0..<80 where past.onto != nil {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        if past.onto != nil, past.events.isEmpty { showPast() }
+        while past.onto != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
     private func apply(_ event: WireEvent) {
@@ -935,5 +998,31 @@ final class ChatModel: FileTray {
 
     func message(_ error: any Error) -> String {
         (error as? ApiError)?.message ?? error.localizedDescription
+    }
+}
+
+/// Events of a turn from before this phone listened, on their way to be drawn at once.
+struct PastEvents {
+    /// No more have come for this long: they are all here.
+    static let pause = Duration.milliseconds(100)
+
+    var events: [WireEvent] = []
+    /// What they are drawn on when that is not shown itself (a chat that is just opened).
+    var onto: Transcript?
+    var last = ContinuousClock.now
+    var waiting: Task<Void, Never>?
+
+    /// Everything, once; nil when there is nothing to draw.
+    mutating func take() -> (onto: Transcript?, events: [WireEvent])? {
+        guard onto != nil || !events.isEmpty else { return nil }
+        defer { drop() }
+        return (onto, events)
+    }
+
+    mutating func drop() {
+        waiting?.cancel()
+        waiting = nil
+        events = []
+        onto = nil
     }
 }
