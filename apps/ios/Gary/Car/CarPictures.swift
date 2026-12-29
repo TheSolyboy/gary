@@ -10,7 +10,8 @@ struct CarPictures {
     /// The largest picture the template takes, in points.
     static let side = 150.0
     /// Few and large dots: on a small car screen the whole picture is some 40 points wide.
-    static let cells = 21
+    /// Even, as the field is: with an odd number the middle stood half a dot to the left.
+    static let cells = 22
     /// The visualizer is drawn in a larger field and its middle is shown, so it fills the tile.
     static let field = 30
     static let count = 24
@@ -71,8 +72,9 @@ struct CarPictures {
             UIImage(cgImage: picture).draw(in: CGRect(origin: .zero, size: size))
             // the gaps between the dots, as on the phone
             let gap = cell * 0.2
-            for i in 1...Self.cells {
-                let at = Double(i) * cell - gap
+            for i in 0...Self.cells {
+                // half on each side of a dot, so the picture stands in the middle of the tile
+                let at = Double(i) * cell - gap / 2
                 c.fill(CGRect(x: at, y: 0, width: gap, height: Self.side))
                 c.fill(CGRect(x: 0, y: at, width: Self.side, height: gap))
             }
