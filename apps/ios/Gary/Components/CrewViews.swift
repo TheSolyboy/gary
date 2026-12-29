@@ -59,12 +59,7 @@ struct StateMark: View {
 /// A still Quiff the size of a word: Gary made this, or wrote this.
 struct MiniQuiff: View {
     var body: some View {
-        QuiffView(state: .idle, colour: nil, size: .compact, scale: 1)
-            .environment(\.garyMotion, false)
-            // the sprite's box has room for the marks beside him: only he is drawn here
-            .frame(width: 15, height: 10, alignment: .topLeading)
-            .clipped()
-            .accessibilityHidden(true)
+        StillQuiff().accessibilityHidden(true)
     }
 }
 
