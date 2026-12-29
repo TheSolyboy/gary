@@ -1046,6 +1046,17 @@ EN: dict[str, str] = {
     "jobs.never": "never",
     "jobs.added": "Added job {id}. Next run: {next}.",
     "jobs.removed": "Removed job {id}.",
+    "jobs.chats_kept": (
+        "Its chats are kept ({count}): those that were delivered in the Inbox, the others under "
+        "Chats without a job on the Jobs page."
+    ),
+    "jobs.chats_kept_cli": (
+        "Its chats are kept ({count}). gary jobs chats lists those that are not in the Inbox."
+    ),
+    "jobs.chats_removed": "Deleted its chats ({count}).",
+    "jobs.chats_running": "The job is running: wait for it, then remove it with its chats.",
+    "jobs.no_chats": "No chats without a job.",
+    "jobs.chats_more": "{count} more: gary jobs chats -n {total}",
     "jobs.enabled": "Job {id} is on. Next run: {next}.",
     "jobs.disabled": "Job {id} is off.",
     "jobs.not_found": 'No job with id "{id}".',

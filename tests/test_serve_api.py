@@ -158,7 +158,8 @@ def test_jobs_are_added_edited_and_deleted(api):
     assert on["enabled"] is True and on["next_run_at"] is not None and on["model"] is None
 
     assert api.get("/v1/jobs/morning-report").json()["id"] == "morning-report"
-    assert api.delete("/v1/jobs/morning-report").json() == {"removed": "morning-report"}
+    gone = api.delete("/v1/jobs/morning-report").json()
+    assert gone == {"removed": "morning-report", "chats": 0}
     assert api.get("/v1/jobs").json()["jobs"] == []
     assert api.delete("/v1/jobs/morning-report").status_code == 404
 

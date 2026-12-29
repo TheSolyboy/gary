@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import { askGary, type Ask } from "../components/Guard";
 import { Icon, Spinner } from "../components/Icons";
+import { JobChats } from "../components/JobChats";
 import { Markdown } from "../components/Markdown";
 import { ModelPicker } from "../components/Pickers";
 import { TopBar } from "../components/Shell";
@@ -31,6 +32,16 @@ import { useOrchestrators } from "../lib/orchestrators";
 import { ago, deliveryShort, deliveryText, duration, homePath, modelLabel, until } from "../lib/strings";
 import { part } from "../lib/parts";
 import { runsScript, runsUnboxed } from "../lib/jobkind";
+
+const chatCount = (count: number) => (count === 1 ? "its chat" : `its ${count} chats`);
+
+/** What goes with a job, and where its chats are when they stay. An older Gary (below API 46) does
+ * not say whether it has any. */
+function deleteSays(chats: number | undefined): string {
+  if (chats === undefined) return "The job and its schedule go. Chats it delivered stay in the Inbox.";
+  if (chats === 0) return "The job and its schedule go. It has no chats.";
+  return `The job and its schedule go. If you keep ${chatCount(chats)}, look in the Inbox, or here under Chats without a job.`;
+}
 
 type Panel = { kind: "view" } | { kind: "new" } | { kind: "edit"; job: Job };
 
@@ -167,6 +178,7 @@ export function Jobs({ go }: { go: (r: Route) => void }) {
               </div>
             </>
           )}
+          <JobChats kick={kick} onOpen={(id) => go({ name: "chat", id })} />
         </section>
 
         <section className="rcol">
@@ -541,8 +553,26 @@ function JobCard({
       {confirm ? (
         <div className="confirm" data-testid="job-confirm">
           <b>Delete {job.name}?</b>
-          <span>The job and its schedule go. Its past sessions stay in Chat.</span>
+          <span data-testid="job-delete-says">{deleteSays(job.chats)}</span>
           <div className="acts">
+            {Boolean(job.chats) && (
+              <button
+                {...part("button", "button-danger")} className="ab danger solid"
+                disabled={busy !== null}
+                data-testid="job-delete-chats"
+                onClick={() =>
+                  void act("delete-chats", () => client.deleteJob(job.id, true), onDeleted, {
+                    title: `Delete the job ${job.name} and ${chatCount(job.chats!)}?`,
+                    lines: [`The job, its schedule and ${chatCount(job.chats!)} go for good, those in the Inbox too.`],
+                    yes: "Delete",
+                    danger: true,
+                  })
+                }
+              >
+                {busy === "delete-chats" ? <Spinner /> : <Icon name="trash" small />}
+                Delete with {chatCount(job.chats!)}
+              </button>
+            )}
             <button
               {...part("button", "button-danger")} className="ab danger solid"
               disabled={busy !== null}
@@ -550,17 +580,17 @@ function JobCard({
               onClick={() =>
                 void act("delete", () => client.deleteJob(job.id), onDeleted, {
                   title: `Delete the job ${job.name}?`,
-                  lines: [runsScript(kind) ? `script ${job.script ?? ""}` : "an agent job", "The job and its schedule go for good. Its past sessions stay in Chat."],
+                  lines: [runsScript(kind) ? `script ${job.script ?? ""}` : "an agent job", deleteSays(job.chats)],
                   yes: "Delete",
                   danger: true,
                 })
               }
             >
               {busy === "delete" ? <Spinner /> : <Icon name="trash" small />}
-              Delete
+              {job.chats ? "Delete, keep the chats" : "Delete"}
             </button>
             <button {...part("button")} className="ab" onClick={() => setConfirm(false)}>
-              Keep it
+              Cancel
             </button>
           </div>
         </div>

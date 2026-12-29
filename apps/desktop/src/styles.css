@@ -3571,6 +3571,7 @@ button.ab:hover:not(:disabled) {
   font-size: 12px;
 }
 .confirm .acts {
+  flex-wrap: wrap;
   margin-top: 8px;
 }
 /* memory types in the colours the memory pictures use (graph.ts TYPE_COLOURS) */
@@ -4158,6 +4159,18 @@ textarea.ta:focus {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.jchat {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+.jchat-ask {
+  margin: 0 10px 10px;
+}
+.jchat .rhead {
+  flex: 1;
+  min-width: 0;
 }
 .rnone {
   padding: 14px;
@@ -8189,9 +8202,6 @@ a.rg-row:hover {
   line-height: 0;
 }
 .att-save {
-  position: absolute;
-  top: 8px;
-  right: 8px;
   display: grid;
   place-items: center;
   width: 30px;
@@ -8207,22 +8217,123 @@ a.rg-row:hover {
   opacity: 0.85;
   transition: opacity 0.15s, background 0.15s;
 }
+/* only on a picture: in its corner (a file card's button stands in the row) */
+.att-pic > .att-save {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
 .att-save:hover,
 .att-save:focus-visible {
   opacity: 1;
   background: rgba(13, 10, 8, 0.8); /* fixed: over a picture */
 }
-.att-save.done {
-  color: var(--o2);
-  opacity: 1;
-}
-.att-save.bad {
-  color: #ff8a7a; /* fixed: over a picture */
-  opacity: 1;
-}
 .att-save:disabled {
   opacity: 0.4;
   cursor: default;
+}
+/* a download on its button (components/DownloadButton.tsx) */
+/* the ring lies over the button: one that stands in a row holds it itself, the one on a picture is
+   already placed in its corner and stays there */
+.ab.dl,
+.att-card-row .att-save.dl {
+  position: relative;
+}
+button.att-save.dl.loading,
+button.att-save.dl.handed,
+button.att-save.dl.error {
+  opacity: 1;
+}
+.dl.done {
+  color: var(--o2);
+}
+.dl.error {
+  color: var(--err-text);
+}
+button.att-save.dl.error {
+  box-shadow: inset 0 0 0 1.5px var(--err-text);
+}
+.dl.loading .ic,
+.dl.handed .ic {
+  width: 12px;
+  height: 12px;
+}
+.ic ~ .dl-ring {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 30px;
+  height: 30px;
+  fill: none;
+  stroke-width: 2;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+.dl-track {
+  stroke: rgba(var(--o-rgb), 0.28);
+}
+.dl-arc {
+  stroke: var(--o);
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.15s linear;
+}
+.ic ~ .dl-ring.turning {
+  animation: dl-turn 0.9s linear infinite;
+}
+@keyframes dl-turn {
+  from {
+    transform: rotate(-90deg);
+  }
+  to {
+    transform: rotate(270deg);
+  }
+}
+:root[data-motion="reduced"] .ic ~ .dl-ring.turning {
+  animation: none;
+}
+:root[data-motion="reduced"] .dl-arc {
+  transition: none;
+}
+.dl-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.dl-err {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--err-text);
+}
+.att-card-row:has(.dl-err) {
+  flex-wrap: wrap;
+}
+.att-card-row .dl-err {
+  flex-basis: 100%;
+}
+/* a tiny picture still holds its button (30 px, 8 from the edges) inside itself */
+.att-pic .att-photo {
+  display: grid;
+  place-items: center;
+  min-width: 46px;
+  min-height: 46px;
+}
+.att-pic .dl-err {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 4px);
+  left: 0;
+  width: max-content;
+  max-width: 260px;
+  padding: 6px 8px;
+  border-radius: calc(8px * var(--rk));
+  background: rgba(13, 10, 8, 0.88); /* fixed: over a picture */
+  color: #ff8a7a; /* fixed: over a picture */
+}
+.art-tools .dl-err {
+  max-width: 220px;
 }
 a.ab {
   text-decoration: none;

@@ -876,12 +876,26 @@ gary jobs run morgenrapport
 gary jobs runs             # the latest runs
 gary jobs show 12          # what run 12 answered
 gary jobs disable morgenrapport
+gary jobs remove morgenrapport          # its chats stay; --chats deletes them too
+gary jobs chats           # chats of deleted jobs that are in no other list
 ```
 
 Schedules are the five cron fields in local time, or `@hourly`, `@daily`, `@weekly`, `@monthly`.
 Jobs fire on schedule only while `gary serve` runs; runs that were missed while it was down are
 skipped, not caught up. Nobody is there to approve anything during a job, so actions that need
 approval are refused.
+
+**Deleting a job** keeps the chats its runs made unless you choose to delete them with it (Jobs on
+every app, `gary jobs remove ID --chats`, `DELETE /v1/jobs/{id}?chats=1`, API level 46). Those that
+were delivered stay in the Inbox. The others, of a silent job say, are in no list of chats: Jobs shows
+them under Chats without a job (`GET /v1/job-chats`), with those of runs too old for their job to
+list. Nothing there is deleted by itself.
+
+**Deleting a chat** takes its words out of the database's files too: the messages at once, the search
+index and the write-ahead log within seconds, in short steps beside everything else (a restart in
+between goes on where it was). What the trust check, the computer and a job's run logged of it stays
+as a row without the words. Memories made from the chat stay, and so do lessons, artifacts, a job's
+answers in `jobs/output/` (unless the job is deleted with its chats) and backups you took before.
 
 A job's answer goes to its own chat in the Inbox, to an [orchestrator](#orchestrators) (`gary jobs add
 --to NAME`, or `--main` for the one used last; or tell Gary), to a session (`--session ID`), whose agent

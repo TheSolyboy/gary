@@ -14,6 +14,8 @@ struct JobsView: View {
     @State private var marks: [String: ChatMark] = [:]
     /// A Run now or Resume that asks first.
     @State private var asking: JobAsk?
+    /// Chats of deleted jobs that are in no other list (API 46).
+    @State private var left = 0
 
     var body: some View {
         List {
@@ -64,6 +66,7 @@ struct JobsView: View {
                 }
                 .listRowBackground(Color.clear)
             }
+            if left > 0 { LeftJobChatsLink(count: left) }
         }
         .listStyle(.plain)
         .refreshable { await load() }
@@ -120,6 +123,7 @@ struct JobsView: View {
             app.noteFailure(error)
         }
         loaded = true
+        if (app.health?.api ?? 1) >= jobChatsAPI { left = (try? await client.jobChats(limit: 1))?.total ?? left }
         if let chats = try? await client.sessions(limit: 60) {
             marks = Dictionary(
                 chats.compactMap { chat in chat.job.map { ($0, chatMark(chat)) } }, uniquingKeysWith: { first, _ in first })
@@ -359,9 +363,14 @@ struct JobDetail: View {
             }
         }
         .confirmationDialog("Delete \(job?.name ?? "this job")?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { Task { await remove() } }
+            if let chats = job?.chats, chats > 0 {
+                Button("Delete with \(jobChatCount(chats))", role: .destructive) { Task { await remove(chats: true) } }
+                Button("Delete, keep the chats") { Task { await remove() } }
+            } else {
+                Button("Delete", role: .destructive) { Task { await remove() } }
+            }
         } message: {
-            Text("The job and its schedule go. Its past sessions stay in the chats.")
+            Text(jobDeleteSays(job?.chats))
         }
         .confirmationDialog(
             asking?.title ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
@@ -398,10 +407,10 @@ struct JobDetail: View {
         }
     }
 
-    private func remove() async {
+    private func remove(chats: Bool = false) async {
         guard let client = app.client else { return }
         do {
-            try await client.deleteJob(id)
+            try await client.deleteJob(id, chats: chats)
             app.forget("/v1/jobs")
             jobs.removeAll { $0.id == id }
             dismiss()

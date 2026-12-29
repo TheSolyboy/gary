@@ -46,6 +46,9 @@ jobs:
       - name: PC control's own tests
         working-directory: apps/desktop/src-tauri
         run: cargo test -p gary-pc
+      - name: Writing downloads
+        working-directory: apps/desktop/src-tauri
+        run: cargo test -p gary-save
       - uses: actions/upload-artifact@v4
         if: always() && startsWith(matrix.platform, 'ubuntu')
         with:

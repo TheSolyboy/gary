@@ -61,6 +61,8 @@ export const GARY_PAGE_API = 38;
 export const ORCHESTRATORS_API = 40;
 /** A job may deliver to a session, and tell only if something is true (`only_if`). */
 export const JOB_SESSIONS_API = 44;
+/** A job says how many chats it has and can be deleted with them; those left behind are listed. */
+export const JOB_CHATS_API = 46;
 
 /** GET /v1/voice and `voice` in /v1/config (API 25). */
 export interface VoiceSettings {
@@ -1003,6 +1005,8 @@ export interface Job {
   session_id?: string | null;
   source?: string;
   running?: boolean;
+  /** API 46: how many chats its runs made. */
+  chats?: number;
 }
 
 /** Where a job's results go: its chat in the Inbox, nowhere (kept on the job), or an orchestrator
@@ -1510,8 +1514,13 @@ export class GaryClient {
   updateJob(id: string, fields: Partial<JobFields> & { enabled?: boolean }) {
     return this.request<Job>("PATCH", `/v1/jobs/${enc(id)}`, fields);
   }
-  deleteJob(id: string) {
-    return this.request<{ removed: string }>("DELETE", `/v1/jobs/${enc(id)}`);
+  /** `chats` (API 46): every chat its runs made goes too. */
+  deleteJob(id: string, chats = false) {
+    return this.request<{ removed: string }>("DELETE", `/v1/jobs/${enc(id)}${chats ? "?chats=1" : ""}`);
+  }
+  /** Job chats that are in no other list (API 46). */
+  jobChats(limit: number) {
+    return this.get<{ chats: SessionSummary[]; total: number }>(`/v1/job-chats?limit=${limit}`);
   }
   jobRuns(id: string) {
     return this.get<{ runs: JobRun[] }>(`/v1/jobs/${enc(id)}/runs`);
@@ -1793,6 +1802,11 @@ export class GaryClient {
       },
     );
     return (await response.json()) as AttachmentRef;
+  }
+
+  /** The same file, as the response itself: for a download that shows how far it is. */
+  attachmentResponse(sessionId: string, attachmentId: string, signal?: AbortSignal): Promise<Response> {
+    return this.send("GET", `/v1/sessions/${enc(sessionId)}/attachments/${enc(attachmentId)}`, undefined, signal);
   }
 
   /** A file sent in a session, as a blob (the app cannot put its token in an <img src>). */

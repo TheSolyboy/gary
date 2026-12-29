@@ -16,6 +16,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 # PC control (src/pc.rs)
 gary-pc = { path = "pc" }
+# downloads written piece by piece (src/lib.rs)
+gary-save = { path = "save" }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-store = "2"
@@ -33,7 +35,7 @@ gtk = "0.18"
 libc = "0.2"
 
 [workspace]
-members = ["pc"]
+members = ["pc", "save"]
 
 [profile.release]
 codegen-units = 1
