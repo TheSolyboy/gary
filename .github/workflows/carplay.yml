@@ -65,7 +65,7 @@ jobs:
       - name: Tools
         run: |
           which xcodegen || brew install xcodegen
-          xcodebuild -version
+          xcodebuild -version; swift --version 2>&1 | head -2
 
       - name: Generate the Xcode project with CarPlay
         working-directory: apps/ios
@@ -159,7 +159,7 @@ jobs:
         run: |
           which xcodegen || brew install xcodegen
           which tesseract || brew install tesseract
-          xcodebuild -version
+          xcodebuild -version; swift --version 2>&1 | head -2
 
       - name: Generate the Xcode project with CarPlay
         working-directory: apps/ios

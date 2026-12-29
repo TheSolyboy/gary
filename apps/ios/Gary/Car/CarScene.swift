@@ -49,6 +49,13 @@ final class CarScreenController {
     private var root: CPVoiceControlTemplate?
     private var holds: [CarScreen] = []
     private var pictures: [CarScreen: UIImage] = [:]
+    /// Gary's ground behind the template; nil where CarPlay takes none.
+    private let backdrop: UIImage? = {
+        #if compiler(>=6.4)  // the iOS 27 SDK
+        if #available(iOS 27, *) { return CarPictures.backdrop() }
+        #endif
+        return nil
+    }()
     /// A template is on its way to the screen.
     private var changing = false
     private var watching: Task<Void, Never>?
@@ -60,7 +67,7 @@ final class CarScreenController {
 
     func start() {
         guard #available(iOS 26.4, *) else { return }
-        let pictures = CarPictures(scale: max(2, interface.carTraitCollection.displayScale), moving: talk.moves)
+        let pictures = CarPictures(moving: talk.moves, tile: backdrop == nil)
         for screen in CarScreen.allCases { self.pictures[screen] = pictures.image(for: screen) }
         follow()
         // CarPlay ignores a change that comes too soon after another, so the state is held to what
@@ -82,13 +89,24 @@ final class CarScreenController {
     private func template(_ screens: [CarScreen]) -> CPVoiceControlTemplate {
         CPVoiceControlTemplate(
             voiceControlStates: screens.map { screen in
-                let state = CPVoiceControlState(
-                    identifier: screen.rawValue, titleVariants: [screen.title],
-                    image: pictures[screen], repeats: true)
+                let state = state(screen)
                 state.actionButtons = screen.buttons.prefix(CPVoiceControlState.maximumActionButtonCount)
                     .map(button)
                 return state
             })
+    }
+
+    @available(iOS 26.4, *)
+    private func state(_ screen: CarScreen) -> CPVoiceControlState {
+        #if compiler(>=6.4)
+        if #available(iOS 27, *), let backdrop {
+            return CPVoiceControlState(
+                identifier: screen.rawValue, titleVariants: [screen.title], image: pictures[screen],
+                backgroundImage: backdrop, repeats: true)
+        }
+        #endif
+        return CPVoiceControlState(
+            identifier: screen.rawValue, titleVariants: [screen.title], image: pictures[screen], repeats: true)
     }
 
     private func follow() {
@@ -123,7 +141,8 @@ final class CarScreenController {
     }
 
     private func button(_ kind: CarButton) -> CPButton {
-        let image = UIImage(systemName: kind.symbol) ?? UIImage()
+        // the template shows a button's picture and not its title, so the word is the picture
+        let image = CarPictures.word(kind.title)
         // CarPlay calls this on a queue of its own, not on the main one: a closure that is the main
         // actor's stops the app there (seen in the simulator)
         let button = CPButton(image: image) { @Sendable [weak self] _ in

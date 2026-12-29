@@ -101,7 +101,12 @@ App ID, and a new provisioning profile. Without `GARY_CARPLAY` nothing of CarPla
   answer. `VoiceManner.car.aside` is the one switch for this.
 - One large button turns between Talk and Done (`CarTalk.speak`, `finish`): in noise he says himself
   where he begins and ends, also into Gary's answer. He never has to: a message ends by itself too,
-  and a recording that was forgotten goes after a minute. The template's own two buttons are used.
+  and a recording that was forgotten goes after a minute. The template's own two buttons are used,
+  with the word drawn as their picture, since it does not show a button's title.
+- The wave (`Car/CarPictures.swift`) is the phone's Columns, drawn by the same code: light while he is
+  heard, a dim orange while Gary thinks, orange while he speaks. CarPlay shows a picture up to 150
+  points wide and plays short loops; it blurs a picture that fills the screen (iOS 27), so that one is
+  only Gary's dark ground.
 - An answer that came while the sound was away (a call, Maps on the screen, a subagent's report, a
   dead spot) is read out when he is back. What he stopped is not.
 - The sound is held only while voice is in use: after 25 seconds without a word it pauses, and

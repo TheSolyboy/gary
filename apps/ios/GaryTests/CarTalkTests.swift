@@ -342,18 +342,57 @@ struct CarTalkTests {
     }
 
     @Test func eachStateHasAPictureThatFitsTheTemplate() throws {
-        for kind in VisualizerKind.allCases {
-            for screen in CarScreen.allCases {
-                let image = try #require(CarPictures(scale: 2, moving: true, kind: kind).image(for: screen))
-                #expect(image.size == CGSize(width: 150, height: 150))
-                // CarPlay takes a loop of 0.3 to 5 seconds
-                if screen.picture != nil {
-                    #expect(image.images?.count == CarPictures.count && image.duration == CarPictures.seconds)
-                } else {
-                    #expect(image.images == nil)
-                }
+        for screen in CarScreen.allCases {
+            let image = try #require(CarPictures(moving: true).image(for: screen))
+            #expect(image.size == CarPictures.size && image.size.width <= 150 && image.size.height <= 150)
+            // CarPlay takes a loop of 0.3 to 5 seconds
+            if screen.picture != nil {
+                #expect(image.images?.count == CarPictures.count && image.duration == CarPictures.seconds)
+            } else {
+                #expect(image.images == nil)
             }
         }
-        #expect(CarPictures(scale: 2, moving: false).image(for: .speaking)?.images == nil)
+        #expect(CarPictures(moving: false).image(for: .speaking)?.images == nil)
+    }
+
+    /// The light of a state's picture, its tallest column (0 to 1), and how much its left and right
+    /// halves differ.
+    private func look(_ screen: CarScreen) throws -> (colour: [Double], tall: Double, askew: Double) {
+        let image = try #require(CarPictures(moving: true).image(for: screen)?.images?.first?.cgImage)
+        let w = image.width
+        let h = image.height
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        let context = try #require(
+            CGContext(
+                data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        var sum = [0.0, 0.0, 0.0]
+        var lit = 0.0
+        var rows = Set<Int>()
+        var left = 0.0
+        for y in 0..<h {
+            for x in 0..<w where data[(y * w + x) * 4 + 3] > 60 {
+                for c in 0..<3 { sum[c] += Double(data[(y * w + x) * 4 + c]) }
+                lit += 1
+                rows.insert(y)
+                if x < w / 2 { left += 1 }
+            }
+        }
+        #expect(lit > 0)
+        return (sum.map { $0 / max(1, lit) }, Double(rows.count) / Double(h), abs(left * 2 - lit) / max(1, lit))
+    }
+
+    @Test func aGlanceTellsWhoTalks() throws {
+        let hearing = try look(.hearing)
+        let listening = try look(.listening)
+        let thinking = try look(.thinking)
+        let speaking = try look(.speaking)
+        // his voice is light, Gary's orange, a thought a dimmer orange and low
+        #expect(hearing.colour[2] > 90 && speaking.colour[2] < 90 && thinking.colour[2] < 60)
+        #expect(speaking.colour[0] > thinking.colour[0] + 20)
+        #expect(hearing.tall > 0.4 && speaking.tall > 0.5)
+        #expect(listening.tall < hearing.tall && thinking.tall < speaking.tall / 2)
+        for one in [hearing, listening, thinking, speaking] { #expect(one.askew < 0.05, "\(one)") }
     }
 }

@@ -99,7 +99,8 @@ public enum CarScreen: String, Sendable, CaseIterable {
     /// The phase whose picture it wears; nil is a still, quiet one.
     public var picture: VoicePhase? {
         switch self {
-        case .listening, .hearing: .hearing
+        case .listening: .listening
+        case .hearing: .hearing
         case .thinking, .starting: .thinking
         case .speaking: .speaking
         default: nil
@@ -146,14 +147,6 @@ public enum CarButton: String, Sendable, CaseIterable {
         case .talk: "Talk"
         case .done: "Done"
         case .end: "End"
-        }
-    }
-
-    public var symbol: String {
-        switch self {
-        case .talk: "mic.fill"
-        case .done: "checkmark"
-        case .end: "xmark"
         }
     }
 }
