@@ -198,6 +198,16 @@ final class FakeMic: VoiceMicrophone {
         recording = false
     }
     func close() { closed = true }
+
+    /// How sure it is that what it hears is speech (nil: a microphone that has only levels).
+    var sure: Double? = nil
+    var afreshes = 0
+    func pieces() -> [VoicePiece]? {
+        guard let sure else { return nil }
+        reads += 1
+        return [VoicePiece(db: level, ms: 30, speech: sure)]
+    }
+    func afresh() { afreshes += 1 }
 }
 
 /// A speaker that plays when the test says so.
@@ -551,6 +561,159 @@ struct VoiceDriverTests {
         #expect(r.chat.sent == ["What is in the backup folder?"])
     }
 
+    // From a drive: the fan had to be off before he was understood to be done, faint sounds went
+    // as messages, and a pause to think cut his sentence.
+
+    /// A fan as a car's microphone hears it: up and down 14 dB from one moment to the next.
+    private func fan(_ r: Rig, for ms: Double) {
+        var spent = 0.0
+        while spent < ms {
+            r.hear([-50, -41, -46, -37, -44, -51][Int(spent / 30) % 6], for: 30)
+            spent += 30
+        }
+    }
+
+    @Test func aFanNeverStartsAMessageNorHoldsOneOpen() async {
+        let r = await rig()
+        r.mic.sure = 0.05
+        fan(r, for: 4000)
+        #expect(r.driver.state.phase == .listening)
+        // his voice is hardly louder than the fan
+        r.mic.sure = 0.9
+        fan(r, for: 1500)
+        #expect(r.driver.state.phase == .hearing)
+        r.mic.sure = 0.05
+        fan(r, for: 1300)
+        await r.yields()
+        await r.driver.settled()
+        #expect(r.chat.sent == ["What is in the backup folder?"])
+    }
+
+    @Test func aSoundThatIsNotSpeechIsNeverSent() async {
+        let r = await rig()
+        r.mic.sure = 0.1
+        r.hear(-61, for: 900)
+        // a door, a plate: 16 dB and more over the room
+        r.talk(-30, for: 800)
+        r.hear(-61, for: 1500)
+        await r.driver.settled()
+        #expect(r.chat.transcribed.isEmpty)
+        #expect(r.driver.state.phase == .listening)
+    }
+
+    @Test func whatWasHeardWhileGarySpokeIsForgotten() async {
+        let r = await rig()
+        #expect(r.mic.afreshes == 1)
+        await r.say()
+        r.driver.follow(answer("Two folders."))
+        r.driver.follow(answer("Two folders.", running: false))
+        r.speaker.play()
+        r.speaker.done()
+        #expect(r.driver.state.phase == .listening)
+        #expect(r.mic.afreshes == 2)
+    }
+
+    @Test func halfASentenceWaitsForTheRest() async {
+        let r = await rig()
+        r.chat.gated = true
+        r.hear(-61, for: 900)
+        r.talk(-20, for: 1500)
+        r.hear(-61, for: 1200)
+        await r.yields()
+        await r.chat.back("So for example can you just check")
+        // he thinks: nothing goes yet
+        r.hear(-61, for: 600)
+        await r.yields()
+        #expect(r.chat.sent.isEmpty)
+        #expect(r.driver.state.phase == .sending)
+        r.talk(-20, for: 900)
+        await r.yields()
+        #expect(r.driver.state.phase == .hearing)
+        r.hear(-61, for: 1200)
+        await r.yields()
+        await r.chat.back("the load on the server?")
+        await r.driver.settled()
+        #expect(r.chat.sent == ["So for example can you just check the load on the server?"])
+    }
+
+    @Test func halfASentenceGoesWhenNothingMoreIsSaid() async {
+        let r = await rig()
+        r.chat.gated = true
+        r.hear(-61, for: 900)
+        r.talk(-20, for: 1500)
+        r.hear(-61, for: 1200)
+        await r.yields()
+        await r.chat.back("So for example can you just check")
+        r.hear(-61, for: VoicePause.standard.graceMs - 100)
+        await r.yields()
+        #expect(r.chat.sent.isEmpty)
+        r.hear(-61, for: 200)
+        await r.yields()
+        #expect(r.chat.sent == ["So for example can you just check"])
+        #expect(r.driver.state.phase == .thinking)
+    }
+
+    @Test func aWholeSentenceAndATapDoNotWait() async {
+        let r = await rig()
+        r.chat.gated = true
+        r.hear(-61, for: 900)
+        r.talk(-20, for: 1500)
+        r.hear(-61, for: 1200)
+        await r.yields()
+        await r.chat.back("Is the light in my room on?")
+        #expect(r.chat.sent == ["Is the light in my room on?"])
+        let tapped = await rig()
+        tapped.chat.gated = true
+        tapped.hear(-61, for: 900)
+        tapped.talk(-20, for: 1500)
+        tapped.driver.sendNow()
+        await tapped.yields()
+        await tapped.chat.back("So for example can you just check")
+        #expect(tapped.chat.sent == ["So for example can you just check"])
+    }
+
+    @Test func closingWhileHalfASentenceWaitsSendsNothing() async {
+        let r = await rig()
+        r.chat.gated = true
+        r.hear(-61, for: 900)
+        r.talk(-20, for: 1500)
+        r.hear(-61, for: 1200)
+        await r.yields()
+        await r.chat.back("So for example can you just check")
+        r.driver.close()
+        await r.yields()
+        #expect(r.chat.sent.isEmpty)
+        #expect(r.driver.state.phase == .off)
+    }
+
+    @Test func aCoughAfterHisWordsDoesNotKeepThemBack() async {
+        let r = await rig()
+        r.chat.gated = true
+        r.hear(-61, for: 900)
+        r.talk(-20, for: 1500)
+        r.hear(-61, for: 1200)
+        await r.yields()
+        // a cough while they are on their way: they wait for it, and it was nothing
+        r.hear(-20, for: 150)
+        #expect(r.driver.state.phase == .hearing)
+        await r.chat.back("Is the light in my room on?")
+        #expect(r.chat.sent.isEmpty)
+        r.hear(-61, for: 1300)
+        await r.yields()
+        #expect(r.chat.sent == ["Is the light in my room on?"])
+        #expect(r.chat.transcribed.count == 1)
+    }
+
+    @Test func knowsHalfASentence() {
+        for half in [
+            "Så for eksempel kan du bare sjekke", "Si til Quiff at", "Jeg lurer på om...", "Vent, og",
+            "Først det ene,", "Can you check the",
+        ] { #expect(voiceUnfinished(half), "\(half)") }
+        for whole in ["Er lyset på rommet mitt på?", "Ja", "Okei nice", "Hallo?", "Slå det av.", "Stopp!", "", "Coffee"] {
+            #expect(!voiceUnfinished(whole), "\(whole)")
+        }
+    }
+
     @Test func aTapWhileHeIsHeardSendsWhatWasHeardNow() async {
         let r = await rig()
         r.hear(-62, for: 900)
@@ -775,6 +938,26 @@ struct VoiceDriverTests {
         r.driver.release()
         await r.driver.settled()
         #expect(r.chat.sent.count == 1)
+    }
+
+    @Test func whatHeMarksByHandGoesAlsoWhenTheNoiseHidesHisVoice() async {
+        let r = await rig()
+        r.mic.sure = 0.1
+        r.driver.hold()
+        r.hear(-40, for: 1500)
+        #expect(r.driver.state.phase == .hearing)
+        r.driver.release()
+        await r.driver.settled()
+        #expect(r.chat.sent == ["What is in the backup folder?"])
+        // a slip of the finger does not
+        let slip = await rig()
+        slip.mic.sure = 0.1
+        slip.driver.hold()
+        slip.hear(-40, for: 400)
+        slip.driver.release()
+        await slip.driver.settled()
+        #expect(slip.chat.transcribed.isEmpty)
+        #expect(slip.driver.state.phase == .listening)
     }
 
     @Test func eachFailureIsAStateHeCanRead() async {

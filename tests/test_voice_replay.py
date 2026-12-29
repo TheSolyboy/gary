@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from gary.voice.terms import OWN
 from tests.fake_elevenlabs import KEY, FakeElevenLabs
 from tests.test_ios_fake_daemon import free_port
 
@@ -92,7 +93,7 @@ def test_each_model_hears_each_clip_with_the_key_terms(folder, capsys, monkeypat
         assert "scribe_v3: 'Kva er vêret?'" in out
         assert "heard then (scribe_v3): 'Hva er været i Haugesund?'" in out
         assert [u["model_id"] for u in fake.uploads] == ["scribe_v2", "scribe_v3"] * 2
-        assert all(u["keyterms"] == ["Haugesund", "Gary"] for u in fake.uploads)
+        assert all(u["keyterms"] == ["Haugesund", "Gary", *OWN] for u in fake.uploads)
         # the clip's own language is asked for; the other clip has none
         assert fake.uploads[0]["language_code"] == "no" and "language_code" not in fake.uploads[2]
     finally:

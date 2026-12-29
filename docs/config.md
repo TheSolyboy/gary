@@ -677,17 +677,39 @@ wrong.
   (`gary/voice/ending.py`); `tests/voice_ending_cases.json` holds the cases all three must give the
   same events for (`scripts/voice_ending_cases.py` writes it). Every number is in one place in
   each (`ENDING`). While he is heard, a tap (or Send now, or Space) sends what was heard so far.
+- **On the phone a small model says what is speech.** A car's fan, engine and road go up and down
+  by 15 to 25 dB from one moment to the next, so by the level alone a message either never started
+  or never ended. The phone now runs Silero VAD (MIT, 1.2 MB, carried in the app; GaryKit's
+  `SpeechSense.swift`) on the microphone's sound, 32 ms at a time, and that decides what is speech
+  (`SpeechTune`: 0.5 starts a message, 0.35 goes on with it); the lengths above are the same. No
+  sound leaves the phone for it. The desktop still goes by the level.
+  `scripts/voice_noise_bench.py` measures both on Norwegian speech (FLEURS, and a made voice) in
+  fan, engine and road noise 15 to 0 dB under the voice: of 264 sentences the level alone found
+  and ended 110, the model 261; when the noise came while he talked, the message ended 1.9 s
+  after his last word in the middle case and 7.9 s in the worst, now 1.2 s and 2.1 s.
+  `tests/voice_speech_cases.json` holds the phone's and the Python port's shared cases.
+- **A pause to think.** When his words come back without the end of a sentence (no full stop, or
+  "and", "at", "som" last), the phone waits 1 s more before it sends them, and what he says
+  meanwhile goes with them (`VoicePause`). A tap sends at once.
+- **By hand, in noise.** On the phone a tap on the light while Gary listens starts a recording that
+  goes on until the next tap (or Done); holding it sends when he lets go. A recording marked by hand
+  is sent when it is a second long or more, also when the noise hides that somebody talks.
+- **The model that answers knows it was spoken.** The voice note tells it that the words come from
+  speech to text and that a word which does not fit is one that sounds like it.
 - **The microphone is heard without gaps.** It stays open while a clip is turned into text: what
   he says meanwhile is recorded and goes with it as one message, and a clip with no words costs
   nothing. Each message's recording starts 600 ms before its start was noticed (`lead_ms`). The
-  browser records 16 kHz mono WAV (32 KB a second); the phone records AAC.
+  browser records 16 kHz mono WAV (32 KB a second); the phone records AAC at the most the encoder
+  takes for its microphone, up to 64 kbit/s (left to itself a car's 24 kHz microphone got 31, which
+  with a fan 5 dB under the voice cost a local Whisper 39% of the words against 30% at 64 kbit/s
+  and 30% without compression).
 - **Speech to text is `scribe_v2`** by default: on 24 real recordings of spoken Norwegian from a
   phone at a distance, `scribe_v3` got the content wrong in several where `scribe_v2` with key
   terms agreed with itself on 97% of the words. `stt_model` stays a choice (Settings > Voice >
   Hearing model; `stt_models` in `GET /v1/voice` lists what can be chosen).
 - **Key terms** go with every clip (ElevenLabs' `keyterms`): his own (`key_terms`, Settings >
-  Voice), then this home's names, Gary, the agents and the MCP servers (`auto_terms` in `GET
-  /v1/voice`), at most 100 in all. A term is at most 50 characters and 5 words, without `< > { }
+  Voice), then this home's names, Gary, the agents and the MCP servers, and
+  "Grok", "Claude" and "subagent" (`auto_terms` in `GET /v1/voice`), at most 100 in all. A term is at most 50 characters and 5 words, without `< > { }
   [ ]` or a backslash. ElevenLabs charges 20% more for a clip with key terms (and over 100 of them,
   at least 20 seconds a clip, which is why Gary sends at most 100). They are sent as one form
   field per term; the reference does not say how a list goes in a form, so this is the one thing

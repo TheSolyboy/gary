@@ -182,7 +182,7 @@ def test_voice_is_off_until_it_is_turned_on_and_has_a_key(api, eleven):
         # the fake provider has no small model, so a spoken turn there runs on the chat's
         "fast": {},
         # this home's names, sent after his key terms
-        "auto_terms": ["Gary"],
+        "auto_terms": ["Gary", "Grok", "Claude", "subagent"],
     }
     config = api.get("/v1/config").json()
     assert config["voice"] == off and config["secrets"]["ELEVENLABS_API_KEY"] is False

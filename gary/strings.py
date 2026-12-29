@@ -1242,7 +1242,10 @@ EN: dict[str, str] = {
         "tool, first say in a few words what you are about to do, in the same message as the "
         "call, so the user is not left in silence: for example that you are checking the "
         "weather on Yr. Once per thing you do, not for every call, and not when you can answer "
-        "straight away.]"
+        "straight away. The words come from speech to text, often in noise, and some may be heard "
+        "wrong. When a word does not fit, read it as the word or name that sounds like it and fits "
+        "the conversation, and go on without remarking on it. When you cannot tell what the user "
+        "wants, or it is something hard to undo, ask in one short question first.]"
     ),
     "voice.model_note": (
         "[The model answering this spoken message is {model}. If the user asks which model you "

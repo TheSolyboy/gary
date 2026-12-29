@@ -41,14 +41,27 @@ final class VoiceSoundTap: @unchecked Sendable {
     }
 }
 
+/// The model that tells speech from a car's noise (GaryKit's SpeechSense), from the app's own files.
+/// Read once; nil when it cannot be, and then the level alone decides.
+enum SpeechModelFile {
+    static let weights: Data? = Bundle.main.url(forResource: "silero_vad_16k", withExtension: "safetensors")
+        .flatMap { try? Data(contentsOf: $0) }
+
+    static func listener() -> SpeechListener? {
+        weights.flatMap { SpeechSense(weights: $0) }.map { SpeechListener($0) }
+    }
+}
+
 /// One recording at a time, written by the microphone's tap on the audio thread, and the last
-/// moment of sound kept all the time, so a recording starts with what came just before it.
+/// moment of sound kept all the time, so a recording starts with what came just before it. All of
+/// it goes to `speech` too, which says what of it is somebody talking.
 final class VoiceRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var file: AVAudioFile?
     private var url: URL?
     private var frames: Int64 = 0
     private var lead = VoiceLead<AVAudioPCMBuffer>(capacity: 0)
+    let speech = SpeechModelFile.listener()
 
     var recording: Bool { lock.withLock { file != nil } }
 
@@ -66,13 +79,24 @@ final class VoiceRecorder: @unchecked Sendable {
         drop()
         let target = FileManager.default.temporaryDirectory
             .appendingPathComponent("gary-voice-\(UUID().uuidString).m4a")
-        let settings: [String: Any] = [
+        let plain: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: format.sampleRate,
             AVNumberOfChannelsKey: format.channelCount,
         ]
-        let made = try? AVAudioFile(
-            forWriting: target, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        func making(_ settings: [String: Any]) -> AVAudioFile? {
+            try? AVAudioFile(
+                forWriting: target, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        }
+        var made: AVAudioFile?
+        if let rate = voiceBitRate(from: format, settings: plain) {
+            made = making(
+                plain.merging([
+                    AVEncoderBitRateKey: rate,
+                    AVEncoderBitRateStrategyKey: AVAudioBitRateStrategy_LongTermAverage,
+                ]) { $1 })
+        }
+        made = made ?? making(plain)
         lock.withLock {
             file = made
             url = made == nil ? nil : target
@@ -85,6 +109,10 @@ final class VoiceRecorder: @unchecked Sendable {
     }
 
     func write(_ buffer: AVAudioPCMBuffer) {
+        if let speech, let channel = buffer.floatChannelData?[0] {
+            speech.write(
+                UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)), rate: buffer.format.sampleRate)
+        }
         lock.withLock {
             // the tap hands over the same buffer again: the lead keeps a copy
             if lead.capacity > 0, let copy = copyBuffer(buffer) {
@@ -126,6 +154,16 @@ final class VoiceRecorder: @unchecked Sendable {
         }
         if let done { try? FileManager.default.removeItem(at: done) }
     }
+}
+
+/// The bits a second a recording gets: as many as the encoder takes for the microphone's format, up
+/// to 64 000 (what it gives the iPhone's own). Left to itself it gives the car's microphone (24 kHz) about 31 000, and with a fan
+/// behind the voice that costs words.
+func voiceBitRate(from format: AVAudioFormat, settings: [String: Any]) -> Int? {
+    guard let coded = AVAudioFormat(settings: settings), let encoder = AVAudioConverter(from: format, to: coded) else {
+        return nil
+    }
+    return encoder.applicableEncodeBitRates?.map(\.intValue).filter { $0 <= 64_000 }.max()
 }
 
 /// A buffer of the microphone's sound, copied (the tap reuses its own).
@@ -296,6 +334,8 @@ final class VoiceEngine {
         return [
             "out": .string(now.outputs.map(\.portType.rawValue).joined(separator: ",")),
             "in": .string(now.inputs.map(\.portType.rawValue).joined(separator: ",")),
+            // what else could listen: the car's microphone or the iPhone's own
+            "could": .string((session.availableInputs ?? []).map(\.portType.rawValue).joined(separator: ",")),
             "processing": .bool(processing ?? false),
             "mode": .string(session.mode.rawValue),
             "rate": .number(session.sampleRate),
@@ -403,6 +443,10 @@ final class PhoneMic: VoiceMicrophone {
     func finish() -> VoiceRecording? { recorder.finish() }
 
     func drop() { recorder.drop() }
+
+    func pieces() -> [VoicePiece]? { recorder.speech?.take() }
+
+    func afresh() { recorder.speech?.afresh() }
 
     func close() {
         recorder.drop()
