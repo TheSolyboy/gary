@@ -496,8 +496,14 @@ public final class GaryClient: Sendable {
             jobBody(name: name, schedule: schedule, prompt: prompt, model: model, cwd: cwd).merging(place) { $1 })
     }
 
-    public func deleteJob(_ id: String) async throws {
-        let _: JSONValue = try await call("DELETE", "/v1/jobs/\(percentEncode(id))")
+    /// `chats` (API 46): every chat its runs made goes too.
+    public func deleteJob(_ id: String, chats: Bool = false) async throws {
+        let _: JSONValue = try await call("DELETE", "/v1/jobs/\(percentEncode(id))" + (chats ? "?chats=1" : ""))
+    }
+
+    /// Job chats that are in no other list, and how many there are (API 46).
+    public func jobChats(limit: Int = 200) async throws -> LeftJobChats {
+        try await get("/v1/job-chats?limit=\(limit)", as: LeftJobChats.self)
     }
 
     private func jobBody(name: String, schedule: String, prompt: String, model: String?, cwd: String)

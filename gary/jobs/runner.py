@@ -32,6 +32,7 @@ import difflib
 import hashlib
 import json
 import re
+import shutil
 import sqlite3
 import time
 from collections.abc import Callable
@@ -762,6 +763,13 @@ def watch_block(job: Job, output: str) -> str:
 
 def digest(output: str) -> str:
     return hashlib.sha256(output.encode("utf-8", errors="replace")).hexdigest()
+
+
+def delete_answers(home: Path, job_id: str) -> None:
+    """The kept answers of a job that is deleted with its chats (``_archive``)."""
+    folder = home / "jobs" / "output" / job_id
+    if folder.parent == home / "jobs" / "output" and folder.name not in ("", ".", ".."):
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _archive(ctx: JobContext, job: Job, prompt: str, answer: str) -> None:

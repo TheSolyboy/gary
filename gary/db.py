@@ -562,6 +562,8 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
+    # what is deleted is overwritten in the file, whatever this SQLite was built to do
+    conn.execute("PRAGMA secure_delete = ON")
     migrate(conn)
     return conn
 
