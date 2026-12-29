@@ -659,10 +659,17 @@ final class ChatModel: FileTray {
         past.last = ContinuousClock.now
         guard past.waiting == nil else { return }
         past.waiting = Task { [weak self] in
+            var late = 0
             while let self, !Task.isCancelled {
                 let quiet = ContinuousClock.now - self.past.last
                 if quiet >= PastEvents.pause { return self.showPast() }
-                try? await Task.sleep(for: PastEvents.pause - quiet)
+                let until = ContinuousClock.now + (PastEvents.pause - quiet)
+                try? await Task.sleep(until: until, clock: .continuous)
+                // the phone itself was busy: more may have come that is not read yet
+                if late < 10, ContinuousClock.now - until > .milliseconds(30) {
+                    late += 1
+                    self.past.last = ContinuousClock.now
+                }
             }
         }
     }
