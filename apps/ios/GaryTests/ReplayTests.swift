@@ -13,7 +13,7 @@ private func fakeIsUp() async -> Bool {
     return (try? await URLSession.shared.data(for: request)) != nil
 }
 
-private func tellFake(_ body: [String: Any]) async throws {
+private func tellFake(_ body: [String: Int]) async throws {
     var request = URLRequest(url: URL(string: fake + "/v1/_fake")!)
     request.httpMethod = "POST"
     request.setValue("Bearer ci-fake-token", forHTTPHeaderField: "Authorization")
@@ -40,7 +40,7 @@ struct ReplayTests {
         }
     }
 
-    private func open(_ settings: [String: Any]) async throws -> (AppModel, ChatModel, Changes) {
+    private func open(_ settings: [String: Int]) async throws -> (AppModel, ChatModel, Changes) {
         try await tellFake(settings)
         let app = AppModel()
         try await app.connect(Connection(url: fake, token: "ci-fake-token"), save: false)
