@@ -96,8 +96,11 @@ struct AgentBlock: View {
     private var header: some View {
         HStack(spacing: 8) {
             if portrait {
-                QuiffView(state: .idle, name: agent.name, colour: agent.colour, size: .compact, scale: 2)
-                    .environment(\.garyMotion, false)
+                StillQuiff(colour: agent.colour, scale: 2)
+                    // he is a little taller than the line and does not make it so
+                    .frame(height: Self.line)
+                    .accessibilityElement()
+                    .accessibilityLabel(agent.name)
             }
             Text(agent.name).font(Typeface.sans(14, .semibold, relativeTo: .subheadline))
             Text(label).font(Typeface.chip).foregroundStyle(Palette.dim)
@@ -107,7 +110,11 @@ struct AgentBlock: View {
                     .accessibilityIdentifier("answered-by")
             }
         }
+        // as high with his picture as without it: it comes when the next message is sent
+        .frame(minHeight: Self.line)
     }
+
+    private static let line: CGFloat = 20
 
     /// A run of tool calls: what Gary sent to his sessions as cards, everything else as rows.
     private func calls(_ rows: [ToolRow]) -> some View {

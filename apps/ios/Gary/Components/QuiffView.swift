@@ -172,6 +172,26 @@ struct QuiffView: View {
     }
 }
 
+/// Gary at rest, as he is drawn (16 x 13) and nothing beside him: where he stands still, next to a
+/// name. Every pixel of his is `scale` points, never smoothed. There is a flattened drawing of him in
+/// the sheet too (`compact`): it is not him, and is not used.
+struct StillQuiff: View {
+    static let pixels = CGSize(width: 16, height: 13)
+    var colour: String? = nil
+    var scale: CGFloat = 1
+
+    var body: some View {
+        Group {
+            if let frame = QuiffAssets.shared.frame(.full, .idle, index: 0, colour: colour) {
+                Image(decorative: frame, scale: 1).interpolation(.none).resizable()
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: Self.pixels.width * scale, height: Self.pixels.height * scale)
+    }
+}
+
 // --- the Motion setting -------------------------------------------------------------------------
 
 private struct GaryMotionKey: EnvironmentKey {
