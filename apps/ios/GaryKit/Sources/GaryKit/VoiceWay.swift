@@ -131,6 +131,13 @@ public func voiceWho(_ settings: VoiceSettings?, api: Int?, chatModel: String) -
         known: true, choice: set.isEmpty ? .chat : .set)
 }
 
+/// The model and effort at the top of a chat: those the next words go to. `voice` is who talks while
+/// voice mode is open there; an effort it does not say is the chat's.
+public func chatHeader(model: String, effort: String?, voice: VoiceWho?) -> (model: String, effort: String?) {
+    guard let voice else { return (model, effort) }
+    return (voice.model, voice.effort ?? effort)
+}
+
 /// Which model talks in voice mode: "Haiku 5.5 · low". The voice model and effort when Settings >
 /// Voice sets them (on API 29, a fast model when none is set), else the chat's own. An effort the
 /// chat has not chosen is its default (nil: not known, so the model alone).

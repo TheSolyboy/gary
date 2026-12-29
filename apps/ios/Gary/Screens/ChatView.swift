@@ -626,6 +626,7 @@ struct ChatScreen: View {
 /// The top bar's middle: the chat's title, and who answers on which model and effort. A tap
 /// opens the picker.
 struct ChoiceChip: View {
+    @Environment(AppModel.self) private var app
     let chat: ChatModel
     let action: () -> Void
 
@@ -655,16 +656,23 @@ struct ChoiceChip: View {
         // the bar has a fixed height: the chip stops growing at the largest normal size
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityLabel(
-            "\(chat.agent.name), \(modelLabel(chat.currentModel)), effort \(chat.currentEffort ?? "default")")
+            "\(chat.agent.name), \(modelLabel(who.model)), effort \(who.effort ?? "default")")
         .accessibilityHint("Change agent, model or effort")
         .accessibilityIdentifier("choice-chip")
     }
 
+    /// Who the next words go to: in voice mode the voice model, else the chat's own.
+    private var who: (model: String, effort: String?) {
+        let voice = app.voice.isOpen(in: chat)
+            ? voiceWho(app.voice.settings ?? app.config?.voice, api: app.health?.api, chatModel: chat.currentModel) : nil
+        return chatHeader(model: chat.currentModel, effort: chat.currentEffort, voice: voice)
+    }
+
     private var chipText: String {
         var parts = [chat.agent.name]
-        let model = modelLabel(chat.currentModel)
+        let model = modelLabel(who.model)
         if !model.isEmpty { parts.append(model) }
-        parts.append(chat.currentEffort ?? "default")
+        parts.append(who.effort ?? "default")
         return parts.joined(separator: " · ")
     }
 }
