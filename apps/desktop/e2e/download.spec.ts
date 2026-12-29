@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import { join } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
 
 const GARY = new globalThis.URL(process.env.GARY_E2E_GARY_URL ?? "http://127.0.0.1:7771");
 const MODEL = (process.env.GARY_E2E_GARY_MODEL ?? "http://127.0.0.1:7772").replace(/\/$/, "");
@@ -34,7 +35,27 @@ let proxy: Server;
 let chat = "";
 
 const files = { small: ["Quarterly report.zip", 9_400_000], big: ["Backup of the house.tar", 200_000_000] } as const;
-const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const DOT = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+/** 480 x 300, drawn here: sky over grass. */
+function picture(): Buffer {
+  const [w, h] = [480, 300];
+  const rows = Buffer.alloc(h * (1 + w * 3));
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) rows.set(y < 180 ? [110, 150, 190] : [70, 120, 60], y * (1 + w * 3) + 1 + x * 3);
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
 
 test.beforeAll(async () => {
   mkdirSync(SHOTS, { recursive: true });
@@ -87,8 +108,11 @@ test.beforeAll(async () => {
     writeFileSync(join(HOME!, name), Buffer.alloc(size, 7));
     calls.push({ name: "send_file", arguments: { path: join(HOME!, name) } });
   }
-  writeFileSync(join(HOME!, "Garden.png"), Buffer.from(PNG, "base64"));
-  calls.push({ name: "send_file", arguments: { path: join(HOME!, "Garden.png") } });
+  // a picture of one pixel and one of an ordinary size
+  for (const [name, data] of [["dot.png", DOT], ["Garden.png", picture()]] as const) {
+    writeFileSync(join(HOME!, name), data);
+    calls.push({ name: "send_file", arguments: { path: join(HOME!, name) } });
+  }
   await fetch(`${MODEL}/_fake`, { method: "POST", body: JSON.stringify({ rules: [{ when: "Send me the files", calls, says: "Here they are." }], hold: false, turn_hold: false }) });
   chat = ((await (await at("/v1/sessions", {})).json()) as { id: string }).id;
   await (await at(`/v1/sessions/${chat}/turns`, { text: "Send me the files" })).text();
@@ -136,6 +160,37 @@ test("the ring fills as the file comes, and the check is for a saved file", asyn
   await shot(page, "3-done");
   await expect(button(page, name)).not.toHaveClass(/\bdone\b/);
   expect(rule.asked).toBe(1);
+});
+
+test("a picture's button is inside it, however small the picture", async ({ page }) => {
+  await open(page);
+  const column = (await page.getByTestId("message-attachments").first().boundingBox())!;
+  const pictures = page.locator(".att-pic");
+  await expect(pictures).toHaveCount(2);
+  for (const pic of await pictures.all()) {
+    const box = (await pic.boundingBox())!;
+    const at = (await pic.getByTestId("save-image").boundingBox())!;
+    expect(at.x).toBeGreaterThanOrEqual(Math.max(box.x, column.x));
+    expect(at.y).toBeGreaterThanOrEqual(box.y);
+    expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width);
+    expect(at.y + at.height).toBeLessThanOrEqual(box.y + box.height);
+  }
+  await pictures.last().scrollIntoViewIfNeeded();
+  await shot(page, "6-pictures");
+  const pic = pictures.last();
+  const ring = async () => [(await pic.getByTestId("save-image").boundingBox())!, (await pic.locator(".dl-ring").boundingBox())!];
+  rule.refuse = true;
+  await pic.getByTestId("save-image").click();
+  await expect(pic.getByTestId("download-error")).toBeVisible();
+  await shot(page, "7-picture-error");
+  rule.refuse = false;
+  // held where it is, so the ring can be measured
+  await page.route("**/attachments/**", () => {});
+  await pic.getByTestId("save-image").click();
+  await expect(pic.locator(".dl-ring")).toBeVisible();
+  const [button_, around] = await ring();
+  expect(Math.abs(button_.x - around.x)).toBeLessThan(2);
+  expect(Math.abs(button_.y - around.y)).toBeLessThan(2);
 });
 
 test("a press cancels, and a double click does not", async ({ page }) => {

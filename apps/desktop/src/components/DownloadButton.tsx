@@ -1,8 +1,8 @@
 /**
  * The round download button, with what is happening on it: a ring along its edge while it loads
  * (a turning piece of it when the size is not known), a check once the file is saved, and on a
- * failure a cross with the reason under it, where the same button tries again. A press while it
- * loads cancels.
+ * failure an arrow going round, with the reason under it: the same button tries again. A press
+ * while it loads cancels.
  */
 
 import type { ButtonHTMLAttributes } from "react";
@@ -66,7 +66,7 @@ export function DownloadButton({
           if (!busy) void startDownload(id, job);
         }}
       >
-        <Icon name={loading ? "stop" : phase === "error" ? "x" : phase === "done" ? "check" : "download"} small />
+        <Icon name={loading ? "stop" : phase === "error" ? "refresh" : phase === "done" ? "check" : "download"} small />
         {busy && (
           <svg className={`dl-ring${part === null ? " turning" : ""}`} viewBox="0 0 30 30" aria-hidden="true">
             <circle className="dl-track" cx="15" cy="15" r="14" pathLength="100" />

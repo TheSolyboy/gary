@@ -8217,7 +8217,10 @@ a.rg-row:hover {
   cursor: default;
 }
 /* a download on its button (components/DownloadButton.tsx) */
-.dl {
+/* the ring lies over the button: one that stands in a row holds it itself, the one on a picture is
+   already placed in its corner and stays there */
+.ab.dl,
+.att-card-row .att-save.dl {
   position: relative;
 }
 button.att-save.dl.loading,
@@ -8294,11 +8297,20 @@ button.att-save.dl.error {
 .att-card-row .dl-err {
   flex-basis: 100%;
 }
+/* a tiny picture still holds its button (30 px, 8 from the edges) inside itself */
+.att-pic .att-photo {
+  display: grid;
+  place-items: center;
+  min-width: 46px;
+  min-height: 46px;
+}
 .att-pic .dl-err {
   position: absolute;
-  top: 44px;
-  right: 8px;
-  max-width: min(260px, calc(100% - 16px));
+  z-index: 2;
+  top: calc(100% + 4px);
+  left: 0;
+  width: max-content;
+  max-width: 260px;
   padding: 6px 8px;
   border-radius: calc(8px * var(--rk));
   background: rgba(13, 10, 8, 0.88); /* fixed: over a picture */
