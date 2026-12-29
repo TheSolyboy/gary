@@ -147,7 +147,19 @@ def open_gary():
         if not icon:
             return True
         tap(path, icon[0][1], icon[0][2] - 95)
-        time.sleep(5)
+        # a busy Mac takes a while to start him the first time
+        for _ in range(4):
+            time.sleep(4)
+            if "Gary" not in said(shot("car-home")):
+                return True
+        print("     the tap did not open him:", icon[0])
+        print("    ", simctl("spawn", UDID, "launchctl", "list").count(BUNDLE), "Gary running")
+    about = (
+        'process IN {"CarPlay", "SpringBoard", "Gary"} AND eventMessage CONTAINS "com.example.gary"'
+    )
+    told = ("log", "show", "--last", "2m", "--style", "compact", "--predicate", about)
+    with open(f"{OUT}/not-open.log", "w") as log:
+        log.write(simctl("spawn", UDID, *told))
     mac("not-open")
     return False
 
