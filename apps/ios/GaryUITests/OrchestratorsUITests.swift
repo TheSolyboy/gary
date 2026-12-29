@@ -129,7 +129,9 @@ final class OrchestratorsUITests: XCTestCase {
         for _ in 0..<4 where !(own.exists && own.isHittable) { app.swipeUp() }
         XCTAssertTrue(own.label.contains("Opus"), own.label)
         let model = app.buttons["orchestrator-session-model"]
-        for _ in 0..<4 where !(model.exists && model.isHittable) { app.swipeUp() }
+        // clear of the bottom edge: there iOS takes the tap for the line that leads home
+        let edge = app.windows.firstMatch.frame.maxY - 60
+        for _ in 0..<4 where !(model.exists && model.isHittable && model.frame.maxY < edge) { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(model.label.contains("Auto"), model.label)
         model.tap()
         let haiku = app.buttons["choice-claude/claude-haiku-5-5"]
