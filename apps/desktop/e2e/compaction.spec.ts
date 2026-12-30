@@ -234,6 +234,30 @@ test("the spinner shows only in the chat that is being compacted, and is true af
   await second.close();
 });
 
+test("a compaction that ends while another chat is open leaves no spinner anywhere", async ({ page }, info) => {
+  const busy = await seedChat("Foxtrot chat", 60_000);
+  const quiet = await seedChat("Golf chat", 25_000);
+  await fake({ hold: true, summaries: 0 });
+  await signIn(page);
+  await openChat(page, busy);
+  await context(page, info);
+  await compactButton(page).click();
+  await expect(compactButton(page)).toContainText("Compacting");
+  await openChat(page, quiet);
+  await context(page, info);
+  await expect(compactButton(page)).toHaveText(/Compact now/);
+
+  await fake({ hold: false });
+  await expect.poll(async () => (await api("/v1/status")).compacting).toEqual([]);
+  await page.waitForTimeout(500); // the window's own request has its answer
+  await expect(compactButton(page)).toHaveText(/Compact now/);
+  await expect(page.getByText("Compacted the session")).toHaveCount(0); // what A did is not said in B
+  await openChat(page, busy);
+  await context(page, info);
+  await expect(compactButton(page)).toHaveText(/Compact now/);
+  await expect(compactButton(page)).toBeEnabled();
+});
+
 test("Compact asked for twice from the window starts one compaction", async ({ page }, info) => {
   const busy = await seedChat("Delta chat", 60_000);
   await fake({ hold: true, summaries: 0 });
